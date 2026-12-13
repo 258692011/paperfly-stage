@@ -76,4 +76,142 @@ public class TaskHandoffTest {
         assertEquals(Set.of(101),f.background);
         assertTrue(f.hidden.isEmpty());
     }
+
+    private static final class FakeForeground implements TaskHandoff.ForegroundBackend {
+        final List<TaskHandoff.Task> tasks;
+        final List<String> events=new ArrayList<>();
+        boolean failPrepare;
+        boolean failMove;
+        boolean failBringToFront;
+        FakeForeground(TaskHandoff.Task...tasks){this.tasks=Arrays.asList(tasks);}
+        @Override public List<TaskHandoff.Task> snapshot(){return tasks;}
+        @Override public void prepareForForeground(TaskHandoff.Task task)throws Exception{
+            events.add("prepare:"+task.id);
+            if(failPrepare)throw new IllegalStateException("prepare failed");
+        }
+        @Override public void moveToMain(TaskHandoff.Task task)throws Exception{
+            events.add("move:"+task.id);
+            if(failMove)throw new IllegalStateException("move failed");
+        }
+        @Override public void bringToFront(TaskHandoff.Task task)throws Exception{
+            events.add("front:"+task.id);
+            if(failBringToFront)throw new IllegalStateException("bring to front failed");
+        }
+    }
+
+    @Test public void foregroundHandoffMatchesExactTaskAndRunsStepsInOrder()throws Exception{
+        Object expectedToken=new Object();
+        TaskHandoff.Task target=new TaskHandoff.Task(201,18,0,expectedToken);
+        TaskHandoff.Task peer=new TaskHandoff.Task(202,18,0,new Object());
+        TaskHandoff.Task otherDisplay=new TaskHandoff.Task(203,19,0,new Object());
+        FakeForeground f=new FakeForeground(peer,target,otherDisplay);
+
+        TaskHandoff.ForegroundResult result=TaskHandoff.handoffToMainForeground(18,0,201,expectedToken,f);
+
+        assertSame(target,result.task);
+        assertTrue(result.movedToMain);
+        assertTrue(result.broughtToFront);
+        assertNull(result.failure);
+        assertEquals(Arrays.asList("prepare:201","move:201","front:201"),f.events);
+    }
+
+    @Test public void foregroundHandoffFallsBackToSingleOwnedTaskForCloneUser()throws Exception{
+        TaskHandoff.Task cloneTask=new TaskHandoff.Task(305,22,999,new Object());
+        TaskHandoff.Task mainUserTask=new TaskHandoff.Task(306,22,0,new Object());
+        FakeForeground f=new FakeForeground(mainUserTask,cloneTask);
+
+        TaskHandoff.ForegroundResult result=TaskHandoff.handoffToMainForeground(22,999,-1,null,f);
+
+        assertSame(cloneTask,result.task);
+        assertTrue(result.movedToMain);
+        assertTrue(result.broughtToFront);
+        assertNull(result.failure);
+        assertEquals(Arrays.asList("prepare:305","move:305","front:305"),f.events);
+    }
+
+    @Test public void foregroundHandoffRefusesAmbiguousOrInvalidTargetsWithoutMutating()throws Exception{
+        FakeForeground ambiguous=new FakeForeground(task(1,10,0),task(2,10,0));
+        TaskHandoff.ForegroundResult ambiguousResult=TaskHandoff.handoffToMainForeground(10,0,999,new Object(),ambiguous);
+        assertNull(ambiguousResult.task);
+        assertFalse(ambiguousResult.movedToMain);
+        assertFalse(ambiguousResult.broughtToFront);
+        assertTrue(ambiguous.events.isEmpty());
+
+        FakeForeground mainDisplay=new FakeForeground(task(3,0,0),new TaskHandoff.Task(4,10,0,null));
+        TaskHandoff.ForegroundResult mainResult=TaskHandoff.handoffToMainForeground(0,0,3,mainDisplay.tasks.get(0).token,mainDisplay);
+        TaskHandoff.ForegroundResult nullTokenResult=TaskHandoff.handoffToMainForeground(10,0,4,null,mainDisplay);
+        assertNull(mainResult.task);
+        assertFalse(mainResult.movedToMain);
+        assertNull(nullTokenResult.task);
+        assertFalse(nullTokenResult.movedToMain);
+        assertTrue(mainDisplay.events.isEmpty());
+    }
+
+    @Test public void foregroundHandoffRefusesSingleReplacementWhenExpectedIdentityMismatches()throws Exception{
+        Object expectedToken=new Object();
+        TaskHandoff.Task sameIdNewToken=new TaskHandoff.Task(201,18,0,new Object());
+        FakeForeground sameIdFake=new FakeForeground(sameIdNewToken);
+        TaskHandoff.ForegroundResult sameIdResult=
+                TaskHandoff.handoffToMainForeground(18,0,201,expectedToken,sameIdFake);
+        assertNull(sameIdResult.task);
+        assertFalse(sameIdResult.movedToMain);
+        assertFalse(sameIdResult.broughtToFront);
+        assertNull(sameIdResult.failure);
+        assertTrue(sameIdFake.events.isEmpty());
+
+        TaskHandoff.Task differentId=new TaskHandoff.Task(202,18,0,new Object());
+        FakeForeground differentIdFake=new FakeForeground(differentId);
+        TaskHandoff.ForegroundResult differentIdResult=
+                TaskHandoff.handoffToMainForeground(18,0,201,expectedToken,differentIdFake);
+        assertNull(differentIdResult.task);
+        assertFalse(differentIdResult.movedToMain);
+        assertFalse(differentIdResult.broughtToFront);
+        assertNull(differentIdResult.failure);
+        assertTrue(differentIdFake.events.isEmpty());
+
+        // Partial expected identity must also fail closed rather than falling back to an arbitrary task.
+        FakeForeground partialFake=new FakeForeground(differentId);
+        assertFalse(TaskHandoff.handoffToMainForeground(18,0,202,null,partialFake).movedToMain);
+        assertFalse(TaskHandoff.handoffToMainForeground(18,0,-1,differentId.token,partialFake).movedToMain);
+        assertTrue(partialFake.events.isEmpty());
+    }
+
+    @Test public void foregroundHandoffAbortsBeforeMoveWhenPrepareFails(){
+        TaskHandoff.Task target=task(401,25,0);
+        FakeForeground f=new FakeForeground(target);
+        f.failPrepare=true;
+
+        IllegalStateException err=assertThrows(IllegalStateException.class,
+                ()->TaskHandoff.handoffToMainForeground(25,0,401,target.token,f));
+        assertEquals("prepare failed",err.getMessage());
+        assertEquals(Collections.singletonList("prepare:401"),f.events);
+    }
+
+    @Test public void foregroundHandoffAbortsWhenMoveToMainFails(){
+        TaskHandoff.Task target=task(402,26,0);
+        FakeForeground f=new FakeForeground(target);
+        f.failMove=true;
+
+        IllegalStateException err=assertThrows(IllegalStateException.class,
+                ()->TaskHandoff.handoffToMainForeground(26,0,402,target.token,f));
+        assertEquals("move failed",err.getMessage());
+        assertEquals(Arrays.asList("prepare:402","move:402"),f.events);
+    }
+
+    @Test public void foregroundHandoffPreservesMovedTaskIdentityWhenBringToFrontFails()throws Exception{
+        TaskHandoff.Task target=task(403,27,0);
+        FakeForeground f=new FakeForeground(target);
+        f.failBringToFront=true;
+
+        TaskHandoff.ForegroundResult result=TaskHandoff.handoffToMainForeground(27,0,-1,null,f);
+
+        assertSame(target,result.task);
+        assertEquals(403,result.task.id);
+        assertSame(target.token,result.task.token);
+        assertTrue(result.movedToMain);
+        assertFalse(result.broughtToFront);
+        assertNotNull(result.failure);
+        assertEquals("bring to front failed",result.failure.getMessage());
+        assertEquals(Arrays.asList("prepare:403","move:403","front:403"),f.events);
+    }
 }

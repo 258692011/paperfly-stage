@@ -20,7 +20,7 @@ final class LiveTaskTransaction {
         void warn(String message, Throwable error);
     }
 
-    private static final Logger ANDROID_LOGGER = new Logger() {
+    static final Logger ANDROID_LOGGER = new Logger() {
         @Override public void info(String message) {
             android.util.Log.i("WorkbenchLive", message);
         }
@@ -119,7 +119,10 @@ final class LiveTaskTransaction {
     }
 
     static int defaultStatusBarsInsetType() {
-        return android.view.WindowInsets.Type.statusBars();
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            return android.view.WindowInsets.Type.statusBars();
+        }
+        return LiveCanvasPolicy.INSET_TYPE_STATUS_BARS;
     }
 
     static boolean hasTrackedTopInset(Object token) {
@@ -157,6 +160,10 @@ final class LiveTaskTransaction {
 
     void putBehind(Object transaction, Object token) throws ReflectiveOperationException {
         reorder.invoke(transaction, token, false);
+    }
+
+    void putFront(Object transaction, Object token) throws ReflectiveOperationException {
+        reorder.invoke(transaction, token, true);
     }
 
     void apply(Object transaction) throws ReflectiveOperationException { apply.invoke(organizer, transaction); }

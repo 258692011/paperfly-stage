@@ -24,5 +24,9 @@ public final class ActivationTest {
         String script = new String(Files.readAllBytes(Paths.get("src/main/assets/activate.sh")), StandardCharsets.UTF_8);
         int shellCheck = script.indexOf("[ \"$(id -u)\" = 2000 ]");
         assertTrue(shellCheck >= 0 && shellCheck < script.indexOf("/data/local/tmp/"));
+        assertTrue(script.contains("exit 41"));
+        assertTrue(script.contains("exit 42"));
+        assertTrue(script.contains("exit 43"));
+        assertTrue(script.contains("cmd package path cn.paperfly.workbench"));
     }
 }

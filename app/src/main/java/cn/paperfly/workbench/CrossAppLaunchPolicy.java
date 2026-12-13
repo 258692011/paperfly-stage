@@ -97,6 +97,13 @@ final class CrossAppLaunchPolicy {
     static HandoffPlan findCrossAppHandoff(int sourceDisplayId,
                                            List<WindowSnapshot> windows,
                                            List<RootSnapshot> roots) {
+        return findCrossAppHandoff(sourceDisplayId, windows, roots, true);
+    }
+
+    static HandoffPlan findCrossAppHandoff(int sourceDisplayId,
+                                           List<WindowSnapshot> windows,
+                                           List<RootSnapshot> roots,
+                                           boolean requireToken) {
         if (sourceDisplayId <= 0 || windows == null || windows.size() < 2 || roots == null || roots.isEmpty()) {
             return null;
         }
@@ -116,7 +123,7 @@ final class CrossAppLaunchPolicy {
 
         for (RootSnapshot root : roots) {
             if (root == null || root.displayId != sourceDisplayId
-                    || !root.isolated || root.token == null || root.basePackageName == null) {
+                    || !root.isolated || (requireToken && root.token == null) || root.basePackageName == null) {
                 continue;
             }
             // Never split an activity embedded in the source app's own task stack,
@@ -124,7 +131,7 @@ final class CrossAppLaunchPolicy {
             if (root.taskId == source.taskId) continue;
             if (root.userId == source.userId && source.packageName.equals(root.basePackageName)) continue;
 
-            WindowSnapshot target = matchTargetWindow(sourceDisplayId, root, windows, populatedDisplays);
+            WindowSnapshot target = matchTargetWindow(sourceDisplayId, root, windows, populatedDisplays, requireToken);
             // Active targets must be visible on the source display; paused rail targets can arrive
             // on the source display while still carrying setHidden(true) from rail pause.
             if (target != null && (root.visible || !target.active)) {
@@ -137,12 +144,19 @@ final class CrossAppLaunchPolicy {
 
     /**
      * Fallback for rail resume: if the target window's display has no root tasks because another
-     * owned display (or display 0 for an exact verified task token) pulled its task away, locate
+     * owned display (or display 0 for an exact verified task identity) pulled its task away, locate
      * that displaced standalone root task so it can be moved back before resuming visibility.
      */
     static RootSnapshot findDisplacedTask(WindowSnapshot target,
                                           List<WindowSnapshot> windows,
                                           List<RootSnapshot> roots) {
+        return findDisplacedTask(target, windows, roots, true);
+    }
+
+    static RootSnapshot findDisplacedTask(WindowSnapshot target,
+                                          List<WindowSnapshot> windows,
+                                          List<RootSnapshot> roots,
+                                          boolean requireToken) {
         if (target == null || target.displayId <= 0 || target.packageName == null
                 || windows == null || roots == null || roots.isEmpty()) {
             return null;
@@ -153,14 +167,14 @@ final class CrossAppLaunchPolicy {
             }
         }
         // 1. Exact verified task identity (safe from any owned display or physical display 0).
-        if (target.taskId >= 0 && target.taskToken != null) {
+        if (target.taskId >= 0 && (!requireToken || target.taskToken != null)) {
             for (RootSnapshot root : roots) {
                 if (root == null || root.displayId == target.displayId || !root.isolated
-                        || root.token == null || root.basePackageName == null) {
+                        || (requireToken && root.token == null) || root.basePackageName == null) {
                     continue;
                 }
                 if (root.taskId == target.taskId
-                        && Objects.equals(target.taskToken, root.token)
+                        && (!requireToken || Objects.equals(target.taskToken, root.token))
                         && root.userId == target.userId
                         && target.packageName.equals(root.basePackageName)
                         && (root.displayId == 0 || findWindowByDisplay(windows, root.displayId) != null)) {
@@ -173,7 +187,7 @@ final class CrossAppLaunchPolicy {
         RootSnapshot unique = null;
         for (RootSnapshot root : roots) {
             if (root == null || root.displayId <= 0 || root.displayId == target.displayId
-                    || !root.isolated || root.token == null || root.basePackageName == null) {
+                    || !root.isolated || (requireToken && root.token == null) || root.basePackageName == null) {
                 continue;
             }
             WindowSnapshot host = findWindowByDisplay(windows, root.displayId);
@@ -187,12 +201,13 @@ final class CrossAppLaunchPolicy {
 
     private static WindowSnapshot matchTargetWindow(int sourceDisplayId, RootSnapshot root,
                                                     List<WindowSnapshot> windows,
-                                                    Set<Integer> populatedDisplays) {
+                                                    Set<Integer> populatedDisplays,
+                                                    boolean requireToken) {
         // 1. Exact task identity match (handles multi-instance and moved paused rail tasks).
         for (WindowSnapshot window : windows) {
             if (window == null || window.displayId <= 0 || window.displayId == sourceDisplayId) continue;
             if (window.taskId >= 0 && window.taskId == root.taskId
-                    && window.taskToken != null && window.taskToken.equals(root.token)
+                    && (!requireToken || (window.taskToken != null && window.taskToken.equals(root.token)))
                     && window.userId == root.userId
                     && root.basePackageName.equals(window.packageName)) {
                 return window;

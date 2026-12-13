@@ -77,9 +77,10 @@ final class WorkbenchDialog extends Dialog {
         if(isShowing())fitWindow();
     }
     private void fitWindow(){
-        WindowMetrics metrics=activity.getWindowManager().getCurrentWindowMetrics();Rect bounds=metrics.getBounds();
-        Insets safe=metrics.getWindowInsets().getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-        WindowInsets root=panel.getRootWindowInsets();int keyboard=root==null?0:root.getInsets(WindowInsets.Type.ime()).bottom;
+        Rect bounds=WindowCompat.currentWindowBounds(activity);
+        WindowInsets metricsInsets=WindowCompat.currentWindowInsets(activity,activity.getWindow().getDecorView());
+        Insets safe=WindowCompat.systemBarsAndCutoutInsets(metricsInsets);
+        WindowInsets root=panel.getRootWindowInsets();int keyboard=WindowCompat.imeInsets(root).bottom;
         if(inHost()){
             Rect usable=hostSurface.available(bounds,safe,keyboard);
             int width=Math.max(dp(240),Math.min(dp(preferredWidth),usable.width()-dp(32)));

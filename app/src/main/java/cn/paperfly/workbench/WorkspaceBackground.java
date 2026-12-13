@@ -59,10 +59,7 @@ final class WorkspaceBackground implements AutoCloseable {
         }catch(Exception error){main.post(()->{if(request==generation&&!activity.isDestroyed())Toast.makeText(activity,"背景图片无法读取，请重新选择",Toast.LENGTH_LONG).show();});}});
     }
     private static void applyStatusBarAppearance(Activity activity,boolean lightBackground){
-        WindowInsetsController controller=activity.getWindow().getInsetsController();
-        if(controller==null)return;
-        controller.setSystemBarsAppearance(lightBackground?WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS:0,
-                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+        WindowCompat.setLightStatusBar(activity.getWindow(),lightBackground);
     }
     private static boolean isSystemWallpaperLight(Activity activity){
         try{

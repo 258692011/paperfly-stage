@@ -9,6 +9,13 @@ import java.util.Iterator;
  */
 final class LiveTouchQueue {
     static final int DEFAULT_MAX_QUEUED_MOVES = 2;
+    static final int STYLUS_MAX_QUEUED_MOVES = 8;
+    static final int HOVER_MAX_QUEUED_MOVES = 1;
+    static final int MAX_TOTAL_COALESCABLE_PER_DISPLAY = STYLUS_MAX_QUEUED_MOVES + HOVER_MAX_QUEUED_MOVES;
+    static final int COALESCE_NONE = 0;
+    static final int COALESCE_MOVE = 1;
+    static final int COALESCE_STYLUS_MOVE = 2;
+    static final int COALESCE_HOVER_MOVE = 3;
     static final int KIND_RUNNABLE = 0;
     static final int KIND_TOUCH = 1;
     static final int KIND_KEY = 2;
@@ -18,6 +25,8 @@ final class LiveTouchQueue {
         final int kind;
         final int displayId;
         final boolean coalescableMove;
+        final int coalesceGroup;
+        final int maxQueued;
         final int pointerCount;
         final Runnable run;
         final Runnable onDrop;
@@ -28,6 +37,8 @@ final class LiveTouchQueue {
             this.kind = KIND_RUNNABLE;
             this.displayId = displayId;
             this.coalescableMove = coalescableMove;
+            this.coalesceGroup = coalescableMove ? COALESCE_MOVE : COALESCE_NONE;
+            this.maxQueued = 0;
             this.pointerCount = pointerCount;
             this.run = run;
             this.onDrop = onDrop;
@@ -35,10 +46,13 @@ final class LiveTouchQueue {
             this.token = null;
         }
 
-        private Item(int kind, int displayId, boolean coalescableMove, int pointerCount, Object payload, Object token) {
+        private Item(int kind, int displayId, boolean coalescableMove, int coalesceGroup, int maxQueued,
+                int pointerCount, Object payload, Object token) {
             this.kind = kind;
             this.displayId = displayId;
             this.coalescableMove = coalescableMove;
+            this.coalesceGroup = coalesceGroup;
+            this.maxQueued = maxQueued;
             this.pointerCount = pointerCount;
             this.run = null;
             this.onDrop = null;
@@ -47,15 +61,20 @@ final class LiveTouchQueue {
         }
 
         static Item touch(int displayId, boolean coalescableMove, int pointerCount, Object event, Object token) {
-            return new Item(KIND_TOUCH, displayId, coalescableMove, pointerCount, event, token);
+            return touch(displayId, coalescableMove ? COALESCE_MOVE : COALESCE_NONE, 0, pointerCount, event, token);
+        }
+
+        static Item touch(int displayId, int coalesceGroup, int maxQueued, int pointerCount, Object event, Object token) {
+            return new Item(KIND_TOUCH, displayId, coalesceGroup != COALESCE_NONE, coalesceGroup,
+                    Math.max(0, maxQueued), pointerCount, event, token);
         }
 
         static Item key(int displayId, Object event, Object token) {
-            return new Item(KIND_KEY, displayId, false, 0, event, token);
+            return new Item(KIND_KEY, displayId, false, COALESCE_NONE, 0, 0, event, token);
         }
 
         static Item focus(int displayId, Object token) {
-            return new Item(KIND_FOCUS, displayId, false, 0, null, token);
+            return new Item(KIND_FOCUS, displayId, false, COALESCE_NONE, 0, 0, null, token);
         }
     }
 
@@ -75,21 +94,41 @@ final class LiveTouchQueue {
         Item dropped = null;
         synchronized (this) {
             if (item.coalescableMove && !queue.isEmpty()) {
-                // Only shed an earlier queued ACTION_MOVE if it sits in the contiguous tail of
-                // matching moves for this display, so ordering relative to DOWN/UP/focus/keys stays exact.
+                int limit = item.maxQueued > 0 ? item.maxQueued : maxQueuedMoves;
+                int totalLimit = Math.max(MAX_TOTAL_COALESCABLE_PER_DISPLAY, Math.max(limit, maxQueuedMoves));
+                // Scan the contiguous coalescable tail for this display, stopping only at non-coalescable
+                // barriers (DOWN/UP/POINTER_DOWN/POINTER_UP/CANCEL/KEY/FOCUS) so ordering across barriers
+                // stays exact while interleaved MOVE/STYLUS_MOVE/HOVER_MOVE cannot bypass backlog caps.
                 int matchingTail = 0;
+                int totalTail = 0;
                 Item oldestMatching = null;
+                Item oldestHover = null;
+                Item oldestCoalescable = null;
                 Iterator<Item> reverse = queue.descendingIterator();
                 while (reverse.hasNext()) {
                     Item candidate = reverse.next();
                     if (candidate.displayId != item.displayId) continue;
-                    if (!candidate.coalescableMove || candidate.pointerCount != item.pointerCount) break;
-                    matchingTail++;
-                    oldestMatching = candidate;
+                    if (!candidate.coalescableMove) break;
+                    totalTail++;
+                    oldestCoalescable = candidate;
+                    if (candidate.coalesceGroup == COALESCE_HOVER_MOVE) {
+                        oldestHover = candidate;
+                    }
+                    if (candidate.coalesceGroup == item.coalesceGroup
+                            && candidate.pointerCount == item.pointerCount) {
+                        matchingTail++;
+                        oldestMatching = candidate;
+                    }
                 }
-                if (matchingTail >= maxQueuedMoves && oldestMatching != null) {
+                if (matchingTail >= limit && oldestMatching != null) {
                     queue.remove(oldestMatching);
                     dropped = oldestMatching;
+                } else if (totalTail >= totalLimit) {
+                    Item victim = oldestHover != null ? oldestHover : oldestCoalescable;
+                    if (victim != null) {
+                        queue.remove(victim);
+                        dropped = victim;
+                    }
                 }
             }
             queue.addLast(item);

@@ -36,6 +36,9 @@ final class HostTouchLayer implements AutoCloseable {
     private List<Rect> exclusionRects = Collections.emptyList();
     private List<Rect> appliedExclusionRects = Collections.emptyList();
 
+    private final View.OnLayoutChangeListener invalidateOrigin =
+            (v, l, t, r, b, ol, ot, or, ob) -> originValid = false;
+
     HostTouchLayer(Activity activity, Target target) {
         this.decor = activity.getWindow().getDecorView();
         this.manager = activity.getWindowManager();
@@ -43,7 +46,8 @@ final class HostTouchLayer implements AutoCloseable {
         this.surface = new ProxyView(activity);
         this.surface.setWillNotDraw(true);
         this.surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        this.surface.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> originValid = false);
+        this.surface.addOnLayoutChangeListener(invalidateOrigin);
+        this.decor.addOnLayoutChangeListener(invalidateOrigin);
         this.decor.post(attach);
     }
 
@@ -93,7 +97,7 @@ final class HostTouchLayer implements AutoCloseable {
         params.token = decor.getWindowToken();
         params.gravity = Gravity.TOP | Gravity.START;
         params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-        params.setFitInsetsTypes(0);
+        WindowCompat.clearFitInsetsTypes(params);
         params.setTitle("Workbench touch layer");
         try {
             manager.addView(surface, params);
@@ -153,6 +157,8 @@ final class HostTouchLayer implements AutoCloseable {
     @Override public void close() {
         closed = true;
         decor.removeCallbacks(attach);
+        decor.removeOnLayoutChangeListener(invalidateOrigin);
+        surface.removeOnLayoutChangeListener(invalidateOrigin);
         if (attached) {
             try {
                 manager.removeViewImmediate(surface);

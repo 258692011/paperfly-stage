@@ -21,6 +21,7 @@ final class LiveTaskCompat {
 
     private final Object manager;
     private final boolean legacy;
+    private final boolean requireToken;
     private final ManagerMethods methods;
 
     static LiveTaskCompat connect() throws ReflectiveOperationException {
@@ -35,7 +36,8 @@ final class LiveTaskCompat {
 
     LiveTaskCompat(Object manager, int sdk) {
         this.manager = manager;
-        legacy = sdk == Build.VERSION_CODES.R;
+        legacy = PlatformCapabilities.usesLegacyStackApi(sdk);
+        requireToken = PlatformCapabilities.requiresStackToken(sdk);
         methods = manager == null ? null : MANAGER_METHODS.computeIfAbsent(
                 manager.getClass(), type -> new ManagerMethods(type, legacy));
     }
@@ -153,24 +155,37 @@ final class LiveTaskCompat {
     }
 
     void moveRootToDisplay(Root root, int displayId) throws ReflectiveOperationException {
-        methods.moveToDisplay().invoke(manager, root.id, displayId);
+        methods.moveToDisplay().invoke(manager, legacy ? root.stackId : root.id, displayId);
     }
 
     void focusDisplay(int displayId, int hostTask, int ownerUser) throws ReflectiveOperationException {
         Method focusTop = methods.focusTopTask();
         if (focusTop == null) {
-            // Android 11–13 can focus a specific stack/root. Use only the verified host
+            // Android 10–13 can focus a specific stack/root. Use only the verified host
             // on display 0, or a visible task belonging to the owner of our display.
             for (Root root : roots()) {
                 if (root.displayId != displayId || root.userId != ownerUser || !root.visible || root.topActivity == null)
                     continue;
                 if (displayId == 0 && root.id != hostTask) continue;
-                methods.setFocused().invoke(manager, root.id);
+                methods.setFocused().invoke(manager, legacy ? root.stackId : root.id);
                 return;
             }
             return;
         }
         focusTop.invoke(manager, displayId);
+    }
+
+    boolean focusRootOnDisplay0(Root expected) throws ReflectiveOperationException {
+        if (expected == null || expected.id < 0 || expected.topActivity == null) return false;
+        String expectedPackage = expected.topActivity.getPackageName();
+        for (Root root : roots()) {
+            if (root.displayId != 0 || root.id != expected.id || root.userId != expected.userId) continue;
+            String currentPackage = root.topActivity == null ? null : root.topActivity.getPackageName();
+            if (!PlatformCapabilities.sameLegacyTaskPackage(expectedPackage, currentPackage)) continue;
+            methods.setFocused().invoke(manager, legacy ? root.stackId : root.id);
+            return true;
+        }
+        return false;
     }
 
     private Root read(Object info, Root focused, boolean readingFocused) throws ReflectiveOperationException {
@@ -180,10 +195,16 @@ final class LiveTaskCompat {
             fields = new TaskFields(type, legacy);
             TASK_FIELDS.putIfAbsent(type, fields);
         }
-        int id = fields.id.getInt(info);
+        int rawStackId = fields.id.getInt(info);
         int displayId = fields.displayId.getInt(info);
         int userId = fields.userId.getInt(info);
         int[] children = (int[]) fields.children.get(info);
+        int id = rawStackId;
+        if (!requireToken && children != null && children.length == 1) {
+            // Android 10 (API 29) uses distinct stackId and taskId counters; expose the leaf
+            // taskId as Root.id while keeping rawStackId for moveStackToDisplay / setFocusedStack.
+            id = children[0];
+        }
         ComponentName base;
         if (legacy) {
             String[] names = (String[]) fields.taskNames.get(info);
@@ -194,11 +215,12 @@ final class LiveTaskCompat {
         } else {
             base = (ComponentName) fields.baseActivity.get(info);
         }
-        Object token = fields.token.get(info);
-        boolean isFocused = legacy ? readingFocused || focused != null && focused.id == id
-                && focused.displayId == displayId && token != null && token.equals(focused.token)
+        Object token = fields.token == null ? null : fields.token.get(info);
+        boolean isFocused = legacy ? readingFocused || focused != null && focused.stackId == rawStackId
+                && focused.displayId == displayId
+                && (!requireToken || (token != null && token.equals(focused.token)))
                 : fields.isFocused.getBoolean(info);
-        return new Root(id, displayId, userId, fields.visible.getBoolean(info), isFocused,
+        return new Root(id, rawStackId, displayId, userId, fields.visible.getBoolean(info), isFocused,
                 (ComponentName) fields.topActivity.get(info), base, token, children,
                 fields.configuration.get(info), info);
     }
@@ -276,7 +298,17 @@ final class LiveTaskCompat {
                 baseActivity = type.getField("baseActivity");
                 isFocused = type.getField("isFocused");
             }
-            token = type.getField(legacy ? "stackToken" : "token");
+            if (legacy) {
+                Field foundToken;
+                try {
+                    foundToken = type.getField("stackToken");
+                } catch (NoSuchFieldException absentOnApi29) {
+                    foundToken = null;
+                }
+                token = foundToken;
+            } else {
+                token = type.getField("token");
+            }
             visible = type.getField("visible");
             topActivity = type.getField("topActivity");
             configuration = type.getField("configuration");
@@ -301,7 +333,7 @@ final class LiveTaskCompat {
     }
 
     static final class Root {
-        final int id, displayId, userId;
+        final int id, stackId, displayId, userId;
         final boolean visible, focused;
         final ComponentName topActivity, baseActivity;
         final Object token;
@@ -309,10 +341,11 @@ final class LiveTaskCompat {
         private final Object configuration;
         private final Object taskInfo;
 
-        private Root(int id, int displayId, int userId, boolean visible, boolean focused,
+        private Root(int id, int stackId, int displayId, int userId, boolean visible, boolean focused,
                      ComponentName topActivity, ComponentName baseActivity, Object token,
                      int[] children, Object configuration, Object taskInfo) {
             this.id = id;
+            this.stackId = stackId;
             this.displayId = displayId;
             this.userId = userId;
             this.visible = visible;

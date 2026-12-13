@@ -130,7 +130,7 @@ final class DockPopover {
             scene.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
             observed=scene.getViewTreeObserver();observed.addOnPreDrawListener(trackAnchor);
         }else{
-            scene.clearFolderBackdrop();
+            scene.clearFolderBackdrop(overlay);
             panel.animate().cancel();overlay.removeView(panel);
         }
         anchor=source;folderGrid=grid;measuredWidth=0;
@@ -212,7 +212,7 @@ final class DockPopover {
         if(!isShowing())return false;
         if(observed!=null&&observed.isAlive())observed.removeOnPreDrawListener(trackAnchor);
         observed=null;
-        scene.clearFolderBackdrop();
+        scene.clearFolderBackdrop(overlay);
         LinearLayout closing=panel;
         closing.animate().cancel();
         closing.setClickable(false);

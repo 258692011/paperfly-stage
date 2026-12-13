@@ -12,17 +12,34 @@ final class InsetBackdropHost extends FrameLayout {
     final StageScene scene;
     private boolean fullscreen,avoidIme,insetsApplied,marginLayoutPending;
     private Runnable onSceneLayoutSettled;
+    private Insets normalBars, normalCutout;
+    private Runnable onNormalInsetsChanged;
+
+    void setOnNormalInsetsChanged(Runnable listener){onNormalInsetsChanged=listener;}
 
     InsetBackdropHost(Context context){
         super(context);scene=new StageScene(context);
         addView(scene,new LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT));
         applyCurrentWindowMetricsInsets();
-        setOnApplyWindowInsetsListener((view,insets)->{positionScene(insets);return insets;});
+        setOnApplyWindowInsetsListener((view,insets)->{
+            WindowInsets effective=android.os.Build.VERSION.SDK_INT<android.os.Build.VERSION_CODES.R&&getRootWindowInsets()!=null
+                    ?getRootWindowInsets():insets;
+            // Fullscreen keeps zero margins, so a new safe area need not generate a layout.
+            Insets bars=WindowCompat.systemBarsAndCutoutInsetsIgnoringVisibility(effective);
+            Insets cutout=WindowCompat.displayCutoutInsetsIgnoringVisibility(effective);
+            if(!bars.equals(normalBars)||!cutout.equals(normalCutout)){
+                normalBars=bars;
+                normalCutout=cutout;
+                if(onNormalInsetsChanged!=null)onNormalInsetsChanged.run();
+            }
+            positionScene(effective);
+            return insets;
+        });
     }
 
     static Insets safeInsets(WindowInsets insets, int width, int height, float density) {
-        Insets safe = insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-        Insets cutout = insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout());
+        Insets safe = WindowCompat.systemBarsAndCutoutInsetsIgnoringVisibility(insets);
+        Insets cutout = WindowCompat.displayCutoutInsetsIgnoringVisibility(insets);
         int top = StageLayout.sceneTopInset(width, height, density, safe.top, cutout.top);
         return top == safe.top ? safe : Insets.of(safe.left, top, safe.right, safe.bottom);
     }
@@ -51,8 +68,7 @@ final class InsetBackdropHost extends FrameLayout {
     }
 
     private WindowInsets currentWindowMetricsInsets(){
-        WindowManager wm=getContext().getSystemService(WindowManager.class);
-        return wm==null?null:wm.getCurrentWindowMetrics().getWindowInsets();
+        return WindowCompat.currentWindowInsets(getContext(),this);
     }
 
     private void applyCurrentWindowMetricsInsets(){
@@ -66,17 +82,12 @@ final class InsetBackdropHost extends FrameLayout {
             safe=Insets.NONE;
         }else{
             if(insets==null)return;
-            WindowManager wm=getContext().getSystemService(WindowManager.class);
-            int w,h;
-            if(wm!=null){
-                Rect bounds=wm.getCurrentWindowMetrics().getBounds();
-                w=bounds.width();h=bounds.height();
-            }else{
-                w=getWidth();h=getHeight();
-            }
+            Rect bounds=WindowCompat.currentWindowBounds(getContext());
+            int w=bounds.width()>0?bounds.width():getWidth();
+            int h=bounds.height()>0?bounds.height():getHeight();
             safe=safeInsets(insets,w,h,getResources().getDisplayMetrics().density);
         }
-        if(avoidIme&&insets!=null)safe=Insets.max(safe,insets.getInsets(WindowInsets.Type.ime()));
+        if(avoidIme&&insets!=null)safe=Insets.max(safe,WindowCompat.imeInsets(insets));
         insetsApplied=true;
         LayoutParams layout=(LayoutParams)scene.getLayoutParams();
         if(layout.leftMargin==safe.left&&layout.topMargin==safe.top&&layout.rightMargin==safe.right&&layout.bottomMargin==safe.bottom)return;

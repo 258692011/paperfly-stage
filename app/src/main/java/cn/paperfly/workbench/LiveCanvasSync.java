@@ -22,6 +22,9 @@ final class LiveCanvasSync extends Binder {
         code.setAccessible(true);transactionCode=code.getInt(null);
     }
     static long apply(Object transaction,Class<?> transactionType) throws Exception {
+        if(android.os.Build.VERSION.SDK_INT<android.os.Build.VERSION_CODES.R){
+            throw new UnsupportedOperationException("WindowOrganizer sync transaction requires Android 11+");
+        }
         LiveCanvasSync callback=new LiveCanvasSync();
         Class<?> callbackType=Class.forName(DESCRIPTOR);
         Object endpoint=Class.forName(DESCRIPTOR+"$Stub").getMethod("asInterface",IBinder.class).invoke(null,callback);
@@ -35,6 +38,7 @@ final class LiveCanvasSync extends Binder {
     @Override protected boolean onTransact(int code,Parcel data,Parcel reply,int flags)throws RemoteException{
         if(code==INTERFACE_TRANSACTION){if(reply!=null)reply.writeString(DESCRIPTOR);return true;}
         if(code!=transactionCode)return super.onTransact(code,data,reply,flags);
+        if(android.os.Build.VERSION.SDK_INT<android.os.Build.VERSION_CODES.R){ready.countDown();return true;}
         data.enforceInterface(DESCRIPTOR);data.readInt(); // Sync ID: each callback belongs to one request.
         SurfaceControl.Transaction transaction=data.readTypedObject(SurfaceControl.Transaction.CREATOR);
         try{

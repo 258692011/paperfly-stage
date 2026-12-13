@@ -122,6 +122,61 @@ public class LiveTaskCompatTest {
                 () -> new LiveTaskCompat(new LegacyManager(negativeUser), 30).runningTasks());
     }
 
+    @Test public void readsAndMovesAndroid10StackWithoutStackToken() throws Exception {
+        Api29StackInfo stack = new Api29StackInfo();
+        Api29Manager manager = new Api29Manager(stack);
+        LiveTaskCompat compat = new LiveTaskCompat(manager, 29);
+
+        LiveTaskCompat.Root root = compat.roots(true).get(0);
+        assertEquals("Android 10 exposes leaf taskId as Root.id", 17, root.id);
+        assertEquals("Android 10 preserves stackId for stack operations", 2, root.stackId);
+        assertEquals(4, root.displayId);
+        assertEquals(0, root.userId);
+        assertTrue(root.visible);
+        assertTrue(root.focused);
+        assertNull(root.token);
+        assertArrayEquals(new int[]{17}, root.children());
+        assertEquals(1, compat.rootsOnDisplay(4).size());
+        assertTrue(compat.rootsOnDisplay(0).isEmpty());
+
+        stack.taskNames = new String[]{"com.example.a/.Main"};
+        List<LiveTaskCompat.RunningTask> running = compat.runningTasks();
+        assertEquals(1, running.size());
+        assertEquals(0, running.get(0).userId);
+        assertEquals("com.example.a", running.get(0).packageName);
+
+        compat.moveRootToDisplay(root, 0);
+        assertEquals("moveStackToDisplay receives stackId, not taskId", 2, manager.moved);
+        assertEquals(0, manager.destination);
+
+        stack.taskNames = null;
+        Api29StackInfo other = new Api29StackInfo();
+        other.stackId = 3;
+        manager.focused = other;
+        assertFalse(compat.roots(true).get(0).focused);
+
+    }
+
+    public static class Api29Manager {
+        final Api29StackInfo stack;
+        Api29StackInfo focused;
+        int moved, destination, requestedFocus = -1;
+        Api29Manager(Api29StackInfo stack) { this.stack = focused = stack; }
+        public List<Api29StackInfo> getAllStackInfos() { return List.of(stack); }
+        public Api29StackInfo getFocusedStackInfo() { return focused; }
+        public void moveStackToDisplay(int stackId, int displayId) { moved = stackId; destination = displayId; }
+        public void setFocusedStack(int stackId) { requestedFocus = stackId; }
+    }
+
+    public static class Api29StackInfo {
+        public int stackId = 2, displayId = 4, userId = 0;
+        public int[] taskIds = {17}, taskUserIds = {0};
+        public String[] taskNames;
+        public boolean visible = true;
+        public ComponentName topActivity;
+        public final FakeConfiguration configuration = new FakeConfiguration();
+    }
+
     public static class LegacyManager {
         final StackInfo stack;
         StackInfo focused;

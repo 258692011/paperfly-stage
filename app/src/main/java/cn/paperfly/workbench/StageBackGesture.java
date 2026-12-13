@@ -19,7 +19,8 @@ final class StageBackGesture {
     private final Activity activity;
     private final FrameLayout scene;
     private final Runnable back,cancelTouches;
-    private final BooleanSupplier blocked;
+    private final BooleanSupplier blocked, penActive;
+    private final StylusInputPolicy.BackGuard systemGuard = new StylusInputPolicy.BackGuard();
     private final Consumer<String> report;
     private final EdgeBackGesture gesture;
     private final Indicator indicator;
@@ -29,9 +30,9 @@ final class StageBackGesture {
     private long fallbackCommittedAt;
 
     StageBackGesture(Activity activity,FrameLayout scene,Runnable back,Runnable cancelTouches,
-                     BooleanSupplier blocked,Consumer<String> report) {
+                     BooleanSupplier blocked,BooleanSupplier penActive,Consumer<String> report) {
         this.activity=activity;this.scene=scene;this.back=back;this.cancelTouches=cancelTouches;
-        this.blocked=blocked;this.report=report;
+        this.blocked=blocked;this.penActive=penActive;this.report=report;
         float density=activity.getResources().getDisplayMetrics().density;
         gesture=new EdgeBackGesture(ViewConfiguration.get(activity).getScaledTouchSlop(),24*density,56*density);
         indicator=new Indicator(activity,density);indicator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -39,9 +40,13 @@ final class StageBackGesture {
         scene.addView(indicator,new FrameLayout.LayoutParams(-1,-1));
         if(Build.VERSION.SDK_INT>=34)callback=new android.window.OnBackAnimationCallback(){
             @Override public void onBackStarted(android.window.BackEvent event){
-                fallbackCommittedAt=0;cancel();cancelTouches.run();report.accept("SYSTEM_START_"+event.getSwipeEdge());
+                fallbackCommittedAt=0;
+                cancel();
+                if(systemGuard.start(penActive.getAsBoolean()))return;
+                cancelTouches.run();
+                report.accept("SYSTEM_START_"+event.getSwipeEdge());
             }
-            @Override public void onBackCancelled(){cancel();report.accept("SYSTEM_CANCEL");}
+            @Override public void onBackCancelled(){systemGuard.cancel();cancel();report.accept("SYSTEM_CANCEL");}
             @Override public void onBackInvoked(){systemBack();}
         };
         else if(Build.VERSION.SDK_INT>=33)callback=this::systemBack;
@@ -50,9 +55,16 @@ final class StageBackGesture {
     }
     boolean dispatch(MotionEvent event,Predicate<MotionEvent> downstream) {
         int action=event.getActionMasked();
-        if(blocked.getAsBoolean()){cancel();return downstream.test(event);}
+        // Only DOWN can start a fallback. A pen stroke never armed it.
+        if(action!=MotionEvent.ACTION_DOWN&&!consuming&&!gesture.tracking())return downstream.test(event);
+        if(blocked.getAsBoolean()||penActive.getAsBoolean()){cancel();return downstream.test(event);}
         if(action==MotionEvent.ACTION_DOWN){
             consuming=false;fallbackCommittedAt=0;
+            if(event.getPointerCount()>0
+                    &&StylusInputPolicy.shouldBypassEdgeGesture(event.getToolType(0),event.getSource(),false)){
+                gesture.cancel();
+                return downstream.test(event);
+            }
             View decor=activity.getWindow().getDecorView();
             decor.getLocationOnScreen(windowOrigin);
             float x=event.getRawX()-windowOrigin[0],y=event.getRawY()-windowOrigin[1];
@@ -91,13 +103,15 @@ final class StageBackGesture {
         downstream.test(cancel);cancel.recycle();cancelTouches.run();
     }
     void systemBack(){
-        cancel();cancelTouches.run();
+        cancel();
+        if(systemGuard.invoke(penActive.getAsBoolean()))return;
+        cancelTouches.run();
         // Some legacy implementations deliver both the released stream and a back key.
         if(fallbackCommittedAt!=0&&SystemClock.uptimeMillis()-fallbackCommittedAt<250)return;
         report.accept("SYSTEM_INVOKE");back.run();
     }
     void watchDialog(android.app.Dialog dialog){
-        cancel();cancelTouches.run();
+        systemGuard.cancel();cancel();cancelTouches.run();
         // Same-window menus use the Activity's existing dispatch and system-back callback.
         if(dialog instanceof WorkbenchDialog&&((WorkbenchDialog)dialog).inHost())return;
         android.view.Window window=dialog.getWindow();

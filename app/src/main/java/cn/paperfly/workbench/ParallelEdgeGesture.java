@@ -49,6 +49,10 @@ final class ParallelEdgeGesture {
         if (action == MotionEvent.ACTION_DOWN) {
             cancel();
             if (!enabled || exclusion.isEmpty()) return downstream.test(event);
+            if (event.getPointerCount() > 0
+                    && StylusInputPolicy.shouldBypassEdgeGesture(event.getToolType(0), event.getSource(), false)) {
+                return downstream.test(event);
+            }
             scene.getLocationOnScreen(origin);
             if (!exclusion.contains((int) Math.floor(event.getRawX() - origin[0]),
                     (int) Math.floor(event.getRawY() - origin[1]))) return downstream.test(event);

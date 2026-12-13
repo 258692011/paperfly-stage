@@ -27,7 +27,7 @@ import java.util.UUID;
 
 /** Versioned local format. New fields require a schema migration, not silent fallback. */
 public final class WorkspaceCodec {
-    public static final int SCHEMA_VERSION = 22;
+    public static final int SCHEMA_VERSION = 24;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         try {
@@ -167,12 +167,16 @@ public final class WorkspaceCodec {
         int cardMode=version>=9?style.getInt("cardMode"):version>=2&&style.getBoolean("compactCards")?WorkspaceStyle.CARDS_COMPACT:WorkspaceStyle.CARDS_DEFAULT;
         boolean topRailInPhonePortrait=version>=16?requiredBoolean(style,"topRailInPhonePortrait"):true;
         boolean railHidden=version>=20?requiredBoolean(style,"railHidden"):false;
+        boolean topRail=version>=23?requiredBoolean(style,"topRail"):false;
+        boolean bottomRail=version>=24?requiredBoolean(style,"bottomRail"):false;
+        boolean bottomRailInPhonePortrait=version>=24?requiredBoolean(style,"bottomRailInPhonePortrait"):false;
         WorkspaceStyle preferences = new WorkspaceStyle(style.getInt("backgroundStart"), style.getInt("backgroundMiddle"),
                 style.getInt("backgroundEnd"), style.getInt("portraitRailDp"), style.getInt("landscapeRailDp"),
                 (float) style.getDouble("maxRailFraction"),version>=2&&style.getBoolean("railRight"),cardMode,
                 version>=2?(float)style.getDouble("primaryScale"):1f,version>=2?style.getString("backgroundUri"):"",
                 version>=3?(float)style.getDouble("aspectRatio"):0,version>=4&&style.getBoolean("wallpaperBackground"),
-                topRailInPhonePortrait,railHidden);
+                WorkspaceStyle.RailEdge.fromFlags(topRailInPhonePortrait,bottomRailInPhonePortrait),railHidden,
+                WorkspaceStyle.RailEdge.fromFlags(topRail,bottomRail));
         List<WorkspaceCard> cards = new ArrayList<>();
         JSONArray items = value.getJSONArray("cards");
         for (int i = 0; i < items.length(); i++) {
@@ -263,7 +267,9 @@ public final class WorkspaceCodec {
                 .put("maxRailFraction", (double) style.maxRailFraction).put("railRight",style.railRight)
                 .put("cardMode",style.cardMode).put("primaryScale",(double)style.primaryScale).put("backgroundUri",style.backgroundUri).put("aspectRatio",(double)style.aspectRatio)
                 .put("wallpaperBackground",style.wallpaperBackground).put("topRailInPhonePortrait",style.topRailInPhonePortrait)
-                .put("railHidden",style.railHidden);
+                .put("railHidden",style.railHidden).put("topRail",style.topRail)
+                .put("bottomRail",style.railEdge==WorkspaceStyle.RailEdge.BOTTOM)
+                .put("bottomRailInPhonePortrait",style.phonePortraitEdge==WorkspaceStyle.RailEdge.BOTTOM);
         JSONArray cards = new JSONArray();
         for (WorkspaceCard card : definition.cards) {
             JSONArray apps = new JSONArray();

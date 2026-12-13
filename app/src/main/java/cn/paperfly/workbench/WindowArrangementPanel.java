@@ -23,6 +23,7 @@ final class WindowArrangementPanel {
             WorkbenchUi.section(dialog.body,"自由模式");
             dialog.row(WorkbenchIcon.Kind.APPS,"整理为网格","按行列整齐排列当前组应用",false,false,actions::tile);
             dialog.row(WorkbenchIcon.Kind.COLLECTION,"层叠排列","错开叠放当前组应用，便于切换",false,false,actions::cascade);
+            dialog.row(WorkbenchIcon.Kind.SPLIT,"管理组内应用","添加或拆分当前组内应用",true,false,actions::split);
         }else{
             WorkbenchUi.section(dialog.body,"分屏模式");
             dialog.row(WorkbenchIcon.Kind.SPLIT,"分屏比例与方向","调整占比，选择自动、左右或上下排列",true,false,actions::split);

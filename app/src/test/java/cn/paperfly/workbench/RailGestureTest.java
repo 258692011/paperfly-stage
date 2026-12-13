@@ -50,23 +50,23 @@ public final class RailGestureTest {
         RailGesture merge = new RailGesture(8);
         merge.begin(200, 120);
         merge.move(202, 160);
-        assertTrue(merge.towardMainTopRail());
-        assertFalse(merge.dismissTopRail(300, 48, 0));
-        assertEquals(.2f, merge.mergeProgressTopRail(200), .0001f);
+        assertTrue(merge.towardMainVertical());
+        assertFalse(merge.dismissVertical(300, 48, 0));
+        assertEquals(.2f, merge.mergeProgressVertical(200), .0001f);
 
         RailGesture scroll = new RailGesture(8);
         scroll.begin(200, 120);
         scroll.move(260, 122);
         assertEquals(RailGesture.HORIZONTAL, scroll.axis);
-        assertFalse(scroll.towardMainTopRail());
-        assertFalse(scroll.dismissTopRail(300, 48, 0));
+        assertFalse(scroll.towardMainVertical());
+        assertFalse(scroll.dismissVertical(300, 48, 0));
 
         RailGesture dismiss = new RailGesture(12);
         dismiss.begin(200, 110);
         dismiss.move(202, 60);
-        assertFalse(dismiss.dismissTopRail(320, 48, 0));
+        assertFalse(dismiss.dismissVertical(320, 48, 0));
         dismiss.move(202, 20);
-        assertTrue(dismiss.dismissTopRail(320, 48, 0));
+        assertTrue(dismiss.dismissVertical(320, 48, 0));
     }
 
     @Test public void quickFlickDismissesBelowDistanceThresholdWhileSlowDragOrMicroMoveDoesNot() {
@@ -129,7 +129,7 @@ public final class RailGestureTest {
         topNonScrollable.begin(300, 180, 0);
         topNonScrollable.move(334, 150, 24, false, true);
         assertEquals(RailGesture.VERTICAL, topNonScrollable.axis);
-        assertTrue(topNonScrollable.lockedOutwardTopRail());
+        assertTrue(topNonScrollable.lockedOutwardVertical());
     }
 
     @Test public void outwardLockPreventsPullBackFromHijackingIntoMergeAndSubtractsSlopJump() {
@@ -153,9 +153,9 @@ public final class RailGestureTest {
         topRail.begin(300, 180, 0);
         topRail.move(300, 154, 16, true, true);
         assertEquals(-2f, topRail.dragDy(), .01f);
-        assertTrue(topRail.lockedOutwardTopRail());
+        assertTrue(topRail.lockedOutwardVertical());
         topRail.move(300, 195, 40, true, true);
-        assertFalse(topRail.towardMainTopRail());
+        assertFalse(topRail.towardMainVertical());
     }
 
     @Test public void topRailQuickFlickAndHistoricalSamplesWorkAccurately() {
@@ -166,6 +166,105 @@ public final class RailGestureTest {
         topFlick.move(300, 155, 30, true, true);
         assertEquals(RailGesture.VERTICAL, topFlick.axis);
         assertTrue(topFlick.velocityY() < -2000f);
-        assertTrue(topFlick.dismissTopRail(360, 100, 0, 650));
+        assertTrue(topFlick.dismissVertical(360, 100, 0, 650));
+    }
+
+    @Test public void confirmedSwipeSurvivesLiftJitterOnAllEdges() {
+        for (int sign : new int[]{-1, 1}) {
+            RailGesture g = new RailGesture(8);
+            g.begin(200, 200, 0);
+            g.move(200 + sign * 49, 200, 160, true, false);
+            assertTrue(g.pastDismiss(300, 32, 0, 400));
+            g.move(200 + sign * 43, 200, 168, true, false);
+            assertTrue(g.pastDismiss(300, 32, 0, 400));
+            assertTrue(g.dismiss(300, 32, 0, 400, 260));
+            g.move(200 + sign * 31, 200, 190, true, false);
+            assertFalse(g.dismiss(300, 32, 0, 400, 260));
+        }
+        RailGesture top = new RailGesture(8);
+        top.begin(200, 120, 0);
+        top.move(203, 87, 100, true, true);
+        assertTrue(top.pastDismissVertical(120, 32, 0));
+        top.move(204, 92, 108, true, true);
+        assertTrue(top.dismissVertical(120, 32, 0, 260));
+        top.move(204, 108, 135, true, true);
+        assertFalse(top.dismissVertical(120, 32, 0, 260));
+    }
+
+    @Test public void shortFlickWithNoisyLastSampleDismissesButSlowStrokeDoesNot() {
+        for (int duration : new int[]{45, 220}) {
+            RailGesture top = new RailGesture(8);
+            top.begin(200, 120, 0);
+            top.move(203, 104, duration, true, true);
+            top.move(203, 106, duration + 6, true, true);
+            assertEquals(duration == 45, top.dismissVertical(120, 32, 0, 260));
+        }
+    }
+
+    @Test public void inwardMissKeepsOriginalThresholdAndNewGestureResetsPeak() {
+        RailGesture g = new RailGesture(8);
+        g.begin(100, 200, 0);
+        g.move(150, 200, 300, true, false);
+        assertFalse(g.dismissMissedMerge(300, 44, 0, 500, 260));
+        g.begin(100, 200, 400);
+        g.move(56, 200, 700, true, false);
+        assertFalse(g.dismiss(300, 32, 0, 500, 260));
+    }
+
+    @Test public void inwardStartCanReverseToDismissOnEitherSideAndTop() {
+        for (int sign : new int[]{-1, 1}) {
+            RailGesture g = new RailGesture(8);
+            g.begin(120, 120, 0);
+            g.move(120 - sign * 60, 120, 100, true, false);
+            assertTrue(g.towardMain(sign > 0));
+            g.move(120 + sign * 28, 120, 500, true, false);
+            assertFalse(g.pastDismiss(120, 32, 0, 240));
+            assertFalse(g.dismiss(120, 32, 0, 240, 260));
+            g.move(120 + sign * 34, 120, 550, true, false);
+            assertTrue(g.pastDismiss(120, 32, 0, 240));
+            g.move(120 + sign * 29, 120, 558, true, false);
+            assertTrue(g.dismiss(120, 32, 0, 240, 260));
+        }
+        RailGesture top = new RailGesture(8);
+        top.begin(120, 120, 0);
+        top.move(120, 132, 20, true, true);
+        assertTrue(top.towardMainVertical());
+        top.move(120, 50, 95, true, true);
+        assertTrue(top.pastDismissVertical(120, 32, 0));
+        assertTrue(top.dismissVertical(120, 32, 0, 260));
+        top.move(120, 110, 160, true, true);
+        assertFalse(top.dismissVertical(120, 32, 0, 260));
+    }
+
+    @Test public void crossingOriginClearsOldConfirmationEvenAtSameDistance() {
+        RailGesture g = new RailGesture(8);
+        g.begin(120, 120, 0);
+        g.move(155, 120, 100, true, false);
+        g.move(91, 120, 500, true, false);
+        assertFalse(g.pastDismiss(120, 32, 0, 240));
+        assertFalse(g.dismiss(120, 32, 0, 240, 260));
+    }
+
+    @Test public void bottomRailDismissesDownwardMergesUpwardAndScrollsHorizontally() {
+        RailGesture g = new RailGesture(8);
+        g.begin(100, 930, 0, true);
+        g.move(102, 978, 80, true, true);
+        assertTrue(g.lockedOutwardVertical());
+        assertTrue(g.pastDismissVertical(120, 32, 1000));
+        assertTrue(g.dismissVertical(120, 32, 1000, 500));
+        assertFalse(g.towardMainVertical());
+        g.move(102, 868, 160, true, true);
+        assertFalse(g.towardMainVertical());
+        assertFalse(g.dismissVertical(120, 32, 1000, 500));
+        g.begin(100, 930, 0, true);
+        g.move(103, 870, 80, true, true);
+        assertTrue(g.towardMainVertical());
+        assertEquals(.5f, g.mergeProgressVertical(120), .001f);
+        assertFalse(g.dismissVertical(120, 32, 1000));
+        g.begin(100, 930, 0, true);
+        g.move(16, 932, 40, true, true);
+        assertEquals(RailGesture.HORIZONTAL, g.axis);
+        assertFalse(g.outwardVertical());
+        assertFalse(g.towardMainVertical());
     }
 }

@@ -189,8 +189,8 @@ public class WorkspaceRepositoryTest {
         Disk disk = new Disk();
         WorkspaceDefinition current = codec.migrateLegacy(disk.legacy).current;
         WorkspaceDefinition saved = current.named("preset", "原来的组合");
-        JSONObject old = new JSONObject(codec.encode(new WorkspaceLibrary(current, Collections.singletonList(saved))));
-        cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(old, 10);
+        JSONObject expected = new JSONObject(codec.encode(new WorkspaceLibrary(current, Collections.singletonList(saved))));
+        JSONObject old = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(expected.toString()), 10);
         disk.document = old.toString();
         String source = disk.document;
         WorkspaceRepository repo = new WorkspaceRepository(disk);
@@ -204,8 +204,8 @@ public class WorkspaceRepositoryTest {
         JSONObject migrated = new JSONObject(disk.document);
         assertEquals(WorkspaceCodec.SCHEMA_VERSION, migrated.getInt("schemaVersion"));
         assertEquals(0, migrated.getJSONObject("portraitChoices").length());
-        assertEquals(old.getJSONObject("current").toString(), migrated.getJSONObject("current").toString());
-        assertEquals(old.getJSONArray("saved").toString(), migrated.getJSONArray("saved").toString());
+        assertEquals(expected.getJSONObject("current").toString(), migrated.getJSONObject("current").toString());
+        assertEquals(expected.getJSONArray("saved").toString(), migrated.getJSONArray("saved").toString());
         assertEquals(1, disk.writes);
     }
 
@@ -215,7 +215,8 @@ public class WorkspaceRepositoryTest {
         WorkspaceDefinition saved = initial.current.named("preset", "原来的组合");
         WorkspaceLibrary oldLibrary = initial.withSaved(Collections.singletonList(saved))
                 .withPortraitChoice("a", WorkspaceLibrary.PortraitChoice.PORTRAIT);
-        JSONObject old = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(codec.encode(oldLibrary)), 11);
+        JSONObject expected = new JSONObject(codec.encode(oldLibrary));
+        JSONObject old = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(expected.toString()), 11);
         disk.document = old.toString();
 
         WorkspaceLibrary migrated = new WorkspaceRepository(disk).load();
@@ -225,8 +226,8 @@ public class WorkspaceRepositoryTest {
         JSONObject rewritten = new JSONObject(disk.document);
         assertEquals(WorkspaceCodec.SCHEMA_VERSION, rewritten.getInt("schemaVersion"));
         assertFalse(rewritten.getBoolean("autoImportRecentApps"));
-        assertEquals(old.getJSONObject("current").toString(), rewritten.getJSONObject("current").toString());
-        assertEquals(old.getJSONArray("saved").toString(), rewritten.getJSONArray("saved").toString());
+        assertEquals(expected.getJSONObject("current").toString(), rewritten.getJSONObject("current").toString());
+        assertEquals(expected.getJSONArray("saved").toString(), rewritten.getJSONArray("saved").toString());
     }
 
     @Test public void cloneUserIdentityRoundTripsAcrossCurrentAndSavedWorkspaces() throws Exception {
@@ -861,8 +862,85 @@ public class WorkspaceRepositoryTest {
         }
     }
 
+    @Test public void schema22MigratesTopRailPersistsAndProtectsCorruptValues() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition savedRecipe = seed.current.named("saved-rail", "办公");
+        String encoded = codec.encode(seed.withSaved(Collections.singletonList(savedRecipe)));
+        JSONObject schema22 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(encoded), 22);
+        assertFalse(schema22.getJSONArray("saved").getJSONObject(0).getJSONObject("style").has("topRail"));
+        assertFalse(schema22.getJSONObject("current").getJSONObject("style").has("topRail"));
+
+        Disk disk = new Disk();
+        disk.document = schema22.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        WorkspaceLibrary migrated = repo.load();
+        assertFalse(migrated.current.style.topRail);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        WorkspaceStyle withTop = migrated.current.style.withRailPosition(false, true, false, true);
+        repo.saveCurrent(migrated.current.withStyle(withTop));
+        WorkspaceLibrary reloaded = new WorkspaceRepository(disk).load();
+        assertTrue(reloaded.current.style.topRail);
+        assertEquals(savedRecipe.id, reloaded.saved.get(0).id);
+        assertFalse(reloaded.saved.get(0).style.topRail);
+
+        String validDoc = disk.document;
+        JSONObject missing = new JSONObject(validDoc);
+        missing.getJSONObject("current").getJSONObject("style").remove("topRail");
+        JSONObject wrongType = new JSONObject(validDoc);
+        wrongType.getJSONObject("current").getJSONObject("style").put("topRail", "yes");
+        for (String malformed : Arrays.asList(missing.toString(), wrongType.toString())) {
+            Disk corruptDisk = new Disk();
+            corruptDisk.document = malformed;
+            assertThrows(IOException.class, () -> new WorkspaceRepository(corruptDisk).load());
+            assertEquals(malformed, corruptDisk.document);
+            assertEquals(0, corruptDisk.writes);
+        }
+    }
+
     private WorkspaceStyle withCardMode(WorkspaceStyle value,int mode){
         return new WorkspaceStyle(value.backgroundStart,value.backgroundMiddle,value.backgroundEnd,value.portraitRailDp,value.landscapeRailDp,
                 value.maxRailFraction,value.railRight,mode,value.primaryScale,value.backgroundUri,value.aspectRatio,value.wallpaperBackground);
+    }
+
+    @Test public void schema23MigratesBottomRailAndProtectsIndependentSavedLayouts() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("keep-top", "工作").withStyle(
+                seed.current.style.withRailPosition(false, false, true, true));
+        JSONObject legacy = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(seed.withSaved(Collections.singletonList(saved)))), 23);
+        assertFalse(legacy.getJSONObject("current").getJSONObject("style").has("bottomRail"));
+        Disk disk = new Disk();
+        disk.document = legacy.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(legacy.toString(), disk.document);
+        disk.fail = false;
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(WorkspaceStyle.RailEdge.TOP, migrated.current.style.phonePortraitEdge);
+        assertEquals(WorkspaceStyle.RailEdge.SIDE, migrated.current.style.railEdge);
+        assertEquals(WorkspaceStyle.RailEdge.TOP, migrated.saved.get(0).style.railEdge);
+        assertEquals(WorkspaceStyle.RailEdge.SIDE, migrated.saved.get(0).style.phonePortraitEdge);
+        repo.saveCurrent(migrated.current.withStyle(migrated.current.style.withRailPosition(
+                false, WorkspaceStyle.RailEdge.BOTTOM, false, WorkspaceStyle.RailEdge.BOTTOM)));
+        WorkspaceLibrary loaded = new WorkspaceRepository(disk).load();
+        assertEquals(WorkspaceStyle.RailEdge.BOTTOM, loaded.current.style.railEdge);
+        assertEquals(WorkspaceStyle.RailEdge.BOTTOM, loaded.current.style.phonePortraitEdge);
+        assertEquals(saved.id, loaded.saved.get(0).id);
+        assertEquals(WorkspaceStyle.RailEdge.TOP, loaded.saved.get(0).style.railEdge);
+        assertEquals(seed.current.cards.get(0).id, loaded.current.cards.get(0).id);
+        for (String field : Arrays.asList("bottomRail", "bottomRailInPhonePortrait", "topRail")) {
+            JSONObject bad = new JSONObject(disk.document);
+            JSONObject style = bad.getJSONObject("current").getJSONObject("style");
+            if (field.equals("topRail")) style.put(field, true);
+            else if (field.equals("bottomRail")) style.remove(field);
+            else style.put(field, "yes");
+            Disk broken = new Disk();
+            broken.document = bad.toString();
+            assertThrows(IOException.class, () -> new WorkspaceRepository(broken).load());
+            assertEquals(bad.toString(), broken.document);
+            assertEquals(0, broken.writes);
+        }
     }
 }

@@ -19,7 +19,8 @@ final class HostModalSurface {
     private final View previousFocus;
     private final List<View> hidden=new ArrayList<>();
     private final List<Integer> accessibility=new ArrayList<>();
-    private boolean showing,exiting;
+    private final Rect placedSafe=new Rect();
+    private boolean showing,exiting,positioned;
 
     HostModalSurface(Activity activity,View panel,Runnable dismiss,Runnable fit){
         host=activity.findViewById(android.R.id.content);this.panel=panel;previousFocus=activity.getCurrentFocus();
@@ -55,13 +56,21 @@ final class HostModalSurface {
                 Math.min(w,screen.right-safe.right-origin[0]),Math.min(h,screen.bottom-Math.max(safe.bottom,keyboard)-origin[1]));
     }
     void place(int width,int height,Rect safe,View anchor){
-        int gap=WorkbenchUi.dp(panel.getContext(),16);int x=safe.left+(safe.width()-width)/2,y=safe.top+(safe.height()-height)/2;
-        if(anchor!=null&&anchor.isAttachedToWindow()){
-            int[] a=new int[2],o=new int[2];anchor.getLocationOnScreen(a);host.getLocationOnScreen(o);
-            x=Math.max(safe.left+gap,Math.min(a[0]-o[0],safe.right-width-gap));
-            y=Math.max(safe.top+gap,Math.min(a[1]+anchor.getHeight()-o[1]+gap/2,safe.bottom-height-gap));
-        }
+        int gap=WorkbenchUi.dp(panel.getContext(),16);
         FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)panel.getLayoutParams();
+        int x,y;
+        if(positioned&&placedSafe.equals(safe)){
+            x=Math.max(safe.left+gap,Math.min(lp.leftMargin,safe.right-width-gap));
+            y=Math.max(safe.top+gap,Math.min(lp.topMargin,safe.bottom-height-gap));
+        }else{
+            x=safe.left+(safe.width()-width)/2;y=safe.top+(safe.height()-height)/2;
+            if(anchor!=null&&anchor.isAttachedToWindow()&&anchor.isShown()&&anchor.getWidth()>0&&anchor.getHeight()>0){
+                int[] a=new int[2],o=new int[2];anchor.getLocationOnScreen(a);host.getLocationOnScreen(o);
+                x=Math.max(safe.left+gap,Math.min(a[0]-o[0],safe.right-width-gap));
+                y=Math.max(safe.top+gap,Math.min(a[1]+anchor.getHeight()-o[1]+gap/2,safe.bottom-height-gap));
+            }
+            positioned=true;placedSafe.set(safe);
+        }
         if(lp.width!=width||lp.height!=ViewGroup.LayoutParams.WRAP_CONTENT||lp.leftMargin!=x||lp.topMargin!=y){
             lp.width=width;lp.height=ViewGroup.LayoutParams.WRAP_CONTENT;lp.leftMargin=x;lp.topMargin=y;panel.setLayoutParams(lp);
         }
@@ -81,7 +90,7 @@ final class HostModalSurface {
         if(previousFocus!=null&&previousFocus.isAttachedToWindow())previousFocus.requestFocus();
     }
     private void finishExit(){
-        if(!exiting)return;exiting=false;
+        if(!exiting)return;exiting=false;positioned=false;placedSafe.setEmpty();
         overlay.animate().cancel();panel.animate().cancel();
         host.removeView(overlay);overlay.removeView(panel);
         overlay.setClickable(true);panel.setClickable(true);

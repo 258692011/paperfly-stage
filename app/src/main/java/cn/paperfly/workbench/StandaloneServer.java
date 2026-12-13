@@ -157,9 +157,16 @@ public final class StandaloneServer {
         String authority = APP + ".bridge";
         Object manager = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
         android.os.IBinder token = new android.os.Binder();
-        Object holder = manager.getClass().getMethod("getContentProviderExternal", String.class,
-                int.class, android.os.IBinder.class, String.class)
-                .invoke(manager, authority, user, token, "workbench-activation");
+        Object holder;
+        try {
+            holder = manager.getClass().getMethod("getContentProviderExternal", String.class,
+                    int.class, android.os.IBinder.class, String.class)
+                    .invoke(manager, authority, user, token, "workbench-activation");
+        } catch (NoSuchMethodException legacySignature) {
+            holder = manager.getClass().getMethod("getContentProviderExternal", String.class,
+                    int.class, android.os.IBinder.class)
+                    .invoke(manager, authority, user, token);
+        }
         if (holder == null) return null;
         try {
             Object provider = holder.getClass().getField("provider").get(holder);
@@ -171,12 +178,22 @@ public final class StandaloneServer {
                         String.class, String.class, String.class, Bundle.class)
                         .invoke(provider, source, authority, "attach", null, extras);
             }
-            return (Bundle) provider.getClass().getMethod("call", String.class, String.class,
+            if (PlatformCapabilities.supportsProviderAttributionTag(android.os.Build.VERSION.SDK_INT)) {
+                return (Bundle) provider.getClass().getMethod("call", String.class, String.class,
+                        String.class, String.class, String.class, Bundle.class)
+                        .invoke(provider, "com.android.shell", null, authority, "attach", null, extras);
+            }
+            return (Bundle) provider.getClass().getMethod("call", String.class,
                     String.class, String.class, String.class, Bundle.class)
-                    .invoke(provider, "com.android.shell", null, authority, "attach", null, extras);
+                    .invoke(provider, "com.android.shell", authority, "attach", null, extras);
         } finally {
-            manager.getClass().getMethod("removeContentProviderExternalAsUser", String.class,
-                    android.os.IBinder.class, int.class).invoke(manager, authority, token, user);
+            try {
+                manager.getClass().getMethod("removeContentProviderExternalAsUser", String.class,
+                        android.os.IBinder.class, int.class).invoke(manager, authority, token, user);
+            } catch (NoSuchMethodException legacyRemove) {
+                manager.getClass().getMethod("removeContentProviderExternal", String.class,
+                        android.os.IBinder.class).invoke(manager, authority, token);
+            }
         }
     }
 }

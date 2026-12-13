@@ -5,7 +5,7 @@ import static org.junit.Assert.*;
 
 public class LiveTouchTrackerTest {
     private static LiveTouchTracker.EventReader event(int actionIndex, long downTime, int source,
-            int[] ids, float[] xs, float[] ys) {
+            int[] ids, float[] xs, float[] ys, int... tools) {
         return new LiveTouchTracker.EventReader() {
             @Override public int pointerCount() { return ids.length; }
             @Override public int actionIndex() { return actionIndex; }
@@ -16,7 +16,7 @@ public class LiveTouchTrackerTest {
             @Override public int pointerId(int index) { return ids[index]; }
             @Override public float x(int index) { return xs[index]; }
             @Override public float y(int index) { return ys[index]; }
-            @Override public int toolType(int index) { return 1; }
+            @Override public int toolType(int index) { return tools.length == 0 ? StylusInputPolicy.TOOL_TYPE_FINGER : tools[index]; }
         };
     }
 
@@ -209,5 +209,86 @@ public class LiveTouchTrackerTest {
         assertFalse(tracker.hasActivePointers(315));
         assertEquals(LiveTouchTracker.Action.INJECT,
                 tracker.decide(315, LiveTouchTracker.ACTION_DOWN, true, 1, null));
+    }
+
+    @Test
+    public void tracksActiveStylusAndActivityTimestampUntilCleared() {
+        LiveTouchTracker tracker = new LiveTouchTracker();
+        assertFalse(tracker.hasActiveStylus(315));
+        assertEquals(0L, tracker.lastStylusEventTime(315));
+
+        // Finger down does not mark stylus active
+        tracker.recordInjected(315, LiveTouchTracker.ACTION_DOWN,
+                event(0, 1000L, InputPolicy.SOURCE_TOUCHSCREEN, new int[]{0}, new float[]{10f}, new float[]{20f}));
+        assertFalse(tracker.hasActiveStylus(315));
+
+        // Explicit pen on a combined device marks stylus active and records timestamp
+        tracker.recordInjected(315, LiveTouchTracker.ACTION_DOWN,
+                event(0, 2000L, InputPolicy.SOURCE_TOUCHSCREEN | InputPolicy.SOURCE_STYLUS,
+                        new int[]{0}, new float[]{30f}, new float[]{40f}, StylusInputPolicy.TOOL_TYPE_STYLUS));
+        assertTrue(tracker.hasActiveStylus(315));
+        assertEquals(2000L, tracker.lastStylusEventTime(315));
+
+        tracker.noteStylusActivity(315, 2150L);
+        assertEquals(2150L, tracker.lastStylusEventTime(315));
+
+        tracker.recordInjected(315, LiveTouchTracker.ACTION_UP, null);
+        assertFalse(tracker.hasActiveStylus(315));
+        assertEquals(0L, tracker.lastStylusEventTime(315));
+    }
+
+    @Test public void combinedDigitizerAllowsCompleteFingerStreamAndNextDown() {
+        for (int raw : new int[]{0x1002, 0x5002, 0x5103}) {
+            LiveTouchTracker tracker = new LiveTouchTracker();
+            int source = InputPolicy.normalizedPointerSource(raw);
+            tracker.recordInjected(315, LiveTouchTracker.ACTION_DOWN,
+                    event(0, 1000L, source, new int[]{0}, new float[]{5}, new float[]{8}));
+            assertFalse(tracker.hasActiveStylus(315));
+            assertFalse(tracker.ignoresTouch(315, false, LiveTouchTracker.ACTION_MOVE, 1010));
+            assertFalse(tracker.ignoresTouch(315, false, LiveTouchTracker.ACTION_UP, 1020));
+            tracker.recordInjected(315, LiveTouchTracker.ACTION_UP, null);
+            assertFalse(tracker.hasActivePointers(315));
+            assertFalse(tracker.ignoresTouch(315, false, LiveTouchTracker.ACTION_DOWN, 1030));
+        }
+    }
+
+    @Test public void pointerUpReclassifiesOnlyRemainingToolsAndClearsPenTime() {
+        int source = InputPolicy.SOURCE_TOUCHSCREEN | InputPolicy.SOURCE_STYLUS;
+        for (int pen : new int[]{StylusInputPolicy.TOOL_TYPE_STYLUS, StylusInputPolicy.TOOL_TYPE_ERASER,
+                StylusInputPolicy.TOOL_TYPE_UNKNOWN}) {
+            for (int lifted : new int[]{0, 1}) {
+                LiveTouchTracker tracker = new LiveTouchTracker();
+                LiveTouchTracker.EventReader pair = event(lifted, 1000L, source,
+                        new int[]{4, 9}, new float[]{1, 2}, new float[]{3, 4},
+                        pen, StylusInputPolicy.TOOL_TYPE_FINGER);
+                tracker.recordInjected(315, LiveTouchTracker.ACTION_POINTER_DOWN, pair);
+                assertTrue(tracker.ignoresTouch(315, false, LiveTouchTracker.ACTION_CANCEL, 1010));
+                assertFalse(tracker.ignoresTouch(315, true, LiveTouchTracker.ACTION_POINTER_UP, 1020));
+                tracker.recordInjected(315, LiveTouchTracker.ACTION_POINTER_UP, pair);
+                tracker.noteStylusActivity(315, 1020);
+                boolean penRemains = lifted == 1;
+                assertEquals(penRemains, tracker.hasActiveStylus(315));
+                assertEquals(penRemains ? 1020L : 0L, tracker.lastStylusEventTime(315));
+                assertFalse(tracker.ignoresTouch(315, penRemains, LiveTouchTracker.ACTION_MOVE, 1030));
+                assertFalse(tracker.ignoresTouch(315, penRemains, LiveTouchTracker.ACTION_UP, 1040));
+                tracker.recordInjected(315, LiveTouchTracker.ACTION_UP, null);
+                assertFalse(tracker.hasActivePointers(315));
+            }
+        }
+    }
+
+    @Test public void cachedPenStateCannotOutliveDisplayOrSession() {
+        LiveTouchTracker tracker = new LiveTouchTracker();
+        for (int id : new int[]{315, 316}) {
+            tracker.recordInjected(id, LiveTouchTracker.ACTION_DOWN, event(0, 1000L,
+                    InputPolicy.SOURCE_TOUCHSCREEN, new int[]{0}, new float[]{0}, new float[]{0},
+                    StylusInputPolicy.TOOL_TYPE_STYLUS));
+        }
+        assertTrue(tracker.hasActiveStylus(315));
+        tracker.forget(315);
+        assertFalse(tracker.hasActiveStylus(315));
+        assertTrue(tracker.hasActiveStylus(316));
+        tracker.clearAll();
+        assertFalse(tracker.hasActivePointers(316));
     }
 }
