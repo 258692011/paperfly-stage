@@ -219,7 +219,9 @@ final class ParallelDividers extends FrameLayout {
             int nextPercentage = Math.round(ParallelLayout.clampFraction(fraction) * 100);
             if (percentage != nextPercentage) {
                 percentage = nextPercentage;
-                setStateDescription(percentage + "%");
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    setStateDescription(percentage + "%");
+                }
             }
         }
 
@@ -352,7 +354,7 @@ final class ParallelDividers extends FrameLayout {
             super.onInitializeAccessibilityNodeInfo(info);
             info.setClassName(SeekBar.class.getName());
             info.setScrollable(true);
-            info.setRangeInfo(new AccessibilityNodeInfo.RangeInfo(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT,
+            info.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT,
                     Math.round(ParallelLayout.clampFraction(0) * 100), Math.round(ParallelLayout.clampFraction(1) * 100),
                     percentage));
             info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);

@@ -25,9 +25,13 @@ final class ActivationDiagnostics {
     synchronized void record(String event){
         events.addLast(SystemClock.elapsedRealtime()+" "+event);
         while(events.size()>80)events.removeFirst();
-        preferences.edit().putString("activation_trace",String.join("\n",events)).apply();
+        try{preferences.edit().putString("activation_trace",String.join("\n",events)).apply();}
+        catch(Throwable ignored){}
     }
-    synchronized void freezeFailure(){preferences.edit().putString("failure_trace",String.join("\n",events)).apply();}
+    synchronized void freezeFailure(){
+        try{preferences.edit().putString("failure_trace",String.join("\n",events)).apply();}
+        catch(Throwable ignored){}
+    }
     String exportReport(Context context){
         NotificationManager nm=context.getSystemService(NotificationManager.class);
         boolean notifEnabled=nm!=null&&nm.areNotificationsEnabled();
@@ -36,7 +40,8 @@ final class ActivationDiagnostics {
         StringBuilder out=new StringBuilder();
         out.append("OpenWorkbench ").append(BuildConfig.VERSION_NAME).append(" (").append(BuildConfig.VERSION_CODE).append(")\n");
         out.append("device=").append(Build.MANUFACTURER).append(" / ").append(Build.MODEL)
-                .append(" sdk=").append(Build.VERSION.SDK_INT).append(" (").append(Build.VERSION.RELEASE).append(")\n");
+                .append(" sdk=").append(Build.VERSION.SDK_INT).append(" (").append(Build.VERSION.RELEASE)
+                .append(") user=").append(android.os.Process.myUid()/100000).append('\n');
         out.append("notifications=").append(notifEnabled).append(" channel_importance=").append(channelImportance).append('\n');
         out.append("debug=").append(AdbDebugState.read(context).diagnostic()).append('\n');
         out.append("paired=").append(preferences.getBoolean("paired",false))
@@ -47,9 +52,9 @@ final class ActivationDiagnostics {
                 .append(" connected=").append(preferences.getInt("connected_port",0)).append('\n');
         String phase=preferences.getString("last_error_phase",null);
         String type=preferences.getString("last_error_type",null);
-        String detail=preferences.getString("last_error_detail",null);
+        String detail=DiagnosticRedactor.sanitizeDetail(preferences.getString("last_error_detail",null));
         if(phase!=null||type!=null)out.append("last_error=").append(phase).append(" / ").append(type).append('\n');
-        if(detail!=null&&!detail.isEmpty())out.append("detail=").append(detail.trim()).append('\n');
+        if(!detail.isEmpty())out.append("detail=").append(detail).append('\n');
         String endpoints=preferences.getString("discovery_endpoints",null);
         if(endpoints!=null&&!endpoints.isEmpty())out.append("endpoints=").append(endpoints).append('\n');
         String trace=preferences.getString("failure_trace",null);

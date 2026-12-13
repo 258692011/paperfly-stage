@@ -8,7 +8,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
-/** Compact three-dot menu handle centered above the primary card in phone top-rail mode. */
+/** Compact three-dot menu handle at the top of the main area, below the top rail if present. */
 @SuppressLint("ViewConstructor")
 final class TopRailHandle extends FrameLayout {
     static final int TOUCH_WIDTH_DP = 68;

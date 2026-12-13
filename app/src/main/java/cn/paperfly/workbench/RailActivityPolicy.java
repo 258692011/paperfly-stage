@@ -1,10 +1,13 @@
 package cn.paperfly.workbench;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 final class RailActivityPolicy {
+    enum CardOverride { DEFAULT, KEEP_ACTIVE, PAUSE }
     static final class Card {
         final String id;
         final boolean primary,ready,pauseReady;
@@ -76,17 +79,62 @@ final class RailActivityPolicy {
         int[] displays(){return displays.clone();}
     }
     private final Set<Integer> paused=new HashSet<>(),pausing=new HashSet<>(),resumeRequired=new HashSet<>();
-    private boolean keepActive=false,interactive;
+    private final Map<String,CardOverride> cardOverrides=new HashMap<>();
+    private boolean keepActive=false,interactive,supported=true;
     private long generation;
     private String signature="";
     boolean keepActive(){return keepActive;}
-    boolean effectiveKeepActive(){return keepActive||interactive;}
+    boolean effectiveKeepActive(){return keepActive||interactive||!supported;}
     void setKeepActive(boolean value){if(keepActive!=value){keepActive=value;generation++;}}
     void setInteractive(boolean value){if(interactive!=value){interactive=value;generation++;}}
+    void setSupported(boolean value){if(supported!=value){supported=value;generation++;}}
+    CardOverride cardOverride(String cardId){
+        if(cardId==null)return CardOverride.DEFAULT;
+        CardOverride value=cardOverrides.get(cardId);
+        return value==null?CardOverride.DEFAULT:value;
+    }
+    boolean setCardOverride(String cardId,CardOverride value){
+        if(cardId==null||cardId.isEmpty())return false;
+        CardOverride next=value==null?CardOverride.DEFAULT:value;
+        CardOverride previous=cardOverride(cardId);
+        if(previous==next)return false;
+        if(next==CardOverride.DEFAULT)cardOverrides.remove(cardId);
+        else cardOverrides.put(cardId,next);
+        generation++;
+        return true;
+    }
+    boolean isCardKeptActive(String cardId){
+        if(interactive||!supported)return true;
+        CardOverride override=cardOverride(cardId);
+        if(override==CardOverride.KEEP_ACTIVE)return true;
+        if(override==CardOverride.PAUSE)return false;
+        return keepActive;
+    }
+    /** True when the global rail policy pauses side cards, yet this specific card is pinned active. */
+    boolean hasCardPinnedActive(String cardId){
+        return !interactive&&supported&&!keepActive&&cardOverride(cardId)==CardOverride.KEEP_ACTIVE;
+    }
+    /** Toggles this card's effective side-rail activity relative to the global setting. Returns new active state. */
+    boolean toggleCardActive(String cardId){
+        if(cardId==null||cardId.isEmpty()||interactive||!supported)return true;
+        boolean currentlyActive=isCardKeptActive(cardId);
+        if(currentlyActive){
+            setCardOverride(cardId,keepActive?CardOverride.PAUSE:CardOverride.DEFAULT);
+            return false;
+        }
+        setCardOverride(cardId,keepActive?CardOverride.DEFAULT:CardOverride.KEEP_ACTIVE);
+        return true;
+    }
+    void forgetCard(String cardId){
+        if(cardId!=null&&cardOverrides.remove(cardId)!=null)generation++;
+    }
+    void clearCardOverrides(){
+        if(!cardOverrides.isEmpty()){cardOverrides.clear();generation++;}
+    }
     Request sync(List<Card> cards,boolean settled){
         Set<Integer> known=new HashSet<>();StringBuilder next=new StringBuilder();
         for(Card card:cards){
-            next.append(card.id).append(':').append(card.primary).append(':').append(card.ready).append(':').append(card.pauseReady).append(':');
+            next.append(card.id).append(':').append(card.primary).append(':').append(card.ready).append(':').append(card.pauseReady).append(':').append(cardOverride(card.id).ordinal()).append(':');
             for(int display:card.displays){known.add(display);next.append(display).append(',');}
             next.append(';');
         }
@@ -94,17 +142,14 @@ final class RailActivityPolicy {
         String value=next.toString();if(!signature.equals(value)){signature=value;generation++;}
         for(Card card:cards)if(card.primary&&eligible(card)&&needsResume(card))return request(card,true);
         if(!settled&&!interactive)return null;
-        if(effectiveKeepActive()){
-            for(Card card:cards)if(eligible(card)&&needsResume(card))return request(card,true);
-            return null;
-        }
-        for(Card card:cards)if(!card.primary&&eligible(card)&&card.pauseReady&&needsPause(card))return request(card,false);
+        for(Card card:cards)if(isCardKeptActive(card.id)&&eligible(card)&&needsResume(card))return request(card,true);
+        for(Card card:cards)if(!card.primary&&!isCardKeptActive(card.id)&&eligible(card)&&card.pauseReady&&needsPause(card))return request(card,false);
         return null;
     }
     Request resume(Card card){
         long token=++generation;
         if(!eligible(card))return null;
-        if(!effectiveKeepActive()&&!card.primary||needsResume(card))return new Request(token,card.id,true,card.displays);
+        if(!isCardKeptActive(card.id)&&!card.primary||needsResume(card))return new Request(token,card.id,true,card.displays);
         return null;
     }
     static final class Completion {

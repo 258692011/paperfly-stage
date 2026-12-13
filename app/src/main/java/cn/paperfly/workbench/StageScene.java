@@ -28,6 +28,10 @@ final class StageScene extends FrameLayout {
     }
 
     void setFolderBackdrop(View overlay, int left, int top, int width, int height) {
+        setFolderBackdrop(overlay, null, left, top, width, height);
+    }
+
+    void setFolderBackdrop(View overlay, View secondaryOverlay, int left, int top, int width, int height) {
         if (!supportsFolderBackdrop() || width <= 0 || height <= 0) {
             clearFolderBackdrop();
             return;
@@ -35,7 +39,7 @@ final class StageScene extends FrameLayout {
         if (backdrop == null) {
             backdrop = new FolderBackdrop(WorkbenchUi.dp(getContext(), BLUR_RADIUS_DP));
         }
-        if (backdrop.update(overlay, left, top, width, height)) {
+        if (backdrop.update(overlay, secondaryOverlay, left, top, width, height)) {
             backdropDirty = true;
             invalidate();
         }
@@ -48,8 +52,14 @@ final class StageScene extends FrameLayout {
     }
 
     void clearFolderBackdrop() {
+        clearFolderBackdrop(null);
+    }
+
+    void clearFolderBackdrop(View owner) {
         if (backdrop == null || backdrop.overlay == null) return;
+        if (owner != null && backdrop.overlay != owner) return;
         backdrop.overlay = null;
+        backdrop.secondaryOverlay = null;
         backdrop.node.discardDisplayList();
         backdropDirty = true;
         invalidate();
@@ -64,6 +74,15 @@ final class StageScene extends FrameLayout {
         if (hasFolderBackdrop(canvas)) canvas.drawRenderNode(backdrop.node);
     }
 
+    boolean drawBackdropAt(Canvas canvas, float viewLeftInScene, float viewTopInScene) {
+        if (!hasFolderBackdrop(canvas)) return false;
+        int save = canvas.save();
+        canvas.translate(backdrop.left - viewLeftInScene, backdrop.top - viewTopInScene);
+        canvas.drawRenderNode(backdrop.node);
+        canvas.restoreToCount(save);
+        return true;
+    }
+
     @Override protected void dispatchDraw(Canvas canvas) {
         FolderBackdrop region = backdrop;
         if (region != null && region.overlay != null && canvas.isHardwareAccelerated()
@@ -75,7 +94,8 @@ final class StageScene extends FrameLayout {
     }
 
     @Override protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
-        if (recordingBackdrop && child == backdrop.overlay) return false;
+        if (recordingBackdrop && backdrop != null
+                && (child == backdrop.overlay || child == backdrop.secondaryOverlay)) return false;
         return super.drawChild(canvas, child, drawingTime);
     }
 
@@ -111,6 +131,7 @@ final class StageScene extends FrameLayout {
         final RenderNode node = new RenderNode("DockFolderBackdrop");
         final int padding;
         View overlay;
+        View secondaryOverlay;
         int left, top, width, height;
 
         FolderBackdrop(int radius) {
@@ -119,10 +140,12 @@ final class StageScene extends FrameLayout {
             node.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP));
         }
 
-        boolean update(View overlay, int left, int top, int width, int height) {
-            if (this.overlay == overlay && this.left == left && this.top == top
+        boolean update(View overlay, View secondaryOverlay, int left, int top, int width, int height) {
+            if (this.overlay == overlay && this.secondaryOverlay == secondaryOverlay
+                    && this.left == left && this.top == top
                     && this.width == width && this.height == height) return false;
             this.overlay = overlay;
+            this.secondaryOverlay = secondaryOverlay;
             this.left = left;
             this.top = top;
             this.width = width;

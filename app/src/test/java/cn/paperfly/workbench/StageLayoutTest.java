@@ -5,6 +5,45 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StageLayoutTest {
+    @Test public void compactCanvasUsesMeasuredSceneEvenWhenMetricsOverstateHeight(){
+        float density=2.0625f;
+        WorkspaceStyle compact=new WorkspaceStyle(0,0,0,112,190,.19f,false,true,1,"",0);
+        StageLayout.NormalScene normal=new StageLayout.NormalScene();
+        assertTrue(normal.resolve(2000,1333,density,false,2000,1236));
+        StageLayout scene=new StageLayout(2000,1236,density,false,4,compact);
+        StageLayout.Bounds pane=scene.target(0,0);
+        StageLayout.Bounds old=new StageLayout(2000,1290,density,false,4,compact).canvasTarget(0,0);
+        assertEquals(53,2000-StageLayout.fitCanvas(pane,1654,(int)old.height()).right,1);
+        StageLayout canvas=new StageLayout(normal.width(),normal.height(),density,false,4,compact);
+        StageLayout.Bounds target=canvas.canvasTarget(0,0);
+        StageLayout.Bounds fitted=StageLayout.fitCanvasAtNativeScale(pane,(int)target.width()&~1,(int)target.height()&~1);
+        assertEquals(17,2000-fitted.right,1);
+        assertEquals(scene.railWidth()+17,fitted.left,1);
+        assertEquals(1202,fitted.height(),0);
+        assertTrue(normal.resolve(2000,1333,density,false,2000,1290));
+        assertEquals(1290,normal.height());
+    }
+
+    @Test public void fullscreenRailUsesOnlyMatchingNormalMeasurements(){
+        StageLayout.NormalScene normal=new StageLayout.NormalScene();
+        assertFalse(normal.resolve(2000,1333,2,true,2000,1333));
+        assertFalse(normal.resolve(2000,1333,2,false,0,0));
+        assertTrue(normal.resolve(2000,1333,2,false,1980,1236));
+        assertTrue(normal.resolve(2000,1333,2,true,2000,1333));
+        assertEquals(1980,normal.width());
+        assertEquals(1236,normal.height());
+        normal.invalidate();
+        assertFalse(normal.resolve(2000,1333,2,true,2000,1333));
+        assertTrue(normal.resolve(2000,1333,2,false,2000,1290));
+        assertTrue(normal.resolve(2000,1333,2,true,2000,1333));
+        assertEquals(1290,normal.height());
+        assertFalse(normal.resolve(1333,2000,2,true,1333,2000));
+        assertFalse(normal.resolve(2000,1333,3,true,2000,1333));
+        assertTrue(normal.resolve(1333,2000,2,false,1333,1900));
+        assertEquals(1333,normal.width());
+        assertEquals(1900,normal.height());
+    }
+
     @Test public void independentPaneResizeKeepsItsTopAndBottomAnchored(){
         StageLayout.CardPose pose=new StageLayout.CardPose();
         for(float sx:new float[]{.25f,.5f,.8f,1f})for(float sy:new float[]{.3f,.7f,1f}){
@@ -108,6 +147,84 @@ public class StageLayoutTest {
         assertEquals(1336,shown.width(),0);assertEquals(1818,shown.height(),0);
     }
 
+    @Test public void phonePortraitSideRailTightensHorizontalAndVerticalSpaceWithoutAffectingTabletsOrLandscape(){
+        float density=2.75f;
+        WorkspaceStyle base=WorkspaceStyle.DEFAULT;
+        for(boolean right:new boolean[]{false,true})
+            for(int mode:new int[]{WorkspaceStyle.CARDS_DEFAULT,WorkspaceStyle.CARDS_COMPACT,WorkspaceStyle.CARDS_ICONS}){
+                WorkspaceStyle style=new WorkspaceStyle(base.backgroundStart,base.backgroundMiddle,base.backgroundEnd,
+                        base.portraitRailDp,base.landscapeRailDp,base.maxRailFraction,right,mode,1f,"",0,true,false);
+                StageLayout phone=new StageLayout(1080,2400,density,false,5,style);
+                assertTrue(phone.phonePortraitSideRail());
+                assertEquals(StageLayout.DOCK_INSET_DP+StageLayout.TOP_RAIL_DOCK_GAP_DP,phone.dockInsetDp(),.001f);
+                StageLayout.Bounds main=phone.target(0,0),side=phone.target(1,0);
+                // Uses full safe vertical height (0dp extra vertical margin) when Dock is hidden.
+                assertEquals(0f,main.top,.001f);
+                assertEquals(2400f,main.bottom,.001f);
+                // Primary card sits closer to the rail (3dp gap instead of 8dp) and side card stays cleanly inside rail.
+                int railGap=Math.round(StageLayout.PHONE_PORTRAIT_RAIL_GAP_DP*density);
+                int outerGap=Math.round(StageLayout.PHONE_PORTRAIT_RAIL_OUTER_MARGIN_DP*density);
+                assertEquals(phone.railWidth()+railGap,right?1080f-main.right:main.left,.001f);
+                assertEquals(outerGap,right?main.left:1080f-main.right,.001f);
+                assertTrue(side.left>=0f&&side.right<=1080f);
+                assertTrue(right?side.left>=main.right:side.right<=main.left);
+
+                // Tablet portrait & landscape keep exact original 8dp margins and untouched rail widths.
+                StageLayout tabletLand=new StageLayout(3200,2136,2.5f,false,5,style);
+                assertFalse(tabletLand.phonePortraitSideRail());
+                StageLayout.Bounds tabMain=tabletLand.target(0,0);
+                int tabMargin=Math.round(StageLayout.PRIMARY_HORIZONTAL_MARGIN_DP*2.5f);
+                assertEquals(tabMargin,tabMain.top,.001f);
+                assertEquals(2136f-tabMargin,tabMain.bottom,.001f);
+                assertEquals(tabletLand.railWidth()+tabMargin,right?3200f-tabMain.right:tabMain.left,.001f);
+                assertEquals(tabMargin,right?tabMain.left:3200f-tabMain.right,.001f);
+
+                StageLayout tabletPort=new StageLayout(1680,2520,2.625f,false,5,style);
+                assertFalse(tabletPort.phonePortraitSideRail());
+                StageLayout.Bounds tabPortMain=tabletPort.target(0,0);
+                int tabPortMargin=Math.round(StageLayout.PRIMARY_HORIZONTAL_MARGIN_DP*2.625f);
+                assertEquals(tabPortMargin,tabPortMain.top,.001f);
+                assertEquals(tabletPort.railWidth()+tabPortMargin,right?1680f-tabPortMain.right:tabPortMain.left,.001f);
+            }
+    }
+
+    @Test public void narrowCompactRailNeverWidensAndLastAddCardRemainsReachable(){
+        for(boolean right:new boolean[]{false,true})for(boolean full:new boolean[]{false,true}){
+            WorkspaceStyle style=new WorkspaceStyle(0,0,0,112,190,.19f,right,WorkspaceStyle.CARDS_COMPACT,1f,"",0,true,false);
+            for(int width:new int[]{272,320,360,599,600}){
+                StageLayout layout=new StageLayout(width,900,1f,full,12,style);
+                float oldWidth=Math.min(112f,width*.19f)*.82f;
+                boolean phone=width<600;
+                assertEquals(phone,layout.phonePortraitSideRail());
+                assertTrue(layout.railWidth()<=oldWidth);
+                if(!phone)assertEquals(oldWidth,layout.railWidth(),.001f);
+                layout.dockInset=layout.reservesDockCanvas(true,false)?layout.dockInsetDp():0;
+                StageLayout.Bounds primary=layout.canvasTarget(0,0);
+                assertEquals(full?900:830,primary.bottom,.001f);
+                float edge=right?width-primary.right:primary.left;
+                float expected=layout.railWidth()+(phone?3:8);
+                assertEquals(full?Math.round(expected):expected,edge,.001f);
+                float offset=layout.clampOffset(Float.MAX_VALUE);
+                StageLayout.Bounds add=layout.target(12,offset);
+                assertTrue(add.left>=0&&add.right<=width);
+                assertTrue(right?add.left>=primary.right:add.right<=primary.left);
+                if(phone)assertTrue(add.left>=layout.railLeft()-.001f&&add.right<=layout.railRight()+.001f);
+                assertTrue(add.top>=layout.railTop()&&add.bottom<=layout.railBottom());
+                assertEquals(12,add.top-layout.target(11,offset).bottom,.001f);
+            }
+        }
+    }
+
+    @Test public void hiddenRailRetainsPhonePortraitAutoHideRule(){
+        WorkspaceStyle hidden=WorkspaceStyle.DEFAULT.withRailHidden(true);
+        for(int width:new int[]{599,600}){
+            StageLayout layout=new StageLayout(width,900,1f,false,5,hidden);
+            assertFalse(layout.phonePortraitSideRail());
+            assertEquals(width>=600,layout.reservesDockCanvas(true,true));
+            assertEquals(8f,layout.target(0,0).top,0);
+        }
+    }
+
     private StageLayout scene(boolean portrait,boolean full,int count) {
         int w=portrait?1440:2304,h=portrait?2304:1440;
         int left=full?StageLayout.fullPrimaryLeft(w,h,2.25f,WorkspaceStyle.DEFAULT):0;
@@ -124,7 +241,7 @@ public class StageLayoutTest {
     }
 
     @Test public void onlyFullscreenRemovesTheOuterMarginOnEitherRailSide(){
-        float density=2.625f,margin=21;
+        float density=2.625f;
         WorkspaceStyle base=WorkspaceStyle.DEFAULT;
         for(int[] screen:new int[][]{{3200,2136},{2136,3200},{1080,2400}})
             for(boolean right:new boolean[]{false,true})for(boolean full:new boolean[]{false,true})
@@ -132,13 +249,18 @@ public class StageLayoutTest {
                     WorkspaceStyle style=new WorkspaceStyle(base.backgroundStart,base.backgroundMiddle,base.backgroundEnd,
                             base.portraitRailDp,base.landscapeRailDp,base.maxRailFraction,right,mode,1f,"",0,true,false);
                     StageLayout layout=new StageLayout(screen[0],screen[1],density,full,5,style);
+                    float railMargin=Math.round(StageLayout.primaryRailMarginDp(screen[0],screen[1],density,style)*density);
+                    float outerMargin=Math.round(StageLayout.primaryOuterMarginDp(screen[0],screen[1],density,style)*density);
                     StageLayout.Bounds main=layout.target(0,0),canvas=layout.canvasTarget(0,0),side=layout.target(1,0);
-                    float railEdge=full?Math.round(layout.railWidth()+margin):layout.railWidth()+margin;
+                    float railEdge=full
+                            ?Math.round(layout.railWidth()+StageLayout.primaryRailMarginDp(screen[0],screen[1],density,style)*density)
+                            :layout.railWidth()+railMargin;
                     for(StageLayout.Bounds bounds:new StageLayout.Bounds[]{main,canvas}){
-                        assertEquals(full?0:margin,right?bounds.left:screen[0]-bounds.right,.001f);
+                        assertEquals(full?0:outerMargin,right?bounds.left:screen[0]-bounds.right,.001f);
                         assertEquals(railEdge,right?screen[0]-bounds.right:bounds.left,.001f);
                     }
                     assertTrue(side.width()>0&&side.height()>0);
+                    assertTrue(side.left>=0f&&side.right<=screen[0]);
                     assertTrue(right?side.left>=main.right:side.right<=main.left);
                 }
     }
@@ -305,6 +427,28 @@ public class StageLayoutTest {
         assertFalse(StageLayout.usesTopRail(1080,2400,2.625f,optOut));
     }
 
+    @Test public void tabletAndLandscapeSupportExplicitTopRailPreference(){
+        WorkspaceStyle tabletTop=WorkspaceStyle.DEFAULT.withRailPosition(false,true,false,true);
+        assertTrue(StageLayout.usesTopRail(3200,2000,2.5f,tabletTop));
+        assertTrue(StageLayout.usesTopRail(2000,3200,2.5f,tabletTop));
+        assertTrue(StageLayout.usesTopRail(2400,1080,2.625f,tabletTop));
+        assertFalse(StageLayout.usesTopRail(3200,2000,2.5f,tabletTop.withRailHidden(true)));
+
+        // Phone portrait respects topRailInPhonePortrait independently of landscape/tablet topRail.
+        WorkspaceStyle phoneSideLandscapeTop=WorkspaceStyle.DEFAULT.withRailPosition(false,false,false,true);
+        assertFalse(StageLayout.usesTopRail(1080,2400,2.625f,phoneSideLandscapeTop));
+        assertTrue(StageLayout.usesTopRail(2400,1080,2.625f,phoneSideLandscapeTop));
+        assertTrue(StageLayout.usesTopRail(3200,2000,2.5f,phoneSideLandscapeTop));
+
+        StageLayout landscape=new StageLayout(3200,2000,2.5f,false,5,tabletTop);
+        assertTrue(landscape.topRail());
+        StageLayout.Bounds main=landscape.target(0,0);
+        assertEquals(Math.round(StageLayout.PRIMARY_HORIZONTAL_MARGIN_DP*2.5f),main.left,.001f);
+        assertEquals(3200-Math.round(StageLayout.PRIMARY_HORIZONTAL_MARGIN_DP*2.5f),main.right,.001f);
+        assertTrue(main.top>landscape.railBottom());
+        assertTrue(landscape.target(2,0).left>landscape.target(1,0).right);
+    }
+
     @Test public void phoneTopRailFillsWidthAndSupportsAllThreeCardModesAndFullscreen(){
         float density=2.625f,margin=Math.round(StageLayout.PRIMARY_HORIZONTAL_MARGIN_DP*density);
         WorkspaceStyle base=WorkspaceStyle.DEFAULT;
@@ -441,6 +585,16 @@ public class StageLayoutTest {
         assertTrue(phonePortrait.reservesDockCanvas(true,false));
         assertFalse(phonePortrait.reservesDockCanvas(true,true));
         assertFalse(phonePortrait.reservesDockCanvas(false,false));
+
+        WorkspaceStyle base=WorkspaceStyle.DEFAULT;
+        WorkspaceStyle phoneSideStyle=new WorkspaceStyle(base.backgroundStart,base.backgroundMiddle,base.backgroundEnd,
+                base.portraitRailDp,base.landscapeRailDp,base.maxRailFraction,false,WorkspaceStyle.CARDS_DEFAULT,1f,"",0,true,false);
+        StageLayout phonePortraitSide=new StageLayout(1080,2400,2.625f,false,5,phoneSideStyle);
+        assertFalse(phonePortraitSide.topRail());
+        assertTrue(phonePortraitSide.phonePortraitSideRail());
+        assertTrue(phonePortraitSide.reservesDockCanvas(true,false));
+        assertFalse(phonePortraitSide.reservesDockCanvas(true,true));
+        assertFalse(phonePortraitSide.reservesDockCanvas(false,false));
 
         StageLayout phoneLandscape=new StageLayout(2400,1080,2.625f,false,5,WorkspaceStyle.DEFAULT);
         assertFalse(phoneLandscape.topRail());
@@ -591,8 +745,132 @@ public class StageLayoutTest {
             }
     }
 
+    @Test public void workspaceFullscreenSplitUsingFullscreenReferenceFitsAtNativeOneToOneScale(){
+        int checkedOneToOne=0;
+        for(boolean portrait:new boolean[]{false,true})
+            for(int axis:new int[]{0,1,2})
+                for(int count:new int[]{2,3}){
+                    StageLayout fullscreen=scene(portrait,true,4);
+                    StageLayout.Bounds reference=fullscreen.canvasTarget(0,0);
+                    StageLayout.Bounds target=fullscreen.target(0,0);
+                    boolean horizontal=axis==1||(axis==0&&!portrait);
+                    int expectedGap=Math.round(4f*2.25f);
+                    StageLayout.Bounds previous=null;
+                    for(int i=0;i<count;i++){
+                        StageLayout.Bounds member=fullscreen.member(reference,i,count,.5f,axis);
+                        StageLayout.Bounds mapped=StageLayout.mapMemberFill(target,reference,member);
+                        CanvasSize canvas=CanvasSize.nativePaneWithin(
+                                (int)Math.floor(member.width()),(int)Math.floor(member.height()),
+                                360,(int)Math.floor(reference.width()),(int)Math.floor(reference.height()));
+                        if(member.width()>=320f&&member.height()>=320f){
+                            assertTrue("Fullscreen split member must preserve 1:1 native scale ("
+                                    +mapped.width()+"x"+mapped.height()+" vs "+canvas.width+"x"+canvas.height+")",
+                                    StageLayout.fitsAtNativeScale(mapped,canvas.width,canvas.height));
+                            StageLayout.Bounds shown=StageLayout.fitCanvasAtNativeScale(mapped,canvas.width,canvas.height);
+                            assertEquals(canvas.width,shown.width(),0f);
+                            assertEquals(canvas.height,shown.height(),0f);
+                            assertEquals(0f,shown.left%1f,0f);
+                            assertEquals(0f,shown.top%1f,0f);
+                            checkedOneToOne++;
+                        }
+                        if(previous!=null){
+                            assertEquals(expectedGap,horizontal?mapped.left-previous.right:mapped.top-previous.bottom,.001f);
+                        }
+                        previous=mapped;
+                    }
+                }
+        assertTrue(checkedOneToOne>=24);
+        // Regression guard: mapping from the ordinary safe-area reference stretches the 4dp divider
+        // gap in fullscreen, shrinking members below their even native canvas and breaking 1:1 alignment.
+        StageLayout normal=new StageLayout(2400,1480,3f,false,4,WorkspaceStyle.DEFAULT);
+        normal.dockInset=Math.round(StageLayout.DOCK_INSET_DP*3f);
+        StageLayout fullscreen=new StageLayout(2400,1600,3f,true,4,WorkspaceStyle.DEFAULT);
+        StageLayout.Bounds fullTarget=fullscreen.target(0,0);
+        StageLayout.Bounds fullMember=fullscreen.member(fullTarget,0,2,.5f,2);
+        CanvasSize fullCanvas=CanvasSize.nativePaneWithin(
+                (int)Math.floor(fullMember.width()),(int)Math.floor(fullMember.height()),
+                480,(int)Math.floor(fullTarget.width()),(int)Math.floor(fullTarget.height()));
+        assertTrue(StageLayout.fitsAtNativeScale(
+                StageLayout.mapMemberFill(fullTarget,fullTarget,fullMember),fullCanvas.width,fullCanvas.height));
+        StageLayout.Bounds normalRef=normal.canvasTarget(0,0);
+        StageLayout.Bounds staleMapped=StageLayout.mapMemberFill(fullTarget,normalRef,normal.member(normalRef,0,2,.5f,2));
+        assertFalse(StageLayout.fitsAtNativeScale(staleMapped,fullCanvas.width,fullCanvas.height));
+    }
+
     private WorkspaceStyle cardMode(int mode){
         WorkspaceStyle base=WorkspaceStyle.DEFAULT;
         return new WorkspaceStyle(base.backgroundStart,base.backgroundMiddle,base.backgroundEnd,112,190,.19f,false,mode,1f,"",0,true);
+    }
+
+    @Test public void bottomRailMirrorsTopAndReservesDockOnceInEveryCardMode() {
+        for (int[] scene : new int[][]{{1080, 2400}, {2400, 1080}, {2560, 1800}, {1800, 2560}}) {
+            int width = scene[0], height = scene[1];
+            float density = 2.5f;
+            boolean phone = StageLayout.isPhonePortrait(width, height, density);
+            for (int mode = 0; mode <= 2; mode++) for (boolean full : new boolean[]{false, true}) {
+                WorkspaceStyle base = WorkspaceStyle.DEFAULT.withCardMode(mode);
+                StageLayout top = new StageLayout(width, height, density, full, 16,
+                        StageMenuPresentation.RailPosition.apply(base, StageMenuPresentation.RailPosition.TOP, phone));
+                StageLayout bottom = new StageLayout(width, height, density, full, 16,
+                        StageMenuPresentation.RailPosition.apply(base, StageMenuPresentation.RailPosition.BOTTOM, phone));
+                top.dockInset = bottom.dockInset = full ? 0 : Math.round(bottom.dockInsetDp() * density);
+                assertTrue(bottom.horizontalRail());
+                assertTrue(bottom.bottomRail());
+                assertFalse(bottom.phonePortraitSideRail());
+                StageLayout.Bounds main = bottom.canvasTarget(0, 0);
+                assertEquals(0, main.top, 0);
+                assertEquals(full ? 0 : 20, main.left, 0);
+                assertEquals(width - main.left, main.right, 0);
+                assertEquals(top.canvasTarget(0, 0).height(), main.height(), .01f);
+                assertEquals(25, bottom.railTop() - main.bottom, .01f);
+                assertEquals(height - bottom.dockInset - 10, bottom.railBottom(), .01f);
+                assertTrue(bottom.insideMainFromRail(main.bottom));
+                assertFalse(bottom.insideMainFromRail(bottom.railBottom()));
+                assertTrue(bottom.inHorizontalRail(bottom.railTop(), 0));
+                assertFalse(bottom.inHorizontalRail(bottom.railBottom() + 1, 12));
+                StageLayout.Bounds preview = bottom.target(1, 0);
+                assertEquals(bottom.railTop(), preview.top, .01f);
+                assertEquals(bottom.railBottom(), preview.bottom, .01f);
+                assertEquals(30, bottom.target(2, 0).left - preview.right, .01f);
+                assertEquals(top.target(1, 0).width(), preview.width(), .01f);
+                StageLayout.Bounds add = bottom.target(16, bottom.clampOffset(Float.MAX_VALUE));
+                assertTrue(add.right <= bottom.railRight() + .01f && add.left >= bottom.railLeft());
+            }
+        }
+    }
+
+    @Test public void menuTouchTargetStaysAtTopUnlessThereIsATopStrip() {
+        for (int[] scene : new int[][]{{1080, 2400}, {2560, 1800}}) {
+            for (boolean full : new boolean[]{false, true}) {
+                int safeTop = full ? 68 : 0;
+                boolean phone = StageLayout.isPhonePortrait(scene[0], scene[1], 2f);
+                for (StageMenuPresentation.RailPosition position : new StageMenuPresentation.RailPosition[]{
+                        StageMenuPresentation.RailPosition.BOTTOM, StageMenuPresentation.RailPosition.HIDDEN,
+                        StageMenuPresentation.RailPosition.TOP}) {
+                    WorkspaceStyle style = StageMenuPresentation.RailPosition.apply(WorkspaceStyle.DEFAULT, position, phone);
+                    StageLayout layout = new StageLayout(scene[0], scene[1], 2f, full, 2, style);
+                    int touchHeight = TopRailHandle.TOUCH_HEIGHT_DP * 2;
+                    float bottom = layout.railBottom();
+                    if (position == StageMenuPresentation.RailPosition.TOP) {
+                        assertEquals(bottom + 40 - touchHeight / 2f, layout.menuHandleTop(bottom, touchHeight, safeTop), .01f);
+                    } else {
+                        assertEquals(safeTop, layout.menuHandleTop(bottom, touchHeight, safeTop), 0);
+                        assertEquals(safeTop, layout.menuHandleTop(bottom - 120, touchHeight, safeTop), 0);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test public void bottomDockRevealReservesHorizontalSpaceWithoutChangingCanvas() {
+        StageLayout layout = new StageLayout(1080, 2400, 3f, false, 12,
+                StageMenuPresentation.RailPosition.apply(WorkspaceStyle.DEFAULT,
+                        StageMenuPresentation.RailPosition.BOTTOM, true));
+        StageLayout.Bounds main = layout.canvasTarget(0, 0);
+        layout.dockRevealWidth = 336;
+        assertTrue(layout.target(1, 0).left > 336 + 24);
+        assertEquals(main.bottom, layout.canvasTarget(0, 0).bottom, 0);
+        assertTrue(layout.railScrollable());
+        assertTrue(layout.target(12, layout.clampOffset(99999)).right <= layout.railRight());
     }
 }

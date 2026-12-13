@@ -109,9 +109,8 @@ public final class MainActivity extends Activity {
         entry.addView(entryLoading,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
         renderEntry();
         setContentView(entry);
-        int lightMask=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-        if(getWindow().getInsetsController()!=null)getWindow().getInsetsController().setSystemBarsAppearance(
-                HomeScreen.isDark(this)?0:lightMask,lightMask);
+        boolean lightBars=!HomeScreen.isDark(this);
+        WindowCompat.setSystemBarsAppearance(getWindow(),lightBars,lightBars);
         controller=new WorkbenchController(this,new WorkbenchController.Listener(){
             @Override public void onStatus(String message,boolean ready){authorized=ready;updateEnter();}
             @Override public void onResult(String title,String detail){new AlertDialog.Builder(MainActivity.this).setTitle(title).setMessage(detail).setPositiveButton("完成",null).show();}

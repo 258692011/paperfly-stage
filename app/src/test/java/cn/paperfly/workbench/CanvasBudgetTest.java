@@ -42,4 +42,17 @@ public class CanvasBudgetTest {
         budget.updatePixels(1,500);
         assertTrue(budget.reserve(3,300,150));
     }
+    @Test public void clearingBudgetReleasesAllReservationsForWorkspaceSwitch(){
+        CanvasBudget budget=new CanvasBudget(1000);
+        assertTrue(budget.reserve(1,600,300));
+        assertFalse(budget.reserve(2,600,300));
+        budget.clear();
+        // After switching saved workspaces, new windows start with an empty session budget
+        // (including first-window native exemption and fresh multi-window allowance).
+        assertTrue(budget.reserve(10,1200,300));
+        budget.clear();
+        assertTrue(budget.reserve(20,500,250));
+        assertTrue(budget.reserve(21,500,250));
+        assertFalse(budget.reserve(22,500,250));
+    }
 }

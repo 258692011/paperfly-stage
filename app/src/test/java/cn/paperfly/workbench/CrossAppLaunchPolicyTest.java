@@ -209,4 +209,62 @@ public class CrossAppLaunchPolicyTest {
         assertFalse(CrossAppLaunchPolicy.isIsolatedOnDisplay(202, 10, 10, 0, 0, 1, 6, new int[]{202}));
         assertFalse(CrossAppLaunchPolicy.isIsolatedOnDisplay(202, 10, 10, 0, 0, 1, 1, new int[]{202, 203}));
     }
+
+    @Test
+    public void android10CrossAppHandoffWorksWithoutStackTokenAndPreservesAmbiguityGuard() {
+        List<CrossAppLaunchPolicy.WindowSnapshot> windows = Arrays.asList(
+                new CrossAppLaunchPolicy.WindowSnapshot("w-browser", 10, "com.microsoft.emmx", 0, 101, null, true, false),
+                new CrossAppLaunchPolicy.WindowSnapshot("w-settings", 11, "com.android.settings", 0, 202, null, true, false)
+        );
+        List<CrossAppLaunchPolicy.RootSnapshot> roots = Arrays.asList(
+                new CrossAppLaunchPolicy.RootSnapshot(202, 10, 0, true, "com.android.settings", "com.android.settings", null, true),
+                new CrossAppLaunchPolicy.RootSnapshot(101, 10, 0, true, "com.microsoft.emmx", "com.microsoft.emmx", null, true)
+        );
+
+        // Android 11+ default (requireToken=true) continues to reject null tokens.
+        assertNull(CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, roots));
+
+        // Android 10 (requireToken=false) hands off verified standalone stack by taskId + package + user.
+        CrossAppLaunchPolicy.HandoffPlan plan = CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, roots, false);
+        assertNotNull(plan);
+        assertEquals("w-settings", plan.targetWindowId);
+        assertEquals(11, plan.targetDisplayId);
+        assertEquals(202, plan.taskId);
+        assertNull(plan.taskToken);
+
+        // Multi-instance ambiguity without an exact taskId match must still be rejected on Android 10.
+        List<CrossAppLaunchPolicy.WindowSnapshot> multiInstance = Arrays.asList(
+                new CrossAppLaunchPolicy.WindowSnapshot("w-browser", 10, "com.microsoft.emmx", 0, 101, null, true, false),
+                new CrossAppLaunchPolicy.WindowSnapshot("w-doc-1", 11, "com.example.doc", 0, 201, null, true, false),
+                new CrossAppLaunchPolicy.WindowSnapshot("w-doc-2", 12, "com.example.doc", 0, 202, null, true, true)
+        );
+        List<CrossAppLaunchPolicy.RootSnapshot> ambiguousFresh = Arrays.asList(
+                new CrossAppLaunchPolicy.RootSnapshot(999, 10, 0, true, "com.example.doc", "com.example.doc", null, true),
+                new CrossAppLaunchPolicy.RootSnapshot(101, 10, 0, true, "com.microsoft.emmx", "com.microsoft.emmx", null, true),
+                new CrossAppLaunchPolicy.RootSnapshot(201, 11, 0, true, "com.example.doc", "com.example.doc", null, true),
+                new CrossAppLaunchPolicy.RootSnapshot(202, 12, 0, true, "com.example.doc", "com.example.doc", null, true)
+        );
+        assertNull(CrossAppLaunchPolicy.findCrossAppHandoff(10, multiInstance, ambiguousFresh, false));
+    }
+
+    @Test
+    public void android10ReclaimsDisplacedTaskWithoutStackToken() {
+        CrossAppLaunchPolicy.WindowSnapshot browser = new CrossAppLaunchPolicy.WindowSnapshot(
+                "w-browser", 10, "com.microsoft.emmx", 0, 101, null, true, false);
+        CrossAppLaunchPolicy.WindowSnapshot settings = new CrossAppLaunchPolicy.WindowSnapshot(
+                "w-settings", 11, "com.android.settings", 0, 202, null, true, false);
+        List<CrossAppLaunchPolicy.WindowSnapshot> windows = Arrays.asList(browser, settings);
+        List<CrossAppLaunchPolicy.RootSnapshot> roots = Arrays.asList(
+                new CrossAppLaunchPolicy.RootSnapshot(202, 10, 0, true, "com.android.settings", "com.android.settings", null, true),
+                new CrossAppLaunchPolicy.RootSnapshot(101, 10, 0, true, "com.microsoft.emmx", "com.microsoft.emmx", null, true)
+        );
+
+        assertNull(CrossAppLaunchPolicy.findDisplacedTask(settings, windows, roots));
+
+        CrossAppLaunchPolicy.RootSnapshot displaced = CrossAppLaunchPolicy.findDisplacedTask(settings, windows, roots, false);
+        assertNotNull(displaced);
+        assertEquals(202, displaced.taskId);
+        assertEquals(10, displaced.displayId);
+        assertNull(displaced.token);
+    }
 }

@@ -36,7 +36,12 @@ final class StageReclaimPolicy {
 
     static Decision decide(boolean success, boolean hostPending, int attempt,
                            int[] failedDisplays, int[] openDisplays) {
-        if (hostPending && attempt < MAX_HOST_PENDING_ATTEMPTS) {
+        return decide(success, hostPending, false, attempt, failedDisplays, openDisplays);
+    }
+
+    static Decision decide(boolean success, boolean hostPending, boolean physicalRootPending,
+                           int attempt, int[] failedDisplays, int[] openDisplays) {
+        if ((hostPending || physicalRootPending) && attempt < MAX_HOST_PENDING_ATTEMPTS) {
             return new Decision(true, retryDelayMs(attempt), true, new int[0]);
         }
         int[] failures;
@@ -54,6 +59,25 @@ final class StageReclaimPolicy {
                                              boolean paused, boolean serviceReady,
                                              boolean pending, boolean running) {
         return hasFocus && !ending && !stopped && !paused && serviceReady && pending && !running;
+    }
+
+    enum PhysicalHandoffAction {
+        NONE,
+        MARK_PENDING,
+        RECONCILE_NOW
+    }
+
+    static PhysicalHandoffAction afterPhysicalHandoff(
+            boolean success, boolean movedToMain, boolean sameGeneration, boolean surfacesParked,
+            boolean hasFocus, boolean ending, boolean stopped, boolean paused,
+            boolean serviceReady, boolean reclaimRunning) {
+        if (!sameGeneration || surfacesParked) return PhysicalHandoffAction.NONE;
+        if (success) return PhysicalHandoffAction.MARK_PENDING;
+        if (!movedToMain) return PhysicalHandoffAction.NONE;
+        if (shouldResumeOnWindowFocus(hasFocus, ending, stopped, paused, serviceReady, true, reclaimRunning)) {
+            return PhysicalHandoffAction.RECONCILE_NOW;
+        }
+        return PhysicalHandoffAction.MARK_PENDING;
     }
 
     static boolean shouldWakeReconciledDisplay(boolean active, boolean surfaceAttached, boolean restorePending) {

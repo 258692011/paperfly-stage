@@ -446,7 +446,7 @@ final class DockValidation {
             AppPanel panel=(AppPanel)field(activity,"appPanel");
             require(panel!=null&&panel.isShowing(),"Pinned add action opens app picker");
             View decor=panel.getWindow().getDecorView();
-            Rect bounds=activity.getWindowManager().getCurrentWindowMetrics().getBounds();
+            Rect bounds=WindowCompat.currentWindowBounds(activity);
             require(decor.getWidth()>0&&decor.getWidth()<bounds.width()&&decor.getHeight()>0&&decor.getHeight()<bounds.height(),
                     "App picker leaves Stage visible around a bounded window");
             require(activity.findViewById(android.R.id.content).getAlpha()==1f,

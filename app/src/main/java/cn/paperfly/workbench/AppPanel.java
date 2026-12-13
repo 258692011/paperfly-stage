@@ -114,6 +114,7 @@ final class AppPanel extends Dialog {
     private final Map<String, Item> selectedByKey = new HashMap<>();
     private final Runnable applyPending = this::applyDirectoryUpdates;
     private final ViewTreeObserver.OnPreDrawListener timingDraw = this::reportDraw;
+    private ViewTreeObserver.OnGlobalLayoutListener legacyHostLayoutListener;
     private final AppCatalog.Observer observer = new AppCatalog.Observer() {
         @Override public void directoryChanged(AppCatalog.Snapshot snapshot) {
             if (snapshot == directory && !orderDirty) return;
@@ -438,10 +439,9 @@ final class AppPanel extends Dialog {
                     | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                     | WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             window.setGravity(Gravity.CENTER);
-            WindowMetrics metrics = activity.getWindowManager().getCurrentWindowMetrics();
-            Rect bounds = metrics.getBounds();
-            Insets safe = metrics.getWindowInsets().getInsetsIgnoringVisibility(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            Rect bounds = WindowCompat.currentWindowBounds(activity);
+            WindowInsets hostMetricsInsets = WindowCompat.currentWindowInsets(activity, activity.getWindow().getDecorView());
+            Insets safe = WindowCompat.systemBarsAndCutoutInsetsIgnoringVisibility(hostMetricsInsets);
             int safeWidth = bounds.width() - safe.left - safe.right;
             int safeHeight = bounds.height() - safe.top - safe.bottom;
             float density = activity.getResources().getDisplayMetrics().density;
@@ -461,7 +461,7 @@ final class AppPanel extends Dialog {
         backgroundHost.avoidIme();
         backgroundHost.scene.addView(box,new FrameLayout.LayoutParams(-1,-1));
         setContentView(backgroundHost);
-        window.setDecorFitsSystemWindows(false);
+        WindowCompat.setDecorFitsSystemWindows(window, false);
         window.setStatusBarColor(Color.TRANSPARENT);
         window.setNavigationBarColor(Color.TRANSPARENT);
         window.setNavigationBarDividerColor(Color.TRANSPARENT);
@@ -470,7 +470,7 @@ final class AppPanel extends Dialog {
         window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 | WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         WindowManager.LayoutParams attrs = window.getAttributes();
-        attrs.setFitInsetsTypes(0);
+        WindowCompat.clearFitInsetsTypes(attrs);
         window.setAttributes(attrs);
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         backdrop.apply(window,activity.getWindowManager(),backgroundHost,true);
@@ -488,10 +488,8 @@ final class AppPanel extends Dialog {
         int hostAppearance = 0;
         if (bounded) {
             Window hostWindow = activity.getWindow();
-            WindowInsets hostInsets = hostWindow.getDecorView().getRootWindowInsets();
-            hostBarsHidden = hostInsets != null && !hostInsets.isVisible(WindowInsets.Type.systemBars());
-            WindowInsetsController hostBars = hostWindow.getInsetsController();
-            if (hostBars != null) hostAppearance = hostBars.getSystemBarsAppearance();
+            hostBarsHidden = WindowCompat.areSystemBarsHidden(hostWindow);
+            hostAppearance = WindowCompat.readSystemBarsAppearance(hostWindow);
             if (hostBarsHidden && getWindow() != null) {
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
                 deferFocus = true;
@@ -500,22 +498,14 @@ final class AppPanel extends Dialog {
         try {
             if (recentSource != null) recent = new ArrayList<>(recentSource.get());
             super.show();
-            WindowInsetsController bars = getWindow().getInsetsController();
             if (!bounded) {
                 getWindow().setLayout(-1,-1);
-                if (bars != null) bars.setSystemBarsAppearance(0,
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                WindowCompat.setSystemBarsAppearance(getWindow(), false, false);
             } else {
-                if (bars != null) {
-                    if (hostBarsHidden) {
-                        bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                        bars.hide(WindowInsets.Type.systemBars());
-                    } else {
-                        int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                        bars.setSystemBarsAppearance(hostAppearance & mask, mask);
-                    }
+                if (hostBarsHidden) {
+                    WindowCompat.setSystemBarsVisible(getWindow(), false);
+                } else {
+                    WindowCompat.applySystemBarsAppearance(getWindow(), hostAppearance);
                 }
                 if (deferFocus) {
                     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
@@ -523,6 +513,13 @@ final class AppPanel extends Dialog {
                 attachBoundedDim();
             }
             fitVisibleArea();
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R
+                    && legacyHostLayoutListener == null
+                    && activity.getWindow() != null) {
+                legacyHostLayoutListener = this::fitVisibleArea;
+                activity.getWindow().getDecorView().getViewTreeObserver()
+                        .addOnGlobalLayoutListener(legacyHostLayoutListener);
+            }
             observed = true;
             catalog.observe(observer);
             if (order == AppListOrder.Mode.RECENT && recentSource == null) loadLegacyRecents();
@@ -537,17 +534,19 @@ final class AppPanel extends Dialog {
     }
 
     private void fitVisibleArea() {
-        if (!isShowing() || search == null) return;
-        WindowMetrics metrics = activity.getWindowManager().getCurrentWindowMetrics();
-        Rect bounds = metrics.getBounds();
+        if (!isShowing() || search == null || getWindow() == null || activity.getWindow() == null) return;
+        Rect bounds = WindowCompat.currentWindowBounds(activity);
         int width = bounds.width();
         int height = bounds.height();
         WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
-        Insets safe = metrics.getWindowInsets().getInsetsIgnoringVisibility(
-                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-        int keyboardBottom = Math.max(metrics.getWindowInsets().getInsets(WindowInsets.Type.ime()).bottom,
-                insets == null ? 0 : insets.getInsets(WindowInsets.Type.ime()).bottom);
-        boolean keyboard = keyboardBottom > safe.bottom || insets != null && insets.isVisible(WindowInsets.Type.ime());
+        View hostDecor = activity.getWindow().getDecorView();
+        WindowInsets hostMetricsInsets = WindowCompat.currentWindowInsets(activity, hostDecor);
+        Insets safe = WindowCompat.systemBarsAndCutoutInsetsIgnoringVisibility(hostMetricsInsets);
+        int keyboardBottom = WindowCompat.imeInsets(hostMetricsInsets, hostDecor).bottom;
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            keyboardBottom = Math.max(keyboardBottom, WindowCompat.imeInsets(insets).bottom);
+        }
+        boolean keyboard = keyboardBottom > safe.bottom || WindowCompat.isImeVisible(insets, hostDecor);
         if (subtitle != null) subtitle.setVisibility(keyboard ? View.GONE : View.VISIBLE);
         if (compact != keyboard) {
             compact = keyboard;
@@ -603,6 +602,11 @@ final class AppPanel extends Dialog {
             box.removeCallbacks(applyPending);
             if (BuildConfig.DEBUG) box.getViewTreeObserver().removeOnPreDrawListener(timingDraw);
         }
+        if (legacyHostLayoutListener != null && activity.getWindow() != null) {
+            ViewTreeObserver observer = activity.getWindow().getDecorView().getViewTreeObserver();
+            if (observer.isAlive()) observer.removeOnGlobalLayoutListener(legacyHostLayoutListener);
+            legacyHostLayoutListener = null;
+        }
         if (hostBackdrop != null) {
             hostBackdrop.close();
             hostBackdrop = null;
@@ -634,8 +638,10 @@ final class AppPanel extends Dialog {
 
     @Override public void onBackPressed() {
         if (dismissSortPopup()) return;
-        WindowInsets insets = search == null ? null : search.getRootWindowInsets();
-        if (insets != null && insets.isVisible(WindowInsets.Type.ime())) {
+        WindowInsets insets = search == null || activity.getWindow() == null
+                ? null : search.getRootWindowInsets();
+        if (search != null && activity.getWindow() != null
+                && WindowCompat.isImeVisible(insets, activity.getWindow().getDecorView())) {
             InputMethodManager input = activity.getSystemService(InputMethodManager.class);
             if (input != null) input.hideSoftInputFromWindow(search.getWindowToken(),0);
             search.clearFocus();

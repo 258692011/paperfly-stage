@@ -118,8 +118,8 @@ final class StageRotationController {
 
     private void syncState() {
         refreshControlState();
-        Rect maxBounds = activity.getWindowManager().getMaximumWindowMetrics().getBounds();
-        Rect curBounds = activity.getWindowManager().getCurrentWindowMetrics().getBounds();
+        Rect maxBounds = WindowCompat.maximumWindowBounds(activity);
+        Rect curBounds = WindowCompat.currentWindowBounds(activity);
         float currentDensity = Math.max(1f, activity.getResources().getDisplayMetrics().density);
         float stableDensity = DisplayMetrics.DENSITY_DEVICE_STABLE / (float) DisplayMetrics.DENSITY_DEFAULT;
         boolean wasLetterboxed = syncGuard.letterboxDetected;
@@ -274,7 +274,7 @@ final class StageRotationController {
     }
 
     private int currentSurfaceRotation() {
-        Display display = activity.getDisplay();
+        Display display = WindowCompat.activityDisplay(activity);
         if (display == null) return RotationHysteresisPolicy.ROTATION_0;
         switch (display.getRotation()) {
             case Surface.ROTATION_90:

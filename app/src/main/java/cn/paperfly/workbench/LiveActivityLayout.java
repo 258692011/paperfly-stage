@@ -104,7 +104,7 @@ final class LiveActivityLayout {
     }
 
     private static Boolean inspectImeInsets(Object windowManager, int displayId, Bundle overflowTarget) {
-        if (windowManager == null) return null;
+        if (windowManager == null || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return null;
         try {
             Class<?> wmType = windowManager.getClass();
             Object cached = INSETS_REFLECTION_CACHE.get(wmType);

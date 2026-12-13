@@ -7,6 +7,7 @@ dependencyResolutionManagement {
 }
 rootProject.name = 'OpenWorkbench'
 include ':app'
+include ':hidden-api-stubs'
 include ':wireless-adb'
 project(':wireless-adb').projectDir = file('third_party/libadb-android-bc')
 // Optional disposable device fixture; never linked or packaged into :app.

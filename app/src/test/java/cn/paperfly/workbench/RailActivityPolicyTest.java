@@ -301,4 +301,122 @@ public class RailActivityPolicyTest {
         guard.onPaused(50000L);
         assertTrue("恢复后再次进入暂停必须重置预算",guard.onFrame(50000L+RailActivityPolicy.EscapeGuard.SETTLE_MS));
     }
+
+    @Test public void unsupportedPlatformKeepsSideCardsLiveWithoutMutatingUserPreference(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        policy.setKeepActive(false);
+        policy.setSupported(false);
+        assertFalse("不能篡改用户持久化的 keepActive 偏好",policy.keepActive());
+        assertTrue("不支持暂停事务的系统必须保持侧栏有效活跃",policy.effectiveKeepActive());
+        List<RailActivityPolicy.Card> state=cards(card("main",true,true,10),card("side",false,true,20));
+        assertNull("不能对不支持暂停的系统发起暂停事务",policy.sync(state,true));
+        assertNull(policy.resume(card("side",false,true,20)));
+        assertFalse(policy.isPaused(20));
+    }
+
+    @Test public void singleSideCardPinnedActiveStaysLiveWhileSiblingCardPauses(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        policy.setKeepActive(false);
+        RailActivityPolicy.Card main=card("main",true,true,10);
+        RailActivityPolicy.Card pinned=card("pinned",false,true,20);
+        RailActivityPolicy.Card sibling=card("sibling",false,true,30);
+        List<RailActivityPolicy.Card> state=cards(main,pinned,sibling);
+
+        assertTrue(policy.toggleCardActive("pinned"));
+        assertTrue(policy.isCardKeptActive("pinned"));
+        assertTrue(policy.hasCardPinnedActive("pinned"));
+        assertFalse(policy.isCardKeptActive("sibling"));
+        assertFalse(policy.hasCardPinnedActive("sibling"));
+
+        RailActivityPolicy.Request pauseSibling=policy.sync(state,true);
+        assertNotNull(pauseSibling);
+        assertFalse(pauseSibling.active());
+        assertArrayEquals(new int[]{30},pauseSibling.displays());
+        complete(policy,pauseSibling);
+
+        assertFalse("单独保活的卡片不得被暂停",policy.isPaused(20));
+        assertTrue("未保活的其他侧卡继续正常暂停",policy.isPaused(30));
+        assertNull("其余状态已收敛",policy.sync(state,true));
+
+        assertFalse("再次切换恢复默认自动暂停",policy.toggleCardActive("pinned"));
+        assertFalse(policy.hasCardPinnedActive("pinned"));
+        RailActivityPolicy.Request pauseUnpinned=policy.sync(state,true);
+        assertNotNull(pauseUnpinned);
+        assertFalse(pauseUnpinned.active());
+        assertArrayEquals(new int[]{20},pauseUnpinned.displays());
+        complete(policy,pauseUnpinned);
+        assertTrue(policy.isPaused(20));
+    }
+
+    @Test public void pinningPausedCardImmediatelyResumesOnlyThatCard(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        policy.setKeepActive(false);
+        RailActivityPolicy.Card main=card("main",true,true,10);
+        RailActivityPolicy.Card sideA=card("sideA",false,true,20,21);
+        RailActivityPolicy.Card sideB=card("sideB",false,true,30);
+        List<RailActivityPolicy.Card> state=cards(main,sideA,sideB);
+
+        complete(policy,policy.sync(state,true));
+        complete(policy,policy.sync(state,true));
+        assertTrue(policy.isPaused(20));
+        assertTrue(policy.isPaused(21));
+        assertTrue(policy.isPaused(30));
+
+        assertTrue(policy.toggleCardActive("sideA"));
+        RailActivityPolicy.Request resumeA=policy.sync(state,true);
+        assertNotNull(resumeA);
+        assertTrue(resumeA.active());
+        assertArrayEquals(new int[]{20,21},resumeA.displays());
+        complete(policy,resumeA);
+
+        assertFalse(policy.isPaused(20));
+        assertFalse(policy.isPaused(21));
+        assertTrue(policy.isPaused(30));
+        assertNull("保活中的卡切主前无需额外恢复请求",policy.resume(sideA));
+    }
+
+    @Test public void globalKeepActiveStillAllowsSingleCardPauseAndHidesPinnedIndicator(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        policy.setKeepActive(true);
+        RailActivityPolicy.Card main=card("main",true,true,10);
+        RailActivityPolicy.Card side=card("side",false,true,20);
+        List<RailActivityPolicy.Card> state=cards(main,side);
+
+        assertFalse("全局开启时不显示单卡保活角标点",policy.hasCardPinnedActive("side"));
+        assertFalse(policy.toggleCardActive("side"));
+        assertEquals(RailActivityPolicy.CardOverride.PAUSE,policy.cardOverride("side"));
+        assertFalse(policy.isCardKeptActive("side"));
+
+        RailActivityPolicy.Request pause=policy.sync(state,true);
+        assertNotNull(pause);
+        assertFalse(pause.active());
+        assertArrayEquals(new int[]{20},pause.displays());
+        complete(policy,pause);
+        assertTrue(policy.isPaused(20));
+
+        assertTrue(policy.toggleCardActive("side"));
+        assertEquals(RailActivityPolicy.CardOverride.DEFAULT,policy.cardOverride("side"));
+        RailActivityPolicy.Request resume=policy.sync(state,true);
+        assertNotNull(resume);
+        assertTrue(resume.active());
+        complete(policy,resume);
+        assertFalse(policy.isPaused(20));
+    }
+
+    @Test public void forgetCardAndClearOverridesRemoveStaleCardPolicies(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        policy.setKeepActive(false);
+        policy.toggleCardActive("c1");
+        policy.toggleCardActive("c2");
+        assertTrue(policy.hasCardPinnedActive("c1"));
+        assertTrue(policy.hasCardPinnedActive("c2"));
+
+        policy.forgetCard("c1");
+        assertEquals(RailActivityPolicy.CardOverride.DEFAULT,policy.cardOverride("c1"));
+        assertTrue(policy.hasCardPinnedActive("c2"));
+
+        policy.clearCardOverrides();
+        assertEquals(RailActivityPolicy.CardOverride.DEFAULT,policy.cardOverride("c2"));
+        assertFalse(policy.hasCardPinnedActive("c2"));
+    }
 }

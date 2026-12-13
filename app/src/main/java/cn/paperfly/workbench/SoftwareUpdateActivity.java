@@ -60,7 +60,7 @@ public final class SoftwareUpdateActivity extends Activity {
         box.addView(notes);
         setContentView(scroll);fit();check();
     }
-    private void fit(){android.view.ViewGroup.LayoutParams lp=box.getLayoutParams();lp.width=Math.max(dp(240),Math.min(dp(660),getWindowManager().getCurrentWindowMetrics().getBounds().width()-dp(40)));box.setLayoutParams(lp);}
+    private void fit(){android.view.ViewGroup.LayoutParams lp=box.getLayoutParams();lp.width=Math.max(dp(240),Math.min(dp(660),WindowCompat.currentWindowBounds(this).width()-dp(40)));box.setLayoutParams(lp);}
     @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);fit();}
     private Button button(String text,boolean primary){Button b=WorkbenchUi.button(this,text,primary);b.setTextColor(primary?0xffffffff:INK);b.setBackground(WorkbenchUi.touch(this,primary?0xff4c607a:0xffe9edf3,14));return b;}
     private int dp(float value){return WorkbenchUi.dp(this,value);}

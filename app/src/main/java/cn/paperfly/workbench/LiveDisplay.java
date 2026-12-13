@@ -204,4 +204,8 @@ final class LiveDisplay {
     static boolean isTrusted(VirtualDisplay display) {
         return (display.getDisplay().getFlags() & optionalFlag(Display.class, "FLAG_TRUSTED")) != 0;
     }
+
+    static boolean isSecure(VirtualDisplay display) {
+        return (display.getDisplay().getFlags() & Display.FLAG_SECURE) != 0;
+    }
 }

@@ -4,6 +4,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StageReclaimPolicyTest {
+    @Test public void physicalReturnRetryIsBoundedAndNeverFailsUnrelatedWindows() {
+        int[] failed = {18}, open = {18, 19};
+        StageReclaimPolicy.Decision waiting = StageReclaimPolicy.decide(false, false, true, 0, failed, open);
+        assertTrue(waiting.retry);
+        assertTrue(waiting.keepPending);
+        StageReclaimPolicy.Decision expired = StageReclaimPolicy.decide(false, false, true,
+                StageReclaimPolicy.MAX_HOST_PENDING_ATTEMPTS, failed, open);
+        assertFalse(expired.retry);
+        assertFalse(expired.keepPending);
+        assertArrayEquals(failed, expired.failureDisplays);
+        assertFalse(StageReclaimPolicy.decide(false, false, false, 0, failed, open).retry);
+    }
+
     @Test
     public void hostPendingRetriesWithStagedBackoffAndKeepsPending() {
         int[] open = {11, 12};
@@ -81,5 +94,25 @@ public class StageReclaimPolicyTest {
         assertFalse(StageReclaimPolicy.shouldWakeReconciledDisplay(false, true, false));
         assertFalse(StageReclaimPolicy.shouldWakeReconciledDisplay(true, false, false));
         assertFalse(StageReclaimPolicy.shouldWakeReconciledDisplay(true, true, true));
+    }
+
+    @Test
+    public void physicalHandoffReconcilesImmediatelyWhenMovedButBringToFrontFailedInForeground() {
+        assertEquals(StageReclaimPolicy.PhysicalHandoffAction.MARK_PENDING,
+                StageReclaimPolicy.afterPhysicalHandoff(true, true, true, false, true, false, false, false, true, false));
+        assertEquals(StageReclaimPolicy.PhysicalHandoffAction.NONE,
+                StageReclaimPolicy.afterPhysicalHandoff(false, false, true, false, true, false, false, false, true, false));
+        assertEquals(StageReclaimPolicy.PhysicalHandoffAction.RECONCILE_NOW,
+                StageReclaimPolicy.afterPhysicalHandoff(false, true, true, false, true, false, false, false, true, false));
+        assertEquals(StageReclaimPolicy.PhysicalHandoffAction.MARK_PENDING,
+                StageReclaimPolicy.afterPhysicalHandoff(false, true, true, false, false, false, false, false, true, false));
+        assertEquals(StageReclaimPolicy.PhysicalHandoffAction.MARK_PENDING,
+                StageReclaimPolicy.afterPhysicalHandoff(false, true, true, false, true, false, false, true, true, false));
+        assertEquals(StageReclaimPolicy.PhysicalHandoffAction.MARK_PENDING,
+                StageReclaimPolicy.afterPhysicalHandoff(false, true, true, false, true, false, false, false, true, true));
+        assertEquals(StageReclaimPolicy.PhysicalHandoffAction.NONE,
+                StageReclaimPolicy.afterPhysicalHandoff(false, true, false, false, true, false, false, false, true, false));
+        assertEquals(StageReclaimPolicy.PhysicalHandoffAction.NONE,
+                StageReclaimPolicy.afterPhysicalHandoff(false, true, true, true, true, false, false, false, true, false));
     }
 }

@@ -33,4 +33,29 @@ public final class AdbPrerequisitesTest {
         assertFalse(AdbPrerequisites.needsSecureInputGuide("HONOR"));
         assertFalse(AdbPrerequisites.needsSecureInputGuide("Google"));
     }
+    @Test public void launchFailureHintDistinguishesRootAdbNonPrimaryUserAndMissingBinary(){
+        String rootHint=AdbPrerequisites.launchFailureHint(41,"Use a standard ADB shell for this activation (uid=0)",true);
+        assertNotNull(rootHint);
+        assertTrue(rootHint.contains("UID 0"));
+        assertTrue(rootHint.contains("Root 调试"));
+
+        String nonShellHint=AdbPrerequisites.launchFailureHint(41,"Use a standard ADB shell for this activation (uid=1000)",true);
+        assertNotNull(nonShellHint);
+        assertFalse(nonShellHint.contains("UID 0"));
+        assertTrue(nonShellHint.contains("UID 2000"));
+
+        String secondaryUserHint=AdbPrerequisites.launchFailureHint(42,"OpenWorkbench is not installed",false);
+        assertNotNull(secondaryUserHint);
+        assertTrue(secondaryUserHint.contains("手机分身"));
+
+        String missingApkHint=AdbPrerequisites.launchFailureHint(42,"OpenWorkbench is not installed",true);
+        assertNotNull(missingApkHint);
+        assertTrue(missingApkHint.contains("未找到纸飞工作台安装包"));
+
+        String missingBinaryHint=AdbPrerequisites.launchFailureHint(43,"app_process is unavailable",true);
+        assertNotNull(missingBinaryHint);
+        assertTrue(missingBinaryHint.contains("app_process"));
+
+        assertNull(AdbPrerequisites.launchFailureHint(1,"unexpected error",true));
+    }
 }

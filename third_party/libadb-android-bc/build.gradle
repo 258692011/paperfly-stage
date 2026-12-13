@@ -2,7 +2,7 @@ plugins { id 'com.android.library' }
 android {
     namespace 'io.github.muntashirakon.adb'
     compileSdk 34
-    defaultConfig { minSdk 30 }
+    defaultConfig { minSdk 29 }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     testOptions { unitTests.returnDefaultValues = true }
 }

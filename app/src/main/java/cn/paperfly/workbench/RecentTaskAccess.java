@@ -172,10 +172,11 @@ final class RecentTaskAccess {
     boolean restoreMovedTask(ComponentName component, int taskId, Object token, int display,
                              LiveCanvasArea area, boolean remainHidden, int targetUser,
                              long[] revealAtNanos) throws Exception {
-        if (taskId < 0 || token == null) return false;
+        boolean requireToken = PlatformCapabilities.requiresStackToken(Build.VERSION.SDK_INT);
+        if (taskId < 0 || (requireToken && token == null)) return false;
         LiveTaskCompat tasks = LiveTaskCompat.connect();
         LiveTaskCompat.Root source = standalone(tasks, component, taskId, targetUser);
-        if (source == null || !token.equals(source.token) || !tasks.rootsOnDisplay(display).isEmpty())
+        if (source == null || (requireToken && !token.equals(source.token)) || !tasks.rootsOnDisplay(display).isEmpty())
             return false;
         restoreOnDisplay(tasks, component, source, display, area, true, remainHidden, targetUser, revealAtNanos);
         return true;
@@ -188,13 +189,24 @@ final class RecentTaskAccess {
     boolean moveTaskToOwnedDisplay(ComponentName component, int taskId, Object token,
                                    int sourceDisplay, int targetDisplay, LiveCanvasArea area,
                                    boolean remainHidden, int targetUser) throws Exception {
-        if (component == null || taskId < 0 || token == null || sourceDisplay == targetDisplay || targetDisplay <= 0) {
+        boolean requireToken = PlatformCapabilities.requiresStackToken(Build.VERSION.SDK_INT);
+        if (component == null || taskId < 0 || (requireToken && token == null)
+                || sourceDisplay == targetDisplay || targetDisplay <= 0) {
             return false;
         }
         checkUser();
         LiveTaskCompat tasks = LiveTaskCompat.connect();
         LiveTaskCompat.Root source = standaloneOnDisplay(tasks, component, taskId, sourceDisplay, targetUser);
-        if (source == null || !token.equals(source.token)) return false;
+        if (source == null || (requireToken && !token.equals(source.token))) return false;
+        if (!PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)) {
+            tasks.moveRootToDisplay(source, targetDisplay);
+            if (!awaitTaskArrival(tasks, targetDisplay, taskId, targetUser, null, component, false)) {
+                throw new IllegalStateException("归位后无法核实应用任务");
+            }
+            android.util.Log.i("WorkbenchLive", "HANDOFF_MOVE_LEGACY task=" + taskId
+                    + " from=" + sourceDisplay + " to=" + targetDisplay);
+            return true;
+        }
         LiveTaskTransaction transactions = new LiveTaskTransaction();
         boolean moveThroughDisplay = area == null || sourceDisplay > 0
                 || LiveCanvasPolicy.lenovoY700Gen4OnApi36(Build.MANUFACTURER, Build.DEVICE, Build.VERSION.SDK_INT);
@@ -248,6 +260,19 @@ final class RecentTaskAccess {
         // Only the final target configuration should be delivered when it becomes visible.
         checkUser();
         int id = source.id;
+        if (!PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)) {
+            LiveTaskCompat.Root fresh = standalone(tasks, component, id, targetUser);
+            if (fresh == null) throw new IllegalStateException("接续前后台任务已变化");
+            if (requireEmpty && !tasks.rootsOnDisplay(display).isEmpty()) {
+                throw new IllegalStateException("接续前目标显示器已包含任务");
+            }
+            if (revealAtNanos != null && revealAtNanos.length > 0) {
+                revealAtNanos[0] = System.nanoTime();
+            }
+            tasks.moveRootToDisplay(fresh, display);
+            android.util.Log.i("WorkbenchLive", "RESTORE_LEGACY task=" + id + " display=" + display);
+            return id;
+        }
         Object token=source.token;
         if(token==null)throw new IllegalStateException("后台任务令牌不可用");
         String sourceModeName = source.windowingModeName();
@@ -358,11 +383,19 @@ final class RecentTaskAccess {
     private static boolean awaitTaskArrival(LiveTaskCompat tasks, int targetDisplay, int taskId,
                                             int targetUser, Object token, ComponentName component)
             throws Exception {
+        return awaitTaskArrival(tasks, targetDisplay, taskId, targetUser, token, component, true);
+    }
+
+    private static boolean awaitTaskArrival(LiveTaskCompat tasks, int targetDisplay, int taskId,
+                                            int targetUser, Object token, ComponentName component,
+                                            boolean requireToken)
+            throws Exception {
         LiveTaskCompat.Root arrived = LiveLaunchPolicy.awaitRoot(
                 new LiveLaunchPolicy.SettleBackend<LiveTaskCompat.Root>() {
                     @Override public LiveTaskCompat.Root pollOnce() throws Exception {
                         for (LiveTaskCompat.Root root : tasks.rootsOnDisplay(targetDisplay)) {
-                            if (root.id == taskId && root.userId == targetUser && token.equals(root.token)
+                            if (root.id == taskId && root.userId == targetUser
+                                    && (!requireToken || (token != null && token.equals(root.token)))
                                     && root.baseActivity != null
                                     && component.getPackageName().equals(root.baseActivity.getPackageName())) {
                                 return root;

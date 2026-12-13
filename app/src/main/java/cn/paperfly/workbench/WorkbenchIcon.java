@@ -11,7 +11,8 @@ import android.graphics.drawable.Drawable;
 final class WorkbenchIcon extends Drawable {
     enum Kind { BACK, MORE, CLOSE, FULLSCREEN, APPS, COLLECTION, APPEARANCE, SPLIT, MEMORY,
         REMOVE, EXIT, PLUS, CHECK, NEXT, SAVE, RENAME, SHORTCUT, TRASH, IMAGE, MENU, SWITCH_MODE, MULTITASK, LAYOUT_GRID,
-        FOLDER, SEARCH, SORT, CHEVRON_DOWN, LIVE, DOCK, KEYBOARD, RESIZE, SCREEN_ON, SIDEBAR }
+        FOLDER, SEARCH, SORT, CHEVRON_DOWN, LIVE, DOCK, KEYBOARD, RESIZE, SCREEN_ON, SIDEBAR, PHYSICAL_SCREEN,
+        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE }
     private final Kind kind;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path=new Path();
@@ -68,6 +69,28 @@ final class WorkbenchIcon extends Drawable {
                 canvas.drawRoundRect(3.5f,4.5f,20.5f,19.5f,2.5f,2.5f,paint);
                 canvas.drawLine(9f,4.5f,9f,19.5f,paint);
                 break;
+            case RAIL_BOTTOM:
+                canvas.scale(1f,-1f,12f,12f);
+                // fall through
+            case RAIL_TOP:
+                canvas.drawRoundRect(3.5f,4.5f,20.5f,19.5f,2.6f,2.6f,paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawRoundRect(5.8f,6.6f,18.2f,9.4f,1.2f,1.2f,paint);
+                break;
+            case RAIL_LEFT:
+                canvas.drawRoundRect(3.5f,4.5f,20.5f,19.5f,2.6f,2.6f,paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawRoundRect(5.8f,6.8f,9.0f,17.2f,1.2f,1.2f,paint);
+                break;
+            case RAIL_RIGHT:
+                canvas.drawRoundRect(3.5f,4.5f,20.5f,19.5f,2.6f,2.6f,paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawRoundRect(15.0f,6.8f,18.2f,17.2f,1.2f,1.2f,paint);
+                break;
+            case RAIL_HIDE:
+                canvas.drawRoundRect(3.5f,4.5f,20.5f,19.5f,2.6f,2.6f,paint);
+                canvas.drawRoundRect(6.5f,7.5f,17.5f,16.5f,1.4f,1.4f,paint);
+                break;
             case COLLECTION: canvas.drawRoundRect(3.5f,7.5f,16.5f,20,2.5f,2.5f,paint);line(canvas,7.5f,4,19.5f,4,20.5f,5,20.5f,16.5f);break;
             case FOLDER: line(canvas,4,7,9.5f,7,11.5f,9,20,9,20,18.5f,4,18.5f,4,7);break;
             case SEARCH: canvas.drawCircle(10.5f,10.5f,6,paint);canvas.drawLine(15,15,19.5f,19.5f,paint);break;
@@ -85,6 +108,12 @@ final class WorkbenchIcon extends Drawable {
             case SHORTCUT: line(canvas,13,4,20,4,20,11);canvas.drawLine(20,4,10,14,paint);line(canvas,8,5,4,5,4,20,19,20,19,16);break;
             case TRASH: line(canvas,5,7,19,7);line(canvas,7,7,8,20,16,20,17,7);line(canvas,9,7,9,4,15,4,15,7);canvas.drawLine(11,10,11,16,paint);canvas.drawLine(14,10,14,16,paint);break;
             case IMAGE: canvas.drawRoundRect(3,4,21,20,2.5f,2.5f,paint);canvas.drawCircle(8,9,1.5f,paint);line(canvas,4,18,10,12,14,16,17,13,20,16);break;
+            case PHYSICAL_SCREEN:
+                canvas.drawRoundRect(4.8f,3.0f,19.2f,21.0f,2.8f,2.8f,paint);
+                canvas.drawLine(9.4f,18.3f,14.6f,18.3f,paint);
+                line(canvas,8.4f,9.8f,8.4f,6.8f,11.4f,6.8f);
+                line(canvas,15.6f,11.8f,15.6f,14.8f,12.6f,14.8f);
+                break;
         }
         canvas.restoreToCount(save);
     }

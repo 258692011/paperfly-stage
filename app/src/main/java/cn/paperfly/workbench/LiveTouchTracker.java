@@ -8,9 +8,9 @@ import java.util.Map;
  *
  * <p>Android's InputDispatcher/InputVerifier tracks active pointers per (displayId, DeviceId(-1)).
  * If an injected stream loses its closing UP/CANCEL or receives an ACTION_CANCEL with stale pointer
- * IDs (e.g. a pointer that already lifted in ACTION_POINTER_UP), InputVerifier permanently rejects
- * future DOWN/MOVE/UP events on that display. Tracking only transition events keeps ACTION_MOVE at
- * zero allocation and zero work while allowing exact recovery ACTION_CANCEL synthesis.
+ * IDs (e.g. a pointer that already lifted in ACTION_POINTER_UP), InputVerifier can reject
+ * future DOWN/MOVE/UP events on that display. Only transitions change the pointer set.
+ * MOVE can refresh an accepted pen stroke without rebuilding the pointer snapshot.
  */
 final class LiveTouchTracker {
     static final int MAX_POINTERS = 10;
@@ -79,14 +79,27 @@ final class LiveTouchTracker {
         final float[] xs = new float[MAX_POINTERS];
         final float[] ys = new float[MAX_POINTERS];
         final int[] toolTypes = new int[MAX_POINTERS];
+        final int displayId;
+        DisplayState(int displayId) { this.displayId = displayId; }
+
         int count;
+        boolean stylus;
         long downTime;
+        long lastStylusEventTime;
         int source;
         int metaState;
         int buttonState;
     }
 
     private final Map<Integer, DisplayState> displays = new HashMap<>();
+
+    // All calls are serialized by LiveWindowEngine. Avoid boxing the display key on every MOVE.
+    private DisplayState recent;
+
+    private DisplayState lookup(int displayId) {
+        if (recent == null || recent.displayId != displayId) recent = displays.get(displayId);
+        return recent;
+    }
 
     static boolean isTrackedTransition(int actionMasked) {
         return actionMasked == ACTION_DOWN
@@ -127,8 +140,32 @@ final class LiveTouchTracker {
     }
 
     boolean hasActivePointers(int displayId) {
-        DisplayState state = displays.get(displayId);
+        DisplayState state = lookup(displayId);
         return state != null && state.count > 0;
+    }
+
+    boolean hasActiveStylus(int displayId) {
+        DisplayState state = lookup(displayId);
+        return state != null && state.stylus;
+    }
+
+    boolean ignoresTouch(int displayId, boolean incomingStylus, int action, long eventTime) {
+        if (incomingStylus) return false;
+        DisplayState state = lookup(displayId);
+        return state != null && StylusInputPolicy.decideStream(state.count > 0, state.stylus,
+                state.lastStylusEventTime, false, action, eventTime) == StylusInputPolicy.StreamDecision.IGNORE;
+    }
+
+    long lastStylusEventTime(int displayId) {
+        DisplayState state = lookup(displayId);
+        return state != null ? state.lastStylusEventTime : 0L;
+    }
+
+    void noteStylusActivity(int displayId, long eventTimeMs) {
+        DisplayState state = lookup(displayId);
+        if (state != null && state.stylus) {
+            state.lastStylusEventTime = eventTimeMs;
+        }
     }
 
     boolean needsCancelBefore(int displayId, int actionMasked) {
@@ -161,7 +198,7 @@ final class LiveTouchTracker {
     }
 
     boolean matchesActivePointers(int displayId, int pointerCount, PointerIdReader ids) {
-        DisplayState state = displays.get(displayId);
+        DisplayState state = lookup(displayId);
         if (state == null || state.count <= 0 || state.count != pointerCount || ids == null) {
             return false;
         }
@@ -178,7 +215,7 @@ final class LiveTouchTracker {
     }
 
     CancelSpec snapshotCancel(int displayId) {
-        DisplayState state = displays.get(displayId);
+        DisplayState state = lookup(displayId);
         if (state == null || state.count <= 0) return null;
         int n = state.count;
         int[] ids = new int[n];
@@ -218,73 +255,54 @@ final class LiveTouchTracker {
         int pointerCount = Math.min(event.pointerCount(), MAX_POINTERS);
         if (pointerCount <= 0) return;
 
-        DisplayState state = displays.get(displayId);
+        DisplayState state = lookup(displayId);
         if (state == null) {
-            state = new DisplayState();
+            state = new DisplayState(displayId);
+            recent = state;
             displays.put(displayId, state);
         }
 
-        if (actionMasked == ACTION_DOWN) {
+        if (actionMasked == ACTION_DOWN || state.count == 0) {
             state.downTime = event.downTime();
-            state.source = event.source();
-            state.metaState = event.metaState();
-            state.buttonState = event.buttonState();
-            state.pointerIds[0] = event.pointerId(0);
-            state.xs[0] = event.x(0);
-            state.ys[0] = event.y(0);
-            state.toolTypes[0] = event.toolType(0);
-            state.count = 1;
-            return;
+            state.lastStylusEventTime = 0L;
         }
-
-        if (actionMasked == ACTION_POINTER_DOWN) {
-            if (state.count == 0) {
-                state.downTime = event.downTime();
-                state.source = event.source();
-            }
-            state.metaState = event.metaState();
-            state.buttonState = event.buttonState();
-            int out = 0;
-            for (int i = 0; i < pointerCount && out < MAX_POINTERS; i++) {
-                state.pointerIds[out] = event.pointerId(i);
-                state.xs[out] = event.x(i);
-                state.ys[out] = event.y(i);
-                state.toolTypes[out] = event.toolType(i);
-                out++;
-            }
-            state.count = out;
-            return;
+        state.source = event.source();
+        state.metaState = event.metaState();
+        state.buttonState = event.buttonState();
+        int skip = actionMasked == ACTION_POINTER_UP ? event.actionIndex() : -1;
+        if (actionMasked == ACTION_DOWN) pointerCount = 1;
+        int out = 0;
+        state.stylus = false;
+        for (int i = 0; i < pointerCount; i++) {
+            if (i == skip) continue;
+            state.pointerIds[out] = event.pointerId(i);
+            state.xs[out] = event.x(i);
+            state.ys[out] = event.y(i);
+            state.toolTypes[out] = event.toolType(i);
+            state.stylus |= StylusInputPolicy.isStylusPointer(state.toolTypes[out], state.source);
+            out++;
         }
-
-        if (actionMasked == ACTION_POINTER_UP) {
-            int skip = event.actionIndex();
-            int out = 0;
-            for (int i = 0; i < pointerCount && out < MAX_POINTERS; i++) {
-                if (i == skip) continue;
-                state.pointerIds[out] = event.pointerId(i);
-                state.xs[out] = event.x(i);
-                state.ys[out] = event.y(i);
-                state.toolTypes[out] = event.toolType(i);
-                out++;
-            }
-            state.metaState = event.metaState();
-            state.buttonState = event.buttonState();
-            state.count = out;
-        }
+        state.count = out;
+        if (!state.stylus) state.lastStylusEventTime = 0L;
+        else if (state.lastStylusEventTime == 0L) state.lastStylusEventTime = state.downTime;
     }
 
     void clear(int displayId) {
-        DisplayState state = displays.get(displayId);
+        DisplayState state = lookup(displayId);
         if (state != null) {
             state.count = 0;
+            state.stylus = false;
+            state.lastStylusEventTime = 0L;
         }
     }
 
     void forget(int displayId) {
+        if (recent != null && recent.displayId == displayId) recent = null;
         displays.remove(displayId);
     }
 
     void clearAll() {
+        recent = null;
         displays.clear();
     }
 

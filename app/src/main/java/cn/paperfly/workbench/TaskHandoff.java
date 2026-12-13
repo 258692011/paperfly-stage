@@ -18,6 +18,66 @@ final class TaskHandoff {
         void moveToMain(Task task) throws Exception;
         void restoreBehind(List<Task> tasks) throws Exception;
     }
+    interface ForegroundBackend {
+        List<Task> snapshot() throws Exception;
+        void prepareForForeground(Task task) throws Exception;
+        void moveToMain(Task task) throws Exception;
+        void bringToFront(Task task) throws Exception;
+    }
+    static final class ForegroundResult {
+        final Task task;
+        final boolean movedToMain;
+        final boolean broughtToFront;
+        final Throwable failure;
+
+        private ForegroundResult(Task task,boolean movedToMain,boolean broughtToFront,Throwable failure){
+            this.task=task;
+            this.movedToMain=movedToMain;
+            this.broughtToFront=broughtToFront;
+            this.failure=failure;
+        }
+        static ForegroundResult notFound(){return new ForegroundResult(null,false,false,null);}
+        static ForegroundResult movedAndFront(Task task){return new ForegroundResult(task,true,true,null);}
+        static ForegroundResult movedButFrontFailed(Task task,Throwable failure){
+            return new ForegroundResult(task,true,false,failure);
+        }
+    }
+    static ForegroundResult handoffToMainForeground(int displayId,int expectedUserId,int expectedTaskId,
+            Object expectedToken,ForegroundBackend backend)throws Exception{
+        if(displayId<=0||expectedUserId<0||backend==null)return ForegroundResult.notFound();
+        boolean hasExpectedId=expectedTaskId>=0;
+        boolean hasExpectedToken=expectedToken!=null;
+        if(hasExpectedId!=hasExpectedToken)return ForegroundResult.notFound();
+        boolean requireExact=hasExpectedId;
+        Task exact=null;
+        Task single=null;
+        boolean ambiguous=false;
+        for(Task task:backend.snapshot()){
+            if(task==null||task.display!=displayId||task.user!=expectedUserId
+                    ||task.id<0||task.token==null)continue;
+            if(requireExact){
+                if(task.id==expectedTaskId&&Objects.equals(task.token,expectedToken)){
+                    exact=task;
+                    break;
+                }
+                continue;
+            }
+            if(single!=null)ambiguous=true;
+            single=task;
+        }
+        Task selected=requireExact?exact:(ambiguous?null:single);
+        if(selected==null)return ForegroundResult.notFound();
+        backend.prepareForForeground(selected);
+        backend.moveToMain(selected);
+        try{
+            backend.bringToFront(selected);
+            return ForegroundResult.movedAndFront(selected);
+        }catch(Exception|LinkageError failure){
+            // Once moveToMain returns, the move has been submitted; return the verified original
+            // identity even if post-move verification or bring-to-front fails so reclaim stays intact.
+            return ForegroundResult.movedButFrontFailed(selected,failure);
+        }
+    }
     static void returnBehind(Map<Integer,Integer> ownedDisplays,Backend backend)throws Exception{
         List<Task> selected=new ArrayList<>();
         for(Task task:backend.snapshot()){

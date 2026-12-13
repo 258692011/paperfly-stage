@@ -13,8 +13,14 @@ public class InputPolicyTest {
           InputPolicy.SOURCE_TOUCHPAD,
           InputPolicy.SOURCE_TOUCHSCREEN | InputPolicy.SOURCE_STYLUS,
           InputPolicy.SOURCE_TOUCHSCREEN | InputPolicy.SOURCE_BLUETOOTH_STYLUS,
-          InputPolicy.SOURCE_TOUCHPAD | InputPolicy.SOURCE_STYLUS
+          InputPolicy.SOURCE_TOUCHPAD | InputPolicy.SOURCE_STYLUS,
+          InputPolicy.SOURCE_TOUCHSCREEN | InputPolicy.SOURCE_STYLUS | InputPolicy.SOURCE_KEYBOARD,
+          InputPolicy.SOURCE_BLUETOOTH_STYLUS | InputPolicy.SOURCE_KEYBOARD
   }) assertTrue("source 0x"+Integer.toHexString(source),InputPolicy.allowedPointerSource(source));
+  assertEquals(InputPolicy.SOURCE_TOUCHSCREEN | InputPolicy.SOURCE_STYLUS,
+          InputPolicy.normalizedPointerSource(InputPolicy.SOURCE_TOUCHSCREEN | InputPolicy.SOURCE_STYLUS | InputPolicy.SOURCE_KEYBOARD));
+  assertEquals(InputPolicy.SOURCE_TOUCHSCREEN,
+          InputPolicy.normalizedPointerSource(InputPolicy.SOURCE_TOUCHSCREEN));
  }
  @Test public void nonPointerAndDisallowedSourcesAreRejected(){
   for(int source:new int[]{

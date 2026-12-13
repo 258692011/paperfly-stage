@@ -28,6 +28,10 @@ final class CanvasBudget {
         Reservation removed=reservations.remove(windowId);
         if(removed!=null)used-=removed.pixels;
     }
+    void clear(){
+        reservations.clear();
+        used=0;
+    }
     private static final class Reservation{
         final boolean nativePixels;final long pixels;
         Reservation(boolean nativePixels,long pixels){this.nativePixels=nativePixels;this.pixels=pixels;}
