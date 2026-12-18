@@ -5,6 +5,7 @@ import cn.paperfly.workbench.model.AppTarget;
 import cn.paperfly.workbench.model.DockEntry;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
 import cn.paperfly.workbench.model.MenuPreferences;
+import cn.paperfly.workbench.model.DesktopGestures;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceOptions;
 import cn.paperfly.workbench.model.WindowPlacement;
@@ -27,13 +28,20 @@ import java.util.UUID;
 
 /** Versioned local format. New fields require a schema migration, not silent fallback. */
 public final class WorkspaceCodec {
-    public static final int SCHEMA_VERSION = 24;
+    private static final int UNIFIED_PREFERENCES = 27;
+    public static final int SCHEMA_VERSION = UNIFIED_PREFERENCES;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         try {
             JSONObject root = new JSONObject(json);
-            int version = root.getInt("schemaVersion");
+            Object rawVersion = root.get("schemaVersion");
+            if (!(rawVersion instanceof Integer)) throw new IllegalArgumentException("Invalid schema version");
+            int version = (Integer) rawVersion;
             if (version < 1 || version > SCHEMA_VERSION) throw new IOException("工作台数据版本不受支持，请使用对应版本的 App");
+            if (version == 25 || version == 26) {
+                migrateDevelopmentFields(root, version);
+                version = UNIFIED_PREFERENCES;
+            }
             List<WorkspaceDefinition> saved = new ArrayList<>();
             JSONArray items = root.getJSONArray("saved");
             for (int i = 0; i < items.length(); i++) saved.add(readDefinition(items.getJSONObject(i),version));
@@ -51,13 +59,59 @@ public final class WorkspaceCodec {
             if (version >= 15) {
                 Map<String, AppDisplayProfile> profiles = readDisplayProfiles(root.getJSONObject("displayProfiles"));
                 return new WorkspaceLibrary(readDefinition(root.getJSONObject("current"), version), saved, choices,
-                        (Boolean) autoImport, menuPreferences, profiles, reloadAppPolicy, imeWidthCompat);
+                        (Boolean) autoImport, menuPreferences, profiles, reloadAppPolicy, imeWidthCompat,
+                        version >= UNIFIED_PREFERENCES ? DesktopGestures.valueOf(requiredString(root, "desktopGestures"))
+                                : DesktopGestures.OFF);
             }
             return new WorkspaceLibrary(readDefinition(root.getJSONObject("current"),version), saved, choices,
                     (Boolean) autoImport, menuPreferences);
         } catch (JSONException | IllegalArgumentException error) {
             throw new IOException("工作台配置无法读取，原文件已保留", error);
         }
+    }
+
+    // Three independent development builds used 25. Only the gesture branch advanced to 26.
+    // Normalize the parsed document only. The repository commits after validating the entire library.
+    private void migrateDevelopmentFields(JSONObject root, int version) throws JSONException {
+        JSONObject menu = root.getJSONObject("menuPreferences");
+        JSONObject currentStyle = root.getJSONObject("current").getJSONObject("style");
+        boolean hasMode = menu.has("screenOnMode");
+        boolean hasFlatRail = currentStyle.has("flatRail");
+        boolean hasGestures = root.has("desktopGestures");
+        if (!hasMode && !hasFlatRail && !hasGestures) {
+            throw new IllegalArgumentException("Unrecognized development schema");
+        }
+        if (!hasMode) {
+            MenuPreferences.ScreenOnMode mode = legacyScreenMode(menu, version);
+            menu.remove("keepScreenOn");
+            menu.put("screenOnMode", mode.name());
+        }
+        if (!hasFlatRail) {
+            currentStyle.put("flatRail", false);
+            JSONArray saved = root.getJSONArray("saved");
+            for (int i = 0; i < saved.length(); i++) {
+                JSONObject style = saved.getJSONObject(i).getJSONObject("style");
+                if (style.has("flatRail")) throw new IllegalArgumentException("Inconsistent rail format");
+                style.put("flatRail", false);
+            }
+        }
+        if (version == 25) {
+            DesktopGestures gestures = DesktopGestures.OFF;
+            if (hasGestures) {
+                // Retired edge-hold does not grant permission for corner or pinch.
+                switch (requiredString(root, "desktopGestures")) {
+                    case "OFF": case "EDGE": break;
+                    case "THREE": case "BOTH": gestures = DesktopGestures.THREE; break;
+                    default: throw new IllegalArgumentException("Invalid legacy desktop gesture");
+                }
+            }
+            root.put("desktopGestures", gestures.name());
+        }
+    }
+
+    private MenuPreferences.ScreenOnMode legacyScreenMode(JSONObject menu, int version) throws JSONException {
+        return version >= 19 && requiredBoolean(menu, "keepScreenOn")
+                ? MenuPreferences.ScreenOnMode.ALWAYS : MenuPreferences.ScreenOnMode.PRIMARY;
     }
 
     public String encode(WorkspaceLibrary library) throws IOException {
@@ -84,18 +138,22 @@ public final class WorkspaceCodec {
                     .put("displayProfiles", profiles)
                     .put("imeWidthCompat", imeCompat)
                     .put("autoImportRecentApps", library.autoImportRecentApps)
+                    .put("desktopGestures", library.desktopGestures.name())
                     .put("reloadAppPolicy", library.reloadAppPolicy.name())
                     .put("menuPreferences", writeMenuPreferences(library.menuPreferences)).toString();
         } catch (JSONException error) { throw new IOException("工作台配置无法保存", error); }
     }
 
     private MenuPreferences readMenuPreferences(JSONObject value, int version) throws JSONException {
+        if (version >= UNIFIED_PREFERENCES && value.has("keepScreenOn"))
+            throw new IllegalArgumentException("Conflicting screen modes");
         return new MenuPreferences(
                 requiredBoolean(value, "railKeepActive"),
                 requiredBoolean(value, "workspaceFullscreen"),
                 requiredBoolean(value, "parallelMode"),
                 requiredBoolean(value, "touchGesturesEnabled"),
-                version >= 19 && requiredBoolean(value, "keepScreenOn"),
+                version >= UNIFIED_PREFERENCES ? MenuPreferences.ScreenOnMode.valueOf(requiredString(value, "screenOnMode"))
+                        : legacyScreenMode(value, version),
                 version >= 21 && requiredBoolean(value, "powerOverlay"));
     }
 
@@ -105,7 +163,7 @@ public final class WorkspaceCodec {
                 .put("workspaceFullscreen", preferences.workspaceFullscreen)
                 .put("parallelMode", preferences.parallelMode)
                 .put("touchGesturesEnabled", preferences.touchGesturesEnabled)
-                .put("keepScreenOn", preferences.keepScreenOn)
+                .put("screenOnMode", preferences.screenOnMode.name())
                 .put("powerOverlay", preferences.powerOverlay);
     }
 
@@ -176,7 +234,8 @@ public final class WorkspaceCodec {
                 version>=2?(float)style.getDouble("primaryScale"):1f,version>=2?style.getString("backgroundUri"):"",
                 version>=3?(float)style.getDouble("aspectRatio"):0,version>=4&&style.getBoolean("wallpaperBackground"),
                 WorkspaceStyle.RailEdge.fromFlags(topRailInPhonePortrait,bottomRailInPhonePortrait),railHidden,
-                WorkspaceStyle.RailEdge.fromFlags(topRail,bottomRail));
+                WorkspaceStyle.RailEdge.fromFlags(topRail,bottomRail),
+                version >= UNIFIED_PREFERENCES && requiredBoolean(style, "flatRail"));
         List<WorkspaceCard> cards = new ArrayList<>();
         JSONArray items = value.getJSONArray("cards");
         for (int i = 0; i < items.length(); i++) {
@@ -267,7 +326,7 @@ public final class WorkspaceCodec {
                 .put("maxRailFraction", (double) style.maxRailFraction).put("railRight",style.railRight)
                 .put("cardMode",style.cardMode).put("primaryScale",(double)style.primaryScale).put("backgroundUri",style.backgroundUri).put("aspectRatio",(double)style.aspectRatio)
                 .put("wallpaperBackground",style.wallpaperBackground).put("topRailInPhonePortrait",style.topRailInPhonePortrait)
-                .put("railHidden",style.railHidden).put("topRail",style.topRail)
+                .put("flatRail",style.flatRail).put("railHidden",style.railHidden).put("topRail",style.topRail)
                 .put("bottomRail",style.railEdge==WorkspaceStyle.RailEdge.BOTTOM)
                 .put("bottomRailInPhonePortrait",style.phonePortraitEdge==WorkspaceStyle.RailEdge.BOTTOM);
         JSONArray cards = new JSONArray();

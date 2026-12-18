@@ -5,6 +5,26 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CardSessionTest {
+    @Test public void detachFocusedInstanceReturnsItToFirstRailSlotWithoutChangingSavedRecipe(){
+        AppTarget a=new AppTarget("a/.Main"),b=new AppTarget("00000000-0000-0000-0000-000000000001","a/.Main");
+        AppTarget c=new AppTarget("c/.Main"),side=new AppTarget("side/.Main");
+        WorkspaceCard group=new WorkspaceCard("primary",Arrays.asList(a,b,c),b.id).withSplit(Arrays.asList(.2f,.5f,.3f),2);
+        WorkspaceDefinition saved=new WorkspaceDefinition("preset","test",Arrays.asList(group,WorkspaceCard.single("side",side)),WorkspaceStyle.DEFAULT);
+        WorkspaceDraft draft=new WorkspaceDraft(saved);CardSession s=new CardSession();s.bind(draft);
+        s.add(1,a);s.add(2,b);s.add(3,c);s.add(4,side);
+        assertTrue(s.detach(2));
+        assertEquals(1,s.primary());assertEquals(1,s.slotOf(2));assertEquals(2,s.slotOf(4));
+        assertEquals(Collections.singletonList(b),s.card(2).apps);
+        assertEquals("primary",s.card(1).id);assertEquals(2,s.card(1).axis);
+        assertEquals(Arrays.asList(a,c),s.card(1).apps);
+        assertEquals(.4f,s.card(1).weights.get(0),.0001f);
+        assertFalse(s.detach(2));
+        assertTrue(s.detach(3));assertEquals(1,s.primary());
+        assertEquals(Collections.singletonList(a),s.card(1).apps);
+        assertEquals(Arrays.asList(a,b,c),saved.cards.get(0).apps);
+        assertEquals(b.id,saved.cards.get(0).focusedWindowId);
+    }
+
     @Test public void closeMiddleInstancePreservesFocusWeightsSavedGroupAndRemainingIdentities(){
         AppTarget a=new AppTarget("a/.Main"),b=new AppTarget("00000000-0000-0000-0000-000000000001","a/.Main"),c=new AppTarget("c/.Main"),side=new AppTarget("side/.Main");
         WorkspaceCard group=new WorkspaceCard("split",Arrays.asList(a,b,c),c.id).withSplit(Arrays.asList(.4f,.1f,.5f),1);

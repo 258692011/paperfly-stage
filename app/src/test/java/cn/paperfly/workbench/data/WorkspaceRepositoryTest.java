@@ -1,6 +1,7 @@
 package cn.paperfly.workbench.data;
 
 import cn.paperfly.workbench.model.*;
+import cn.paperfly.workbench.model.MenuPreferences.ScreenOnMode;
 import org.json.JSONObject;
 import org.junit.Test;
 import java.io.IOException;
@@ -663,7 +664,7 @@ public class WorkspaceRepositoryTest {
 
     @Test public void schema15MigratesTopRailInPhonePortraitToEnabledAndPersistsChanges() throws Exception {
         String schema16 = codec.encode(codec.migrateLegacy("[]"));
-        JSONObject schema15 = new JSONObject(schema16).put("schemaVersion", 15);
+        JSONObject schema15 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(schema16), 15);
         schema15.getJSONObject("current").getJSONObject("style").remove("topRailInPhonePortrait");
         Disk disk = new Disk();
         disk.document = schema15.toString();
@@ -746,7 +747,7 @@ public class WorkspaceRepositoryTest {
         }
     }
 
-    @Test public void schema18MigratesKeepScreenOnToDisabledAndPersistsChanges() throws Exception {
+    @Test public void schema18DefaultsToPrimaryAndPersistsChanges() throws Exception {
         String encoded = codec.encode(codec.migrateLegacy("[]"));
         JSONObject schema18 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(encoded), 18);
         assertFalse(schema18.getJSONObject("menuPreferences").has("keepScreenOn"));
@@ -754,22 +755,57 @@ public class WorkspaceRepositoryTest {
         disk.document = schema18.toString();
         WorkspaceRepository repo = new WorkspaceRepository(disk);
         WorkspaceLibrary migrated = repo.load();
-        assertFalse(migrated.menuPreferences.keepScreenOn);
+        assertEquals(ScreenOnMode.PRIMARY, migrated.menuPreferences.screenOnMode);
         assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
 
-        repo.setMenuPreferences(migrated.menuPreferences.withKeepScreenOn(true));
+        repo.setMenuPreferences(migrated.menuPreferences.withScreenOnMode(ScreenOnMode.ALWAYS));
         WorkspaceLibrary persisted = new WorkspaceRepository(disk).load();
-        assertTrue(persisted.menuPreferences.keepScreenOn);
+        assertEquals(ScreenOnMode.ALWAYS, persisted.menuPreferences.screenOnMode);
+    }
 
-        JSONObject missingField = new JSONObject(disk.document);
-        missingField.getJSONObject("menuPreferences").remove("keepScreenOn");
-        disk.document = missingField.toString();
-        assertThrows(IOException.class, () -> new WorkspaceRepository(disk).load());
+    @Test public void oldManualPreferenceMigratesAndVisibleChoiceSurvivesOtherEdits() throws Exception {
+        Disk disk = new Disk();
+        WorkspaceLibrary initial = codec.migrateLegacy(disk.legacy);
+        WorkspaceDefinition saved = new WorkspaceDefinition("preset","学习",initial.current.cards,initial.current.style);
+        String encoded = codec.encode(new WorkspaceLibrary(initial.current, Collections.singletonList(saved)));
+        for (int version : new int[]{19, 24}) {
+            for (boolean manual : new boolean[]{false,true}) {
+                JSONObject old = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(encoded), version);
+                old.getJSONObject("menuPreferences").put("keepScreenOn", manual);
+                disk.document = old.toString();
+                WorkspaceRepository repo = new WorkspaceRepository(disk);
+                MenuPreferences prefs = repo.load().menuPreferences;
+                assertEquals(manual ? ScreenOnMode.ALWAYS : ScreenOnMode.PRIMARY, prefs.screenOnMode);
+                assertFalse(new JSONObject(disk.document).getJSONObject("menuPreferences").has("keepScreenOn"));
+                MenuPreferences next = prefs.withScreenOnMode(ScreenOnMode.VISIBLE).withPowerOverlay(true)
+                        .withTouchGesturesEnabled(false).withWorkspaceFullscreen(true).withParallelMode(true).withRailKeepActive(true);
+                String before = disk.document;
+                disk.fail = true;
+                assertThrows(IOException.class, () -> repo.setMenuPreferences(next));
+                assertEquals(before, disk.document);
+                disk.fail = false;
+                repo.setMenuPreferences(next);
+                WorkspaceLibrary reopened = new WorkspaceRepository(disk).load();
+                assertEquals(ScreenOnMode.VISIBLE, reopened.menuPreferences.screenOnMode);
+                assertEquals("preset", reopened.saved.get(0).id);
+                assertEquals(initial.current.cards.get(0).id, reopened.current.cards.get(0).id);
+            }
+        }
+    }
 
-        JSONObject wrongType = new JSONObject(encoded);
-        wrongType.getJSONObject("menuPreferences").put("keepScreenOn", "yes");
-        disk.document = wrongType.toString();
-        assertThrows(IOException.class, () -> new WorkspaceRepository(disk).load());
+    @Test public void malformedLegacyAndNewScreenPreferencesPreserveOriginalFile() throws Exception {
+        String encoded = codec.encode(codec.migrateLegacy("[]"));
+        for (int version : new int[]{24,WorkspaceCodec.SCHEMA_VERSION}) {
+            for (Object invalid : new Object[]{null, 1, "INVALID"}) {
+                JSONObject root = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(encoded), version);
+                root.getJSONObject("menuPreferences").put(version==24 ? "keepScreenOn" : "screenOnMode", invalid);
+                Disk disk = new Disk();
+                disk.document = root.toString();
+                assertThrows(IOException.class, () -> new WorkspaceRepository(disk).load());
+                assertEquals(root.toString(), disk.document);
+                assertEquals(0, disk.writes);
+            }
+        }
     }
 
     @Test public void schema20MigratesPowerOverlayToDisabledAndPersistsChanges() throws Exception {
@@ -941,6 +977,191 @@ public class WorkspaceRepositoryTest {
             assertThrows(IOException.class, () -> new WorkspaceRepository(broken).load());
             assertEquals(bad.toString(), broken.document);
             assertEquals(0, broken.writes);
+        }
+    }
+
+    @Test public void schema24NeverOptsInAndGesturePreferencesSurviveEditsAndRetry() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("keep", "测试");
+        Disk disk = new Disk();
+        disk.document = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(seed.withSaved(Collections.singletonList(saved)))), 24).toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        assertEquals(DesktopGestures.OFF, repo.load().desktopGestures);
+        String original = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setDesktopGestures(DesktopGestures.ALL));
+        assertEquals(original, disk.document);
+        assertEquals(DesktopGestures.OFF, repo.load().desktopGestures);
+        disk.fail = false;
+        repo.setDesktopGestures(DesktopGestures.ALL);
+        repo.setReloadAppPolicy(ReloadAppPolicy.START_EMPTY);
+        repo.saveCurrent(seed.current);
+        WorkspaceLibrary after = new WorkspaceRepository(disk).load();
+        assertEquals(DesktopGestures.ALL, after.desktopGestures);
+        assertEquals(saved.id, after.saved.get(0).id);
+        assertEquals(seed.current.cards.get(0).id, after.current.cards.get(0).id);
+        for (Object invalid : Arrays.asList(null, "BOTH", "EDGE", 1, true)) {
+            Disk bad = new Disk();
+            bad.document = new JSONObject(disk.document).put("desktopGestures",invalid).toString();
+            assertThrows(IOException.class, () -> new WorkspaceRepository(bad).load());
+            assertEquals(0, bad.writes);
+        }
+    }
+
+    @Test public void desktopGestureSchema25DropsOnlyRetiredEdgeAndNeverOptsIn() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("keep", "组合");
+        String json = codec.encode(seed.withSaved(Collections.singletonList(saved)));
+        for (String mode : Arrays.asList("OFF", "EDGE", "THREE", "BOTH", "ALL", "PINCH", "CORNER")) {
+            Disk disk = new Disk();
+            disk.document = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(json), 25).put("desktopGestures", mode).toString();
+            String original = disk.document;
+            WorkspaceRepository repo = new WorkspaceRepository(disk);
+            if (Arrays.asList("ALL", "PINCH", "CORNER").contains(mode)) {
+                assertThrows(IOException.class, repo::load);
+                assertEquals(0, disk.writes);
+                assertEquals(original, disk.document);
+                continue;
+            }
+            disk.fail = true;
+            assertThrows(IOException.class, repo::load);
+            assertEquals(original, disk.document);
+            disk.fail = false;
+            WorkspaceLibrary migrated = repo.load();
+            assertEquals(mode.equals("THREE") || mode.equals("BOTH") ? DesktopGestures.THREE : DesktopGestures.OFF,
+                    migrated.desktopGestures);
+            assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+            assertEquals(saved.id, migrated.saved.get(0).id);
+            assertEquals(seed.current.cards.get(0).id, migrated.current.cards.get(0).id);
+        }
+        for (DesktopGestures mode : DesktopGestures.values()) {
+            assertEquals(mode, DesktopGestures.of(mode.three, mode.corner, mode.pinch));
+            assertEquals(mode, codec.decode(codec.encode(seed.withDesktopGestures(mode))).desktopGestures);
+        }
+    }
+
+    private JSONObject developmentFixture(int version) throws Exception {
+        AppTarget a = new AppTarget("missing/.Main"), b = new AppTarget("b/.Main");
+        WorkspaceCard group = new WorkspaceCard("split", Arrays.asList(a, b), b.id);
+        WorkspaceDefinition current = new WorkspaceDefinition(WorkspaceDefinition.CURRENT_ID, "草稿",
+                Collections.singletonList(group), WorkspaceStyle.DEFAULT);
+        WorkspaceLibrary seed = new WorkspaceLibrary(current, Collections.singletonList(current.named("preset", "组合")));
+        return cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(codec.encode(seed)), version);
+    }
+
+    private void verifyMigration(JSONObject source, ScreenOnMode mode, DesktopGestures gestures,
+                                 boolean flatCurrent, boolean flatSaved) throws Exception {
+        Disk disk = new Disk();
+        String before = disk.document = source.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(before, disk.document);
+        disk.fail = false;
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(27, new JSONObject(disk.document).getInt("schemaVersion"));
+        assertEquals(1, disk.writes);
+        assertEquals(mode, migrated.menuPreferences.screenOnMode);
+        assertEquals(gestures, migrated.desktopGestures);
+        assertEquals(flatCurrent, migrated.current.style.flatRail);
+        assertEquals(flatSaved, migrated.saved.get(0).style.flatRail);
+        new WorkspaceRepository(disk).load();
+        assertEquals(1, disk.writes);
+
+        repo.saveCurrent(migrated.current.withStyle(migrated.current.style.withCardMode(1)
+                .withRailHidden(true).withRailPosition(false, false, true).withAspectRatio(1.5f)));
+        repo.setMenuPreferences(migrated.menuPreferences.withPowerOverlay(true));
+        repo.setImeWidthCompat("keyboard", ImeWidthCompatChoice.ALIGN_WIDTH);
+        repo.setPortraitChoice("missing", WorkspaceLibrary.PortraitChoice.PORTRAIT);
+        repo.setAutoImportRecentApps(true);
+        repo.rename("preset", "编辑后");
+        WorkspaceLibrary reopened = new WorkspaceRepository(disk).load();
+        assertEquals(mode, reopened.menuPreferences.screenOnMode);
+        assertEquals(gestures, reopened.desktopGestures);
+        assertEquals(flatCurrent, reopened.current.style.flatRail);
+        assertEquals(flatSaved, reopened.saved.get(0).style.flatRail);
+        assertEquals(WorkspaceStyle.CARDS_DEFAULT, reopened.saved.get(0).style.cardMode);
+        assertEquals("preset", reopened.saved.get(0).id);
+        for (WorkspaceDefinition def : Arrays.asList(reopened.current, reopened.saved.get(0))) {
+            WorkspaceCard group = def.cards.get(0);
+            assertEquals("split", group.id);
+            assertEquals(2, group.apps.size());
+            assertEquals("missing/missing.Main", group.apps.get(0).id);
+            assertEquals("b/b.Main", group.focusedWindowId);
+        }
+    }
+
+    @Test public void developmentSchemasMigrateWithoutLosingIndependentSettings() throws Exception {
+        for (ScreenOnMode mode : ScreenOnMode.values()) {
+            JSONObject sleep = developmentFixture(25);
+            JSONObject menu = sleep.getJSONObject("menuPreferences");
+            menu.remove("keepScreenOn");
+            menu.put("screenOnMode", mode.name());
+            verifyMigration(sleep, mode, DesktopGestures.OFF, false, false);
+        }
+        for (boolean flat : new boolean[]{false, true}) {
+            JSONObject rail = developmentFixture(25);
+            rail.getJSONObject("current").getJSONObject("style").put("flatRail", flat);
+            rail.getJSONArray("saved").getJSONObject(0).getJSONObject("style").put("flatRail", !flat);
+            rail.getJSONObject("menuPreferences").put("keepScreenOn", true);
+            verifyMigration(rail, ScreenOnMode.ALWAYS, DesktopGestures.OFF, flat, !flat);
+        }
+        for (DesktopGestures mode : DesktopGestures.values()) {
+            verifyMigration(developmentFixture(26).put("desktopGestures", mode.name()),
+                    ScreenOnMode.PRIMARY, mode, false, false);
+        }
+        JSONObject combined = developmentFixture(25);
+        JSONObject menu = combined.getJSONObject("menuPreferences");
+        menu.remove("keepScreenOn");
+        menu.put("screenOnMode", "VISIBLE");
+        combined.getJSONObject("current").getJSONObject("style").put("flatRail", true);
+        combined.getJSONArray("saved").getJSONObject(0).getJSONObject("style").put("flatRail", false);
+        verifyMigration(combined.put("desktopGestures", "BOTH"), ScreenOnMode.VISIBLE, DesktopGestures.THREE, true, false);
+    }
+
+    private void rejectWithoutWriting(JSONObject source) throws Exception {
+        Disk disk = new Disk();
+        String before = disk.document = source.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        assertThrows(IOException.class, repo::load);
+        assertThrows(IOException.class, () -> repo.setDesktopGestures(DesktopGestures.THREE));
+        assertEquals(0, disk.writes);
+        assertEquals(before, disk.document);
+    }
+
+    @Test public void ambiguousOrDamagedSchemasAreNeverRewritten() throws Exception {
+        rejectWithoutWriting(developmentFixture(25));
+        rejectWithoutWriting(developmentFixture(26));
+        JSONObject missingGesture = developmentFixture(26);
+        missingGesture.getJSONObject("current").getJSONObject("style").put("flatRail", true);
+        missingGesture.getJSONArray("saved").getJSONObject(0).getJSONObject("style").put("flatRail", false);
+        rejectWithoutWriting(missingGesture);
+        for (Object invalid : new Object[]{1, "UNKNOWN", JSONObject.NULL}) {
+            JSONObject sleep = developmentFixture(25);
+            sleep.getJSONObject("menuPreferences").remove("keepScreenOn");
+            sleep.getJSONObject("menuPreferences").put("screenOnMode", invalid);
+            rejectWithoutWriting(sleep);
+        }
+        rejectWithoutWriting(developmentFixture(26).put("desktopGestures", "BOTH"));
+        JSONObject conflicting = developmentFixture(25);
+        conflicting.getJSONObject("menuPreferences").put("screenOnMode", "ALWAYS");
+        rejectWithoutWriting(conflicting);
+        for (int version : new int[]{25, 27}) {
+            for (boolean saved : new boolean[]{false, true}) {
+                for (Object invalid : new Object[]{null, "true", 1, JSONObject.NULL}) {
+                    JSONObject root = developmentFixture(version);
+                    JSONObject currentStyle = root.getJSONObject("current").getJSONObject("style");
+                    JSONObject savedStyle = root.getJSONArray("saved").getJSONObject(0).getJSONObject("style");
+                    currentStyle.put("flatRail", true);
+                    savedStyle.put("flatRail", false);
+                    (saved ? savedStyle : currentStyle).put("flatRail", invalid);
+                    rejectWithoutWriting(root);
+                }
+            }
+        }
+        for (Object version : new Object[]{28, "27", 27.5, 4294967323L}) {
+            rejectWithoutWriting(developmentFixture(27).put("schemaVersion", version));
         }
     }
 }

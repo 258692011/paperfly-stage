@@ -12,10 +12,13 @@ import android.os.Build;
 import android.view.View;
 import android.widget.FrameLayout;
 
+import java.util.function.BooleanSupplier;
+
 /** Reuses the scene's display lists to frost the small region beneath an open Dock folder. */
 final class StageScene extends FrameLayout {
     private static final int BLUR_RADIUS_DP = 18;
     private FolderBackdrop backdrop;
+    private BooleanSupplier mirrorActive;
     private boolean recordingBackdrop;
     private boolean backdropDirty = true;
 
@@ -23,8 +26,15 @@ final class StageScene extends FrameLayout {
         super(context);
     }
 
-    boolean supportsFolderBackdrop() {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isHardwareAccelerated();
+    void setMirrorActiveCheck(BooleanSupplier mirrorActive) {
+        this.mirrorActive = mirrorActive;
+    }
+
+    private boolean supportsFolderBackdrop() {
+        // RenderNode cannot sample a SurfaceView hole. Keep the live mirror in place and
+        // use the folder/orb tint fallback for this opening instead of detaching the layer.
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isHardwareAccelerated()
+                && (mirrorActive == null || !mirrorActive.getAsBoolean());
     }
 
     void setFolderBackdrop(View overlay, int left, int top, int width, int height) {
@@ -63,6 +73,10 @@ final class StageScene extends FrameLayout {
         backdrop.node.discardDisplayList();
         backdropDirty = true;
         invalidate();
+    }
+
+    boolean isFolderBackdropActive() {
+        return backdrop != null && backdrop.overlay != null;
     }
 
     boolean hasFolderBackdrop(Canvas canvas) {

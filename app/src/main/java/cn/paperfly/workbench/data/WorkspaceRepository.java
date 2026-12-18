@@ -4,6 +4,7 @@ import cn.paperfly.workbench.model.AppDisplayProfile;
 import cn.paperfly.workbench.model.DraftReloadFilter;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
 import cn.paperfly.workbench.model.MenuPreferences;
+import cn.paperfly.workbench.model.DesktopGestures;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceDefinition;
 import cn.paperfly.workbench.model.WorkspaceLibrary;
@@ -63,6 +64,11 @@ public final class WorkspaceRepository {
     }
     public synchronized WorkspaceLibrary setAutoImportRecentApps(boolean enabled) throws IOException {
         commit(load().withAutoImportRecentApps(enabled));
+        return library;
+    }
+    public synchronized WorkspaceLibrary setDesktopGestures(DesktopGestures gestures) throws IOException {
+        if (gestures == null) throw new IOException("桌面手势设置无效");
+        commit(load().withDesktopGestures(gestures));
         return library;
     }
     public synchronized WorkspaceLibrary setReloadAppPolicy(ReloadAppPolicy policy) throws IOException {

@@ -6,6 +6,7 @@ import android.os.Looper;
 import cn.paperfly.workbench.model.AppDisplayProfile;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
 import cn.paperfly.workbench.model.MenuPreferences;
+import cn.paperfly.workbench.model.DesktopGestures;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceDefinition;
 import cn.paperfly.workbench.model.WorkspaceLibrary;
@@ -94,6 +95,9 @@ public final class WorkspacePersistence {
     }
     public void setAutoImportRecentApps(boolean enabled, Consumer<WorkspaceLibrary> done, Consumer<String> failed) {
         submit(() -> repository.setAutoImportRecentApps(enabled), done, failed);
+    }
+    public void setDesktopGestures(DesktopGestures gestures, Consumer<WorkspaceLibrary> done, Consumer<String> failed) {
+        submit(() -> repository.setDesktopGestures(gestures), done, failed);
     }
     public void setReloadAppPolicy(ReloadAppPolicy policy, Consumer<WorkspaceLibrary> done, Consumer<String> failed) {
         submit(() -> repository.setReloadAppPolicy(policy), done, failed);

@@ -2,6 +2,7 @@ package cn.paperfly.workbench;
 
 import android.os.Bundle;
 import android.view.Surface;
+import android.view.SurfaceControl;
 import android.view.MotionEvent;
 import android.view.KeyEvent;
 
@@ -40,5 +41,6 @@ interface IWorkbenchService {
     Bundle runningBackgroundApps() = 33;
     Bundle openLiveWindowOnPhysicalDisplay(int displayId, IBinder session) = 34;
     Bundle liveStageWindows(IBinder session) = 35;
+    SurfaceControl mirrorLiveDisplay(int displayId, float cornerRadiusPx, IBinder session) = 36;
     void destroy() = 16777114;
 }

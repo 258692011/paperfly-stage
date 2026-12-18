@@ -72,6 +72,72 @@ public final class LiveSecureWindowWatcherTest {
         return new InputWindowHandle(displayId, 0, 0, 1, 1f);
     }
 
+    private static InputWindowHandle playing(int id) {
+        return new InputWindowHandle(id, 0, ScreenOnPolicy.FLAG_KEEP_SCREEN_ON, 1, 1f);
+    }
+
+    @Test public void screenOnDeduplicatesWindowsAndReleasesOnlyTheStoppedDisplay() {
+        LiveSecureWindowWatcher watcher = newWatcher(33);
+        List<int[]> changes = new ArrayList<>();
+        watcher.setScreenOnListener(changes::add);
+        watcher.trackDisplay(56);
+        watcher.trackDisplay(57);
+        watcher.trackDisplay(58);
+        watcher.ensureRegistered();
+        WindowInfosListener listener = WindowInfosListener.latestCreated();
+        listener.onWindowInfosChanged(new InputWindowHandle[]{playing(0), playing(99)}, null);
+        assertTrue(changes.isEmpty());
+        InputWindowHandle both = playing(57);
+        both.layoutParamsFlags |= SecureWindowPolicy.FLAG_SECURE;
+        InputWindowHandle[] windows = {playing(56), both, playing(56)};
+        listener.onWindowInfosChanged(windows, null);
+        listener.onWindowInfosChanged(windows, null);
+        assertEquals(1, changes.size());
+        assertArrayEquals(new int[]{56, 57}, changes.get(0));
+        assertEquals(SecureWindowPolicy.KIND_NONE, watcher.protectionKind(56));
+        assertEquals(SecureWindowPolicy.KIND_APP_WINDOW, watcher.protectionKind(57));
+        listener.onWindowInfosChanged(new InputWindowHandle[]{normalAppWindow(56), both}, null);
+        assertArrayEquals(new int[]{57}, changes.get(1));
+        watcher.untrackDisplay(58);
+        assertEquals(2, changes.size());
+        watcher.untrackDisplay(57);
+        assertArrayEquals(new int[]{56}, watcher.trackedDisplayIds());
+        assertArrayEquals(new int[0], changes.get(2));
+        listener.onWindowInfosChanged(new InputWindowHandle[]{playing(56)}, null);
+        listener.onWindowInfosChanged(null, null);
+        assertArrayEquals(new int[]{56}, changes.get(3));
+        assertArrayEquals(new int[0], changes.get(4));
+        watcher.unregister();
+    }
+
+    @Test public void screenOnFollowsRegistrationAndIgnoresLateSnapshotsAndRetiredListeners() {
+        LiveSecureWindowWatcher watcher = newWatcher(36);
+        List<int[]> changes = new ArrayList<>();
+        watcher.setScreenOnListener(changes::add);
+        watcher.trackDisplay(80);
+        WindowInfosListener.setOnRegisterHook(listener ->
+                listener.onWindowInfosChanged(new InputWindowHandle[]{playing(80)}, null));
+        watcher.ensureRegistered();
+        LiveSecureWindowWatcher.Bridge first =
+                (LiveSecureWindowWatcher.Bridge) WindowInfosListener.latestCreated();
+        assertArrayEquals(new int[]{80}, changes.get(0));
+        first.applyWindowHandles(new InputWindowHandle[]{normalAppWindow(80)}, false);
+        assertEquals(1, changes.size());
+        watcher.unregister();
+        assertArrayEquals(new int[0], changes.get(1));
+        WindowInfosListener.setOnRegisterHook(null);
+        watcher.ensureRegistered();
+        first.onWindowInfosChanged(new InputWindowHandle[]{playing(80)}, null);
+        assertEquals(2, changes.size());
+        LiveSecureWindowWatcher.Bridge second =
+                (LiveSecureWindowWatcher.Bridge) WindowInfosListener.latestCreated();
+        second.applyWindowHandles(new InputWindowHandle[]{playing(80)}, false);
+        assertArrayEquals(new int[]{80}, changes.get(2));
+        watcher.clearTrackedDisplays();
+        assertArrayEquals(new int[0], changes.get(3));
+        watcher.unregister();
+    }
+
     @Test
     public void bridgeDoesNotShadowFrameworkRegisterOrUnregisterMethods() {
         boolean foundAttach = false;

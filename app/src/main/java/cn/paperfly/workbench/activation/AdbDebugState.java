@@ -12,5 +12,5 @@ final class AdbDebugState {
             read(context,"adb_wifi_enabled"),read(context,"allow_charging_adb"));}
     private static int read(Context context,String key){try{return Settings.Global.getInt(context.getContentResolver(),key,-1);}catch(RuntimeException inaccessible){return -1;}}
     String diagnostic(){return "usb="+usb+" wireless="+wireless+" charging="+charging;}
-    String connectionHint(){return AdbPrerequisites.connectionHint(Build.MANUFACTURER,usb,wireless,charging);}
+    String connectionHint(boolean paired){return AdbPrerequisites.connectionHint(Build.MANUFACTURER,usb,wireless,charging,paired);}
 }

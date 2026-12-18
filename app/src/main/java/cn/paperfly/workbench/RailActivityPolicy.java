@@ -20,6 +20,42 @@ final class RailActivityPolicy {
         }
         int[] displays(){return displays.clone();}
     }
+    /** One wake per preview. A timeout releases only the overlay, never a canvas commit. */
+    static final class PreviewGate {
+        static final long GRACE_MS=600L;
+        private int generation;
+        private long after;
+        private boolean waiting,expired,held;
+        int await(long threshold){
+            after=threshold;
+            waiting=true;
+            held=expired=false;
+            return ++generation;
+        }
+        void holdForResize(long threshold){
+            reset();
+            held=true;
+            after=threshold;
+        }
+        void reset(){
+            generation++;
+            waiting=expired=held=false;
+            after=0L;
+        }
+        boolean held(){return held;}
+        long threshold(){return after;}
+        boolean waiting(){return waiting;}
+        int generation(){return generation;}
+        boolean expire(int ticket){
+            if(!waiting||generation!=ticket)return false;
+            expired=true;
+            return true;
+        }
+        boolean canReveal(int ticket,long timestamp,boolean presentable){
+            return waiting&&generation==ticket&&presentable
+                    &&(expired||StageReenterPolicy.isVerifiedPostThresholdFrame(timestamp,after));
+        }
+    }
     static final class FrameGate {
         private int waitingAfter=-1;
         void reset(){waitingAfter=-1;}

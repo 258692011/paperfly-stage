@@ -1,5 +1,6 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.MenuPreferences.ScreenOnMode;
 import cn.paperfly.workbench.model.WorkspaceStyle;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -194,12 +195,12 @@ final class StageMenuPresentation {
 
     StageMenuPresentation(boolean hasApp, boolean multiMember, boolean fullscreen, boolean railActive) {
         this(hasApp, multiMember, fullscreen, railActive, PlatformCapabilities.ANDROID_11, true, false, false,
-                false, false, WorkspaceStyle.DEFAULT, false);
+                ScreenOnMode.PRIMARY, false, WorkspaceStyle.DEFAULT, false);
     }
 
     StageMenuPresentation(boolean hasApp, boolean multiMember, boolean fullscreen, boolean railActive,
                           int sdkInt, boolean cardCommands, boolean parallelMode,
-                          boolean showPairAxis, boolean keepScreenOn, boolean powerOverlay,
+                          boolean showPairAxis, ScreenOnMode screenOnMode, boolean powerOverlay,
                           WorkspaceStyle style, boolean supportsTopRail) {
         boolean canReturnToPhysical = PlatformCapabilities.supportsWindowTransactions(sdkInt);
         this.parallelMode = parallelMode;
@@ -267,7 +268,7 @@ final class StageMenuPresentation {
         quick.add(new Row(Command.APPEARANCE, parallelMode ? "背景与输入法" : "背景与微调", null,
                 parallelMode ? "壁纸 / 输入法" : "壁纸 / 宽度 / 输入法", false, false, true, false));
         quick.add(new Row(Command.MORE_SETTINGS, "更多设置", null,
-                hasApp && parallelMode && canReturnToPhysical ? "原屏 / Dock / 常亮" : "Dock / 常亮 / 功耗", false, false, true, false));
+                hasApp && parallelMode && canReturnToPhysical ? "原屏 / Dock / 息屏" : "Dock / 息屏 / 功耗", false, false, true, false));
         this.quickActionRows = Collections.unmodifiableList(quick);
 
         List<Row> more = new ArrayList<>();
@@ -278,10 +279,20 @@ final class StageMenuPresentation {
             more.add(new Row(Command.NEW_WINDOW, "多开同应用窗口", null, "独立新建一个同应用窗口", false, false, true, false));
         }
         more.add(new Row(Command.DOCK_SETTINGS, "Dock 栏设置", null, "显示、自动隐藏与固定应用", false, false, true, false));
-        more.add(new Row(Command.KEEP_SCREEN_ON, "屏幕常亮", null, "工作台前台期间保持不息屏（挂机常用）", true, keepScreenOn, true, false));
+        more.add(new Row(Command.KEEP_SCREEN_ON, "息屏策略", null, screenOnLabel(screenOnMode, sdkInt), false, false, true, false));
         more.add(new Row(Command.POWER_OVERLAY, "功耗悬浮胶囊", null, "在角落悬浮显示实时功耗与温度", true, powerOverlay, true, false));
         more.add(new Row(Command.SHORTCUTS, "手势与快捷键", null, "查看多指手势与键盘操作方式", false, false, true, false));
         this.moreRows = Collections.unmodifiableList(more);
+    }
+
+    static String screenOnLabel(ScreenOnMode mode, int sdkInt) {
+        if (sdkInt < 33 && mode != ScreenOnMode.ALWAYS) return "按系统超时息屏";
+        switch (mode) {
+            case PRIMARY: return "跟随主应用";
+            case VISIBLE: return "跟随所有可见应用";
+            case ALWAYS: return "始终常亮";
+            default: throw new AssertionError(mode);
+        }
     }
 
     boolean parallelMode() { return parallelMode; }

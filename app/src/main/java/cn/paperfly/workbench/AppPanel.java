@@ -19,6 +19,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
 import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import android.view.Window;
@@ -145,7 +146,9 @@ final class AppPanel extends Dialog {
     private final List<AppCatalog.Entry> filtered = new ArrayList<>();
     private AppCatalog.Snapshot directory, pendingDirectory;
     private AppListOrder.Mode order = AppListOrder.Mode.NAME;
-    private LinearLayout box, index, searchRow;
+    private LinearLayout box, index, heading, searchRow;
+    private View divider;
+    private boolean workbenchPicker, phoneLandscape, keyboardVisible;
     private EditText search;
     private ImageButton clearSearch;
     private GridView grid;
@@ -179,6 +182,7 @@ final class AppPanel extends Dialog {
     }
 
     AppPanel forWorkbench(Supplier<List<String>> recentComponents) {
+        workbenchPicker = true;
         return bounded().recentApps(recentComponents);
     }
 
@@ -215,10 +219,10 @@ final class AppPanel extends Dialog {
         super.onCreate(saved);
         box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(bounded ? 14 : 28), dp(bounded ? 14 : 14), dp(bounded ? 14 : 28), dp(12));
+        box.setPadding(dp(bounded ? 14 : 28), dp(14), dp(bounded ? 14 : 28), dp(12));
         box.setFocusableInTouchMode(true);
 
-        LinearLayout heading = row();
+        heading = row();
         LinearLayout words = new LinearLayout(activity);
         words.setOrientation(LinearLayout.VERTICAL);
         title = bounded ? WorkbenchUi.text(activity,"",17,INK) : text("",28,INK);
@@ -260,7 +264,7 @@ final class AppPanel extends Dialog {
         heading.setMinimumHeight(dp(bounded ? 38 : 72));
         box.addView(heading, new LinearLayout.LayoutParams(-1,-2));
         if (bounded) {
-            View divider = new View(activity);
+            divider = new View(activity);
             divider.setBackgroundColor(0x16ffffff);
             LinearLayout.LayoutParams dividerLp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)));
             dividerLp.topMargin = dp(10);
@@ -442,19 +446,7 @@ final class AppPanel extends Dialog {
             Rect bounds = WindowCompat.currentWindowBounds(activity);
             WindowInsets hostMetricsInsets = WindowCompat.currentWindowInsets(activity, activity.getWindow().getDecorView());
             Insets safe = WindowCompat.systemBarsAndCutoutInsetsIgnoringVisibility(hostMetricsInsets);
-            int safeWidth = bounds.width() - safe.left - safe.right;
-            int safeHeight = bounds.height() - safe.top - safe.bottom;
-            float density = activity.getResources().getDisplayMetrics().density;
-            boolean phonePortrait = AppPanelGeometry.isPhonePortrait(safeWidth, safeHeight, density);
-            int panelWidth = boundedWidth(safeWidth, safeHeight);
-            int panelHeight = AppPanelGeometry.height(safeHeight, safeHeight, dp(16), phonePortrait);
-            lastWidth = panelWidth;
-            lastHeight = panelHeight;
-            grid.setHorizontalSpacing(dp(AppPanelGeometry.isCompactWidth(panelWidth, density) ? 4 : 8));
-            columns = AppPanelGeometry.columns(panelWidth - box.getPaddingLeft() - box.getPaddingRight(),
-                    density, bounds.width() < bounds.height());
-            grid.setNumColumns(columns);
-            window.setLayout(panelWidth, panelHeight);
+            layoutPanel(bounds.width(), bounds.height(), safe, 0, false);
             return;
         }
         InsetBackdropHost backgroundHost = new InsetBackdropHost(activity);
@@ -511,6 +503,10 @@ final class AppPanel extends Dialog {
                     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
                 }
                 attachBoundedDim();
+                box.setAlpha(0f);
+                box.setTranslationY(dp(5));
+                box.animate().alpha(1f).translationY(0f).setDuration(165)
+                        .setInterpolator(new DecelerateInterpolator()).start();
             }
             fitVisibleArea();
             if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R
@@ -547,24 +543,41 @@ final class AppPanel extends Dialog {
             keyboardBottom = Math.max(keyboardBottom, WindowCompat.imeInsets(insets).bottom);
         }
         boolean keyboard = keyboardBottom > safe.bottom || WindowCompat.isImeVisible(insets, hostDecor);
-        if (subtitle != null) subtitle.setVisibility(keyboard ? View.GONE : View.VISIBLE);
-        if (compact != keyboard) {
-            compact = keyboard;
-            libraryAdapter.notifyDataSetChanged();
-        }
-        updateHintVisibility();
+        layoutPanel(width, height, safe, keyboardBottom, keyboard);
+    }
 
+    private void layoutPanel(int width, int height, Insets safe, int keyboardBottom, boolean keyboard) {
         int panelWidth = width;
         int panelHeight = height;
         float density = activity.getResources().getDisplayMetrics().density;
+        boolean landscape = workbenchPicker && AppPanelGeometry.isPhoneLandscape(width, height, density);
         if (bounded) {
             int safeWidth = width - safe.left - safe.right;
             int safeHeight = height - safe.top - safe.bottom;
             int availableHeight = height - safe.top - Math.max(safe.bottom, keyboardBottom);
-            boolean phonePortrait = AppPanelGeometry.isPhonePortrait(safeWidth, safeHeight, density);
             panelWidth = AppPanelGeometry.width(safeWidth, safeHeight, dp(840), density);
-            panelHeight = AppPanelGeometry.height(safeHeight, availableHeight, dp(16), phonePortrait);
+            panelHeight = landscape
+                    ? AppPanelGeometry.landscapePhoneHeight(availableHeight, dp(16))
+                    : AppPanelGeometry.height(safeHeight, availableHeight, dp(16),
+                            AppPanelGeometry.isPhonePortrait(safeWidth, safeHeight, density));
+            if (phoneLandscape != landscape) {
+                box.setPadding(dp(14), dp(landscape ? 6 : 14), dp(14), dp(landscape ? 6 : 12));
+                divider.setVisibility(landscape ? View.GONE : View.VISIBLE);
+            }
+            if (workbenchPicker && (panelWidth != lastWidth || landscape != phoneLandscape)) {
+                setInlineSearch(landscape && AppPanelGeometry.fitsInlineSearch(panelWidth, density,
+                        activity.getResources().getConfiguration().fontScale));
+            }
+            phoneLandscape = landscape;
         }
+        if (subtitle != null) subtitle.setVisibility(keyboard ? View.GONE : View.VISIBLE);
+        boolean compactTiles = keyboard || landscape;
+        if (compact != compactTiles) {
+            compact = compactTiles;
+            if (!filtered.isEmpty()) libraryAdapter.notifyDataSetChanged();
+        }
+        keyboardVisible = keyboard;
+        updateHintVisibility();
         if (panelWidth != lastWidth || panelHeight != lastHeight) {
             lastWidth = panelWidth;
             lastHeight = panelHeight;
@@ -583,8 +596,21 @@ final class AppPanel extends Dialog {
         }
     }
 
-    private int boundedWidth(int width, int height) {
-        return AppPanelGeometry.width(width, height, dp(840), activity.getResources().getDisplayMetrics().density);
+    private void setInlineSearch(boolean inline) {
+        if (inline == (searchRow.getParent() == heading)) return;
+        boolean focused = search.hasFocus();
+        ((ViewGroup) searchRow.getParent()).removeView(searchRow);
+        if (inline) {
+            // Share the heading with the title (weight 1), before the two action buttons.
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 3);
+            params.setMarginStart(dp(8));
+            heading.addView(searchRow, 1, params);
+        } else {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+            params.topMargin = dp(10);
+            box.addView(searchRow, box.indexOfChild(divider) + 1, params);
+        }
+        if (focused) search.requestFocus();
     }
 
     @Override public void dismiss() {
@@ -624,16 +650,24 @@ final class AppPanel extends Dialog {
         scrim.setBackgroundColor(0x2e080a0e);
         scrim.setTranslationZ(dp(90));
         scrim.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        scrim.setAlpha(0f);
         hostContent.addView(scrim, new ViewGroup.LayoutParams(-1, -1));
+        scrim.animate().alpha(1f).setDuration(150).setInterpolator(new DecelerateInterpolator()).start();
         boundedDim = scrim;
     }
 
     private void detachBoundedDim() {
-        if (boundedDim == null) return;
-        if (boundedDim.getParent() instanceof ViewGroup) {
-            ((ViewGroup) boundedDim.getParent()).removeView(boundedDim);
-        }
+        View scrim = boundedDim;
         boundedDim = null;
+        if (scrim == null) return;
+        scrim.animate().cancel();
+        if (!(scrim.getParent() instanceof ViewGroup)) return;
+        ViewGroup parent = (ViewGroup) scrim.getParent();
+        if (!scrim.isAttachedToWindow() || activity.isFinishing() || activity.isDestroyed()) {
+            parent.removeView(scrim);
+            return;
+        }
+        scrim.animate().alpha(0f).setDuration(115).withEndAction(() -> parent.removeView(scrim)).start();
     }
 
     @Override public void onBackPressed() {
@@ -860,7 +894,7 @@ final class AppPanel extends Dialog {
     }
 
     private void updateHintVisibility() {
-        hint.setVisibility(!compact && hint.length() != 0 ? View.VISIBLE : View.GONE);
+        hint.setVisibility(!keyboardVisible && hint.length() != 0 ? View.VISIBLE : View.GONE);
     }
 
     private void filter(boolean preservePosition) {

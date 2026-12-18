@@ -70,10 +70,12 @@ public final class WirelessActivationService extends Service implements Wireless
         Notification.Action action=new Notification.Action.Builder(null,"输入配对码",pairing).addRemoteInput(input).build();
         Intent cancel=new Intent(this,WirelessActivationService.class).setAction(CANCEL);
         PendingIntent stopping=PendingIntent.getService(this,2,cancel,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+        boolean canPair=!state.busy&&!state.wirelessOff;
+        String detail=canPair&&state.pairingPort!=0?state.message+"\n请保持系统配对弹窗打开，再下拉通知输入配对码。":state.message;
         Notification.Builder builder=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_workbench).setContentTitle("纸飞工作台 · 无线激活")
-                .setContentText(state.message).setStyle(new Notification.BigTextStyle().bigText(state.message+"\n请保持系统配对弹窗打开，再下拉通知输入配对码。"))
-                .setContentIntent(content).setCategory(Notification.CATEGORY_STATUS).setOnlyAlertOnce(!alert).setOngoing(true)
-                .addAction(action);
+                .setContentText(state.message).setStyle(new Notification.BigTextStyle().bigText(detail))
+                .setContentIntent(content).setCategory(Notification.CATEGORY_STATUS).setOnlyAlertOnce(!alert).setOngoing(true);
+        if(canPair)builder.addAction(action);
         if(state.paired&&!state.busy&&state.pairingPort==0){
             Intent connectIntent=new Intent(this,WirelessActivationService.class).setAction(CONNECT);
             PendingIntent connectAction=PendingIntent.getForegroundService(this,4,connectIntent,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);

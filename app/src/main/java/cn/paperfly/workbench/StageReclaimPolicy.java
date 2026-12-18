@@ -28,6 +28,13 @@ final class StageReclaimPolicy {
 
     private StageReclaimPolicy() {}
 
+    enum InterruptedResume { NONE, TASKS, SURFACES }
+
+    static InterruptedResume interruptedOnStop(boolean reclaimRunning, boolean surfaceResumePending) {
+        if (surfaceResumePending) return InterruptedResume.SURFACES;
+        return reclaimRunning ? InterruptedResume.TASKS : InterruptedResume.NONE;
+    }
+
     static long retryDelayMs(int attempt) {
         if (attempt < 4) return FAST_RETRY_DELAY_MS;
         if (attempt < 8) return MEDIUM_RETRY_DELAY_MS;

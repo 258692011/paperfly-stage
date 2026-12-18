@@ -1,6 +1,8 @@
 package cn.paperfly.workbench;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -177,6 +179,79 @@ public final class LiveTouchQueueTest {
         LiveTouchQueue.Item item;
         while ((item = queue.poll()) != null) {
             item.run.run();
+        }
+    }
+
+    @Test public void blockedMoveCountsAgainstTheLimitUntilInjection() throws InterruptedException {
+        for (boolean alreadyQueued : new boolean[]{false, true}) {
+            LiveTouchQueue queue = new LiveTouchQueue();
+            Object token = new Object();
+            queue.enqueue(LiveTouchQueue.Item.touch(7, true, 1, "first", token));
+            LiveTouchQueue.Item next = LiveTouchQueue.Item.touch(7, true, 1, "next", token);
+            if (alreadyQueued) queue.enqueue(next);
+            LiveTouchQueue.Item blocked = queue.take();
+            if (!alreadyQueued) queue.enqueue(next);
+            assertFalse(blocked.superseded());
+            assertNull(queue.enqueue(LiveTouchQueue.Item.touch(7, true, 1, "latest", token)));
+            assertTrue(blocked.superseded());
+            assertSame(next, queue.enqueue(LiveTouchQueue.Item.touch(7, true, 1, "last", token)));
+            queue.enqueue(LiveTouchQueue.Item.touch(7, false, 1, "up", token));
+            assertEquals("latest", queue.take().payload);
+            assertEquals("last", queue.take().payload);
+            assertEquals("up", queue.take().payload);
+            assertEquals(0, queue.size());
+        }
+    }
+
+    @Test public void queuedMovesFromOtherSessionsCannotEvictCurrentSamples() {
+        Object token = new Object();
+        LiveTouchQueue queue = new LiveTouchQueue();
+        LiveTouchQueue.Item first = LiveTouchQueue.Item.touch(7, true, 1, "first", token);
+        queue.enqueue(first);
+        queue.enqueue(LiveTouchQueue.Item.touch(7, true, 1, "second", token));
+        assertNull(queue.enqueue(LiveTouchQueue.Item.touch(7, true, 1, "other", new Object())));
+        assertSame(first, queue.poll());
+    }
+
+    @Test public void neverSupersedeAcrossAnInterveningEvent() throws InterruptedException {
+        Object token = new Object();
+        for (LiveTouchQueue.Item barrier : List.of(
+                LiveTouchQueue.Item.key(7, "key", token),
+                LiveTouchQueue.Item.focus(7, token),
+                LiveTouchQueue.Item.touch(7, false, 1, "up or cancel", token),
+                LiveTouchQueue.Item.touch(7, true, 2, "two", token),
+                LiveTouchQueue.Item.touch(7, true, 1, "another session", new Object()),
+                LiveTouchQueue.Item.touch(8, true, 1, "another display", token),
+                LiveTouchQueue.Item.touch(7, LiveTouchQueue.COALESCE_STYLUS_MOVE, 8, 1, "pen", token),
+                LiveTouchQueue.Item.touch(7, LiveTouchQueue.COALESCE_HOVER_MOVE, 1, 1, "hover", token))) {
+            for (boolean alreadyQueued : new boolean[]{false, true}) {
+                LiveTouchQueue queue = new LiveTouchQueue();
+                queue.enqueue(LiveTouchQueue.Item.touch(7, true, 1, "first", token));
+                if (alreadyQueued) queue.enqueue(barrier);
+                LiveTouchQueue.Item first = queue.take();
+                if (!alreadyQueued) queue.enqueue(barrier);
+                queue.enqueue(LiveTouchQueue.Item.touch(7, true, 1, "a", token));
+                queue.enqueue(LiveTouchQueue.Item.touch(7, true, 1, "b", token));
+                assertFalse(first.superseded());
+            }
+        }
+    }
+
+    @Test public void stylusMultitouchAndTransitionsKeepTheirOwnBacklogRules() throws InterruptedException {
+        Object token = new Object();
+        for (LiveTouchQueue.Item first : List.of(
+                LiveTouchQueue.Item.touch(7, false, 1, "down", token),
+                LiveTouchQueue.Item.touch(7, true, 2, "two", token),
+                LiveTouchQueue.Item.touch(7, LiveTouchQueue.COALESCE_STYLUS_MOVE, 8, 1, "pen", token),
+                LiveTouchQueue.Item.touch(7, LiveTouchQueue.COALESCE_HOVER_MOVE, 1, 1, "hover", token))) {
+            LiveTouchQueue queue = new LiveTouchQueue();
+            queue.enqueue(first);
+            assertSame(first, queue.take());
+            for (int i = 0; i < 10; i++) {
+                queue.enqueue(LiveTouchQueue.Item.touch(7, first.coalesceGroup, first.maxQueued,
+                        first.pointerCount, i, token));
+            }
+            assertFalse(first.superseded());
         }
     }
 }

@@ -18,8 +18,8 @@ final class SplitWindowMenu {
         Item(String name,String position,Drawable icon,Runnable close){this.name=name;this.position=position;this.icon=icon;this.close=close;}
     }
 
-    static WorkbenchDialog create(Activity activity,View anchor,List<Item> items,Runnable layout){
-        WorkbenchDialog dialog=new WorkbenchDialog(activity,"分屏操作","拖动分隔条可调整比例",320).anchoredTo(anchor);
+    static WorkbenchDialog create(Activity activity,View anchor,List<Item> items,Runnable layout,boolean showReturnHint){
+        WorkbenchDialog dialog=new WorkbenchDialog(activity,"分屏操作",showReturnHint?"拖动调比例，长按分隔条可拖回应用栏":"拖动分隔条可调整比例",320).anchoredTo(anchor);
         Context c=dialog.getContext();
         for(Item item:items){
             LinearLayout row=new LinearLayout(c);row.setGravity(Gravity.CENTER_VERTICAL);

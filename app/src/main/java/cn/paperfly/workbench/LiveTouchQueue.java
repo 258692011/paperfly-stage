@@ -32,6 +32,17 @@ final class LiveTouchQueue {
         final Runnable onDrop;
         final Object payload;
         final Object token;
+        private volatile boolean superseded;
+
+        boolean superseded() { return superseded; }
+
+        private boolean singleMove() {
+            return kind == KIND_TOUCH && coalesceGroup == COALESCE_MOVE && pointerCount == 1;
+        }
+
+        private boolean continuesMove(Item next) {
+            return next.singleMove() && next.displayId == displayId && next.token == token;
+        }
 
         Item(int displayId, boolean coalescableMove, int pointerCount, Runnable run, Runnable onDrop) {
             this.kind = KIND_RUNNABLE;
@@ -80,6 +91,9 @@ final class LiveTouchQueue {
 
     private final ArrayDeque<Item> queue = new ArrayDeque<>();
     private final int maxQueuedMoves;
+    // The single consumer may be waiting for a window operation after take(). It owns and
+    // recycles that event. Producers may only mark it stale, never touch its payload.
+    private Item pendingMove;
 
     LiveTouchQueue() {
         this(DEFAULT_MAX_QUEUED_MOVES);
@@ -93,6 +107,7 @@ final class LiveTouchQueue {
         if (item == null || (item.kind == KIND_RUNNABLE && item.run == null)) return null;
         Item dropped = null;
         synchronized (this) {
+            if (pendingMove != null && !pendingMove.continuesMove(item)) pendingMove = null;
             if (item.coalescableMove && !queue.isEmpty()) {
                 int limit = item.maxQueued > 0 ? item.maxQueued : maxQueuedMoves;
                 int totalLimit = Math.max(MAX_TOTAL_COALESCABLE_PER_DISPLAY, Math.max(limit, maxQueuedMoves));
@@ -108,7 +123,7 @@ final class LiveTouchQueue {
                 while (reverse.hasNext()) {
                     Item candidate = reverse.next();
                     if (candidate.displayId != item.displayId) continue;
-                    if (!candidate.coalescableMove) break;
+                    if (!candidate.coalescableMove || candidate.token != item.token) break;
                     totalTail++;
                     oldestCoalescable = candidate;
                     if (candidate.coalesceGroup == COALESCE_HOVER_MOVE) {
@@ -119,6 +134,12 @@ final class LiveTouchQueue {
                         matchingTail++;
                         oldestMatching = candidate;
                     }
+                }
+                // Count a blocked single-pointer MOVE toward the limit as well. A lone newer
+                // sample is insufficient: retain the last pair for velocity and direction.
+                if (pendingMove != null && matchingTail + 1 >= limit) {
+                    pendingMove.superseded = true;
+                    pendingMove = null;
                 }
                 if (matchingTail >= limit && oldestMatching != null) {
                     queue.remove(oldestMatching);
@@ -146,10 +167,16 @@ final class LiveTouchQueue {
 
     Item take() throws InterruptedException {
         synchronized (this) {
+            pendingMove = null;
             while (queue.isEmpty()) {
                 wait();
             }
-            return queue.removeFirst();
+            Item item = queue.removeFirst();
+            if (item.singleMove()
+                    && (queue.isEmpty() || (queue.size() == 1 && item.continuesMove(queue.peekFirst())))) {
+                pendingMove = item;
+            }
+            return item;
         }
     }
 

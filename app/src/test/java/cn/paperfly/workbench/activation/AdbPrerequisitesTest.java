@@ -4,19 +4,42 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class AdbPrerequisitesTest {
+    @Test public void pairingAloneOverridesAnEarlierWirelessOffFailure(){
+        assertTrue(AdbPrerequisites.showWirelessOff(true,false,0,0));
+        assertFalse(AdbPrerequisites.showWirelessOff(true,false,37001,0));
+        assertFalse(AdbPrerequisites.showWirelessOff(true,false,0,37002));
+        assertFalse(AdbPrerequisites.showWirelessOff(true,true,0,0));
+        assertFalse(AdbPrerequisites.showWirelessOff(false,false,0,0));
+    }
+
+    @Test public void noPairingRecordUsesTheActualFirstUseActions(){
+        String hint=AdbPrerequisites.connectionHint("Google",1,0,1,false);
+        assertTrue(hint.contains("开始首次配对"));
+        assertTrue(hint.contains("已配对过？直接连接"));
+        assertFalse(hint.contains("连接并继续"));
+        assertFalse(AdbPrerequisites.connectionHint("Google",1,-1,1,false).contains("配对信息已保留"));
+    }
+    @Test public void earlySettingsHintRequiresAnExplicitOffStateWithoutConnectionEvidence(){
+        assertTrue(AdbPrerequisites.waitingForWireless(0,false,0,false));
+        assertFalse(AdbPrerequisites.waitingForWireless(-1,false,0,false));
+        assertFalse(AdbPrerequisites.waitingForWireless(1,false,0,false));
+        assertFalse(AdbPrerequisites.waitingForWireless(0,true,0,false));
+        assertFalse(AdbPrerequisites.waitingForWireless(0,false,1,false));
+        assertFalse(AdbPrerequisites.waitingForWireless(0,false,0,true));
+    }
     @Test public void honorDisabledAdbNeedsChargingSettingGuidance(){
-        assertTrue(AdbPrerequisites.connectionHint("HONOR",0,1,-1).contains("仅充电"));
-        assertTrue(AdbPrerequisites.connectionHint("HONOR",1,1,0).contains("仅充电"));
+        assertTrue(AdbPrerequisites.connectionHint("HONOR",0,1,-1,true).contains("仅充电"));
+        assertTrue(AdbPrerequisites.connectionHint("HONOR",1,1,0,true).contains("仅充电"));
     }
     @Test public void missingVendorKeyDoesNotClaimItIsDisabled(){
-        assertFalse(AdbPrerequisites.connectionHint("HONOR",1,1,-1).contains("仅充电"));
+        assertFalse(AdbPrerequisites.connectionHint("HONOR",1,1,-1,true).contains("仅充电"));
     }
     @Test public void otherDevicesDoNotRequireUsbDebuggingForWirelessConnection(){
-        assertFalse(AdbPrerequisites.connectionHint("Google",0,1,0).contains("仅充电"));
+        assertFalse(AdbPrerequisites.connectionHint("Google",0,1,0,true).contains("仅充电"));
         assertFalse(AdbPrerequisites.needsChargingGuide("vivo"));
     }
     @Test public void wirelessOffIsReportedBeforeDiscoveryFailure(){
-        assertTrue(AdbPrerequisites.connectionHint("HONOR",1,0,1).contains("无线调试已关闭"));
+        assertTrue(AdbPrerequisites.connectionHint("HONOR",1,0,1,true).contains("无线调试已关闭"));
     }
     @Test public void xiaomiNeedsSecuritySettingsGuidance(){
         assertTrue(AdbPrerequisites.needsXiaomiSecurityGuide("Xiaomi"));
@@ -24,7 +47,7 @@ public final class AdbPrerequisitesTest {
         assertTrue(AdbPrerequisites.needsXiaomiSecurityGuide("POCO"));
         assertFalse(AdbPrerequisites.needsXiaomiSecurityGuide("HONOR"));
         assertFalse(AdbPrerequisites.needsXiaomiSecurityGuide("samsung"));
-        assertTrue(AdbPrerequisites.connectionHint("Xiaomi",1,1,-1).contains("USB 调试（安全设置）"));
+        assertTrue(AdbPrerequisites.connectionHint("Xiaomi",1,1,-1,true).contains("USB 调试（安全设置）"));
     }
     @Test public void xiaomiUsersSeeSecureInputGuidanceBeforeActivation(){
         assertTrue(AdbPrerequisites.needsSecureInputGuide("Xiaomi"));

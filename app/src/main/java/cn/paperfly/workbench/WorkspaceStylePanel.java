@@ -141,7 +141,7 @@ final class WorkspaceStylePanel {
                     selected == 0 ? value.backgroundUri : "",
                     value.aspectRatio,
                     selected == 1 || (selected == 0 && value.wallpaperBackground),
-                    value.phonePortraitEdge, value.railHidden, value.railEdge);
+                    value.phonePortraitEdge, value.railHidden, value.railEdge, value.flatRail);
             dialog.runAfterDismiss(() -> {
                 if (imeChoiceChanged && imeCompat.applyChoice != null) {
                     imeCompat.applyChoice.accept(nextImeChoice, () -> apply.accept(changed, parallel));

@@ -18,8 +18,12 @@ import java.util.concurrent.*;
 public final class WirelessActivation {
     public interface Listener{void changed(Snapshot snapshot);}
     public static final class Snapshot {
-        public final String message;public final boolean busy,ready,paired;public final int pairingPort,connectPort;
-        Snapshot(String message,boolean busy,boolean paired,int pairing,int connect){this.message=message;this.busy=busy;this.paired=paired;pairingPort=pairing;connectPort=connect;ready=ActivationHost.ready();}
+        public final String message;public final boolean busy,ready,paired,wirelessOff;public final int pairingPort,connectPort;
+        Snapshot(String message,boolean busy,boolean paired,int pairing,int connect,boolean wirelessOff){
+            this.busy=busy;this.paired=paired;pairingPort=pairing;connectPort=connect;ready=ActivationHost.ready();
+            this.wirelessOff=AdbPrerequisites.showWirelessOff(wirelessOff,ready,pairing,connect);
+            this.message=this.wirelessOff&&busy?"无线调试已关闭。请在系统设置中开启，等待期间会自动继续连接。":message;
+        }
     }
     private static WirelessActivation instance;
     public static synchronized WirelessActivation get(Context context){if(instance==null)instance=new WirelessActivation(context.getApplicationContext());return instance;}
@@ -34,14 +38,17 @@ public final class WirelessActivation {
     private volatile int pairingPort,connectPort,generation;
     private volatile AdbEndpointCatalog.Endpoint[] connectCandidates=new AdbEndpointCatalog.Endpoint[0];
     private volatile Closeable current;
-    private boolean busy;
+    private boolean busy,wirelessOff;
+    private int diagnosticGeneration;
+    private String lastDebugState;
     private volatile String phase="idle";
     private String message="开启系统无线调试后，可在本机配对并激活";
     private WirelessActivation(Context context){
         this.context=context;diagnostics=ActivationDiagnostics.get(context);discovery=new LocalAdbDiscovery(context,(pairing,connect)->{
             pairingPort=pairing;connectCandidates=connect;connectPort=connect.length==0?0:connect[0].port;
             synchronized(ports){ports.notifyAll();}publish();},diagnostics);
-        ActivationHost.observe(()->{if(!busy){
+        ActivationHost.observe(()->{if(ActivationHost.ready())wirelessOff=false;
+        if(!busy){
             if(ActivationHost.shizukuReady())message="已激活 · 工作台通过 Shizuku 运行";
             else if(ActivationHost.rootReady())message="已激活 · 工作台通过 Root 服务运行";
             else message=ActivationHost.ready()?"已激活 · 工作台通过本机服务运行":"尚未激活或服务已停止，请选择激活方式";
@@ -54,15 +61,30 @@ public final class WirelessActivation {
         diagnostics.record("owner "+owner.getClass().getSimpleName()+" enabled="+enabled+" count="+discoveryOwners.size());
         if(discoveryOwners.isEmpty())discovery.stop();else discovery.start();
     }
-    public Snapshot snapshot(){return new Snapshot(message,busy,context.getSharedPreferences("wireless_activation",Context.MODE_PRIVATE).getBoolean("paired",false),pairingPort,connectPort);}
-    public void prepare(){if(!busy){message="等待配对码：打开系统无线调试，点“使用配对码配对”，然后在通知中输入";publish();}}
+    private boolean paired(){return context.getSharedPreferences("wireless_activation",Context.MODE_PRIVATE).getBoolean("paired",false);}
+    public Snapshot snapshot(){return new Snapshot(message,busy,paired(),pairingPort,connectPort,wirelessOff);}
+    void recheckWirelessOff(){
+        if(busy||!wirelessOff)return;
+        int token=generation;
+        worker.execute(()->{
+            AdbDebugState debug=AdbDebugState.read(context);
+            main.post(()->{
+                if(token!=generation||busy||!wirelessOff||debug.wireless==0)return;
+                wirelessOff=false;
+                message=debug.connectionHint(paired());
+                publish();
+            });
+        });
+    }
+    public void prepare(){if(!busy){wirelessOff=false;message="等待配对码：打开系统无线调试，点“使用配对码配对”，然后在通知中输入";publish();}}
     public void pair(String input,int explicitPort){
         PairingInput parsed;try{parsed=PairingInput.parse(input,explicitPort);}catch(IllegalArgumentException error){message=error.getMessage();publish();return;}
         if(!begin("正在与本机安全配对…"))return;int token=generation;
         worker.execute(()->{
             String peer=null;
             try{
-                phase="pairing";int port=parsed.port!=0?parsed.port:awaitPort(true,token);AdbIdentity identity=AdbIdentity.load(context);check(token);
+                phase="pairing";readDebugState(token);
+                int port=parsed.port!=0?parsed.port:awaitPort(true,token);AdbIdentity identity=AdbIdentity.load(context);check(token);
                 byte[] password=parsed.code.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
                 try(PairingConnectionCtx pairing=new PairingConnectionCtx("127.0.0.1",port,password,identity.key,identity.certificate,"OpenWorkbench")){
                     current=pairing;check(token);pairing.start();peer=pairing.getPairedDeviceGuid();check(token);
@@ -102,7 +124,17 @@ public final class WirelessActivation {
                     .putLong("activated_at",System.currentTimeMillis()).putInt("service_uid",2000).putBoolean("adb_connection_closed",true)
                     .remove("last_error_type").remove("last_error_phase").remove("last_error_detail").apply();
         }catch(Throwable ignored){}
-        main.post(()->{if(token==generation){busy=false;message="无线激活成功 · 调试连接已断开，可以进入工作台";publish();}});
+        main.post(()->{if(token==generation){busy=false;wirelessOff=false;message="无线激活成功 · 调试连接已断开，可以进入工作台";publish();}});
+    }
+    private AdbDebugState readDebugState(int token){
+        AdbDebugState debug=AdbDebugState.read(context);
+        String state=debug.diagnostic();
+        if(token!=diagnosticGeneration||!state.equals(lastDebugState)){
+            diagnosticGeneration=token;
+            lastDebugState=state;
+            diagnostics.record("debug state "+state);
+        }
+        return debug;
     }
     private AdbConnection connect(AdbIdentity identity,int explicitPort,int token,String expectedPeer)throws Exception{
         Set<Integer> triedOnce=new LinkedHashSet<>(),exhausted=new LinkedHashSet<>();
@@ -116,15 +148,21 @@ public final class WirelessActivation {
                 .remove("startup_output").putBoolean("adb_connection_closed",false).apply();
         long deadline=SystemClock.elapsedRealtime()+20000;
         String observed=null;
-        String environment=null;long nextEnvironmentCheck=0;
+        if(explicitPort!=0)readDebugState(token);
+        long nextEnvironmentCheck=0;
+        boolean prompted=false;
         while(totalAttempts<maxAttempts){
             check(token);int port=explicitPort;
             if(port==0){
                 synchronized(ports){
                     while(port==0){
                         long now=SystemClock.elapsedRealtime();
-                        if(now>=nextEnvironmentCheck){String state=AdbDebugState.read(context).diagnostic();
-                            if(!state.equals(environment)){environment=state;diagnostics.record("debug state "+state);}nextEnvironmentCheck=now+1000;}
+                        if(now>=nextEnvironmentCheck){
+                            AdbDebugState debug=readDebugState(token);
+                            boolean disabled=AdbPrerequisites.waitingForWireless(debug.wireless,pairingPort!=0||connectCandidates.length!=0,totalAttempts,expectedPeer!=null);
+                            if(disabled!=prompted){prompted=disabled;setWirelessOff(token,disabled);}
+                            nextEnvironmentCheck=now+1000;
+                        }
                         String candidates=ActivationDiagnostics.candidates(connectCandidates);
                         if(!candidates.equals(observed)){observed=candidates;diagnostics.record("connect candidates="+candidates);}
                         check(token);
@@ -137,6 +175,7 @@ public final class WirelessActivation {
                 }
             }
             if(port==0||SystemClock.elapsedRealtime()>=deadline)break;
+            if(prompted){prompted=false;setWirelessOff(token,false);}
             int count=portAttempts.getOrDefault(port,0)+1;
             portAttempts.put(port,count);
             triedOnce.add(port);
@@ -178,12 +217,14 @@ public final class WirelessActivation {
     }
     private boolean begin(String status){if(busy)return false;
         if(!ActivationAttempt.acquire()){message="已有激活操作正在处理，请稍候。";publish();return false;}
-        busy=true;generation++;diagnostics.record("begin operation="+generation);
-        diagnostics.record("debug state "+AdbDebugState.read(context).diagnostic());
+        busy=true;wirelessOff=false;generation++;diagnostics.record("begin operation="+generation);
         context.getSharedPreferences("wireless_activation",Context.MODE_PRIVATE).edit().putLong("operation_started_at",System.currentTimeMillis())
                 .remove("last_error_type").remove("last_error_phase").remove("last_error_detail").remove("last_error_at").apply();
         message=status;publish();return true;}
-    public void cancel(){generation++;Closeable c=current;if(c!=null)new Thread(()->{try{c.close();}catch(Exception ignored){}},"wireless-cancel").start();busy=false;message="已取消无线激活";synchronized(ports){ports.notifyAll();}publish();}
+    public void cancel(){generation++;Closeable c=current;if(c!=null)new Thread(()->{try{c.close();}catch(Exception ignored){}},"wireless-cancel").start();busy=false;wirelessOff=false;message="已取消无线激活";synchronized(ports){ports.notifyAll();}publish();}
+    private void setWirelessOff(int token,boolean disabled){
+        main.post(()->{if(token==generation&&busy){wirelessOff=disabled;publish();}});
+    }
     private void check(int token)throws InterruptedException{if(token!=generation)throw new InterruptedException("Cancelled");}
     private void update(int token,String value){main.post(()->{if(token==generation){message=value;publish();}});}
     private void saveStartupOutputSafely(String output){
@@ -204,12 +245,15 @@ public final class WirelessActivation {
     }
     private void fail(int token,Throwable error,boolean pairing,String... sensitiveValues){
         String failedPhase=phase;
+        String errorMessage=safeErrorMessage(error);
+        AdbDebugState missingPort="connect".equals(failedPhase)&&error instanceof IOException&&"未发现连接端口".equals(errorMessage)
+                ?AdbDebugState.read(context):null;
         String errorType=safeErrorType(error);
         String formattedDetail;
         try{formattedDetail=DiagnosticRedactor.formatThrowableDetail(error,sensitiveValues);}
         catch(Throwable ignored){formattedDetail=errorType;}
         final String detail=formattedDetail;
-        main.post(()->{if(token!=generation)return;busy=false;
+        main.post(()->{if(token!=generation)return;busy=false;wirelessOff=missingPort!=null&&missingPort.wireless==0;
         try{
             String event="failed phase="+failedPhase+" type="+errorType;
             if(error instanceof ShellV2Result.ExitException)event+=" exit="+((ShellV2Result.ExitException)error).exitCode;
@@ -218,9 +262,8 @@ public final class WirelessActivation {
             if(pairing&&!"pairing".equals(failedPhase))message="配对已完成，但连接或启动服务未完成。无需重复输入配对码，可点“连接并继续”重试，或在高级选项中填写系统显示的连接端口。";
             else if(error instanceof io.github.muntashirakon.adb.AdbPairingRequiredException)
                 message="本机调试连接未接受当前配对。请核对系统显示的连接端口；端口正确时，请重新配对授权。";
-            String errorMessage=safeErrorMessage(error);
             if(error instanceof IOException&&errorMessage!=null&&errorMessage.startsWith("未发现"))message=errorMessage+"。可在高级选项填写系统显示的端口重试。";
-            if("connect".equals(failedPhase)&&error instanceof IOException&&"未发现连接端口".equals(errorMessage))message=AdbDebugState.read(context).connectionHint();
+            if(missingPort!=null)message=missingPort.connectionHint(paired());
             if("launch".equals(failedPhase)&&error instanceof ShellV2Result.ExitException){
                 ShellV2Result.ExitException exit=(ShellV2Result.ExitException)error;
                 boolean primaryUser=android.os.Process.myUserHandle().equals(android.os.UserHandle.getUserHandleForUid(0));
@@ -232,5 +275,12 @@ public final class WirelessActivation {
                         .putString("last_error_phase",failedPhase).putString("last_error_detail",detail).putLong("last_error_at",System.currentTimeMillis()).apply();
             }catch(Throwable ignored){}
         }finally{publish();}});}
-    private void publish(){Snapshot snapshot=snapshot();for(Listener listener:new ArrayList<>(listeners))listener.changed(snapshot);}
+    private void publish(){
+        if(wirelessOff&&(pairingPort!=0||connectPort!=0)){
+            wirelessOff=false;
+            if(!busy)message=pairingPort!=0?"已发现配对端口，请在通知中输入配对码。":"已发现连接端口，可以直接连接。";
+        }
+        Snapshot snapshot=snapshot();
+        for(Listener listener:new ArrayList<>(listeners))listener.changed(snapshot);
+    }
 }

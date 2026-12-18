@@ -16,6 +16,16 @@ final class AppPanelGeometry {
         return density > 0f && safeHeight > safeWidth && safeWidth / density < PHONE_MAX_WIDTH_DP;
     }
 
+    // Use the host window before system bars and IME so neither can turn a tablet into a phone.
+    static boolean isPhoneLandscape(int width, int height, float density) {
+        return density > 0f && height > 0 && StageLayout.isPhoneLandscape(width, height, density);
+    }
+
+    static boolean fitsInlineSearch(int panelWidth, float density, float fontScale) {
+        // Keep space for the title, sort, selected count, close button and an editable field.
+        return density > 0f && panelWidth >= density * (480f + 200f * Math.max(0f, fontScale - 1f));
+    }
+
     static boolean isCompactWidth(int panelWidth, float density) {
         return density > 0f && panelWidth / density < COMPACT_PANEL_WIDTH_DP;
     }
@@ -33,7 +43,11 @@ final class AppPanelGeometry {
     }
 
     static int height(int safeHeight, int availableHeight, int verticalMargin) {
-        return Math.max(1, Math.min(Math.round(safeHeight * .75f), availableHeight - verticalMargin));
+        return height(safeHeight, availableHeight, verticalMargin, false);
+    }
+
+    static int landscapePhoneHeight(int availableHeight, int verticalMargin) {
+        return Math.max(1, availableHeight - verticalMargin);
     }
 
     static int height(int safeHeight, int availableHeight, int verticalMargin, boolean phonePortrait) {

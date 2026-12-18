@@ -9,7 +9,7 @@ public final class WorkspaceStyle {
     public final int portraitRailDp, landscapeRailDp;
     public final float maxRailFraction, primaryScale, aspectRatio;
     public final int cardMode;
-    public final boolean railRight, compactCards;
+    public final boolean railRight, compactCards, flatRail;
     public final String backgroundUri;
     public final boolean wallpaperBackground;
     public final boolean topRailInPhonePortrait;
@@ -62,6 +62,14 @@ public final class WorkspaceStyle {
     public WorkspaceStyle(int start,int middle,int end,int portraitDp,int landscapeDp,float maxFraction,
                           boolean right,int cardMode,float primaryScale,String backgroundUri,float aspectRatio,
                           boolean wallpaperBackground,RailEdge phonePortraitEdge,boolean railHidden,RailEdge railEdge) {
+        this(start,middle,end,portraitDp,landscapeDp,maxFraction,right,cardMode,primaryScale,backgroundUri,
+                aspectRatio,wallpaperBackground,phonePortraitEdge,railHidden,railEdge,false);
+    }
+    public WorkspaceStyle(int start,int middle,int end,int portraitDp,int landscapeDp,float maxFraction,
+                          boolean right,int cardMode,float primaryScale,String backgroundUri,float aspectRatio,
+                          boolean wallpaperBackground,RailEdge phonePortraitEdge,boolean railHidden,RailEdge railEdge,
+                          boolean flatRail) {
+        this.flatRail=flatRail;
         this.wallpaperBackground=wallpaperBackground;
         this.phonePortraitEdge=java.util.Objects.requireNonNull(phonePortraitEdge);
         this.railEdge=java.util.Objects.requireNonNull(railEdge);
@@ -85,7 +93,7 @@ public final class WorkspaceStyle {
     public WorkspaceStyle withRailHidden(boolean value) {
         return railHidden == value ? this : new WorkspaceStyle(backgroundStart, backgroundMiddle, backgroundEnd,
                 portraitRailDp, landscapeRailDp, maxRailFraction, railRight, cardMode, primaryScale,
-                backgroundUri, aspectRatio, wallpaperBackground, phonePortraitEdge, value, railEdge);
+                backgroundUri, aspectRatio, wallpaperBackground, phonePortraitEdge, value, railEdge, flatRail);
     }
 
     public WorkspaceStyle withRailPosition(boolean hidden, boolean topInPhonePortrait, boolean right) {
@@ -104,19 +112,19 @@ public final class WorkspaceStyle {
         return railHidden == hidden && phonePortraitEdge == portraitEdge && railRight == right && railEdge == edge
                 ? this : new WorkspaceStyle(backgroundStart, backgroundMiddle, backgroundEnd,
                 portraitRailDp, landscapeRailDp, maxRailFraction, right, cardMode, primaryScale,
-                backgroundUri, aspectRatio, wallpaperBackground, portraitEdge, hidden, edge);
+                backgroundUri, aspectRatio, wallpaperBackground, portraitEdge, hidden, edge, flatRail);
     }
 
     public WorkspaceStyle withCardMode(int mode) {
         return cardMode == mode ? this : new WorkspaceStyle(backgroundStart, backgroundMiddle, backgroundEnd,
                 portraitRailDp, landscapeRailDp, maxRailFraction, railRight, mode, primaryScale,
-                backgroundUri, aspectRatio, wallpaperBackground, phonePortraitEdge, railHidden, railEdge);
+                backgroundUri, aspectRatio, wallpaperBackground, phonePortraitEdge, railHidden, railEdge, flatRail);
     }
 
     public WorkspaceStyle withAspectRatio(float ratio) {
         return Math.abs(aspectRatio - ratio) < .001f ? this : new WorkspaceStyle(backgroundStart, backgroundMiddle, backgroundEnd,
                 portraitRailDp, landscapeRailDp, maxRailFraction, railRight, cardMode, primaryScale,
-                backgroundUri, ratio, wallpaperBackground, phonePortraitEdge, railHidden, railEdge);
+                backgroundUri, ratio, wallpaperBackground, phonePortraitEdge, railHidden, railEdge, flatRail);
     }
 
     public int[] backgroundColors() { return new int[]{backgroundStart, backgroundMiddle, backgroundEnd}; }

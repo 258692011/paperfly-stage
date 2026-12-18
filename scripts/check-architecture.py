@@ -6,13 +6,15 @@ import sys
 
 root = Path(__file__).resolve().parents[1] / 'app/src/main/java/cn/paperfly/workbench'
 errors = []
+sources = {}
 android_storage = {
     'android.content.Context', 'android.content.SharedPreferences', 'android.util.AtomicFile',
     'android.os.Handler', 'android.os.Looper',
 }
 for path in sorted(root.rglob('*.java')):
     rel = path.relative_to(root)
-    imports = re.findall(r'^import\s+([\w.]+);', path.read_text(), re.MULTILINE)
+    sources[rel] = path.read_text()
+    imports = re.findall(r'^import\s+([\w.]+);', sources[rel], re.MULTILINE)
     for dependency in imports:
         if dependency.startswith('rikka.shizuku.') and rel.parts[0] != 'activation':
             errors.append(f'{rel}: Shizuku SDK is only allowed in activation/')
@@ -21,7 +23,7 @@ for path in sorted(root.rglob('*.java')):
         elif rel.parts[0] == 'data':
             allowed = dependency.startswith(('java.', 'org.json.', 'cn.paperfly.workbench.model.',
                                               'cn.paperfly.workbench.data.')) or dependency in android_storage
-        elif path.name in {'StageLayout.java', 'StagePresentation.java', 'StageReenterPolicy.java', 'StageRefreshRatePolicy.java', 'StandaloneWatchPolicy.java', 'RailLazyLoadPolicy.java', 'RailRadialMenuLayout.java', 'FreeformGestureExclusion.java', 'CardSession.java', 'PaneLayout.java', 'WindowLoadQueue.java', 'WindowCanvasPolicy.java', 'ImeCanvasCompat.java', 'TaskHandoff.java', 'TaskTerminationPolicy.java', 'TaskRestore.java', 'EntryRoute.java', 'AdbEndpointIdentity.java', 'AdbEndpointCatalog.java', 'AdbPrerequisites.java', 'RootActivationPolicy.java', 'ShellV2Result.java', 'DiagnosticRedactor.java', 'DockModel.java', 'MultitouchGesture.java', 'BridgeSource.java', 'ShizukuAccess.java', 'InputFocusGate.java', 'LiveKeyCoordinator.java', 'LiveLaunchPolicy.java', 'AppLockPolicy.java', 'CrossAppLaunchPolicy.java', 'AppCapabilitySignals.java', 'AppCapabilityProfiler.java', 'ViewportPlanner.java', 'AppSearchIndex.java', 'RotationHysteresisPolicy.java', 'AppOrientationPolicy.java', 'LiveTouchQueue.java', 'LiveTouchTracker.java', 'ActivityProbePolicy.java', 'PowerMonitorPolicy.java', 'StageReclaimPolicy.java', 'QuickSettingsTilePolicy.java', 'LiveCanvasPolicy.java', 'SecureWindowPolicy.java', 'StylusInputPolicy.java', 'LiveStageCleanup.java', 'PlatformCapabilities.java'}:
+        elif path.name in {'StageLayout.java', 'HomeLayout.java', 'StagePresentation.java', 'StageReenterPolicy.java', 'StageRefreshRatePolicy.java', 'ScreenOnPolicy.java', 'StandaloneWatchPolicy.java', 'RailLazyLoadPolicy.java', 'RailRadialMenuLayout.java', 'FreeformGestureExclusion.java', 'CardSession.java', 'PaneLayout.java', 'WindowLoadQueue.java', 'WindowCanvasPolicy.java', 'ImeCanvasCompat.java', 'TaskHandoff.java', 'TaskTerminationPolicy.java', 'TaskRestore.java', 'EntryRoute.java', 'AdbEndpointIdentity.java', 'AdbEndpointCatalog.java', 'AdbPrerequisites.java', 'RootActivationPolicy.java', 'ShellV2Result.java', 'DiagnosticRedactor.java', 'DockModel.java', 'MultitouchGesture.java', 'BridgeSource.java', 'ShizukuAccess.java', 'InputFocusGate.java', 'LiveKeyCoordinator.java', 'LiveLaunchPolicy.java', 'AppLockPolicy.java', 'CrossAppLaunchPolicy.java', 'AppCapabilitySignals.java', 'AppCapabilityProfiler.java', 'ViewportPlanner.java', 'AppSearchIndex.java', 'RotationHysteresisPolicy.java', 'AppOrientationPolicy.java', 'LiveTouchQueue.java', 'LiveTouchTracker.java', 'ActivityProbePolicy.java', 'PowerMonitorPolicy.java', 'StageReclaimPolicy.java', 'QuickSettingsTilePolicy.java', 'LiveCanvasPolicy.java', 'LiveMirrorPolicy.java', 'SecureWindowPolicy.java', 'StylusInputPolicy.java', 'LiveStageCleanup.java', 'PlatformCapabilities.java'}:
             allowed = dependency.startswith(('java.', 'cn.paperfly.workbench.model.'))
         else:
             continue
@@ -50,6 +52,14 @@ if 'android:name=".LauncherActivity"' in manifest:
 stage_activity = re.search(r'<activity\s+android:name="\.StageActivity"[^>]*', manifest)
 if stage_activity is None or 'android:launchMode="singleTask"' not in stage_activity.group(0) or 'android:taskAffinity=".stage"' not in stage_activity.group(0):
     errors.append('AndroidManifest.xml: StageActivity must stay in its own singleTask affinity for warm recovery')
+
+# Report generation must never change the result of the boundary checks.
+try:
+    from architecture_health import write_report
+    report = write_report(Path(__file__).resolve().parents[1], sources, errors)
+    print(f'架构健康图已刷新  {report}')
+except Exception as exc:
+    print(f'架构健康图未刷新，旧图可能已过期  {exc}', file=sys.stderr)
 
 if errors:
     print('\n'.join(errors), file=sys.stderr)

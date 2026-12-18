@@ -1,5 +1,7 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.MenuPreferences.ScreenOnMode;
+
 import android.app.Activity;
 import android.view.View;
 import java.util.List;
@@ -33,7 +35,7 @@ final class StageMorePanel {
                     dialog.row(WorkbenchIcon.Kind.DOCK, row.label, row.subtitle, true, false, actions::dock);
                     break;
                 case KEEP_SCREEN_ON:
-                    dialog.switchRow(WorkbenchIcon.Kind.SCREEN_ON, row.label, row.subtitle, row.checked, actions::keepScreenOn);
+                    dialog.row(WorkbenchIcon.Kind.SCREEN_ON, row.label, row.subtitle, true, false, actions::keepScreenOn);
                     break;
                 case POWER_OVERLAY:
                     dialog.switchRow(WorkbenchIcon.Kind.LIVE, row.label, row.subtitle, row.checked, actions::powerOverlay);
@@ -44,6 +46,33 @@ final class StageMorePanel {
                 default:
                     break;
             }
+        }
+        return dialog;
+    }
+
+    static WorkbenchDialog screenOnPicker(Activity activity, ScreenOnMode current,
+                                          java.util.function.Consumer<ScreenOnMode> select) {
+        int sdk = android.os.Build.VERSION.SDK_INT;
+        boolean automatic = sdk >= 33;
+        String hint = automatic
+                ? "应用取消常亮请求后，按系统设置自动息屏。"
+                : "跟随应用的常亮请求需要 Android 13 及以上。";
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "息屏策略", hint, 420).panelSurface();
+        for (ScreenOnMode mode : ScreenOnMode.values()) {
+            if (!automatic && mode == ScreenOnMode.VISIBLE) continue;
+            String detail;
+            switch (mode) {
+                case PRIMARY:
+                    detail = automatic ? "只跟随当前操作的应用，切换窗口时同步切换" : "播放视频时也可能自动息屏";
+                    break;
+                case VISIBLE: detail = "包括分屏和活跃的侧栏预览，适合边看视频边记笔记"; break;
+                case ALWAYS: detail = "工作台在前台时保持亮屏，停播后也不会自动息屏"; break;
+                default: throw new AssertionError(mode);
+            }
+            boolean chosen = current == mode || (!automatic && current == ScreenOnMode.VISIBLE && mode == ScreenOnMode.PRIMARY);
+            dialog.row(chosen ? WorkbenchIcon.Kind.CHECK : WorkbenchIcon.Kind.SCREEN_ON,
+                    StageMenuPresentation.screenOnLabel(mode, sdk), (chosen ? "已选 · " : "") + detail,
+                    false, false, () -> select.accept(mode));
         }
         return dialog;
     }

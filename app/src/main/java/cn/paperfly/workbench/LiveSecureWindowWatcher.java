@@ -11,10 +11,12 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.function.Consumer;
 
 /**
  * Service-side event-driven watcher backed by SurfaceFlinger's {@code WindowInfosListener}
- * (Android 13+ / API 33+). Tracks whether any visible window on an owned virtual display carries
+ * (Android 13+ / API 33+). Also forwards changes in visible app screen-on requests.
+ * Tracks whether any visible window on an owned virtual display carries
  * {@code FLAG_SECURE} or {@code InputConfig.SENSITIVE_FOR_PRIVACY} without polling or dumpsys.
  *
  * <p>Registered only while the stage is presented and at least one owned window is active;
@@ -67,6 +69,36 @@ final class LiveSecureWindowWatcher {
     private final Object trackedLock = new Object();
     private volatile int[] trackedDisplayIds = EMPTY_INTS;
 
+    private Consumer<int[]> screenOnListener;
+    private volatile int[] screenOnDisplays = EMPTY_INTS;
+
+    void setScreenOnListener(Consumer<int[]> listener) {
+        synchronized (trackedLock) {
+            screenOnListener = listener;
+            if (listener != null && screenOnDisplays.length != 0) listener.accept(screenOnDisplays);
+        }
+    }
+
+    // The array is immutable once published. Send a one-way callback only on a change.
+    private void publishScreenOn(int[] displays) {
+        if (Arrays.equals(screenOnDisplays, displays)) return;
+        screenOnDisplays = displays;
+        if (screenOnListener != null) screenOnListener.accept(displays);
+    }
+
+    private void updateScreenOn(Session source, int[] tracked, int[] displays, int count,
+                                boolean fromCallback) {
+        if (source == activeSession && displays == screenOnDisplays && count == displays.length) return;
+        synchronized (trackedLock) {
+            if (!source.isActive() || tracked != trackedDisplayIds
+                    || (!fromCallback && source.hasCallbackReceived())) return;
+            int[] result = count == 0 ? EMPTY_INTS
+                    : count == displays.length ? displays : Arrays.copyOf(displays, count);
+            if (source == activeSession) publishScreenOn(result);
+            else source.pendingScreenOn = result; // register() can synchronously deliver a snapshot
+        }
+    }
+
     private volatile Session activeSession;
     private ListenerHandle activeHandle;
     private ListenerHandle pendingDetachHandle;
@@ -96,33 +128,30 @@ final class LiveSecureWindowWatcher {
 
     void untrackDisplay(int displayId) {
         if (displayId <= 0) return;
-        boolean removed = false;
         synchronized (trackedLock) {
-            int[] current = trackedDisplayIds;
-            int index = indexOfInt(current, displayId);
-            if (index >= 0) {
-                removed = true;
-                if (current.length == 1) {
-                    trackedDisplayIds = EMPTY_INTS;
-                } else {
-                    int[] next = new int[current.length - 1];
-                    System.arraycopy(current, 0, next, 0, index);
-                    System.arraycopy(current, index + 1, next, index, current.length - index - 1);
-                    trackedDisplayIds = next;
-                }
-            }
+            int[] remaining = withoutDisplay(trackedDisplayIds, displayId);
+            if (remaining == trackedDisplayIds) return;
+            trackedDisplayIds = remaining;
+            publishScreenOn(withoutDisplay(screenOnDisplays, displayId));
         }
-        if (removed) {
-            Session session = activeSession;
-            if (session != null) {
-                session.clearDisplay(displayId);
-            }
-        }
+        Session session = activeSession;
+        if (session != null) session.clearDisplay(displayId);
+    }
+
+    private static int[] withoutDisplay(int[] current, int displayId) {
+        int index = indexOfInt(current, displayId);
+        if (index < 0) return current;
+        if (current.length == 1) return EMPTY_INTS;
+        int[] next = new int[current.length - 1];
+        System.arraycopy(current, 0, next, 0, index);
+        System.arraycopy(current, index + 1, next, index, next.length - index);
+        return next;
     }
 
     void clearTrackedDisplays() {
         synchronized (trackedLock) {
             trackedDisplayIds = EMPTY_INTS;
+            publishScreenOn(EMPTY_INTS);
         }
         Session session = activeSession;
         if (session != null) {
@@ -177,7 +206,15 @@ final class LiveSecureWindowWatcher {
                     ? listenerFactory.create(this, session)
                     : createDefaultBridge(session);
             created.attachListener();
-            activeSession = session;
+            synchronized (trackedLock) {
+                activeSession = session;
+                int[] pending = session.pendingScreenOn;
+                for (int id : session.pendingScreenOn) {
+                    if (!containsDisplay(trackedDisplayIds, id)) pending = withoutDisplay(pending, id);
+                }
+                publishScreenOn(pending);
+                session.pendingScreenOn = EMPTY_INTS;
+            }
             activeHandle = created;
             attached = true;
             logger.info("Registered WindowInfosListener for secure window detection (gen=" + gen + ")");
@@ -193,7 +230,10 @@ final class LiveSecureWindowWatcher {
     synchronized void unregister() {
         Session session = activeSession;
         ListenerHandle handle = activeHandle;
-        activeSession = null;
+        synchronized (trackedLock) {
+            activeSession = null;
+            publishScreenOn(EMPTY_INTS);
+        }
         activeHandle = null;
         registrationAttempted = false;
         if (session != null) {
@@ -279,6 +319,7 @@ final class LiveSecureWindowWatcher {
         final long generation;
         private volatile boolean active = true;
         private volatile boolean liveStatePublished;
+        private int[] pendingScreenOn = EMPTY_INTS;
 
         // Live callback channel (written only by fromCallback == true, or cleared on untrack/deactivate).
         private volatile long liveSingleProtected;
@@ -628,10 +669,14 @@ final class LiveSecureWindowWatcher {
             int[] tracked = owner.trackedDisplayIds();
             if (windowHandles == null || windowHandles.length == 0 || tracked.length == 0) {
                 session.publishEmpty(fromCallback);
+                owner.updateScreenOn(session, tracked, EMPTY_INTS, 0, fromCallback);
                 return;
             }
             // Fast path: skip all Display #0 and untracked handles with zero locks and zero
             // allocations in the 0/1-protected-display steady state.
+            int[] previous = owner.screenOnDisplays;
+            int[] requests = previous;
+            int requestCount = 0;
             int firstDisplay = 0;
             int firstKind = SecureWindowPolicy.KIND_NONE;
             long[] multi = null;
@@ -655,6 +700,17 @@ final class LiveSecureWindowWatcher {
                             width = rect.width();
                             height = rect.height();
                         }
+                    }
+                    if (ScreenOnPolicy.requestsScreenOn(lpFlags, lpType, inputConfig,
+                            reflection.notVisibleFlag, alpha, width, height)
+                            && !containsPrefix(requests, requestCount, displayId)) {
+                        // Reuse the immutable previous snapshot while the same windows play.
+                        if (requests == previous && (requestCount == previous.length
+                                || previous[requestCount] != displayId)) {
+                            requests = Arrays.copyOf(previous, tracked.length);
+                        }
+                        if (requests != previous) requests[requestCount] = displayId;
+                        requestCount++;
                     }
                     int kind = SecureWindowPolicy.classifyWindow(
                             displayId, inputConfig, lpFlags, lpType, alpha, width, height,
@@ -693,6 +749,12 @@ final class LiveSecureWindowWatcher {
             } else {
                 session.publishEmpty(fromCallback);
             }
+            owner.updateScreenOn(session, tracked, requests, requestCount, fromCallback);
+        }
+
+        private static boolean containsPrefix(int[] ids, int count, int display) {
+            for (int i = 0; i < count; i++) if (ids[i] == display) return true;
+            return false;
         }
 
         private static InputWindowHandle[] extractInitialHandles(Object initial) {

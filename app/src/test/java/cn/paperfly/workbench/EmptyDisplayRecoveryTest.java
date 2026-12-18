@@ -5,6 +5,18 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EmptyDisplayRecoveryTest {
+    @Test public void resizeDoesNotCompeteWithHandoffOrClaimItsRecoverySlot() {
+        EmptyDisplayRecovery.State state = new EmptyDisplayRecovery.State();
+        int epoch = state.onResizeCompleted(true);
+        assertFalse(EmptyDisplayRecovery.canRecoverInPlace(true, true, true)
+                && state.tryBeginResizeRecovery(epoch, 450L));
+        assertTrue(state.tryBeginFocusRecovery(451L));
+        state.finishRecovery();
+        assertFalse(EmptyDisplayRecovery.canRecoverInPlace(false, true, false));
+        assertFalse(EmptyDisplayRecovery.canRecoverInPlace(true, false, false));
+        assertTrue(EmptyDisplayRecovery.canRecoverInPlace(true, true, false));
+    }
+
     @Test public void resizeRecoveryRunsAtMostOncePerEpochAndStaleChecksAreIgnored() {
         EmptyDisplayRecovery.State state = new EmptyDisplayRecovery.State();
         assertEquals(-1, state.onResizeCompleted(false));

@@ -25,6 +25,8 @@ final class LivePower {
     private final LongSupplier clock;
     private final long minIntervalMs;
     private final Map<Integer, Long> lastActivityMs = new ConcurrentHashMap<>();
+    private final Map<Integer, Long> epochs = new ConcurrentHashMap<>();
+    private final Object stateLock = new Object();
 
     LivePower(Backend backend, IntPredicate off) {
         this(backend, off, () -> 0L, 0L);
@@ -59,16 +61,56 @@ final class LivePower {
         }catch(Exception|LinkageError error){Log.w("WorkbenchLive","Per-display power controls unavailable",error);return null;}
     }
 
-    void input(int display){
+    long currentEpoch(int display) {
+        synchronized (stateLock) {
+            Long value = epochs.get(display);
+            return value == null ? 0L : value;
+        }
+    }
+
+    boolean needsInputRefresh(int display){
+        if (minIntervalMs <= 0L) return true;
+        Long previous;
+        synchronized (stateLock) {
+            previous = lastActivityMs.get(display);
+        }
+        if (previous == null) return true;
         long now = clock.getAsLong();
-        if (minIntervalMs > 0L) {
-            Long previous = lastActivityMs.get(display);
-            if (previous != null && now - previous >= 0L && now - previous < minIntervalMs) return;
+        return now < previous || now - previous >= minIntervalMs;
+    }
+
+    void input(int display){
+        inputInternal(display, false, 0L);
+    }
+
+    void input(int display, long expectedEpoch){
+        inputInternal(display, true, expectedEpoch);
+    }
+
+    private void inputInternal(int display, boolean checkEpoch, long expectedEpoch){
+        long now = clock.getAsLong();
+        synchronized (stateLock) {
+            if (checkEpoch && currentEpochLocked(display) != expectedEpoch) return;
+            if (minIntervalMs > 0L) {
+                Long previous = lastActivityMs.get(display);
+                if (previous != null && now - previous >= 0L && now - previous < minIntervalMs) return;
+            }
         }
         try {
             backend.activity(display);
-            if (minIntervalMs > 0L) lastActivityMs.put(display, now);
+            if (minIntervalMs > 0L) {
+                synchronized (stateLock) {
+                    if (!checkEpoch || currentEpochLocked(display) == expectedEpoch) {
+                        lastActivityMs.put(display, now);
+                    }
+                }
+            }
         } catch (Exception | LinkageError ignored) {}
+    }
+
+    private long currentEpochLocked(int display) {
+        Long value = epochs.get(display);
+        return value == null ? 0L : value;
     }
     void focus(int display){
         boolean sleeping;
@@ -78,17 +120,30 @@ final class LivePower {
             return;
         }
         long now = clock.getAsLong();
-        if (!sleeping && minIntervalMs > 0L) {
-            Long previous = lastActivityMs.get(display);
-            if (previous != null && now - previous >= 0L && now - previous < minIntervalMs) return;
+        long epoch;
+        synchronized (stateLock) {
+            epoch = currentEpochLocked(display);
+            if (!sleeping && minIntervalMs > 0L) {
+                Long previous = lastActivityMs.get(display);
+                if (previous != null && now - previous >= 0L && now - previous < minIntervalMs) return;
+            }
         }
         try {
             if (sleeping) backend.wake(display);
             backend.activity(display);
-            if (minIntervalMs > 0L) lastActivityMs.put(display, now);
+            if (minIntervalMs > 0L) {
+                synchronized (stateLock) {
+                    if (currentEpochLocked(display) == epoch) {
+                        lastActivityMs.put(display, now);
+                    }
+                }
+            }
         } catch (Exception | LinkageError ignored) {}
     }
     void forget(int display){
-        lastActivityMs.remove(display);
+        synchronized (stateLock) {
+            lastActivityMs.remove(display);
+            epochs.put(display, currentEpochLocked(display) + 1L);
+        }
     }
 }

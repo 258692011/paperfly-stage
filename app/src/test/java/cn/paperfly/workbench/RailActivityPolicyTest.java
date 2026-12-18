@@ -20,6 +20,61 @@ public class RailActivityPolicyTest {
         assertTrue(policy.complete(request,true));
     }
 
+    @Test public void previewRevealsMatchingFrameWithoutTimeout(){
+        var gate=new RailActivityPolicy.PreviewGate();
+        int wake=gate.await(200L);
+        assertFalse(gate.canReveal(wake,199L,true));
+        assertTrue(gate.canReveal(wake,200L,true));
+        assertFalse(gate.canReveal(wake,201L,false));
+    }
+
+    @Test public void previewTimeoutHandlesZeroDifferentClocksAndStaticFrames(){
+        for(long timestamp:new long[]{0L,99L,100L+StageReenterPolicy.MAX_CLOCK_DRIFT_NANOS}){
+            var gate=new RailActivityPolicy.PreviewGate();
+            int wake=gate.await(100L);
+            assertFalse(gate.canReveal(wake,timestamp,true));
+            assertTrue(gate.expire(wake));
+            assertFalse(gate.canReveal(wake,timestamp,false));
+            assertTrue(gate.canReveal(wake,timestamp,true));
+        }
+    }
+
+    @Test public void repeatedWakeWithoutHelperThresholdOnlyHonorsLatestTimeout(){
+        var gate=new RailActivityPolicy.PreviewGate();
+        int first=gate.await(100L);
+        int latest=gate.await(0L);
+        assertFalse(gate.expire(first));
+        assertFalse(gate.canReveal(first,200L,true));
+        assertFalse(gate.canReveal(latest,200L,true));
+        assertTrue(gate.expire(latest));
+        assertTrue(gate.canReveal(latest,200L,true));
+    }
+
+    @Test public void oldTimeoutAndPostedClearCannotRemoveRepausedOrReplacementPreview(){
+        var gate=new RailActivityPolicy.PreviewGate();
+        int old=gate.await(100L);
+        gate.reset();
+        assertFalse(gate.expire(old));
+        assertFalse(gate.canReveal(old,200L,true));
+        int current=gate.await(100L);
+        assertFalse(gate.expire(old));
+        assertFalse(gate.canReveal(old,200L,true));
+        assertFalse(gate.canReveal(current,0L,true));
+    }
+
+    @Test public void temporaryResizeWakeKeepsPreviewUntilPromoted(){
+        var gate=new RailActivityPolicy.PreviewGate();
+        int wake=gate.await(100L);
+        gate.holdForResize(300L);
+        assertFalse(gate.expire(wake));
+        assertTrue(gate.held());
+        assertFalse(gate.canReveal(gate.generation(),400L,true));
+        int promoted=gate.await(gate.threshold());
+        assertFalse(gate.held());
+        assertFalse(gate.canReveal(promoted,299L,true));
+        assertTrue(gate.canReveal(promoted,300L,true));
+    }
+
     @Test public void sideWithoutFirstFrameStaysLive(){
         RailActivityPolicy policy=new RailActivityPolicy();policy.setKeepActive(false);
         RailActivityPolicy.FrameGate gate=new RailActivityPolicy.FrameGate();

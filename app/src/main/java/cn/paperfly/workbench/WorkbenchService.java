@@ -61,8 +61,12 @@ public class WorkbenchService extends IWorkbenchService.Stub {
 
     private void runInputLoop() {
         try {
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
-        } catch (Throwable ignored) {}
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
+        } catch (Throwable ignored) {
+            try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
+            } catch (Throwable alsoIgnored) {}
+        }
         while (true) {
             try {
                 LiveTouchQueue.Item item = inputQueue.take();
@@ -81,7 +85,13 @@ public class WorkbenchService extends IWorkbenchService.Stub {
             android.view.MotionEvent event = (android.view.MotionEvent) item.payload;
             long identity = Binder.clearCallingIdentity();
             try {
-                if (item.token != null && item.token.equals(session)) liveEngine.touch(item.displayId, event);
+                // Recheck after waiting on pause, resize or handoff. Never hold the queue
+                // monitor across the engine lock or an injection.
+                synchronized (liveEngine) {
+                    if (!item.superseded() && item.token != null && item.token.equals(session)) {
+                        liveEngine.touch(item.displayId, event);
+                    }
+                }
             } finally {
                 event.recycle();
                 Binder.restoreCallingIdentity(identity);
@@ -135,6 +145,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
     private void detachSession() {
         if (session != null && sessionDeath != null) session.unlinkToDeath(sessionDeath, 0);
+        liveEngine.setScreenOnListener(null);
         session = null;
         sessionDeath = null;
     }
@@ -150,6 +161,14 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         token.linkToDeath(death, 0);
         sessionDeath = death;
         session = token;
+        IStageSession client = IStageSession.Stub.asInterface(token);
+        liveEngine.setScreenOnListener(displays -> {
+            try {
+                client.onScreenOnRequests(displays);
+            } catch (RemoteException | RuntimeException ignored) {
+                // A dead client is already handled by the session death recipient.
+            }
+        });
     }
 
     private void checkCaller() {
@@ -294,6 +313,17 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         try {
             result.putAll(liveEngine.liveWindowsSnapshot());
             return result;
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
+    @Override public android.view.SurfaceControl mirrorLiveDisplay(int displayId, float cornerRadiusPx, IBinder token) {
+        checkCaller();
+        if (token == null || !token.equals(session)) return null;
+        long identity = Binder.clearCallingIdentity();
+        try {
+            return liveEngine.mirrorDisplay(displayId, cornerRadiusPx);
         } finally {
             Binder.restoreCallingIdentity(identity);
         }

@@ -143,4 +143,34 @@ public class LivePowerTest {
         power.focus(7);
         assertEquals(List.of("wake:7","activity:7"),backend.calls);
     }
+
+    @Test public void needsInputRefreshTracksThrottleWindowPerDisplay(){
+        Backend backend=new Backend();
+        long[] now={1000L};
+        LivePower power=new LivePower(backend,id->false,()->now[0],LivePower.DEFAULT_ACTIVITY_INTERVAL_MS);
+        assertTrue(power.needsInputRefresh(7));
+        power.input(7);
+        now[0]=1500L;
+        assertFalse(power.needsInputRefresh(7));
+        assertTrue(power.needsInputRefresh(8));
+        now[0]=1800L;
+        assertTrue(power.needsInputRefresh(7));
+    }
+
+    @Test public void delayedInputAfterForgetIsSkippedAndDoesNotRepopulateCache(){
+        Backend backend=new Backend();
+        long[] now={2000L};
+        LivePower power=new LivePower(backend,id->false,()->now[0],LivePower.DEFAULT_ACTIVITY_INTERVAL_MS);
+        long epochBeforeClose=power.currentEpoch(7);
+        power.forget(7);
+        now[0]=2100L;
+        power.input(7,epochBeforeClose);
+        assertTrue(backend.calls.isEmpty());
+        assertTrue(power.needsInputRefresh(7));
+
+        long epochAfterReopen=power.currentEpoch(7);
+        power.input(7,epochAfterReopen);
+        assertEquals(List.of("activity:7"),backend.calls);
+        assertFalse(power.needsInputRefresh(7));
+    }
 }
