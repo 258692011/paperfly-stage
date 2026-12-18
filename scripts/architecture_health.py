@@ -42,7 +42,7 @@ ROOT_CLASSES = {
     '''.split()),
     'update': {'SoftwareUpdateActivity'},
     'stage': set('''
-        EdgeBackGesture GestureWindowCallback HostTouchLayer InputFocusGate MultitouchGesture
+        EdgeBackGesture GestureWindowCallback HostTouchLayer InputFocusGate LiveDisplayMirror LiveMirrorPolicy MultitouchGesture
         PowerOverlayView RailActivityPolicy RailLazyLoadPolicy ScreenOnPolicy StageActivity
         StageBackGesture StageKeyboard StageReclaimPolicy StageReenterPolicy StageRefreshRatePolicy
         StageRotationController StageTouchGestures WindowLoadQueue
@@ -63,7 +63,7 @@ ROOT_CLASSES = {
         AppOrientationPolicy AppPanelGeometry CanvasBudget CanvasCommitQueue CanvasMotionMapper
         CanvasSize CardSession DockModel FreeformGestureExclusion ImeCanvasCompat InstancePolicy
         LayoutEngine PaneLayout ParallelLayout ParallelSession
-        PortraitCompatibility RailLayout RailRadialMenuLayout RotationHysteresisPolicy StageCardPose
+        PortraitCompatibility RailLayout RailRadialMenuLayout RotationHysteresisPolicy SplitReturnDrag StageCardPose
         StageFullscreenMotion StageGeometry StageLayout StageMotion StagePresentation StageSlots
         ViewportPlanner WindowCanvasPolicy
     '''.split()),
@@ -74,7 +74,7 @@ ROOT_CLASSES = {
         ParallelDividers ParallelDockGesture ParallelDockHandle ParallelDropFeedback
         ParallelEdgeDrop ParallelEdgeGesture ParallelLayoutPicker ParallelSlotPicker ParallelWindowControls
         PickerBackdrop PortraitLayoutHint RailAppBadge RailFramePreview RailGesture RailRadialMenu
-        SecureWindowBanner ShortcutsPanel SplitCardPanel SplitDivider SplitWindowMenu StageControls
+        SecureWindowBanner ShortcutsPanel SplitCardPanel SplitDivider SplitReturnPreview SplitWindowMenu StageControls
         StageDock StageLoadingView StageMenu StageMenuPresentation StageMorePanel StageScene
         TopRailHandle TransitionScale WallpaperBackdrop WindowArrangementPanel WindowArrangementPreview WindowChrome
         WorkbenchDialog WorkbenchIcon WorkbenchUi WorkspaceBackground WorkspaceLabels
