@@ -379,6 +379,17 @@ public final class LiveTaskHandoffTest {
         assertEquals(4, manager.rootQueryCount);
     }
 
+    @Test public void deferredHandoffOnlyMatchesOriginalWindowUserAndTask() {
+        FakeToken token = new FakeToken("original");
+        TaskHandoff.Task task = new TaskHandoff.Task(642, 18, 999, token);
+        assertTrue(LiveWindowEngine.matchesPhysicalHandoff(task, 18, 999, 642, token));
+        assertFalse(LiveWindowEngine.matchesPhysicalHandoff(null, 18, 999, 642, token));
+        assertFalse(LiveWindowEngine.matchesPhysicalHandoff(task, 19, 999, 642, token));
+        assertFalse(LiveWindowEngine.matchesPhysicalHandoff(task, 18, 0, 642, token));
+        assertFalse(LiveWindowEngine.matchesPhysicalHandoff(task, 18, 999, 643, token));
+        assertFalse(LiveWindowEngine.matchesPhysicalHandoff(task, 18, 999, 642, new FakeToken("replaced")));
+    }
+
     @Test public void finishedPhysicalRootWaitsForRemovalAndRejectsReplacementsOrOccupiedDisplay()
             throws Exception {
         FakeToken token = new FakeToken("app");

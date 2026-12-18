@@ -21,6 +21,26 @@ public class LiveTouchTrackerTest {
     }
 
     @Test
+    public void screenshotCancelDoesNotGoBackwardsAndNextDownNeedsNoRecovery() throws Exception {
+        LiveTouchTracker tracker = new LiveTouchTracker();
+        long originalNs = 222149105671000L; // OPPO Pad mini three-finger screenshot
+        long downMs = originalNs / 1_000_000L;
+        for (int count = 1; count <= 3; count++) {
+            tracker.recordInjected(77, count == 1 ? LiveTouchTracker.ACTION_DOWN : LiveTouchTracker.ACTION_POINTER_DOWN,
+                    event(count - 1, downMs, 4098, java.util.Arrays.copyOf(new int[]{0, 1, 2}, count),
+                            new float[count], new float[count]));
+        }
+        assertTrue(tracker.cancelActive(77, spec -> {
+            assertArrayEquals(new int[]{0, 1, 2}, spec.pointerIds);
+            long cancelNs = LiveTouchTracker.rebuiltCancelDownTime(spec.downTime) * 1_000_000L;
+            return cancelNs >= originalNs && cancelNs - originalNs < 1_000_000L;
+        }));
+        assertFalse(tracker.hasActivePointers(77));
+        assertEquals(LiveTouchTracker.Action.INJECT,
+                tracker.decide(77, LiveTouchTracker.ACTION_DOWN, true, 1, null));
+    }
+
+    @Test
     public void singlePointerLifecycleTracksAndClears() {
         LiveTouchTracker tracker = new LiveTouchTracker();
         assertFalse(tracker.hasActivePointers(315));

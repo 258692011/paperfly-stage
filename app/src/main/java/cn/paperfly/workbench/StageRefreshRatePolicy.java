@@ -18,9 +18,17 @@ final class StageRefreshRatePolicy {
     private boolean hasInteraction;
     private long lastHighFpsMs;
     private boolean hasHighFps;
-    private long sampleStartMs;
-    private long sampleStartFrames;
-    private boolean sampleInitialized;
+    private int generation;
+
+    static final class FrameSample {
+        private int generation = -1;
+        private long startMs;
+        private int startFrames;
+
+        void reset() {
+            generation = -1;
+        }
+    }
 
     void setMaxRefreshRate(float rateHz) {
         maxRefreshRate = rateHz >= MIN_HIGH_REFRESH_HZ ? rateHz : 0f;
@@ -33,7 +41,7 @@ final class StageRefreshRatePolicy {
     void reset() {
         hasInteraction = false;
         hasHighFps = false;
-        sampleInitialized = false;
+        generation++;
     }
 
     void onInteraction(long nowMs) {
@@ -41,27 +49,24 @@ final class StageRefreshRatePolicy {
         hasInteraction = true;
     }
 
-    /**
-     * Lazily observes total live frame count from visible windows. Evaluates frame rate at most
-     * once per {@link #FRAME_SAMPLE_WINDOW_MS} so callers avoid per-frame timing overhead.
-     */
-    boolean observeFrames(long nowMs, long totalFrames) {
-        if (!sampleInitialized || totalFrames < sampleStartFrames || nowMs < sampleStartMs) {
-            sampleStartMs = nowMs;
-            sampleStartFrames = totalFrames;
-            sampleInitialized = true;
+    boolean observeFrames(FrameSample sample, long nowMs, int frames) {
+        if (sample.generation != generation || frames < sample.startFrames || nowMs < sample.startMs) {
+            sample.startMs = nowMs;
+            sample.startFrames = frames;
+            sample.generation = generation;
             return false;
         }
-        long elapsedMs = nowMs - sampleStartMs;
+        long elapsedMs = nowMs - sample.startMs;
         if (elapsedMs < FRAME_SAMPLE_WINDOW_MS) return false;
-        long deltaFrames = totalFrames - sampleStartFrames;
-        sampleStartMs = nowMs;
-        sampleStartFrames = totalFrames;
+        int deltaFrames = frames - sample.startFrames;
+        sample.startMs = nowMs;
+        sample.startFrames = frames;
         float fps = deltaFrames * 1000f / elapsedMs;
         if (fps > HIGH_FPS_THRESHOLD) {
+            boolean needsBoost = !hasHighFps || nowMs - lastHighFpsMs >= HIGH_FPS_HOLD_MS;
             lastHighFpsMs = nowMs;
             hasHighFps = true;
-            return true;
+            return needsBoost;
         }
         return false;
     }

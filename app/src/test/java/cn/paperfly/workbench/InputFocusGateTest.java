@@ -32,4 +32,46 @@ public class InputFocusGateTest {
         assertEquals(-1, gate.currentDisplay());
         assertTrue(gate.shouldRequestFocusOnTouch(42));
     }
+
+    @Test public void expectedHostLossKeepsOnlyTheRequestedDisplayOnce() {
+        InputFocusGate gate = new InputFocusGate();
+        gate.requestFromHost(42, 100);
+        gate.hostFocusChanged(false, 120);
+        assertFalse(gate.shouldRequestFocusOnTouch(42));
+        assertTrue(gate.shouldRequestFocusOnTouch(43));
+        gate.hostFocusChanged(false, 130);
+        assertTrue(gate.shouldRequestFocusOnTouch(42));
+    }
+
+    @Test public void hostRegainUnexpectedLossOrStaleRequestRequiresRefocus() {
+        InputFocusGate gate = new InputFocusGate();
+        gate.requestFromHost(42, 100);
+        gate.hostFocusChanged(true, 120);
+        assertTrue(gate.shouldRequestFocusOnTouch(42));
+        gate.recordFocusRequested(42);
+        gate.hostFocusChanged(false, 140);
+        assertTrue(gate.shouldRequestFocusOnTouch(42));
+        gate.requestFromHost(42, 200);
+        gate.hostFocusChanged(false, 701);
+        assertTrue(gate.shouldRequestFocusOnTouch(42));
+        gate.requestFromHost(42, 800);
+        gate.hostFocusChanged(false, 799);
+        assertTrue(gate.shouldRequestFocusOnTouch(42));
+    }
+
+    @Test public void replacementOrPauseRevokesExpectedHandoff() {
+        InputFocusGate gate = new InputFocusGate();
+        gate.requestFromHost(42, 100);
+        gate.recordFocusRequested(43);
+        gate.hostFocusChanged(false, 120);
+        assertTrue(gate.shouldRequestFocusOnTouch(43));
+        gate.requestFromHost(42, 130);
+        gate.invalidate();
+        gate.hostFocusChanged(false, 140);
+        assertTrue(gate.shouldRequestFocusOnTouch(42));
+        gate.requestFromHost(42, 150);
+        gate.recordFocusRequested(0);
+        gate.hostFocusChanged(false, 160);
+        assertTrue(gate.shouldRequestFocusOnTouch(42));
+    }
 }

@@ -11,6 +11,10 @@ final class EmptyDisplayRecovery {
 
     private EmptyDisplayRecovery() {}
 
+    static boolean canRecoverInPlace(boolean active, boolean usableSurface, boolean restorePending) {
+        return active && usableSurface && !restorePending;
+    }
+
     static final class State {
         private int resizeEpoch;
         private int recoveredResizeEpoch;

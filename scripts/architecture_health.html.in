@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>纸飞工作台 · 架构健康图</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --ink:var(--foreground,light-dark(#182b3d,#eef3fa));
+  --sub:color-mix(in srgb,var(--ink) 70%,transparent);
+  --line:var(--border,light-dark(#d7dfe6,#374453));
+  --wire:color-mix(in srgb,var(--ink) 48%,transparent);
+  --ok:var(--success,light-dark(#107456,#71ddae));
+  --watch:var(--info,light-dark(#2261ab,#91bdff));
+  --hot:var(--warning,light-dark(#a9540b,#ffb867));
+  --bad:var(--destructive,light-dark(#b32c36,#ff8993));
+  --round:var(--radius,12px);
+}
+* { box-sizing:border-box }
+body { margin:0 auto; max-width:930px; color:var(--ink); font:14px/1.55 var(--font-sans,system-ui,sans-serif); font-variant-numeric:tabular-nums }
+button, input { color:inherit; font:inherit }
+button,summary { cursor:pointer }
+button { background:transparent; border:0; padding:0 }
+button:focus-visible,summary:focus-visible { outline:2px solid var(--watch); outline-offset:3px }
+header,.row,footer { display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px; justify-content:space-between }
+header { padding:9px 0 12px; border-bottom:1px solid var(--line) }
+small,footer,.sub,summary { font-size:12px; color:var(--sub) }
+.ok { color:var(--ok) }
+.bad { color:var(--bad) }
+h2 { margin:0; font-size:16px }
+.legend { display:flex; gap:12px; flex-wrap:wrap; color:var(--sub); font-size:12px }
+.hot { --tone:var(--hot) }
+.watch { --tone:var(--watch) }
+.quiet { --tone:var(--wire) }
+.dot:before { content:''; display:inline-block; width:8px; height:8px; background:var(--tone); border-radius:50%; margin-right:6px; vertical-align:1px }
+#map { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:36px 5%; position:relative; margin:12px 0 }
+.node { position:relative; border-radius:var(--round); border:1px solid var(--line); padding:11px 12px; min-width:0 }
+.node.hot,.node.watch { background:color-mix(in srgb,var(--tone) 7%,transparent); border-color:color-mix(in srgb,var(--tone) 52%,transparent) }
+.node.active { box-shadow:0 0 0 2px var(--tone) }
+.node.related { outline:2px dashed var(--wire); outline-offset:2px }
+.module { display:grid; gap:2px; width:100%; text-align:left }
+.module:hover strong { text-decoration:underline }
+.features { display:flex; flex-wrap:wrap; gap:5px; margin-top:8px }
+.features button { font-size:12px; padding:3px 6px; border-radius:6px; background:color-mix(in srgb,var(--ink) 6%,transparent) }
+.features button:hover { box-shadow:inset 0 0 0 1px var(--wire) }
+.features button[aria-pressed=true] { background:var(--ink); color:var(--background,light-dark(white,#142231)) }
+#detail { font-size:13px; overflow-wrap:anywhere }
+#stale { color:var(--hot); overflow-wrap:anywhere; font-size:12px }
+td small { display:block; margin-left:14px; font-family:var(--font-sans,system-ui,sans-serif) }
+.node strong { font-size:15px }
+.node code { font:12px/1.45 var(--font-mono,monospace); color:var(--sub); overflow-wrap:anywhere }
+.node .sub { margin-top:3px }
+.node.hot .sub { color:color-mix(in srgb,var(--hot) 68%,var(--ink)); font-weight:600 }
+.wires { width:100%; height:100%; position:absolute; pointer-events:none; color:var(--wire); overflow:visible }
+#issues { white-space:pre-wrap; overflow-wrap:anywhere }
+section { margin-top:18px }
+#other { margin-top:8px; color:var(--watch); text-decoration:underline }
+#reset { color:var(--watch); font-size:13px }
+table { border-collapse:collapse; width:100%; font-size:13px; margin:7px 0 }
+td,th { border-bottom:1px solid var(--line); padding:7px 0; text-align:right }
+th { font-weight:400; color:var(--sub); font-size:12px }
+td:first-child, th:first-child { text-align:left; overflow-wrap:anywhere }
+td:first-child { font-family:var(--font-mono,monospace) }
+td:nth-child(2) { white-space:nowrap }
+td:last-child { width:37% }
+.meter { display:grid; grid-template-columns:1fr 38px; align-items:center; padding-left:14px }
+.track { height:6px; background:color-mix(in srgb,var(--ink) 9%,transparent); border-radius:4px; overflow:hidden }
+.fill { display:block; height:100%; background:var(--tone) }
+#more { display:block; margin:auto; font-size:12px; color:var(--watch) }
+[hidden] { display:none!important }
+footer { margin:14px 0; align-items:baseline }
+details { flex:1; min-width:140px }
+details[open] { flex-basis:100% }
+p { margin:6px 0 }
+@media(max-width:560px) {
+  .node { padding:9px 3px; text-align:center }
+  .module { text-align:center }
+  .features { justify-content:center; gap:4px }
+  .features button { padding:3px; font-size:11px; width:100%; overflow-wrap:anywhere }
+  .node strong { font-size:13px }
+  .node code { display:none }
+  .node .sub { font-size:11px }
+  #together { overflow-wrap:anywhere }
+  .dot:before { width:6px; height:6px; margin-right:4px }
+  td:last-child { width:26% }
+  .meter { grid-template-columns:1fr 27px; padding-left:7px }
+  table { font-size:11px }
+  th { font-size:11px }
+  td:first-child { width:51% }
+  #map { gap:30px 5% }
+}
+</style>
+<header><strong id="check"></strong><small id="scope"></small></header>
+<div id="issues" class="bad"></div>
+<section>
+  <div class="row">
+    <h2>纸飞工作台 · 功能与依赖</h2>
+    <div class="legend"><span class="dot hot">大且常改</span><span class="dot watch">仅大或仅常改</span><span class="dot quiet">未达阈值</span></div>
+  </div>
+  <div id="map">
+    <svg class="wires" aria-hidden="true">
+      <defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M0 0L10 5L0 10Z" fill="currentColor"/>
+      </marker></defs>
+      <g id="edges" stroke="currentColor" fill="none" stroke-width="1.45" marker-end="url(#tip)"></g>
+    </svg>
+  </div>
+  <div class="row"><small>点击功能查看关键文件和协作模块，点击模块名查看全部文件。</small><button hidden id="other"></button></div>
+</section>
+<section>
+  <div class="row"><h2 id="heading" aria-live="polite"></h2><button id="reset">全部模块</button></div>
+  <p id="detail" hidden></p>
+  <p id="stale" hidden></p>
+  <p class="sub" id="together"></p>
+  <table>
+    <thead><tr><th>源文件</th><th>行数</th><th id="times"></th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <button id="more"></button>
+</section>
+<footer>
+  <details><summary>统计口径与刷新方式</summary>
+    <p id="method"></p>
+    <p>仅统计 App 主包下的 Java 文件，行数含空行和注释。按当前路径统计触及文件的非合并提交，重命名前的历史不追溯。条形长度表示该文件占样本提交的比例。</p>
+    <p>功能与关键文件的对应关系由人工维护，虚线框表示协作模块。改动次数按整个文件统计，不能归因于某一项功能。箭头指向主要依赖，宿主通过 AIDL 访问窗口服务。颜色按组内风险最高的文件标注，仅用于安排审查顺序。边界结果只覆盖现有检查规则。</p>
+    <p>在项目根目录运行 <code>python3 scripts/check-architecture.py</code>，然后重新打开或刷新本地页面。</p>
+  </details>
+  <span id="stamp"></span>
+</footer>
+<script>
+const report = /*REPORT*/;
+const {files, labels, sample, errors, features} = report;
+const el = id => document.getElementById(id);
+const fmt = n => n.toLocaleString('en-US');
+const hot = f => f.large && f.frequent;
+const tone = list => list.some(hot) ? 'hot' : list.some(f=>f.large||f.frequent) ? 'watch' : 'quiet';
+const groupFiles = key => files.filter(f=>f.group===key);
+const lines = list => fmt(list.reduce((n,f)=>n+f.lines,0));
+const ready = sample >= report.minimum;
+el('check').textContent = errors.length ? '边界检查失败 · '+errors.length+' 项' : '✓ 架构边界检查通过';
+el('check').className = errors.length ? 'bad' : 'ok';
+el('issues').textContent = errors.join('\n');
+el('scope').textContent = features.length+' 项功能  /  '+files.length+' 个文件  /  '+lines(files)+' 行  /  '+(ready ? files.filter(hot).length+' 个重点文件' : '历史不足，仅看规模');
+el('stamp').textContent = '生成于 '+report.generated;
+el('method').textContent = '大文件 ≥ '+fmt(report.large)+' 行，常改文件触及 ≥ '+report.percent+'% 的样本提交。最近 '+sample+' 次涉及 App Java 的非合并提交构成样本，少于 '+report.minimum+' 次时停用频率分级。';
+el('times').textContent = sample ? '近 '+sample+' 次提交' : '无提交历史';
+if (!ready) {
+  document.querySelector('.legend .hot').hidden = true;
+  document.querySelector('.legend .watch').textContent = '大文件';
+}
+let selected = '', feature = null, expanded = false;
+function choose(key, item=null) {
+  const clear = selected===key && feature===item;
+  selected = clear ? '' : key;
+  feature = clear ? null : item;
+  expanded = false;
+  render();
+  if (feature) el('detail').scrollIntoView({block:'nearest'});
+}
+for (const [key,[label,entry]] of Object.entries(labels)) {
+  const list = groupFiles(key);
+  if (key==='other') {
+    el('other').hidden = !list.length;
+    el('other').textContent = list.length+' 个文件待归类';
+    el('other').onclick = ()=>choose(key);
+    continue;
+  }
+  const node = document.createElement('article');
+  node.className = 'node '+tone(list);
+  node.id = key;
+  node.innerHTML = '<button class="module"><strong class="dot"></strong><code></code><span class="sub"></span></button><div class="features"></div>';
+  node.querySelector('strong').textContent = label;
+  const found = list.some(f=>f.path.split('/').pop()===entry+'.java');
+  node.querySelector('code').textContent = found ? entry : '代表类待更新';
+  node.querySelector('span').textContent = list.length+' 文件 · '+lines(list)+' 行';
+  node.querySelector('.module').onclick = ()=>choose(key);
+  for (const item of features.filter(f=>f.group===key)) {
+    const button = document.createElement('button');
+    button.textContent = item.label;
+    button.title = item.detail;
+    button.onclick = ()=>choose(key,item);
+    node.querySelector('.features').append(button);
+  }
+  el('map').append(node);
+}
+// Keep the main paths legible at narrow widths. Each arrow points to a dependency.
+function connect() {
+  const base = el('map').getBoundingClientRect();
+  const box = key => {
+    const r = el(key).getBoundingClientRect();
+    return {l:r.left-base.left, r:r.right-base.left, t:r.top-base.top, b:r.bottom-base.top,
+            x:r.left-base.left+r.width/2, y:r.top-base.top+r.height/2};
+  };
+  el('edges').replaceChildren();
+  function arrow(d) {
+    const p = document.createElementNS('http://www.w3.org/2000/svg','path');
+    p.setAttribute('d',d);
+    el('edges').append(p);
+  }
+  for (const [from,to] of [['home','activation'],['home','update'],['stage','ui'],['stage','service'],['layout','model'],['data','model']]) {
+    const a=box(from), b=box(to), right=a.x<b.x;
+    arrow('M'+(right?a.r:a.l)+' '+a.y+'H'+(right?b.l-2:b.r+2));
+  }
+  const center=box('stage');
+  arrow('M'+center.x+' '+box('home').b+'V'+(center.t-2));
+  for (const key of ['layout','model','data']) {
+    const target=box(key);
+    const x=center.x+Math.sign(target.x-center.x)*(center.r-center.l)*0.27;
+    arrow('M'+x+' '+center.b+'V'+(center.b+target.t)/2+'H'+target.x+'V'+(target.t-2));
+  }
+}
+new ResizeObserver(connect).observe(el('map'));
+function render() {
+  const list = feature ? files.filter(f=>feature.paths.includes(f.path)) : selected ? groupFiles(selected) : files;
+  const groups = new Set(list.map(f=>f.group));
+  el('detail').hidden = !feature;
+  el('detail').textContent = feature ? feature.detail+'  下表统计整个文件的改动。' : '';
+  const stale = features.filter(f=>f.missing.length);
+  el('stale').hidden = !stale.length;
+  el('stale').textContent = '功能映射待更新 · '+stale.map(f=>f.label+'（'+f.missing.join('、')+'）').join('、');
+  const filtered = selected || expanded ? list : list.filter(f=>f.large||f.frequent);
+  const limit = expanded || (!selected && filtered.length) ? list.length : 6;
+  el('together').hidden = !!selected || report.together===null;
+  if (!el('together').hidden) {
+    const names = files.slice(0,2).map(f=>f.path.split('/').pop().replace(/\.java$/,''));
+    el('together').textContent = names.join(' 和 ')+' 在 '+sample+' 次提交中共同改动 '+report.together+' 次。';
+  }
+  const shown = filtered.length ? filtered : list;
+  document.querySelectorAll('.node').forEach(n=>{
+    n.classList.toggle('active',n.id===selected);
+    n.classList.toggle('related',!!feature && n.id!==selected && groups.has(n.id));
+    n.querySelector('.module').setAttribute('aria-pressed',String(!feature && n.id===selected));
+    n.querySelectorAll('.features button').forEach(button=>{
+      button.setAttribute('aria-pressed',String(button.textContent===feature?.label));
+    });
+  });
+  el('reset').hidden = !selected;
+  el('heading').textContent = feature ? feature.label+' · '+groups.size+' 个模块 · '+list.length+' 个关键文件' : selected ? labels[selected][0]+' · '+list.length+' 个文件' :
+    (expanded || !filtered.length ? '全部文件' : '优先审查')+' · '+shown.length+' 个文件';
+  el('rows').replaceChildren();
+  for (const f of shown.slice(0,limit)) {
+    const row=el('rows').insertRow();
+    row.className=tone([f]);
+    const name=row.insertCell();
+    name.className='dot';
+    name.textContent=f.path;
+    if (feature) {
+      const moduleName = document.createElement('small');
+      moduleName.textContent = labels[f.group][0];
+      name.append(moduleName);
+    }
+    name.title=labels[f.group][0]+' · '+(hot(f)?'大且常改':f.large?'大文件':f.frequent?'常改文件':'未达阈值');
+    row.insertCell().textContent=fmt(f.lines);
+    const hits=row.insertCell();
+    hits.innerHTML='<div class="meter"><div class="track"><i class="fill"></i></div><span></span></div>';
+    hits.querySelector('i').style.width=(sample ? 100*f.hits/sample : 0)+'%';
+    hits.querySelector('span').textContent=sample ? f.hits : '—';
+  }
+  el('more').hidden = !expanded && shown.length<=limit && list.length===shown.length;
+  el('more').textContent=expanded ? '收起' : '显示全部 '+list.length+' 个文件';
+}
+el('reset').onclick=()=>choose('');
+el('more').onclick=()=>{expanded=!expanded;render()};
+render();
+</script>
+</html>

@@ -15,6 +15,26 @@ final class AppLockPolicy {
     static final int CANCEL_HOST_CONSECUTIVE_POLLS = 3;
     static final int CANCEL_AWAY_CONSECUTIVE_POLLS = 10;
 
+    static final class UnlockResult {
+        private String windowId;
+
+        void record(String unlockedWindowId) {
+            windowId = unlockedWindowId;
+        }
+
+        String forResume() {
+            return windowId;
+        }
+
+        void opening(String target) {
+            if (target != null && target.equals(windowId)) clear();
+        }
+
+        void clear() {
+            windowId = null;
+        }
+    }
+
     enum WaitState {
         STILL_WAITING,
         UNLOCKED,

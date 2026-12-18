@@ -1,5 +1,7 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.MenuPreferences.ScreenOnMode;
+
 import cn.paperfly.workbench.model.WorkspaceStyle;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -43,11 +45,11 @@ public final class StageMenuPresentationTest {
 
     @Test public void nonEditableRailActivityOnLegacyApiStaysVisibleAndDisabled() {
         StageMenuPresentation legacy = new StageMenuPresentation(
-                true, false, false, true, PlatformCapabilities.ANDROID_10, true, false, false, false, false, WorkspaceStyle.DEFAULT, false);
+                true, false, false, true, PlatformCapabilities.ANDROID_10, true, false, false, ScreenOnMode.PRIMARY, false, WorkspaceStyle.DEFAULT, false);
         assertFalse(commands(legacy.heroRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
         StageMenuPresentation parallel = new StageMenuPresentation(
                 true, false, false, true, PlatformCapabilities.ANDROID_10, false, true, true,
-                false, false, WorkspaceStyle.DEFAULT, false);
+                ScreenOnMode.PRIMARY, false, WorkspaceStyle.DEFAULT, false);
         assertFalse(commands(parallel.moreRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
         StageMenuPresentation.Row rail = row(legacy, StageMenuPresentation.Command.RAIL_ACTIVITY);
         assertEquals("侧栏活跃", rail.label);
@@ -76,7 +78,7 @@ public final class StageMenuPresentationTest {
 
     @Test public void parallelModeHidesRailActivityCardAndStageDirectControls() {
         StageMenuPresentation presentation = new StageMenuPresentation(
-                true, false, false, true, PlatformCapabilities.ANDROID_11, false, true, true, false, false, WorkspaceStyle.DEFAULT, true);
+                true, false, false, true, PlatformCapabilities.ANDROID_11, false, true, true, ScreenOnMode.PRIMARY, false, WorkspaceStyle.DEFAULT, true);
         assertEquals("多任务平铺", presentation.modeRow().label);
         assertEquals("切台前", presentation.modeRow().badge);
         assertEquals(Collections.singletonList(StageMenuPresentation.Command.WORKSPACE_FULLSCREEN),
@@ -170,14 +172,14 @@ public final class StageMenuPresentationTest {
 
         WorkspaceStyle hiddenStyle = WorkspaceStyle.DEFAULT.withRailHidden(true).withAspectRatio(16f / 9f);
         StageMenuPresentation hiddenNormal = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_11, true, false, false, false, false, hiddenStyle, true);
+                true, false, false, false, PlatformCapabilities.ANDROID_11, true, false, false, ScreenOnMode.PRIMARY, false, hiddenStyle, true);
         assertFalse(hiddenNormal.cardStyleEnabled());
         assertTrue(hiddenNormal.aspectRatioEnabled());
         assertEquals(StageMenuPresentation.AspectOption.RATIO_16_9, hiddenNormal.aspectOption());
         assertEquals("16:9 居中", hiddenNormal.aspectRatioSummary());
 
         StageMenuPresentation full = new StageMenuPresentation(
-                true, false, true, false, PlatformCapabilities.ANDROID_11, true, false, false, false, false, hiddenStyle, true);
+                true, false, true, false, PlatformCapabilities.ANDROID_11, true, false, false, ScreenOnMode.PRIMARY, false, hiddenStyle, true);
         assertTrue(full.aspectRatioEnabled());
         assertEquals(StageMenuPresentation.AspectOption.FULLSCREEN, full.aspectOption());
         assertEquals("全屏铺满 · 隐藏 Dock", full.aspectRatioSummary());
@@ -224,7 +226,7 @@ public final class StageMenuPresentationTest {
 
     @Test public void parallelModeActionRowsIncludeOptionalPairAxisAndKeepOpenOnPhysicalInMore() {
         StageMenuPresentation parallelTwo = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_11, false, true, true, false, false, WorkspaceStyle.DEFAULT, false);
+                true, false, false, false, PlatformCapabilities.ANDROID_11, false, true, true, ScreenOnMode.PRIMARY, false, WorkspaceStyle.DEFAULT, false);
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.PARALLEL_PAIR_AXIS,
                 StageMenuPresentation.Command.REPLACE_TILE,
@@ -232,19 +234,25 @@ public final class StageMenuPresentationTest {
         assertTrue(commands(parallelTwo.moreRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
 
         StageMenuPresentation parallelThree = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_11, false, true, false, false, false, WorkspaceStyle.DEFAULT, false);
+                true, false, false, false, PlatformCapabilities.ANDROID_11, false, true, false, ScreenOnMode.PRIMARY, false, WorkspaceStyle.DEFAULT, false);
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.REPLACE_TILE,
                 StageMenuPresentation.Command.FOCUS_WORKBENCH), commands(parallelThree.modeActionRows()));
     }
 
-    @Test public void moreRowsReflectKeepScreenOnAndPowerOverlayToggles() {
+    @Test public void moreRowsReflectScreenOnChoiceAndPowerOverlayToggle() {
         StageMenuPresentation enabled = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_11, true, false, false, true, true, WorkspaceStyle.DEFAULT, false);
+                true, false, false, false, PlatformCapabilities.ANDROID_11, true, false, false, ScreenOnMode.ALWAYS, true, WorkspaceStyle.DEFAULT, false);
         StageMenuPresentation.Row screenOn = row(enabled, StageMenuPresentation.Command.KEEP_SCREEN_ON);
         StageMenuPresentation.Row overlay = row(enabled, StageMenuPresentation.Command.POWER_OVERLAY);
-        assertTrue(screenOn.toggle);
-        assertTrue(screenOn.checked);
+        assertFalse(screenOn.toggle);
+        assertEquals("息屏策略", screenOn.label);
+        assertEquals("始终常亮", screenOn.subtitle);
+        assertEquals("按系统超时息屏", row(new StageMenuPresentation(true,false,false,false),
+                StageMenuPresentation.Command.KEEP_SCREEN_ON).subtitle);
+        assertEquals("按系统超时息屏", StageMenuPresentation.screenOnLabel(ScreenOnMode.VISIBLE, 32));
+        assertEquals("跟随主应用", StageMenuPresentation.screenOnLabel(ScreenOnMode.PRIMARY, 33));
+        assertEquals("跟随所有可见应用", StageMenuPresentation.screenOnLabel(ScreenOnMode.VISIBLE, 36));
         assertTrue(overlay.toggle);
         assertTrue(overlay.checked);
     }

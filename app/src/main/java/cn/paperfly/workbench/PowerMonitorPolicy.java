@@ -29,6 +29,7 @@ final class PowerMonitorPolicy {
 
     enum ThermalLevel { NORMAL, WARM, HOT }
     enum PowerState { DISCHARGING, CHARGING, EXTERNAL_POWER, UNKNOWN }
+    enum CurrentSource { INSTANT, INSTANT_MA, AVERAGE }
     enum CurrentUnit { UNKNOWN, MICROAMPS, MILLIAMPS }
 
     static final class RawSample {
@@ -39,6 +40,8 @@ final class PowerMonitorPolicy {
         final int plugged;
         final int levelPercent;
         final long chargeCounterRaw;
+        final int vendorVoltageMv;
+        final CurrentSource source;
 
         RawSample(long currentRaw, int voltageMv, int temperatureDeciC,
                   int batteryStatus, int plugged, int levelPercent) {
@@ -47,6 +50,14 @@ final class PowerMonitorPolicy {
 
         RawSample(long currentRaw, int voltageMv, int temperatureDeciC,
                   int batteryStatus, int plugged, int levelPercent, long chargeCounterRaw) {
+            this(currentRaw, voltageMv, temperatureDeciC, batteryStatus, plugged, levelPercent,
+                    chargeCounterRaw, -1, CurrentSource.INSTANT);
+        }
+
+        RawSample(long currentRaw, int voltageMv, int temperatureDeciC, int batteryStatus,
+                  int plugged, int levelPercent, long chargeCounterRaw, int vendorVoltageMv, CurrentSource source) {
+            this.vendorVoltageMv = vendorVoltageMv;
+            this.source = source;
             this.currentRaw = currentRaw;
             this.voltageMv = voltageMv;
             this.temperatureDeciC = temperatureDeciC;
@@ -93,14 +104,18 @@ final class PowerMonitorPolicy {
     private int windowCount;
     private int windowCursor;
     private PowerState lastState = PowerState.UNKNOWN;
-    private CurrentUnit detectedUnit = CurrentUnit.UNKNOWN;
+    private final CurrentScale instantScale = new CurrentScale();
+    private final CurrentScale averageScale = new CurrentScale();
+    private CurrentScale lastScale;
     private Snapshot latest = Snapshot.EMPTY;
 
     void reset() {
         windowCount = 0;
         windowCursor = 0;
         lastState = PowerState.UNKNOWN;
-        detectedUnit = CurrentUnit.UNKNOWN;
+        instantScale.reset();
+        averageScale.reset();
+        lastScale = null;
         latest = Snapshot.EMPTY;
     }
 
@@ -109,21 +124,25 @@ final class PowerMonitorPolicy {
     }
 
     Snapshot record(RawSample raw) {
+        return record(raw, System.nanoTime() / 1_000_000L);
+    }
+
+    Snapshot record(RawSample raw, long timeMs) {
         if (raw == null) return latest;
         PowerState state = classifyPowerState(raw.batteryStatus, raw.plugged);
-        if (state != lastState) {
+        CurrentScale scale = raw.source == CurrentSource.AVERAGE ? averageScale : instantScale;
+        boolean discontinuity = state != lastState || scale != lastScale;
+        if (discontinuity) scale.clearEvidence();
+        CurrentUnit previous = scale.unit;
+        scale.observe(raw, state, timeMs);
+        if (discontinuity || previous != scale.unit) {
             windowCount = 0;
             windowCursor = 0;
-            lastState = state;
         }
-        CurrentUnit nextUnit = inferCurrentUnit(detectedUnit, raw.currentRaw, raw.chargeCounterRaw, raw.levelPercent);
-        if (nextUnit != detectedUnit) {
-            windowCount = 0;
-            windowCursor = 0;
-            detectedUnit = nextUnit;
-        }
-        double voltageV = normalizeVoltageV(raw.voltageMv);
-        double currentMa = normalizeCurrentMa(raw.currentRaw, detectedUnit);
+        lastState = state;
+        lastScale = scale;
+        double voltageV = voltageV(raw);
+        double currentMa = normalizeCurrentMa(raw.currentRaw, scale.unit);
         double instantWatts = Double.NaN;
         if (!Double.isNaN(voltageV) && !Double.isNaN(currentMa)) {
             double watts = voltageV * (currentMa / 1000.0);
@@ -172,31 +191,95 @@ final class PowerMonitorPolicy {
 
     static double normalizeVoltageV(int voltageMv) {
         if (voltageMv <= 0) return Double.NaN;
+        if (voltageMv >= MIN_VOLTAGE_MV * 1000 && voltageMv <= MAX_VOLTAGE_MV * 1000) {
+            return voltageMv / 1_000_000.0;
+        }
         int mv = voltageMv < 100 ? voltageMv * 1000 : voltageMv;
         if (mv < MIN_VOLTAGE_MV || mv > MAX_VOLTAGE_MV) return Double.NaN;
         return mv / 1000.0;
     }
 
-    /**
-     * Infers HAL current unit across a session without mistaking low microamp readings (e.g. -5000 uA)
-     * for milliamps. Standard Android API always reports microamps; milliamp scaling is enabled only
-     * when {@code BATTERY_PROPERTY_CHARGE_COUNTER} independently confirms a milli-unit HAL (e.g. mAh
-     * counter < 50,000 at >= 5% battery) and no microamp-magnitude current has been observed.
-     */
-    static CurrentUnit inferCurrentUnit(CurrentUnit previous, long currentRaw,
-                                        long chargeCounterRaw, int levelPercent) {
-        if (previous == CurrentUnit.MICROAMPS) return CurrentUnit.MICROAMPS;
-        if (currentRaw != Long.MIN_VALUE && Math.abs((double) currentRaw) >= IMPOSSIBLE_MILLIAMP_CURRENT) {
-            return CurrentUnit.MICROAMPS;
+    private static double voltageV(RawSample raw) {
+        double standard = normalizeVoltageV(raw.voltageMv);
+        if (raw.vendorVoltageMv >= MIN_VOLTAGE_MV && raw.vendorVoltageMv <= MAX_VOLTAGE_MV
+                && (Double.isNaN(standard) || raw.vendorVoltageMv / 1000 == raw.voltageMv)) {
+            return raw.vendorVoltageMv / 1000.0;
         }
-        if (chargeCounterRaw != Long.MIN_VALUE && chargeCounterRaw >= MICROAMP_HOUR_COUNTER_THRESHOLD) {
-            return CurrentUnit.MICROAMPS;
+        return standard;
+    }
+
+    static boolean validCurrent(long raw) {
+        // Reject unsupported values (including 32-bit sentinels) before latching a unit.
+        return raw != 0 && Math.abs((double) raw) <= MAX_REASONABLE_WATTS * 1_000_000_000 / MIN_VOLTAGE_MV;
+    }
+
+    // CURRENT_NOW and CURRENT_AVERAGE may have different units on the same device.
+    private static final class CurrentScale {
+        CurrentUnit unit = CurrentUnit.UNKNOWN;
+        private long lastTimeMs, lastCharge;
+        private int drops;
+        private long usedMicroAh;
+        private double predictedMicroAh;
+
+        void reset() {
+            unit = CurrentUnit.UNKNOWN;
+            clearEvidence();
         }
-        if (chargeCounterRaw > 0L && chargeCounterRaw < MICROAMP_HOUR_COUNTER_THRESHOLD
-                && levelPercent >= MIN_LEVEL_FOR_MILLI_COUNTER) {
-            return CurrentUnit.MILLIAMPS;
+
+        void clearEvidence() {
+            lastCharge = 0;
+            drops = 0;
+            usedMicroAh = 0;
+            predictedMicroAh = 0;
         }
-        return previous == null ? CurrentUnit.UNKNOWN : previous;
+
+        void observe(RawSample raw, PowerState state, long timeMs) {
+            if (!validCurrent(raw.currentRaw)) {
+                clearEvidence();
+                return;
+            }
+            long magnitude = Math.abs(raw.currentRaw);
+            if (unit == CurrentUnit.MICROAMPS || magnitude >= IMPOSSIBLE_MILLIAMP_CURRENT) {
+                unit = CurrentUnit.MICROAMPS;
+                return;
+            }
+            if (unit == CurrentUnit.MILLIAMPS) return;
+
+            // A large uAh counter alone says nothing about the current unit. ColorOS
+            // PMX110 reports whole volts + a precise mV extra, mA current and uAh charge.
+            if (raw.source == CurrentSource.INSTANT_MA || (raw.chargeCounterRaw > 0
+                    && raw.chargeCounterRaw < MICROAMP_HOUR_COUNTER_THRESHOLD
+                    && raw.levelPercent >= MIN_LEVEL_FOR_MILLI_COUNTER)) {
+                unit = CurrentUnit.MILLIAMPS;
+                return;
+            }
+
+            // Other mixed-unit HALs: require two independent drops in remaining charge
+            // consistent with mA integration. A single low uA reading or counter tick
+            // must never be amplified 1000x. Ignore gaps, resets and external power.
+            if (state != PowerState.DISCHARGING || raw.plugged != 0
+                    || raw.chargeCounterRaw < MICROAMP_HOUR_COUNTER_THRESHOLD) {
+                clearEvidence();
+                return;
+            }
+            long elapsed = timeMs - lastTimeMs;
+            if (elapsed <= 0 || elapsed > 3 * INTERVAL_MS || raw.chargeCounterRaw > lastCharge) {
+                clearEvidence();
+            }
+            if (lastCharge > 0) {
+                predictedMicroAh += magnitude * elapsed / 3600.0;
+                if (raw.chargeCounterRaw < lastCharge) {
+                    usedMicroAh += lastCharge - raw.chargeCounterRaw;
+                    drops++;
+                    if (drops >= 2 && usedMicroAh >= 100
+                            && usedMicroAh >= predictedMicroAh / 3 && usedMicroAh <= predictedMicroAh * 3) {
+                        unit = CurrentUnit.MILLIAMPS;
+                    }
+                }
+            }
+            lastCharge = raw.chargeCounterRaw;
+            lastTimeMs = timeMs;
+        }
     }
 
     /**
@@ -207,7 +290,7 @@ final class PowerMonitorPolicy {
     }
 
     static double normalizeCurrentMa(long currentRaw, CurrentUnit unit) {
-        if (currentRaw == Long.MIN_VALUE || currentRaw == 0L) return Double.NaN;
+        if (!validCurrent(currentRaw)) return Double.NaN;
         double abs = Math.abs((double) currentRaw);
         if (unit == CurrentUnit.MILLIAMPS && abs < IMPOSSIBLE_MILLIAMP_CURRENT) {
             return abs;

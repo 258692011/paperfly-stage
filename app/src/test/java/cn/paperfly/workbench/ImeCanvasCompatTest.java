@@ -6,6 +6,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
+import cn.paperfly.workbench.model.WorkspaceStyle;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -173,7 +174,39 @@ public final class ImeCanvasCompatTest {
     }
 
     @Test
-    public void doubaoAlignsWidthAndClampsHeightWhenOptedInAcrossTabletsFoldablesAndPhones() {
+    public void doubaoTabletFitsMeasuredPortraitSceneAndWorkspaceFullscreen() {
+        WorkspaceStyle style = WorkspaceStyle.DEFAULT.withCardMode(WorkspaceStyle.CARDS_COMPACT);
+        for (boolean fullscreen : new boolean[]{false, true}) {
+            StageLayout layout = new StageLayout(1680, fullscreen ? 2520 : 2397, 420f / 160, fullscreen, 2, style);
+            StageLayout.Bounds pane = layout.canvasTarget(0, 0);
+            int width = (int) pane.width(), height = (int) pane.height();
+            CanvasSize planned = CanvasSize.nativePaneWithin(width, height, 420, width, height);
+            CanvasSize aligned = ImeCanvasCompat.alignWidthIfNeeded(
+                    planned, 1680, 2520, 420, true, true, false, true, optIn(DOUBAO));
+            assertEquals(1680, aligned.width);
+            assertEquals(fullscreen ? 2986 : 2832, aligned.height);
+            assertEquals(fullscreen ? 498 : 505, aligned.density);
+            assertFalse(ImeCanvasCompat.isHeightClamped(planned, aligned));
+            assertSame(aligned, ImeCanvasCompat.alignWidthIfNeeded(
+                    aligned, 1680, 2520, 420, true, true, false, true, optIn(DOUBAO)));
+            StageLayout.Bounds fitted = StageLayout.fitCanvas(layout.target(0, 0), aligned.width, aligned.height);
+            assertEquals(fullscreen ? 0 : 21, fitted.top, 2f);
+            assertEquals(fullscreen ? 2520 : 2376, fitted.bottom, 2f);
+            assertEquals(fullscreen ? 1680 : 1659, fitted.right, 2f);
+        }
+    }
+
+    @Test
+    public void doubaoPhysicalHeightCapStopsAtSixHundredDp() {
+        CanvasSize pane = CanvasSize.nativeDisplay(1396, 2354, 420);
+        assertEquals(2832, ImeCanvasCompat.alignWidthIfNeeded(
+                pane, 1680, 2520, 448, true, true, false, optIn(DOUBAO)).height);
+        assertEquals(2520, ImeCanvasCompat.alignWidthIfNeeded(
+                pane, 1680, 2520, 449, true, true, false, optIn(DOUBAO)).height);
+    }
+
+    @Test
+    public void doubaoAlignsTabletWidthAndOnlyCapsPhysicalHeightOnCompactScreens() {
         ImeCanvasCompat.Resolution optedIn = optIn(DOUBAO);
         assertEquals(ImeCanvasCompat.Source.USER_ENABLED, optedIn.source);
         assertEquals(ImeCanvasCompat.Scope.ALL_ORIENTATIONS, optedIn.scope);
@@ -183,27 +216,12 @@ public final class ImeCanvasCompatTest {
         assertFalse(wetype.clampHeightToDisplay);
         assertFalse(wetype.sameGeometryPolicy(optedIn));
 
-        // Tablet portrait (e.g. 1680x2520 @ 420dpi, compact left rail): width-only would overshoot to 2832.
-        CanvasSize tabletPortrait = CanvasSize.nativeDisplay(1396, 2354, 420);
-        CanvasSize alignedTabletPortrait = ImeCanvasCompat.alignWidthIfNeeded(
-                tabletPortrait, 1680, 2520, 420, true, true, false, optedIn);
-        assertTrue(alignedTabletPortrait.matches(1680, 2520, 505, false));
-        assertTrue(ImeCanvasCompat.isHeightClamped(tabletPortrait, alignedTabletPortrait));
-        StageLayout.Bounds fitted = StageLayout.fitCanvas(
-                new StageLayout.Bounds(0, 0, tabletPortrait.width, tabletPortrait.height),
-                alignedTabletPortrait.width, alignedTabletPortrait.height);
-        assertEquals(1396f, fitted.width(), 1f);
-        assertEquals(2094f, fitted.height(), 1f);
-        assertEquals(130f, fitted.top, 1f);
-        assertSame(alignedTabletPortrait, ImeCanvasCompat.alignWidthIfNeeded(
-                alignedTabletPortrait, 1680, 2520, 420, true, true, false, optedIn));
-
-        // Tablet portrait on other brands (Honor 1440x2304 & Xiaomi Pad 8 Pro 2136x3200): clamps cleanly, sw preserved.
+        // Large-screen portrait retains the pane aspect up to the service limit.
         CanvasSize honorPortrait = CanvasSize.nativeDisplay(1140, 2100, 360);
         CanvasSize alignedHonorPortrait = ImeCanvasCompat.alignWidthIfNeeded(
                 honorPortrait, 1440, 2304, 360, true, true, false, optedIn);
-        assertTrue(alignedHonorPortrait.matches(1440, 2304, 455, false));
-        assertTrue(ImeCanvasCompat.isHeightClamped(honorPortrait, alignedHonorPortrait));
+        assertTrue(alignedHonorPortrait.matches(1440, 2652, 455, false));
+        assertFalse(ImeCanvasCompat.isHeightClamped(honorPortrait, alignedHonorPortrait));
         CanvasSize xiaomiPortrait = CanvasSize.nativeDisplay(1750, 2950, 400);
         CanvasSize alignedXiaomiPortrait = ImeCanvasCompat.alignWidthIfNeeded(
                 xiaomiPortrait, 2136, 3200, 400, true, true, false, optedIn);
@@ -246,7 +264,7 @@ public final class ImeCanvasCompatTest {
         assertTrue(alignedPhoneTopRail.matches(1280, 2300, 542, false));
         assertFalse(ImeCanvasCompat.isHeightClamped(phoneTopRail, alignedPhoneTopRail));
 
-        // Foldable extreme 35% wide rail (1220x1850 on 1968x2184): 2184/2984 = 73% < 80% skips height clamp.
+        // The unfolded display is above 600 dp, so even a wide rail uses tablet width alignment.
         CanvasSize foldWideRail = CanvasSize.nativeDisplay(1220, 1850, 420);
         CanvasSize alignedFoldWide = ImeCanvasCompat.alignWidthIfNeeded(
                 foldWideRail, 1968, 2184, 420, true, true, false, optedIn);
@@ -255,6 +273,18 @@ public final class ImeCanvasCompatTest {
         CanvasSize foldDock = CanvasSize.nativeDisplay(1720, 1680, 420);
         assertTrue(ImeCanvasCompat.alignWidthIfNeeded(
                 foldDock, 1968, 2184, 420, true, true, false, optedIn).matches(1968, 1922, 481, false));
+    }
+
+    @Test
+    public void doubaoCompactWideRailRequiresAtLeastEightyPercentHeightRetention() {
+        // Both heights stay below the service limit. Only the first retains 80% when capped.
+        CanvasSize atThreshold = CanvasSize.nativeDisplay(810, 2250, 360);
+        CanvasSize belowThreshold = CanvasSize.nativeDisplay(810, 2256, 360);
+        ImeCanvasCompat.Resolution optedIn = optIn(DOUBAO);
+        assertEquals(2400, ImeCanvasCompat.alignWidthIfNeeded(
+                atThreshold, 1080, 2400, 420, true, true, false, optedIn).height);
+        assertEquals(3008, ImeCanvasCompat.alignWidthIfNeeded(
+                belowThreshold, 1080, 2400, 420, true, true, false, optedIn).height);
     }
 
     @Test
@@ -273,20 +303,20 @@ public final class ImeCanvasCompatTest {
     }
 
     @Test
-    public void doubaoPreservesHeightClampOnManualOptInWhileRespectingGuards() {
+    public void doubaoRespectsManualTabletOptInAndCanvasGuards() {
         String pkg = "com.bytedance.android.doubaoime";
         Set<String> detected = Collections.singleton(pkg);
         CanvasSize tabletPortrait = CanvasSize.nativeDisplay(1396, 2354, 420);
         CanvasSize phoneLand = CanvasSize.nativeDisplay(2100, 1180, 520);
 
-        // Manual ALIGN_WIDTH keeps height clamp so users who opted in manually do not see a bottom blank strip.
+        // Manual ALIGN_WIDTH keeps tablet proportions even after runtime overflow detection.
         ImeCanvasCompat.Resolution manual = ImeCanvasCompat.resolve(DOUBAO,
                 Collections.singletonMap(pkg, ImeWidthCompatChoice.ALIGN_WIDTH), detected);
         assertEquals(ImeCanvasCompat.Scope.ALL_ORIENTATIONS, manual.scope);
         assertEquals(ImeCanvasCompat.Source.USER_ENABLED, manual.source);
         assertTrue(manual.clampHeightToDisplay);
         assertTrue(ImeCanvasCompat.alignWidthIfNeeded(
-                tabletPortrait, 1680, 2520, 420, true, true, false, manual).matches(1680, 2520, 505, false));
+                tabletPortrait, 1680, 2520, 420, true, true, false, manual).matches(1680, 2832, 505, false));
         // Phone landscape aligns width when explicitly enabled (no height clamp in landscape).
         assertTrue(ImeCanvasCompat.alignWidthIfNeeded(
                 phoneLand, 2772, 1280, 520, true, true, false, manual).matches(2772, 1558, 640, false));
@@ -452,7 +482,7 @@ public final class ImeCanvasCompatTest {
         assertTrue(ImeCanvasCompat.hintFor(ImeWidthCompatChoice.ALIGN_WIDTH, ImeCanvasCompat.Resolution.INACTIVE)
                 .contains("已开启"));
         assertTrue(ImeCanvasCompat.hintFor(ImeWidthCompatChoice.ALIGN_WIDTH,
-                ImeCanvasCompat.recommendation(DOUBAO, null)).contains("限制高度"));
+                ImeCanvasCompat.recommendation(DOUBAO, null)).contains("平板键盘下方可能留空"));
         assertTrue(ImeCanvasCompat.hintFor(ImeWidthCompatChoice.NATIVE_1_1, ImeCanvasCompat.Resolution.INACTIVE)
                 .contains("不再主动提示"));
         assertTrue(ImeCanvasCompat.hintFor(ImeWidthCompatChoice.AUTO,

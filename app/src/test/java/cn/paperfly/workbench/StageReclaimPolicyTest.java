@@ -4,6 +4,17 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StageReclaimPolicyTest {
+    @Test public void stoppedDuringResumeRetainsTheCorrectRecoveryPath() {
+        assertEquals(StageReclaimPolicy.InterruptedResume.NONE,
+                StageReclaimPolicy.interruptedOnStop(false, false));
+        assertEquals(StageReclaimPolicy.InterruptedResume.TASKS,
+                StageReclaimPolicy.interruptedOnStop(true, false));
+        assertEquals(StageReclaimPolicy.InterruptedResume.SURFACES,
+                StageReclaimPolicy.interruptedOnStop(false, true));
+        assertEquals(StageReclaimPolicy.InterruptedResume.SURFACES,
+                StageReclaimPolicy.interruptedOnStop(true, true));
+    }
+
     @Test public void physicalReturnRetryIsBoundedAndNeverFailsUnrelatedWindows() {
         int[] failed = {18}, open = {18, 19};
         StageReclaimPolicy.Decision waiting = StageReclaimPolicy.decide(false, false, true, 0, failed, open);

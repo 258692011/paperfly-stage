@@ -5,6 +5,7 @@ import android.content.*;
 import android.content.res.Configuration;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -25,9 +26,11 @@ import cn.paperfly.workbench.model.WorkspaceLibrary;
 /** A short entry screen. App selection and window management happen inside the workbench. */
 public final class MainActivity extends Activity {
     public static final String EXTRA_SHOW_HOME="show_workbench_home";
+    private static final String AUTHOR_PROFILE="https://space.bilibili.com/3493298314414346";
     private EntryRoute route;
     private WorkbenchController controller;
     private HomeScreen home;
+    private FrameLayout entryContainer;
     private View entryLoading;
     private TextView entryStatus;
     private View cancelRoot;
@@ -87,6 +90,7 @@ public final class MainActivity extends Activity {
             public void retry(){reloadLibrary();}
         });
         FrameLayout entry=new FrameLayout(this);
+        entryContainer=entry;
         entry.setBackgroundColor(paper);
         entry.addView(home,new FrameLayout.LayoutParams(-1,-1));
         TextView opening=WorkbenchUi.text(this,getString(R.string.home_entering_workspace),18,HomeScreen.inkColor(this));
@@ -109,8 +113,7 @@ public final class MainActivity extends Activity {
         entry.addView(entryLoading,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
         renderEntry();
         setContentView(entry);
-        boolean lightBars=!HomeScreen.isDark(this);
-        WindowCompat.setSystemBarsAppearance(getWindow(),lightBars,lightBars);
+        syncAppearance();
         controller=new WorkbenchController(this,new WorkbenchController.Listener(){
             @Override public void onStatus(String message,boolean ready){authorized=ready;updateEnter();}
             @Override public void onResult(String title,String detail){new AlertDialog.Builder(MainActivity.this).setTitle(title).setMessage(detail).setPositiveButton("完成",null).show();}
@@ -286,8 +289,18 @@ public final class MainActivity extends Activity {
         if(route.take(active,entryReady,workspaceLoaded,launching,shortcutId!=null)){routingStage=true;enterWorkspace();}
     }
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean("auto_entry",route.pending());}
+    private void syncAppearance(){
+        int paper=HomeScreen.paperColor(this);
+        getWindow().setStatusBarColor(paper);getWindow().setNavigationBarColor(paper);
+        if(entryContainer!=null)entryContainer.setBackgroundColor(paper);
+        if(entryStatus!=null)entryStatus.setTextColor(HomeScreen.inkColor(this));
+        boolean lightBars=!HomeScreen.isDark(this);
+        WindowCompat.setSystemBarsAppearance(getWindow(),lightBars,lightBars);
+    }
     @Override public void onConfigurationChanged(Configuration config){
-        super.onConfigurationChanged(config);home.requestLayout();
+        super.onConfigurationChanged(config);
+        syncAppearance();
+        if(home!=null)home.configurationChanged();
         if(activeDialog instanceof AppPanel)((AppPanel)activeDialog).configurationChanged();
         if(activeDialog instanceof WorkbenchDialog)((WorkbenchDialog)activeDialog).fit();
     }
@@ -305,7 +318,37 @@ public final class MainActivity extends Activity {
         dialog.row(WorkbenchIcon.Kind.CHECK,authorized?"连接状态":"激活工作台",authorized?"已连接，可查看激活设置":"在这台平板上完成，无需电脑",true,false,this::openActivation);
         dialog.row(WorkbenchIcon.Kind.SHORTCUT,"USB 激活说明","使用电脑连接平板激活",true,false,this::activation);
         dialog.divider();dialog.row(WorkbenchIcon.Kind.MEMORY,"诊断记录","查看最近的窗口运行情况",true,false,this::report);
+        dialog.row(WorkbenchIcon.Kind.SHORTCUT,getString(R.string.home_author_feedback),
+                getString(R.string.home_author_feedback_detail),false,false,this::openAuthorProfile);
         showDialog(dialog);
+    }
+    private void openAuthorProfile(){
+        if(!active||isFinishing()||isDestroyed())return;
+        try{
+            startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(AUTHOR_PROFILE)));
+        }catch(ActivityNotFoundException | SecurityException unavailable){
+            showDialog(new AlertDialog.Builder(this).setTitle(R.string.home_author_feedback)
+                    .setMessage(R.string.home_author_unavailable)
+                    .setPositiveButton(R.string.home_copy_link,(dialog,which)->copyAuthorProfile())
+                    .setNegativeButton(android.R.string.cancel,null).create());
+        }
+    }
+    private void copyAuthorProfile(){
+        if(!active||isFinishing()||isDestroyed())return;
+        try{
+            ClipboardManager clipboard=getSystemService(ClipboardManager.class);
+            if(clipboard!=null){
+                clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.home_author_feedback),AUTHOR_PROFILE));
+                if(Build.VERSION.SDK_INT<Build.VERSION_CODES.TIRAMISU)
+                    Toast.makeText(this,R.string.home_link_copied,Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }catch(SecurityException denied){
+            // A device policy may block clipboard access.
+        }
+        showDialog(new AlertDialog.Builder(this).setTitle(R.string.home_author_feedback)
+                .setMessage(getString(R.string.home_copy_failed,AUTHOR_PROFILE))
+                .setPositiveButton(android.R.string.ok,null).create());
     }
     @Override protected void onStop(){active=false;entryGeneration++;cancelAutoEntryFallback();
         if(rootActivation!=null)rootActivation.unobserve(rootChanged);

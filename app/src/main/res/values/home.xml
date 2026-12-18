@@ -7,6 +7,12 @@
     <string name="home_ready">已连接</string>
     <string name="home_inactive">未连接</string>
     <string name="home_help">帮助与设置</string>
+    <string name="home_author_feedback">联系作者与反馈</string>
+    <string name="home_author_feedback_detail">前往纸飞的 B 站主页，交流使用体验</string>
+    <string name="home_author_unavailable">无法打开作者主页，可复制链接后在浏览器中打开。</string>
+    <string name="home_copy_link">复制链接</string>
+    <string name="home_link_copied">已复制主页链接</string>
+    <string name="home_copy_failed">无法复制链接，请手动打开以下地址。\n\n%1$s</string>
     <string name="home_reload_policy">启动时加载</string>
     <string name="home_reload_policy_subtitle">重新进入工作台时，决定加载哪些上次的应用</string>
     <string name="home_reload_keep_running">仅保留后台运行中</string>
@@ -15,7 +21,7 @@
     <string name="home_reload_start_empty_detail">每次重新进入都从空白工作台开始，已保存的应用组合与 Dock 保持不变</string>
     <string name="home_reload_restore_last">始终恢复上次工作台</string>
     <string name="home_reload_restore_last_detail">无论后台是否已关闭，都按上次记录恢复全部卡片与分屏</string>
-    <string name="home_activation_detail">首次使用请先连接这台平板；连接成功后，下次打开会直接恢复工作台。</string>
+    <string name="home_activation_detail">首次使用请先连接这台设备；连接成功后，下次打开会直接恢复工作台。</string>
     <string name="home_root_activating">正在使用 Root 激活…</string>
     <string name="home_shizuku_activating">正在连接 Shizuku…</string>
     <string name="activation_auto_root">启动时自动 Root 激活</string>

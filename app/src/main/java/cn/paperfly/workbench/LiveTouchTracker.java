@@ -114,6 +114,15 @@ final class LiveTouchTracker {
     }
 
     /**
+     * MotionEvent.getDownTime() floors a native timestamp to milliseconds. When the pointer
+     * set must be rebuilt, the next whole millisecond is the first value guaranteed not to
+     * precede the accepted DOWN. Only use this for a terminal CANCEL, never a live stream.
+     */
+    static long rebuiltCancelDownTime(long downTimeMs) {
+        return downTimeMs + 1L;
+    }
+
+    /**
      * Returns the pointer indices from a saved MotionEvent snapshot that are still touching and
      * therefore valid to include in a synthesized ACTION_CANCEL.
      */

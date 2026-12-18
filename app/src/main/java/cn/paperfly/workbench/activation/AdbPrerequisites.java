@@ -5,7 +5,15 @@ final class AdbPrerequisites {
     static boolean needsChargingGuide(String manufacturer){return "HONOR".equalsIgnoreCase(manufacturer)||"HUAWEI".equalsIgnoreCase(manufacturer);}
     static boolean needsXiaomiSecurityGuide(String manufacturer){return "XIAOMI".equalsIgnoreCase(manufacturer)||"REDMI".equalsIgnoreCase(manufacturer)||"POCO".equalsIgnoreCase(manufacturer);}
     static boolean needsSecureInputGuide(String manufacturer){return needsXiaomiSecurityGuide(manufacturer);}
-    static String connectionHint(String manufacturer,int usb,int wireless,int charging){
+    static boolean waitingForWireless(int wireless,boolean hasCandidates,int attempts,boolean afterPairing){
+        return wireless==0&&!hasCandidates&&attempts==0&&!afterPairing;
+    }
+    static boolean showWirelessOff(boolean disabled,boolean ready,int pairingPort,int connectPort){
+        return disabled&&!ready&&pairingPort==0&&connectPort==0;
+    }
+    static String connectionHint(String manufacturer,int usb,int wireless,int charging,boolean paired){
+        if(!paired)return (wireless==0?"系统无线调试已关闭，请先开启。":"未发现本机连接端口。")
+                +"首次使用请点“开始首次配对”，已配对过请点“已配对过？直接连接”。";
         if(wireless==0)return "系统无线调试已关闭，请开启后点“连接并继续”。";
         if(needsChargingGuide(manufacturer)&&(usb==0||charging==0))
             return "配对信息已保留。请在开发者选项开启“仅充电模式下允许 ADB 调试”和“USB 调试”，再关闭并重新开启“无线调试”，返回点“连接并继续”。无需连接电脑或重复配对。";

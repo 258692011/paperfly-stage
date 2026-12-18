@@ -16,7 +16,7 @@ import java.util.Set;
  * <ol>
  *   <li>Extensible built-in rule catalog (exact package and OEM package-prefix rules) for known
  *       self-drawing IMEs (e.g. WeType, Doubao and Baidu/OEM-Baidu editions), used to advise users
- *       when the keyboard is opened in a narrowed window and to preserve Doubao height clamping
+ *       when the keyboard is opened in a narrowed window and to preserve phone portrait height clamping
  *       once the user opts into width alignment.</li>
  *   <li>Opportunistic runtime overflow detection ({@link #isImeFrameOverflowingWidth}) for IMEs
  *       whose visible {@code InsetsSource} frame exceeds the virtual display width, triggering a
@@ -27,8 +27,9 @@ import java.util.Set;
  *
  * <p>When active on a local-IME native-pixel virtual display narrower than the physical screen,
  * the display width is statically supersampled up to the physical width at the same aspect ratio
- * and proportionally scaled density. A keyboard positioned relative to the physical bottom
- * additionally needs the physical height. Neither policy resizes on keyboard open/close.
+ * and proportionally scaled density. On phones, height can be capped for keyboards that
+ * anchor to the physical bottom. Tablets keep the pane aspect up to the service edge limit.
+ * Neither policy resizes on keyboard open/close.
  */
 final class ImeCanvasCompat {
     static final int MAX_EDGE = 3200;
@@ -38,7 +39,7 @@ final class ImeCanvasCompat {
     static final int TABLET_BREAKPOINT_DP = 600;
     /** Covers phone portrait, near-square foldables, and single-card side-rail widths up to max 35% rail without overscaling split panes. */
     static final float MAX_SUPERSAMPLE_SCALE = 1.65f;
-    /** Cap portrait height clamping to <= 20% vertical reduction so wide-rail foldables never lose excessive area. */
+    /** Cap portrait height clamping to <= 20% vertical reduction on compact displays with wide side rails. */
     static final float MIN_HEIGHT_CLAMP_RETENTION = 0.80f;
     static final int MIN_CLAMPED_PORTRAIT_HEIGHT_DP = 520;
     static final int OVERFLOW_TOLERANCE_PX = 2;
@@ -299,7 +300,7 @@ final class ImeCanvasCompat {
         ImeWidthCompatChoice effective = choice == null ? ImeWidthCompatChoice.AUTO : choice;
         if (effective == ImeWidthCompatChoice.ALIGN_WIDTH) {
             if (recommended != null && recommended.clampHeightToDisplay) {
-                return "已开启：对齐物理屏宽，竖屏单卡限制高度不超屏幕，解决裁切与底部白条";
+                return "已对齐屏幕宽度。竖屏时平板键盘下方可能留空，手机单卡可能上下留边。";
             }
             return "已开启：将主窗口逻辑宽度对齐物理屏宽，解决键盘超宽裁切";
         }
@@ -308,13 +309,13 @@ final class ImeCanvasCompat {
         }
         if (recommended != null && recommended.source == Source.RUNTIME_DETECTED) {
             if (recommended.clampHeightToDisplay) {
-                return "默认 1:1；检测到此输入法超宽，如遇裁切可切至「宽度对齐」（竖屏上下可能留边）";
+                return "检测到键盘超宽。可开启「宽度对齐」，竖屏时键盘下方或窗口上下可能留空。";
             }
             return "默认 1:1；检测到此输入法超宽，如遇按键裁切可切至「宽度对齐」";
         }
         if (recommended != null && recommended.source == Source.BUILT_IN) {
             if (recommended.clampHeightToDisplay) {
-                return "默认 1:1；此输入法在窄窗口可能裁切，如遇异常可切至「宽度对齐」（竖屏上下可能留边）";
+                return "默认 1:1。若按键被裁切，可开启「宽度对齐」，竖屏时键盘下方或窗口上下可能留空。";
             }
             return "默认 1:1；此输入法在窄窗口可能裁切，如遇异常可切至「宽度对齐」";
         }
@@ -405,13 +406,14 @@ final class ImeCanvasCompat {
         int scaledHeight = Math.min(MAX_EDGE, Math.max(MIN_EDGE, Math.round(proportionalHeight / 2f) * 2));
         int targetDensity = Math.max(MIN_DENSITY, Math.min(MAX_DENSITY, Math.round(planned.density * scale)));
         int targetHeight = scaledHeight;
-        // Clamp height to physical display height only on standalone portrait cards:
+        // On tablets a physical-height cap shortens the app even with the keyboard closed,
+        // including workspace fullscreen. Keep the cap only on compact portrait displays:
         // - Skipping multi-member split panes prevents abrupt height cliffs while dragging dividers.
-        // - Keeping tablet landscape width-only preserves shortest-edge sw >= 600dp tablet layouts.
         // - Requiring >= 80% true visual height retention (maxDisplayHeight / (planned.height * scale))
-        //   and >= 520dp logical height prevents excessive letterboxing on wide-rail foldables without
+        //   and >= 520dp logical height prevents excessive letterboxing on compact displays with wide side rails without
         //   expanding shorter panes (e.g. phone top-rail).
-        if (resolution.clampHeightToDisplay && devicePortrait && standaloneCard) {
+        if (resolution.clampHeightToDisplay && devicePortrait && standaloneCard
+                && deviceSmallestDp < TABLET_BREAKPOINT_DP) {
             int maxDisplayHeight = Math.max(MIN_EDGE, (Math.min(deviceHeight, MAX_EDGE) / 2) * 2);
             if (maxDisplayHeight < scaledHeight
                     && maxDisplayHeight >= proportionalHeight * MIN_HEIGHT_CLAMP_RETENTION

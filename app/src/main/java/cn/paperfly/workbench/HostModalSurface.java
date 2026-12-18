@@ -42,11 +42,12 @@ final class HostModalSurface {
         }
         panel.setClickable(true);panel.setFocusableInTouchMode(true);
         panel.setElevation(WorkbenchUi.dp(panel.getContext(),24));
-        panel.setAlpha(0f);panel.setScaleX(.95f);panel.setScaleY(.95f);panel.setTranslationY(WorkbenchUi.dp(panel.getContext(),8));
+        // Fade the group once, without multiplying the panel and scrim alpha curves.
+        panel.setScaleX(.975f);panel.setScaleY(.975f);panel.setTranslationY(WorkbenchUi.dp(panel.getContext(),5));
         overlay.addView(panel,new FrameLayout.LayoutParams(1,1));
         overlay.setAlpha(0);host.addView(overlay,new FrameLayout.LayoutParams(-1,-1));panel.requestFocus();
         overlay.animate().alpha(1).setDuration(150).setInterpolator(new DecelerateInterpolator()).start();
-        panel.animate().alpha(1).scaleX(1).scaleY(1).translationY(0).setDuration(190).setInterpolator(new DecelerateInterpolator(1.6f)).start();
+        panel.animate().scaleX(1).scaleY(1).translationY(0).setDuration(165).setInterpolator(new DecelerateInterpolator(1.6f)).start();
     }
     boolean isShowing(){return showing;}
     Rect available(Rect screen,Insets safe,int keyboard){
@@ -82,7 +83,7 @@ final class HostModalSurface {
         restoreHostState();
         if(!overlay.isAttachedToWindow()){finishExit();return;}
         overlay.animate().alpha(0f).setDuration(115).setInterpolator(new DecelerateInterpolator()).withEndAction(this::finishExit).start();
-        panel.animate().alpha(0f).scaleX(.96f).scaleY(.96f).translationY(WorkbenchUi.dp(panel.getContext(),6)).setDuration(115).setInterpolator(new DecelerateInterpolator()).start();
+        panel.animate().scaleX(.98f).scaleY(.98f).translationY(WorkbenchUi.dp(panel.getContext(),4)).setDuration(115).setInterpolator(new DecelerateInterpolator()).start();
     }
     private void restoreHostState(){
         for(int i=0;i<hidden.size();i++)hidden.get(i).setImportantForAccessibility(accessibility.get(i));

@@ -100,6 +100,85 @@ public final class PowerMonitorPolicyTest {
         assertEquals("采样中", PowerMonitorPolicy.overlayLabel(nothing));
     }
 
+    @Test public void findX10ProMaxUsesMilliampCurrentAndPreciseBroadcastVoltage() {
+        PowerMonitorPolicy policy = new PowerMonitorPolicy();
+        PowerMonitorPolicy.Snapshot first = policy.record(new PowerMonitorPolicy.RawSample(
+                450, 4, 252, PowerMonitorPolicy.STATUS_DISCHARGING, 0, 100, 7_908_000, 4365,
+                PowerMonitorPolicy.CurrentSource.INSTANT_MA));
+        assertEquals(1.96425, first.smoothedWatts, 0.00001);
+        assertEquals("2.0W · 25.2℃", PowerMonitorPolicy.overlayLabel(first));
+        assertEquals("450 mA · 4.37 V", PowerMonitorPolicy.detailElectricalValue(first));
+        PowerMonitorPolicy.Snapshot second = policy.record(new PowerMonitorPolicy.RawSample(
+                245, 4, 252, PowerMonitorPolicy.STATUS_DISCHARGING, 0, 100, 7_908_000, 4365,
+                PowerMonitorPolicy.CurrentSource.INSTANT_MA));
+        assertEquals("1.5W · 25.2℃", PowerMonitorPolicy.compactSummary(second));
+        PowerMonitorPolicy.Snapshot charging = policy.record(new PowerMonitorPolicy.RawSample(
+                -1320, 4, 252, PowerMonitorPolicy.STATUS_CHARGING, 2, 85, 6_000_000, -1,
+                PowerMonitorPolicy.CurrentSource.INSTANT_MA));
+        assertEquals("+5.3 W（充电中）", PowerMonitorPolicy.detailPowerValue(charging));
+    }
+
+    @Test public void preciseVoltageDoesNotProveCurrentScaleOrOverrideValidMillivolts() {
+        PowerMonitorPolicy policy = new PowerMonitorPolicy();
+        for (int voltage : new int[]{4, 4123, 4_123_000, -1}) {
+            PowerMonitorPolicy.Snapshot snap = policy.record(new PowerMonitorPolicy.RawSample(
+                    7000, voltage, 253, PowerMonitorPolicy.STATUS_FULL, 2, 100, 7_730_000, 4458,
+                    PowerMonitorPolicy.CurrentSource.INSTANT));
+            assertEquals(7.0, snap.currentMa, 0.001);
+            assertEquals(voltage == 4 || voltage == -1 ? 4.458 : 4.123, snap.voltageV, 0.001);
+        }
+        for (int bad : new int[]{0, 42, 8500, Integer.MAX_VALUE}) {
+            assertEquals(4.0, policy.record(new PowerMonitorPolicy.RawSample(
+                    7000, 4, 253, PowerMonitorPolicy.STATUS_FULL, 2, 100, 7_730_000, bad,
+                    PowerMonitorPolicy.CurrentSource.INSTANT)).voltageV, 0.001);
+        }
+    }
+
+    private static PowerMonitorPolicy.RawSample mixed(long current, long counter) {
+        return new PowerMonitorPolicy.RawSample(current, 4000, 310,
+                PowerMonitorPolicy.STATUS_DISCHARGING, 0, 62, counter);
+    }
+
+    @Test public void confirmsMixedUnitsOnlyAfterConsistentChargeDropsAndResetsSmoothing() {
+        PowerMonitorPolicy policy = new PowerMonitorPolicy();
+        assertEquals(0.9, policy.record(mixed(-900, 4_000_000), 0).currentMa, 0.001);
+        assertEquals(0.9, policy.record(mixed(-900, 3_999_500), 2000).currentMa, 0.001);
+        assertEquals(3.6, policy.record(mixed(-900, 3_999_000), 4000).smoothedWatts, 0.001);
+        assertEquals(700, policy.record(mixed(700, 3_999_000), 6000).currentMa, 0.001);
+        assertEquals(2.0, policy.record(mixed(500_000, 3_998_000), 8000).smoothedWatts, 0.001);
+        assertEquals(5, policy.record(mixed(5000, 3_998_000), 10000).currentMa, 0.001);
+        policy.reset();
+        assertEquals(0.9, policy.record(mixed(-900, 4_000_000), 12000).currentMa, 0.001);
+    }
+
+    @Test public void ignoresUnrelatedChargeChangesGapsAndExternalPower() {
+        PowerMonitorPolicy policy = new PowerMonitorPolicy();
+        for (int i = 0; i < 10; i++) {
+            assertEquals(5, policy.record(mixed(5000, 4_000_000 - i * 3), i * 2000).currentMa, 0.001);
+        }
+        for (int i = 0; i < 4; i++) {
+            assertEquals(0.9, policy.record(mixed(900, 3_900_000 - i * 500), 30000 + i * 8000).currentMa, 0.001);
+        }
+        for (int i = 0; i < 4; i++) {
+            PowerMonitorPolicy.RawSample charging = new PowerMonitorPolicy.RawSample(
+                    900, 4000, 310, PowerMonitorPolicy.STATUS_CHARGING, 2, 63, 3_900_000 - i * 500);
+            assertEquals(0.9, policy.record(charging, 56000 + i * 2000).currentMa, 0.001);
+        }
+    }
+
+    @Test public void invalidReadingsAndAverageFallbackCannotPoisonInstantScale() {
+        PowerMonitorPolicy policy = new PowerMonitorPolicy();
+        for (long bad : new long[]{Integer.MIN_VALUE, Integer.MAX_VALUE, Long.MIN_VALUE, Long.MAX_VALUE, 0}) {
+            assertFalse(policy.record(mixed(bad, 4_000_000)).hasCurrentAndVoltage());
+        }
+        assertEquals(3.2, policy.record(mixed(800, 2677)).smoothedWatts, 0.001);
+        PowerMonitorPolicy.RawSample avg = new PowerMonitorPolicy.RawSample(
+                450_000, 4000, 310, PowerMonitorPolicy.STATUS_DISCHARGING, 0, 62, 2677, -1,
+                PowerMonitorPolicy.CurrentSource.AVERAGE);
+        assertEquals(1.8, policy.record(avg).smoothedWatts, 0.001);
+        assertEquals(4.0, policy.record(mixed(1000, 2677)).smoothedWatts, 0.001);
+    }
+
     @Test public void samplingPolicyRunsOnlyWhenVisibleAndForeground() {
         assertFalse(PowerMonitorPolicy.active(false, false, false, false, false, false));
         assertTrue(PowerMonitorPolicy.active(true, false, false, false, false, false));

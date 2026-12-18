@@ -2,7 +2,10 @@ package cn.paperfly.workbench;
 
 /** Suppresses redundant cross-process focus IPCs during rapid touch streams on an already focused display. */
 final class InputFocusGate {
+    // A slow or unrelated focus loss must not be taken as acknowledgement of our request.
+    private static final long HANDOFF_TIMEOUT_MS = 500L;
     private int focusedDisplay = -1;
+    private long handoffStartedAt = -1;
 
     boolean shouldRequestFocusOnTouch(int displayId) {
         return displayId <= 0 || focusedDisplay != displayId;
@@ -10,10 +13,27 @@ final class InputFocusGate {
 
     void recordFocusRequested(int displayId) {
         focusedDisplay = displayId >= 0 ? displayId : -1;
+        handoffStartedAt = -1;
+    }
+
+    void requestFromHost(int displayId, long nowMs) {
+        recordFocusRequested(displayId);
+        if (focusedDisplay > 0) handoffStartedAt = nowMs;
+    }
+
+    void hostFocusChanged(boolean hasFocus, long nowMs) {
+        // Only the first expected blur can preserve a virtual focus request. The service
+        // processes that request before DOWN and retries there if the display was not focused.
+        if (!hasFocus && handoffStartedAt >= 0 && nowMs >= handoffStartedAt
+                && nowMs - handoffStartedAt <= HANDOFF_TIMEOUT_MS) {
+            handoffStartedAt = -1;
+            return;
+        }
+        invalidate();
     }
 
     void invalidate() {
-        focusedDisplay = -1;
+        recordFocusRequested(-1);
     }
 
     int currentDisplay() {

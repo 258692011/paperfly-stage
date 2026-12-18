@@ -4,6 +4,13 @@ import org.json.*;
 public final class LegacyWorkspaceFixture {
  public static JSONObject downgrade(JSONObject root,int version)throws Exception{
   root.put("schemaVersion",version);
+  if(version<27){
+   root.remove("desktopGestures");
+   if(root.has("menuPreferences")){
+    JSONObject menu=root.getJSONObject("menuPreferences");
+    if(menu.has("screenOnMode"))menu.put("keepScreenOn","ALWAYS".equals(menu.remove("screenOnMode")));
+   }
+  }
   if(version<22)root.remove("imeWidthCompat");
   if(version<21&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("powerOverlay");
   if(version<19&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("keepScreenOn");
@@ -15,6 +22,7 @@ public final class LegacyWorkspaceFixture {
   convert(root.getJSONObject("current"),version);JSONArray saved=root.getJSONArray("saved");for(int i=0;i<saved.length();i++)convert(saved.getJSONObject(i),version);return root;
  }
  private static void convert(JSONObject definition,int version)throws Exception{
+  if(version<27)definition.getJSONObject("style").remove("flatRail");
   if(version<24){JSONObject style=definition.getJSONObject("style");style.remove("bottomRail");style.remove("bottomRailInPhonePortrait");}
   if(version<23)definition.getJSONObject("style").remove("topRail");
   if(version<9){JSONObject style=definition.getJSONObject("style");style.put("compactCards",style.getInt("cardMode")==1);style.remove("cardMode");}

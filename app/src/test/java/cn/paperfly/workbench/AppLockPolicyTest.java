@@ -13,6 +13,21 @@ import static org.junit.Assert.assertTrue;
 
 public class AppLockPolicyTest {
 
+    @Test public void unlockSurvivesDiscardedRepliesUntilTheMatchingWindowReopens() {
+        AppLockPolicy.UnlockResult result = new AppLockPolicy.UnlockResult();
+        result.record("chat:999");
+        assertEquals("chat:999", result.forResume());
+        result.opening("chat:0");
+        assertEquals("chat:999", result.forResume());
+        result.opening(null);
+        assertEquals("chat:999", result.forResume());
+        result.opening("chat:999");
+        assertNull(result.forResume());
+        result.record("chat:999");
+        result.clear();
+        assertNull(result.forResume());
+    }
+
     @Test
     public void recognizesKnownOemAppLockActivitiesAndIgnoresUnrelatedScreens() {
         assertTrue(AppLockPolicy.isAppLockActivity(

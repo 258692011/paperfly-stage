@@ -21,7 +21,7 @@
     <string name="ime_compat_banner_overflow_title">检测到键盘宽度超出窗口</string>
     <string name="ime_compat_banner_known_title">键盘边缘可能被裁切</string>
     <string name="ime_compat_banner_detail">仅对当前输入法生效。可在「外观与比例」中更改。</string>
-    <string name="ime_compat_banner_detail_clamp_height">对齐后竖屏单卡可能上下留边。仅对当前输入法生效。</string>
+    <string name="ime_compat_banner_detail_clamp_height">竖屏对齐后，平板键盘下方可能留空，手机窗口可能上下留边。</string>
     <string name="ime_compat_banner_enable">开启宽度对齐</string>
     <string name="ime_compat_banner_keep_native">保持 1:1</string>
     <item name="stage_direct_style" type="id" />

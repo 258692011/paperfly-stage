@@ -38,7 +38,7 @@ public final class WirelessActivationActivity extends Activity implements Wirele
     private TextView statusHeadline,status,advancedToggle;
     private View statusDot;
     private EditText pairingPort,code,connectPort;
-    private Button prepare,pair,connect,automaticConnect,cancel,rootConnect;
+    private Button prepare,pair,connect,automaticConnect,cancel,rootConnect,wirelessSettings,guideSettings;
     private LinearLayout advanced;
     private boolean launchSettingsAfterPermission,resumed,returnAfterActivation,navigatingHome,advancedVisible,rootRequested;
     private LinearLayout shizukuCard;
@@ -84,6 +84,10 @@ public final class WirelessActivationActivity extends Activity implements Wirele
             if(rootActivation.snapshot().busy)rootActivation.cancel();else service(WirelessActivationService.CANCEL,null,0);
         });cancel.setVisibility(View.GONE);stateRow.addView(cancel,new LinearLayout.LayoutParams(dp(76),dp(44)));stateCard.addView(stateRow);
         status=text("",14,MUTED,false);status.setPadding(dp(22),dp(8),0,0);stateCard.addView(status);add(intro,stateCard,24);
+        wirelessSettings=button("打开无线调试设置",true);
+        wirelessSettings.setVisibility(View.GONE);
+        wirelessSettings.setOnClickListener(view->openSettings());
+        add(stateCard,wirelessSettings,12);
         TextView privacy=text("配对信息仅保存在本机，不会上传。连接完成后即可进入工作台。",13,MUTED,false);add(intro,privacy,18);
 
         connectCard=card(Color.WHITE);connectCard.setPadding(dp(22),dp(22),dp(22),dp(22));
@@ -103,7 +107,7 @@ public final class WirelessActivationActivity extends Activity implements Wirele
         if(AdbPrerequisites.needsChargingGuide(android.os.Build.MANUFACTURER))add(guide,text("荣耀 / 华为还需开启“仅充电模式下允许 ADB 调试”，避免拔线后调试服务停止。",13,MUTED,false),12);
         if(AdbPrerequisites.needsXiaomiSecurityGuide(android.os.Build.MANUFACTURER))add(guide,text("小米 / Redmi / MIUI 还需在开发者选项同时开启“USB 调试”和“USB 调试（安全设置）”，否则应用可以显示，但无法触摸、滑动或返回。无线调试、USB 调试和非 Root 的 Shizuku 都需要此开关。",13,MUTED,false),12);
         if(wirelessPairingSupported){
-            Button settings=button("打开无线调试设置",false,Color.WHITE);settings.setOnClickListener(v->openSettings());add(guide,settings,12);
+            guideSettings=button("打开无线调试设置",false,Color.WHITE);guideSettings.setOnClickListener(v->openSettings());add(guide,guideSettings,12);
         }
         add(actions,makeShizukuCard(),14);
         if(RootActivation.supported())add(actions,rootCard(),14);
@@ -328,7 +332,11 @@ public final class WirelessActivationActivity extends Activity implements Wirele
     }
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean(RETURN_AFTER_ACTIVATION,returnAfterActivation);out.putBoolean(SHOW_ADVANCED,advancedVisible);out.putBoolean(ROOT_REQUESTED,rootRequested);out.putBoolean(SHIZUKU_REQUESTED,shizukuRequested);}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);returnAfterActivation|=intent.getBooleanExtra(RETURN_AFTER_ACTIVATION,false);changed(activation.snapshot());}
-    @Override protected void onResume(){super.onResume();resumed=true;changed(activation.snapshot());}
+    @Override protected void onResume(){
+        super.onResume();resumed=true;
+        changed(activation.snapshot());
+        if(wirelessPairingSupported)activation.recheckWirelessOff();
+    }
     @Override protected void onPause(){resumed=false;super.onPause();}
     private void enterWorkbench(){
         if(navigatingHome)return;
@@ -347,8 +355,11 @@ public final class WirelessActivationActivity extends Activity implements Wirele
         boolean ready=state.ready&&!busy;
         if(resumed&&wirelessPairingSupported)activation.discover(this,!ready);
         boolean firstPairing=wirelessPairingSupported&&ActivationPresentation.firstPairing(state.paired,state.ready);
+        boolean needsWireless=wirelessPairingSupported&&state.wirelessOff&&!rootRequested&&!root.busy&&!shizukuBusy;
+        wirelessSettings.setVisibility(needsWireless?View.VISIBLE:View.GONE);
+        if(guideSettings!=null)guideSettings.setVisibility(needsWireless?View.GONE:View.VISIBLE);
         if(wirelessPairingSupported)applyPairingLayout(firstPairing);
-        statusHeadline.setText(ready?"连接已就绪":shizukuBusy?"正在处理连接":nativeBusy?"正在连接":!wirelessPairingSupported?"请通过 USB 或 Shizuku 激活":firstPairing?"首次使用，先完成一次配对":"还需要一次连接");
+        statusHeadline.setText(ready?"连接已就绪":needsWireless?"请开启无线调试":shizukuBusy?"正在处理连接":nativeBusy?"正在连接":!wirelessPairingSupported?"请通过 USB 或 Shizuku 激活":firstPairing?"首次使用，先完成一次配对":"还需要一次连接");
         if(shizukuBusy||shizukuConnected)status.setText(R.string.activation_shizuku_method);
         else if(!wirelessPairingSupported&&!ready&&!busy&&!rootRequested)status.setText("Android 10 不支持免电脑配对码无线调试，请使用 Shizuku 或电脑 USB 脚本激活。");
         else if(firstPairing&&!busy&&!rootRequested&&state.message.startsWith("尚未激活"))status.setText("点击“开始首次配对”，按步骤在系统设置中操作即可。");
@@ -362,7 +373,8 @@ public final class WirelessActivationActivity extends Activity implements Wirele
         if(wirelessPairingSupported){
             automaticConnect.setText(ready?"进入工作台":busy?"正在连接…":firstPairing?"已配对过？直接连接":state.message.contains("未接受")||state.message.contains("失败")?"重试连接":"连接并继续");
             prepare.setText(firstPairing?"开始首次配对":"重新配对");
-            connectDetail.setText(firstPairing?"只需配对一次，配对信息会保留，之后可直接连接。按下方 3 步操作，约 1 分钟完成。":"之前连接过这台平板，直接继续即可。");
+            connectDetail.setText(needsWireless?"若设置页打不开，请先在系统设置中开启开发者选项。"
+                    :firstPairing?"只需配对一次，配对信息会保留，之后可直接连接。按下方 3 步操作，约 1 分钟完成。":"已在这台设备上配对，可直接连接。");
             style(prepare,firstPairing,FIELD);style(automaticConnect,!firstPairing,FIELD);
         }else{
             automaticConnect.setText(ready?"进入工作台":"打开开发者选项");

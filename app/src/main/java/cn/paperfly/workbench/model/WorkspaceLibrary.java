@@ -21,6 +21,7 @@ public final class WorkspaceLibrary {
     public final boolean autoImportRecentApps;
     public final MenuPreferences menuPreferences;
     public final ReloadAppPolicy reloadAppPolicy;
+    public final DesktopGestures desktopGestures;
 
     public WorkspaceLibrary(WorkspaceDefinition current, List<WorkspaceDefinition> saved) {
         this(current, saved, Collections.emptyMap());
@@ -67,6 +68,18 @@ public final class WorkspaceLibrary {
                             Map<String, AppDisplayProfile> displayProfiles,
                             ReloadAppPolicy reloadAppPolicy,
                             Map<String, ImeWidthCompatChoice> imeWidthCompat) {
+        this(current, saved, portraitChoices, autoImportRecentApps, menuPreferences, displayProfiles,
+                reloadAppPolicy, imeWidthCompat, DesktopGestures.OFF);
+    }
+
+    public WorkspaceLibrary(WorkspaceDefinition current, List<WorkspaceDefinition> saved,
+                            Map<String, PortraitChoice> portraitChoices, boolean autoImportRecentApps,
+                            MenuPreferences menuPreferences,
+                            Map<String, AppDisplayProfile> displayProfiles,
+                            ReloadAppPolicy reloadAppPolicy,
+                            Map<String, ImeWidthCompatChoice> imeWidthCompat, DesktopGestures desktopGestures) {
+        if (desktopGestures == null) throw new IllegalArgumentException("Invalid gesture setting");
+        this.desktopGestures = desktopGestures;
         if (!WorkspaceDefinition.CURRENT_ID.equals(current.id)) throw new IllegalArgumentException("Invalid draft ID");
         if (menuPreferences == null) throw new IllegalArgumentException("Invalid menu preferences");
         if (reloadAppPolicy == null) throw new IllegalArgumentException("Invalid reload policy");
@@ -142,7 +155,13 @@ public final class WorkspaceLibrary {
         return autoImportRecentApps == enabled
                 ? this
                 : new WorkspaceLibrary(current, saved, portraitChoices, enabled, menuPreferences,
-                        displayProfiles, reloadAppPolicy, imeWidthCompat);
+                        displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures);
+    }
+
+    public WorkspaceLibrary withDesktopGestures(DesktopGestures gestures) {
+        return desktopGestures == gestures ? this
+                : new WorkspaceLibrary(current, saved, portraitChoices, autoImportRecentApps, menuPreferences,
+                        displayProfiles, reloadAppPolicy, imeWidthCompat, gestures);
     }
 
     public WorkspaceLibrary withReloadAppPolicy(ReloadAppPolicy policy) {
@@ -150,7 +169,7 @@ public final class WorkspaceLibrary {
         return reloadAppPolicy == policy
                 ? this
                 : new WorkspaceLibrary(current, saved, portraitChoices, autoImportRecentApps, menuPreferences,
-                        displayProfiles, policy, imeWidthCompat);
+                        displayProfiles, policy, imeWidthCompat, desktopGestures);
     }
 
     public WorkspaceLibrary withMenuPreferences(MenuPreferences preferences) {
@@ -158,17 +177,17 @@ public final class WorkspaceLibrary {
         return menuPreferences.equals(preferences)
                 ? this
                 : new WorkspaceLibrary(current, saved, portraitChoices, autoImportRecentApps, preferences,
-                        displayProfiles, reloadAppPolicy, imeWidthCompat);
+                        displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures);
     }
 
     public WorkspaceLibrary withCurrent(WorkspaceDefinition draft) {
         return new WorkspaceLibrary(draft, saved, portraitChoices, autoImportRecentApps, menuPreferences,
-                displayProfiles, reloadAppPolicy, imeWidthCompat);
+                displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures);
     }
 
     public WorkspaceLibrary withSaved(List<WorkspaceDefinition> recipes) {
         return new WorkspaceLibrary(current, recipes, portraitChoices, autoImportRecentApps, menuPreferences,
-                displayProfiles, reloadAppPolicy, imeWidthCompat);
+                displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures);
     }
 
     /** Choices are shared across the draft and saved recipes. Null restores the undecided state. */
@@ -194,7 +213,7 @@ public final class WorkspaceLibrary {
         if (mapped == null) choices.remove(packageName);
         else choices.put(packageName, mapped);
         return new WorkspaceLibrary(current, saved, choices, autoImportRecentApps, menuPreferences,
-                profiles, reloadAppPolicy, imeWidthCompat);
+                profiles, reloadAppPolicy, imeWidthCompat, desktopGestures);
     }
 
     /** Per-IME width compatibility preference, shared across workspaces without mutating saved recipes. */
@@ -206,7 +225,7 @@ public final class WorkspaceLibrary {
         if (normalized == ImeWidthCompatChoice.AUTO) updated.remove(packageName);
         else updated.put(packageName, normalized);
         return new WorkspaceLibrary(current, saved, portraitChoices, autoImportRecentApps, menuPreferences,
-                displayProfiles, reloadAppPolicy, updated);
+                displayProfiles, reloadAppPolicy, updated, desktopGestures);
     }
 
     private static void validatePackageName(String packageName) {

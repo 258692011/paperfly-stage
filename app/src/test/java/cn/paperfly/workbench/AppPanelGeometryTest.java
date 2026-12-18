@@ -34,6 +34,29 @@ public class AppPanelGeometryTest {
         assertEquals(4, AppPanelGeometry.columns(Math.round(303 * 3f), 3f, true));
     }
 
+    @Test public void landscapePhoneFitsThreeRowsAndRespectsKeyboard() {
+        // 800 x 360 dp with 24 dp bars above and below.
+        assertTrue(AppPanelGeometry.isPhoneLandscape(2400, 1080, 3f));
+        int width = AppPanelGeometry.width(2400, 936, 2520, 3f);
+        assertTrue(AppPanelGeometry.fitsInlineSearch(width, 3f, 1f));
+        int height = AppPanelGeometry.landscapePhoneHeight(936, 48);
+        assertEquals(888, height);
+        int gridDp = height / 3 - 12 - 40 - 8 - 8; // padding, heading, gap and grid padding
+        assertTrue(gridDp >= 3 * 70 + 2 * 4);
+        assertEquals(372, AppPanelGeometry.landscapePhoneHeight(420, 48));
+        assertEquals(1, AppPanelGeometry.landscapePhoneHeight(12, 48));
+    }
+
+    @Test public void landscapeUsesHostHeightAndWrapsControlsWhenSpaceIsLimited() {
+        assertFalse(AppPanelGeometry.isPhoneLandscape(1080, 2400, 3f));
+        assertFalse(AppPanelGeometry.isPhoneLandscape(2400, 1500, 3f));
+        assertFalse(AppPanelGeometry.isPhoneLandscape(1080, 1080, 3f));
+        assertFalse(AppPanelGeometry.isPhoneLandscape(2400, 1080, 0f));
+        assertFalse(AppPanelGeometry.fitsInlineSearch(1320, 0f, 1f));
+        assertFalse(AppPanelGeometry.fitsInlineSearch(1320, 3f, 1f));
+        assertFalse(AppPanelGeometry.fitsInlineSearch(1560, 3f, 1.5f));
+    }
+
     @Test public void tabletLayoutRetainsOriginalFractionsAndHigherColumnCaps() {
         // Tablet portrait: 2136x3114 @ 400 dpi (density 2.5 -> ~854dp wide)
         float density = 2.5f;
