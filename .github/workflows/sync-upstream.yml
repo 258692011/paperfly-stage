@@ -1,0 +1,57 @@
+name: Sync upstream
+
+# 每小时把 businiaoyo/paperfly-stage 的最新提交同步到本 fork
+on:
+  schedule:
+    # 每小时检查一次（GitHub 定时任务不保证准点，可能延迟几分钟）
+    - cron: "0 * * * *"
+  # 也可在 Actions 页面手动点一下立即运行
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    # 只在自己的 fork 上运行
+    if: github.repository == '258692011/paperfly-stage'
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # 用带 workflow 权限的令牌，否则同步改动到 .github/workflows 会被拒
+          token: ${{ secrets.SYNC_TOKEN }}
+
+      - name: Sync branches from upstream
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/businiaoyo/paperfly-stage.git 2>/dev/null || true
+          git fetch upstream --prune --tags --force
+
+          # 逐个上游分支同步：本地已有分支用合并（保留本地提交），没有的直接创建
+          for b in $(git for-each-ref --format='%(refname:strip=3)' refs/remotes/upstream); do
+            if [ "$b" = "HEAD" ]; then continue; fi
+            if git show-ref --verify --quiet "refs/remotes/origin/$b"; then
+              echo "== 同步 upstream/$b 到 origin/$b =="
+              git checkout -B "$b" "origin/$b"
+              if git merge --no-edit "upstream/$b"; then
+                git push origin "$b"
+              else
+                echo "::warning::分支 $b 合并冲突，已跳过（本地改动保留，需手工处理）"
+                git merge --abort || true
+              fi
+            else
+              echo "== 从上游创建分支 $b =="
+              git push origin "refs/remotes/upstream/$b:refs/heads/$b"
+            fi
+          done
+
+          git push origin --tags || true
