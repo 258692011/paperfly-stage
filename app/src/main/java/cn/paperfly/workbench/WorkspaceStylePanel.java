@@ -70,16 +70,22 @@ final class WorkspaceStylePanel {
                         : value.backgroundUri.isEmpty() ? "当前：颜色背景" : "当前：自选图片",
                 true, false, image);
 
+        final WorkbenchUi.Choices railPose;
         final SeekBar widthSlider;
         final int initialWidthProgress;
         final SeekBar scaleSlider;
         if (stageMode) {
+            WorkbenchUi.section(box, "左右侧栏预览");
+            railPose = new WorkbenchUi.Choices(c, new String[]{"立体", "平面"}, value.flatRail ? 1 : 0);
+            railPose.setContentDescription("左右侧栏预览");
+            box.addView(railPose);
             WorkbenchUi.section(box, "台前调度微调");
             widthSlider = WorkbenchUi.slider(c, box, "侧栏宽度", value.landscapeRailDp, 70, 260, " dp");
             initialWidthProgress = widthSlider.getProgress();
             WorkbenchUi.space(box, 10);
             scaleSlider = WorkbenchUi.slider(c, box, "主窗显示缩放", Math.round(value.primaryScale * 100), 60, 100, "%");
         } else {
+            railPose = null;
             widthSlider = null;
             initialWidthProgress = 0;
             scaleSlider = null;
@@ -123,7 +129,8 @@ final class WorkspaceStylePanel {
                     : PALETTES[selected - 2];
             ImeWidthCompatChoice nextImeChoice = imeChoices == null ? null : imeChoiceAt(imeChoices.selected());
             boolean imeChoiceChanged = imeCompat != null && nextImeChoice != null && nextImeChoice != imeCompat.currentChoice;
-            boolean styleUnchanged = selected == 0 && rail == value.landscapeRailDp
+            boolean flatRail = railPose == null ? value.flatRail : railPose.selected() == 1;
+            boolean styleUnchanged = flatRail == value.flatRail && selected == 0 && rail == value.landscapeRailDp
                     && Math.abs(primaryScale - value.primaryScale) < .001f;
             if (styleUnchanged) {
                 dialog.runAfterDismiss(() -> {
@@ -141,7 +148,7 @@ final class WorkspaceStylePanel {
                     selected == 0 ? value.backgroundUri : "",
                     value.aspectRatio,
                     selected == 1 || (selected == 0 && value.wallpaperBackground),
-                    value.phonePortraitEdge, value.railHidden, value.railEdge, value.flatRail);
+                    value.phonePortraitEdge, value.railHidden, value.railEdge, flatRail);
             dialog.runAfterDismiss(() -> {
                 if (imeChoiceChanged && imeCompat.applyChoice != null) {
                     imeCompat.applyChoice.accept(nextImeChoice, () -> apply.accept(changed, parallel));

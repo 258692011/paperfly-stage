@@ -70,7 +70,7 @@ final class StageDock extends LinearLayout {
     private final HorizontalScrollView scroll;
     private final LinearLayout row;
     private final FrameLayout separator;
-    private final ImageButton addButton,parallelLayout,parallelExit,parallelMenu;
+    private final ImageButton addButton,parallelLayout,parallelMenu;
     private final Map<String,Tile> tiles=new LinkedHashMap<>();
     private List<String> structure=Collections.emptyList();
     private BiConsumer<Item,View> select,menu;
@@ -82,12 +82,9 @@ final class StageDock extends LinearLayout {
     private boolean chromeInteractive=true,revealed=true,dragHidden;
 
     StageDock(Context context){
-        this(context,null,null,null);
+        this(context,null,null);
     }
-    StageDock(Context context,Runnable exitParallel,Runnable openParallelMenu){
-        this(context,exitParallel,openParallelMenu,null);
-    }
-    StageDock(Context context,Runnable exitParallel,Runnable openParallelMenu,Runnable openParallelLayout){
+    StageDock(Context context,Runnable openParallelMenu,Runnable openParallelLayout){
         super(context);setOrientation(HORIZONTAL);setGravity(Gravity.CENTER_VERTICAL);setPadding(dp(6),dp(4),dp(6),dp(4));
         setBackground(WorkbenchUi.glass(context,22));setClipToOutline(true);setElevation(dp(8));
         int itemSize=dp(ITEM_SIZE_DP);
@@ -99,46 +96,46 @@ final class StageDock extends LinearLayout {
         addView(addButton,new LayoutParams(itemSize,itemSize));
         parallelLayout=dockIconButton(context,WorkbenchIcon.Kind.LAYOUT_GRID,"切换多窗布局",false,openParallelLayout);
         LayoutParams layoutParams=new LayoutParams(itemSize,itemSize);layoutParams.setMarginStart(dp(2));addView(parallelLayout,layoutParams);
-        parallelExit=dockIconButton(context,WorkbenchIcon.Kind.MULTITASK,"返回工作台模式，保留全部窗口",true,exitParallel);
-        LayoutParams exitParams=new LayoutParams(itemSize,itemSize);exitParams.setMarginStart(dp(2));addView(parallelExit,exitParams);
         parallelMenu=dockIconButton(context,WorkbenchIcon.Kind.MENU,"多任务菜单",false,openParallelMenu);
         LayoutParams menuParams=new LayoutParams(itemSize,itemSize);menuParams.setMarginStart(dp(2));addView(parallelMenu,menuParams);
-        showParallelExit(false,false);
+        showParallelActions(false,false);
     }
     int heightPx(){return getPaddingTop()+dp(ITEM_SIZE_DP)+getPaddingBottom();}
-    void setRevealed(boolean visible){
-        if(revealed==visible){
-            if(visible&&getVisibility()!=VISIBLE){setVisibility(VISIBLE);setAlpha(1f);setTranslationY(0f);}
-            return;
-        }
-        revealed=visible;
+    private int revealOffsetX, revealOffsetY;
+    void setRevealDirection(boolean adjacent,boolean right,boolean above){
+        revealOffsetX=adjacent?dp(right?14:-14):0;
+        revealOffsetY=adjacent?0:dp(above?14:-14);
+    }
+    void resetReveal(){
         animate().cancel();
+        revealed=false;
+        setVisibility(GONE);
+        setAlpha(1f);
+        setTranslationX(0f);
+        setTranslationY(0f);
+    }
+    void setRevealed(boolean visible){
+        if(revealed==visible&&(!visible||getVisibility()==VISIBLE))return;
+        animate().cancel();
+        revealed=visible;
         if(visible){
-            setVisibility(VISIBLE);
-            if(getWidth()>0){
-                setAlpha(0f);setTranslationY(dp(20));
-                animate().alpha(1f).translationY(0f).setDuration(170)
-                        .setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f)).start();
-            }else{
-                setAlpha(1f);setTranslationY(0f);
+            if(getVisibility()!=VISIBLE){
+                setVisibility(VISIBLE);
+                setAlpha(0f);
+                setTranslationX(revealOffsetX);
+                setTranslationY(revealOffsetY);
             }
-        }else{
-            if(getVisibility()==VISIBLE&&getWidth()>0){
-                animate().alpha(0f).translationY(dp(18)).setDuration(130)
-                        .setInterpolator(new android.view.animation.DecelerateInterpolator())
-                        .withEndAction(()->{if(!revealed){setVisibility(GONE);setAlpha(1f);setTranslationY(0f);}}).start();
-            }else{
-                setVisibility(GONE);setAlpha(1f);setTranslationY(0f);
-            }
-        }
+            animate().alpha(1f).translationX(0f).translationY(0f).setDuration(170)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f)).start();
+        }else if(getVisibility()==VISIBLE&&getWidth()>0){
+            animate().alpha(0f).translationX(revealOffsetX).translationY(revealOffsetY).setDuration(130)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                    .withEndAction(()->{if(!revealed)resetReveal();}).start();
+        }else resetReveal();
     }
-    void showParallelExit(boolean visible){
-        showParallelExit(visible,false);
-    }
-    void showParallelExit(boolean visible,boolean showLayout){
-        boolean show=visible&&parallelMenu.hasOnClickListeners()&&parallelExit.hasOnClickListeners();
+    void showParallelActions(boolean visible,boolean showLayout){
+        boolean show=visible&&parallelMenu.hasOnClickListeners();
         parallelMenu.setVisibility(show?VISIBLE:GONE);
-        parallelExit.setVisibility(show?VISIBLE:GONE);
         parallelLayout.setVisibility(show&&showLayout&&parallelLayout.hasOnClickListeners()?VISIBLE:GONE);
     }
     View parallelMenuAnchor(){return parallelMenu;}
@@ -201,7 +198,7 @@ final class StageDock extends LinearLayout {
         int apps=scroll.getVisibility()==GONE?0:row.getMeasuredWidth()+dp(10);
         int actions=dp(ITEM_SIZE_DP);
         if(parallelLayout.getVisibility()==VISIBLE)actions+=dp(ITEM_SIZE_DP)+dp(2);
-        if(parallelMenu.getVisibility()==VISIBLE)actions+=dp(ITEM_SIZE_DP)*2+dp(4);
+        if(parallelMenu.getVisibility()==VISIBLE)actions+=dp(ITEM_SIZE_DP)+dp(2);
         int width=resolveSize(getPaddingLeft()+getPaddingRight()+apps+actions,widthSpec);
         super.onMeasure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),heightSpec);
     }

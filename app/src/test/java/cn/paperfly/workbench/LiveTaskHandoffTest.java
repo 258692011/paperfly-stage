@@ -81,6 +81,30 @@ public final class LiveTaskHandoffTest {
         }
     }
 
+    public static final class FakeWindowManager {
+        public static final int TRANSIT_CHANGE = 137;
+    }
+
+    public static final class TransitionOrganizer {
+        static boolean rejectHide, rejectShow, acceptTransition;
+        static int transitionCount;
+        public int applyTransaction(ReorderCapableTransaction tx) {
+            APPLIED_OPS.addAll(tx.ops);
+            if ((rejectHide && tx.ops.contains("setHidden:original:true"))
+                    || (rejectShow && tx.ops.contains("setHidden:original:false"))) {
+                throw new SecurityException("visibility change rejected");
+            }
+            return 0;
+        }
+
+        public void startNewTransition(int type, ReorderCapableTransaction tx) {
+            transitionCount++;
+            if (!acceptTransition) throw new UnsupportedOperationException("transition rejected");
+            APPLIED_OPS.add("transition:" + type);
+            APPLIED_OPS.addAll(tx.ops);
+        }
+    }
+
     public static final class FakeNoReorderOrganizer {
         public FakeNoReorderOrganizer() {}
 
@@ -112,6 +136,9 @@ public final class LiveTaskHandoffTest {
 
     @After
     public void tearDown() {
+        TransitionOrganizer.rejectHide = TransitionOrganizer.rejectShow = false;
+        TransitionOrganizer.acceptTransition = false;
+        TransitionOrganizer.transitionCount = 0;
         APPLIED_OPS.clear();
         applyFailure = null;
     }
@@ -348,6 +375,100 @@ public final class LiveTaskHandoffTest {
         runStageHandoff(stage, stage, 0, true);
         assertEquals(List.of("setHidden:app:false", "setFocusable:app:true",
                 "reorder:stage:true", "reorder:app:true"), APPLIED_OPS);
+    }
+
+    private TaskHandoff.ForegroundResult transitionHandoff(ScriptedTaskManager manager,
+            boolean replaceBeforeMove, boolean replaceAfterMove) throws Exception {
+        return transitionHandoff(manager, replaceBeforeMove, replaceAfterMove, true);
+    }
+
+    private TaskHandoff.ForegroundResult transitionHandoff(ScriptedTaskManager manager,
+            boolean replaceBeforeMove, boolean replaceAfterMove, boolean stageVisible) throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        LiveTaskTransaction tx = new LiveTaskTransaction(FakeToken.class, ReorderCapableTransaction.class,
+                TransitionOrganizer.class, FakeBinder.class, FakeRect.class, FakeRect::new, logger,
+                FakeWindowManager.class);
+        FakeToken app = new FakeToken("original");
+        FakeToken replacement = new FakeToken("replacement");
+        FakeRootTaskInfo stage = root(19, 0, 0, new FakeToken("stage"), "host");
+        stage.visible = stageVisible;
+        manager.enqueue(stage, root(642, 18, 0, app, "app"));
+        manager.enqueue(stage, root(642, 18, 0, replaceBeforeMove ? replacement : app, "app"));
+        manager.enqueue(stage, root(642, 0, 0, replaceAfterMove ? replacement : app, "app"));
+        manager.enqueue(root(642, 0, 0, app, "app"));
+        LiveTaskHandoff backend = newBackend(manager, tx, id -> {
+            assertFalse(replaceBeforeMove || replaceAfterMove);
+            return true;
+        }, logger);
+        return LiveTaskHandoff.openOnPhysicalDisplay(18, 0, "app", 642, app, Collections.emptySet(),
+                backend, r -> r.id == 19);
+    }
+
+    @Test public void acceptedTransitionSubmitsRevealAndOrderExactlyOnce() throws Exception {
+        TransitionOrganizer.acceptTransition = true;
+        assertTrue(transitionHandoff(new ScriptedTaskManager(), false, false).broughtToFront);
+        assertEquals(1, TransitionOrganizer.transitionCount);
+        assertEquals(List.of("setHidden:original:true", "transition:" + FakeWindowManager.TRANSIT_CHANGE,
+                "setHidden:original:false", "setFocusable:original:true",
+                "reorder:stage:true", "reorder:original:true"), APPLIED_OPS);
+    }
+
+    @Test public void invisibleStageSkipsPreHideAndTransition() throws Exception {
+        TransitionOrganizer.acceptTransition = true;
+        assertTrue(transitionHandoff(new ScriptedTaskManager(), false, false, false).broughtToFront);
+        assertEquals(0, TransitionOrganizer.transitionCount);
+        assertEquals(List.of("setHidden:original:false", "setFocusable:original:true",
+                "reorder:original:true"), APPLIED_OPS);
+    }
+
+    @Test public void transitionRejectionFallsBackToVisibleAtomicOrder() throws Exception {
+        ScriptedTaskManager manager = new ScriptedTaskManager();
+        assertTrue(transitionHandoff(manager, false, false).broughtToFront);
+        assertEquals(1, TransitionOrganizer.transitionCount);
+        assertEquals(4, manager.rootQueryCount);
+        assertEquals(List.of("setHidden:original:true", "setHidden:original:false",
+                "setFocusable:original:true", "reorder:stage:true", "reorder:original:true"), APPLIED_OPS);
+    }
+
+    @Test public void rejectedPreHideRestoresBeforeUsingOriginalVisibleMove() throws Exception {
+        TransitionOrganizer.rejectHide = true;
+        ScriptedTaskManager manager = new ScriptedTaskManager();
+        assertTrue(transitionHandoff(manager, false, false).broughtToFront);
+        assertEquals(4, manager.rootQueryCount);
+        assertEquals(List.of("setHidden:original:true", "setHidden:original:false",
+                "setHidden:original:false", "setFocusable:original:true",
+                "reorder:stage:true", "reorder:original:true"), APPLIED_OPS);
+    }
+
+    @Test public void amSuccessCannotMaskFailedVisibilityRestore() throws Exception {
+        TransitionOrganizer.rejectShow = true;
+        TaskHandoff.ForegroundResult result = transitionHandoff(new ScriptedTaskManager(), false, false);
+        assertTrue(result.movedToMain);
+        assertFalse(result.broughtToFront);
+        assertNotNull(result.failure);
+        assertEquals(3, Collections.frequency(APPLIED_OPS, "setHidden:original:false"));
+    }
+
+    @Test public void preMoveReplacementUndoesOnlyTheOriginalHide() {
+        ScriptedTaskManager manager = new ScriptedTaskManager();
+        assertThrows(IllegalStateException.class, () -> transitionHandoff(manager, true, false));
+        assertTrue(manager.moved.isEmpty());
+        assertEquals(List.of("setHidden:original:true", "setHidden:original:false"), APPLIED_OPS);
+    }
+
+    @Test public void moveFailureUndoesTheHideWithoutRaisingStage() {
+        ScriptedTaskManager manager = new ScriptedTaskManager();
+        manager.moveError = new SecurityException("move rejected");
+        assertThrows(InvocationTargetException.class, () -> transitionHandoff(manager, false, false));
+        assertEquals(List.of("setHidden:original:true", "setHidden:original:false"), APPLIED_OPS);
+    }
+
+    @Test public void postMoveReplacementPreservesRecoveryAndUndoesOnlyTheOriginalHide() throws Exception {
+        TaskHandoff.ForegroundResult result = transitionHandoff(new ScriptedTaskManager(), false, true);
+        assertTrue(result.movedToMain);
+        assertFalse(result.broughtToFront);
+        assertEquals("original", ((FakeToken) result.task.token).id);
+        assertEquals(List.of("setHidden:original:true", "setHidden:original:false"), APPLIED_OPS);
     }
 
     @Test public void hiddenReplacedOrDifferentUserStageIsNeverRaised() throws Exception {

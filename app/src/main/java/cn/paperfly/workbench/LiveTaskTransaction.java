@@ -34,7 +34,7 @@ final class LiveTaskTransaction {
     private static final Set<Object> TRACKED_TOP_INSET_TOKENS = ConcurrentHashMap.newKeySet();
     private static volatile Object sharedInsetsOwner;
 
-    private final Class<?> transactionType;
+    private final Class<?> transactionType, windowManagerType;
     private final Object organizer;
     private final Method hidden, focusable, reorder, windowingMode, apply;
     private final Method addInsetsSource, removeInsetsSource;
@@ -61,6 +61,20 @@ final class LiveTaskTransaction {
             Class<?> rectType,
             RectFactory rectFactory,
             Logger logger) throws ReflectiveOperationException {
+        this(tokenType, transactionType, organizerType, binderType, rectType, rectFactory, logger,
+                android.view.WindowManager.class);
+    }
+
+    LiveTaskTransaction(
+            Class<?> tokenType,
+            Class<?> transactionType,
+            Class<?> organizerType,
+            Class<?> binderType,
+            Class<?> rectType,
+            RectFactory rectFactory,
+            Logger logger,
+            Class<?> windowManagerType) throws ReflectiveOperationException {
+        this.windowManagerType = windowManagerType;
         this.transactionType = transactionType;
         this.organizer = organizerType.getConstructor().newInstance();
         this.rectFactory = rectFactory;
@@ -171,17 +185,28 @@ final class LiveTaskTransaction {
     void show(Object token, boolean withTransition) throws ReflectiveOperationException {
         Object transaction = create();
         setHidden(transaction, token, false);
-        if (withTransition) {
-            try {
-                Class<?> windowManager = Class.forName("android.view.WindowManager");
-                int transitionType = windowManager.getField(LiveCanvasPolicy.taskRevealTransitionField()).getInt(null);
-                organizer.getClass().getMethod("startNewTransition", int.class, transactionType)
-                        .invoke(organizer, transitionType, transaction);
-                return;
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-                // A vendor rejection must never leave the task forced hidden.
-                logger.warn("Task reveal transition unavailable", unavailable);
-            }
+        if (withTransition) applyTransition(transaction);
+        else apply(transaction);
+    }
+
+    boolean supportsTransition() {
+        try {
+            organizer.getClass().getMethod("startNewTransition", int.class, transactionType);
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+    }
+
+    void applyTransition(Object transaction) throws ReflectiveOperationException {
+        try {
+            int transitionType = windowManagerType.getField(LiveCanvasPolicy.taskRevealTransitionField()).getInt(null);
+            organizer.getClass().getMethod("startNewTransition", int.class, transactionType)
+                    .invoke(organizer, transitionType, transaction);
+            return;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            // A vendor rejection must never leave the task forced hidden.
+            logger.warn("Task reveal transition unavailable", unavailable);
         }
         apply(transaction);
     }

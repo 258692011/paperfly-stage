@@ -16,6 +16,7 @@ final class WorkbenchDialog extends Dialog {
     private final LinearLayout heading, footer;
     private final int preferredWidth;
     private View anchor;
+    private boolean centerAnchor;
     private HostModalSurface hostSurface;
     private android.content.DialogInterface.OnDismissListener dismissed;
     WorkbenchDialog(Activity activity,String title,String subtitle,int widthDp){
@@ -34,7 +35,8 @@ final class WorkbenchDialog extends Dialog {
         // Contrast comes from the panel and dim layer, not another whole-window blur.
         panel.setOnApplyWindowInsetsListener((v,insets)->{panel.post(this::fit);return insets;});
     }
-    WorkbenchDialog anchoredTo(View view){anchor=view;return this;}
+    WorkbenchDialog anchoredTo(View view){anchor=view;centerAnchor=false;return this;}
+    WorkbenchDialog anchoredCenter(View view){anchor=view;centerAnchor=true;return this;}
     WorkbenchDialog panelSurface(){panel.setBackground(WorkbenchUi.panel(getContext(),22));return this;}
     WorkbenchDialog menuSurface(){
         Context c=getContext();
@@ -54,7 +56,9 @@ final class WorkbenchDialog extends Dialog {
         Context c=getContext();LinearLayout row=WorkbenchUi.row(c,icon,label,detail,false,false);Switch toggle=new Switch(c);toggle.setShowText(false);toggle.setContentDescription(label);toggle.setChecked(checked);
         WorkbenchUi.styleSwitch(toggle);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.leftMargin=dp(12);row.addView(toggle,lp);target.addView(row);
-        row.setOnClickListener(v->toggle.performClick());toggle.setOnClickListener(v->runAfterDismiss(action));return toggle;
+        row.setOnClickListener(v->{if(toggle.isEnabled())toggle.performClick();});
+        if(action!=null)toggle.setOnClickListener(v->runAfterDismiss(action));
+        return toggle;
     }
     void divider(){View line=new View(getContext());line.setBackgroundColor(WorkbenchUi.LINE);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(1));lp.setMargins(dp(12),dp(8),dp(12),dp(8));body.addView(line,lp);}
     /** Stage menus stay in the host window; text editors keep a separate IME-capable window. */
@@ -86,7 +90,7 @@ final class WorkbenchDialog extends Dialog {
             int width=Math.max(dp(240),Math.min(dp(preferredWidth),usable.width()-dp(32)));
             panel.maxHeight=Math.max(dp(160),usable.height()-dp(32));
             panel.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(panel.maxHeight,View.MeasureSpec.AT_MOST));
-            hostSurface.place(width,panel.getMeasuredHeight(),usable,anchor);return;
+            hostSurface.place(width,panel.getMeasuredHeight(),usable,anchor,centerAnchor);return;
         }
         int available=Math.max(dp(160),bounds.height()-safe.top-Math.max(safe.bottom,keyboard)-dp(32));
         int width=Math.max(dp(240),Math.min(dp(preferredWidth),bounds.width()-safe.left-safe.right-dp(32)));
@@ -94,8 +98,15 @@ final class WorkbenchDialog extends Dialog {
         WindowManager.LayoutParams attrs=getWindow().getAttributes();int gravity=Gravity.CENTER,x=0,y=0;
         if(anchor!=null&&anchor.isAttachedToWindow()){
             int[] location=new int[2];anchor.getLocationOnScreen(location);gravity=Gravity.TOP|Gravity.LEFT;
-            x=Math.max(dp(16),Math.min(location[0]-bounds.left-safe.left,bounds.width()-safe.left-safe.right-width-dp(16)));
-            y=Math.max(dp(16),Math.min(location[1]+anchor.getHeight()+dp(8)-bounds.top-safe.top,bounds.height()-safe.top-safe.bottom-panel.getMeasuredHeight()-dp(16)));
+            if(centerAnchor){
+                int cx=location[0]+anchor.getWidth()/2-bounds.left-safe.left;
+                int cy=location[1]+anchor.getHeight()/2-bounds.top-safe.top;
+                x=Math.max(dp(16),Math.min(cx-width/2,bounds.width()-safe.left-safe.right-width-dp(16)));
+                y=Math.max(dp(16),Math.min(cy-panel.getMeasuredHeight()/2,bounds.height()-safe.top-safe.bottom-panel.getMeasuredHeight()-dp(16)));
+            }else{
+                x=Math.max(dp(16),Math.min(location[0]-bounds.left-safe.left,bounds.width()-safe.left-safe.right-width-dp(16)));
+                y=Math.max(dp(16),Math.min(location[1]+anchor.getHeight()+dp(8)-bounds.top-safe.top,bounds.height()-safe.top-safe.bottom-panel.getMeasuredHeight()-dp(16)));
+            }
         }
         if(attrs.width!=width||attrs.height!=WindowManager.LayoutParams.WRAP_CONTENT||attrs.gravity!=gravity||attrs.x!=x||attrs.y!=y){attrs.width=width;attrs.height=WindowManager.LayoutParams.WRAP_CONTENT;attrs.gravity=gravity;attrs.x=x;attrs.y=y;getWindow().setAttributes(attrs);}
         if(resized)panel.requestLayout();

@@ -133,7 +133,7 @@ public final class WirelessActivationActivity extends Activity implements Wirele
     private LinearLayout makeShizukuCard() {
         shizukuCard=card(Color.WHITE);
         shizukuCard.setPadding(dp(22),dp(18),dp(22),dp(18));
-        shizukuCard.addView(text(getString(R.string.activation_shizuku_title),21,INK,true));
+        shizukuCard.addView(text(getString(ShizukuActivation.usingSui()?R.string.activation_sui_title:R.string.activation_shizuku_title),21,INK,true));
         shizukuStatus=text("",14,MUTED,false);
         shizukuStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(shizukuCard,shizukuStatus,8);
@@ -220,14 +220,15 @@ public final class WirelessActivationActivity extends Activity implements Wirele
     private void renderShizuku(ShizukuActivation.State state,boolean ready,boolean busy) {
         shizukuCard.setVisibility(state==ShizukuActivation.State.NOT_INSTALLED?View.GONE:View.VISIBLE);
         if(state==ShizukuActivation.State.NOT_INSTALLED)return;
+        boolean sui=ShizukuActivation.usingSui();
         int detail=switch(state) {
             case NOT_RUNNING -> R.string.activation_shizuku_not_running;
             case NEEDS_PERMISSION -> R.string.activation_shizuku_needs_permission;
-            case PERMISSION_DENIED -> R.string.activation_shizuku_permission_denied;
+            case PERMISSION_DENIED -> sui?R.string.activation_sui_permission_denied:R.string.activation_shizuku_permission_denied;
             case UNSUPPORTED -> shizukuActivation.rootRequiresAndroid14()
                     ? R.string.activation_shizuku_unsupported_root_sdk
                     : R.string.activation_shizuku_unsupported;
-            case READY -> R.string.activation_shizuku_ready;
+            case READY -> sui?R.string.activation_sui_ready:R.string.activation_shizuku_ready;
             case CONNECTING -> R.string.activation_shizuku_connecting;
             case CONNECTED -> R.string.activation_shizuku_connected;
             case FAILED -> R.string.activation_shizuku_failed;
@@ -237,9 +238,9 @@ public final class WirelessActivationActivity extends Activity implements Wirele
         String message=getString(detail);
         if(!TextUtils.equals(shizukuStatus.getText(),message))shizukuStatus.setText(message);
         int action=switch(state) {
-            case NOT_RUNNING, PERMISSION_DENIED, UNSUPPORTED -> R.string.activation_shizuku_open;
+            case NOT_RUNNING, PERMISSION_DENIED, UNSUPPORTED -> sui?0:R.string.activation_shizuku_open;
             case NEEDS_PERMISSION -> R.string.activation_shizuku_authorize;
-            case READY -> R.string.activation_shizuku_connect;
+            case READY -> sui?R.string.activation_sui_connect:R.string.activation_shizuku_connect;
             case FAILED -> R.string.activation_shizuku_retry;
             case CONNECTED -> R.string.activation_disconnect;
             case IN_USE -> ready?R.string.activation_disconnect:0;
@@ -360,7 +361,7 @@ public final class WirelessActivationActivity extends Activity implements Wirele
         if(guideSettings!=null)guideSettings.setVisibility(needsWireless?View.GONE:View.VISIBLE);
         if(wirelessPairingSupported)applyPairingLayout(firstPairing);
         statusHeadline.setText(ready?"连接已就绪":needsWireless?"请开启无线调试":shizukuBusy?"正在处理连接":nativeBusy?"正在连接":!wirelessPairingSupported?"请通过 USB 或 Shizuku 激活":firstPairing?"首次使用，先完成一次配对":"还需要一次连接");
-        if(shizukuBusy||shizukuConnected)status.setText(R.string.activation_shizuku_method);
+        if(shizukuBusy||shizukuConnected)status.setText(ShizukuActivation.usingSui()?R.string.activation_sui_method:R.string.activation_shizuku_method);
         else if(!wirelessPairingSupported&&!ready&&!busy&&!rootRequested)status.setText("Android 10 不支持免电脑配对码无线调试，请使用 Shizuku 或电脑 USB 脚本激活。");
         else if(firstPairing&&!busy&&!rootRequested&&state.message.startsWith("尚未激活"))status.setText("点击“开始首次配对”，按步骤在系统设置中操作即可。");
         else status.setText(root.busy||rootRequested&&!root.message.isEmpty()?root.message:state.message);

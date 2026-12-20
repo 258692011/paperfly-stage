@@ -22,6 +22,8 @@ final class StageMenu {
         void multitask();
         void freeform();
         void railActivity();
+        boolean parallelMenusPinned();
+        void setParallelMenusPinned(boolean pinned);
         default boolean isRailActive() { return false; }
         default boolean isFullscreen() { return false; }
         default void setFullscreen(boolean fullscreen) { fullscreen(); }
@@ -169,7 +171,7 @@ final class StageMenu {
         boolean hasApp = app != null;
         StageMenuPresentation presentation = new StageMenuPresentation(
                 hasApp, multiMember, fullscreen, railActive, android.os.Build.VERSION.SDK_INT, cardCommands,
-                parallelMode, showPairAxis, screenOnMode, powerOverlay, style, supportsTopRail);
+                parallelMode, showPairAxis, screenOnMode, powerOverlay, actions.parallelMenusPinned(), style, supportsTopRail);
         String surfaceTitle = parallelMode ? "多任务" : "工作台";
         WorkbenchDialog d = new WorkbenchDialog(activity, surfaceTitle, null, 480).anchoredTo(anchor).menuSurface();
 
@@ -381,6 +383,8 @@ final class StageMenu {
             WorkbenchIcon.Kind iconKind;
             if (row.command == StageMenuPresentation.Command.RAIL_ACTIVITY) {
                 iconKind = WorkbenchIcon.Kind.LIVE;
+            } else if (row.command == StageMenuPresentation.Command.PIN_PARALLEL_MENUS) {
+                iconKind = WorkbenchIcon.Kind.MORE;
             } else if (row.command == StageMenuPresentation.Command.OPEN_ON_PHYSICAL) {
                 iconKind = WorkbenchIcon.Kind.PHYSICAL_SCREEN;
             } else {
@@ -432,6 +436,11 @@ final class StageMenu {
                         views.bind(c, WorkbenchIcon.Kind.LIVE, updated);
                     });
                 }
+            } else if (row.command == StageMenuPresentation.Command.PIN_PARALLEL_MENUS) {
+                card.setOnClickListener(v -> {
+                    actions.setParallelMenusPinned(!actions.parallelMenusPinned());
+                    views.bind(c, iconKind, StageMenuPresentation.parallelMenusRow(actions.parallelMenusPinned()));
+                });
             } else if (row.command == StageMenuPresentation.Command.OPEN_ON_PHYSICAL) {
                 if (row.enabled) {
                     card.setOnClickListener(v -> d.runAfterDismiss(actions::openOnPhysicalDisplay));

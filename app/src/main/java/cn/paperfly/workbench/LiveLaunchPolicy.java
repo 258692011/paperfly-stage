@@ -36,6 +36,31 @@ final class LiveLaunchPolicy {
 
     private LiveLaunchPolicy() {}
 
+    // Keep successful launches, clones and additional instances on their existing paths.
+    static boolean allowLauncherRetry(String manufacturer, String pkg, int user, boolean additional) {
+        return "lenovo".equalsIgnoreCase(manufacturer) && user == 0 && !additional
+                && ("com.ss.android.ugc.aweme".equals(pkg)
+                    || "com.ss.android.ugc.aweme.lite".equals(pkg));
+    }
+
+    static boolean retryableStart(int exit, String output, String error) {
+        if (exit < 0 || error != null || output == null) return false;
+        String lower = output.toLowerCase(Locale.ROOT);
+        return !lower.contains("permission") && !lower.contains("denied")
+                && !lower.contains("not allowed") && !lower.contains("timeout")
+                && !lower.contains("exception") && !lower.contains("security");
+    }
+
+    static boolean canRetryLauncher(String pkg, int user, int display, boolean hostVisible,
+                                    List<RootSnapshot> roots) {
+        if (!hostVisible || display <= 0 || roots == null) return false;
+        for (RootSnapshot root : roots) {
+            if (root.displayId == display || (root.userId == user
+                    && (pkg.equals(root.basePackage) || pkg.equals(root.topPackage)))) return false;
+        }
+        return true;
+    }
+
     /**
      * Vendor tablet "magic window" (single-app parallel split / activity embedding) modes run as
      * an isolated fullscreen-sized root task on display 0 rather than system multi-window split or
@@ -129,8 +154,10 @@ final class LiveLaunchPolicy {
      */
     static String userMessageForFailure(String detail) {
         if (detail == null || detail.isEmpty()) return DEFAULT_OPEN_FAILURE_MESSAGE;
+        if (detail.contains("跨包中转")) return "启动时跳转到其他应用 · 点按重试";
         if (detail.contains("系统分屏或小窗")) return "请先退出系统分屏或小窗 · 点按重试";
         if (detail.contains("物理主屏(display 0)")) return "应用跳回主屏 · 点按重试";
+        if (detail.contains("未进入工作台显示器")) return "应用未进入工作台 · 点按重试";
         if (detail.contains("Permission Denial")) return "受系统权限限制 · 无法打开";
         if (detail.contains("命令超时")) return "启动超时 · 点按重试";
         if (detail.contains("DeadObjectException") || detail.contains("RemoteException")) {

@@ -79,4 +79,15 @@ public class CardSessionTest {
             else{assertEquals(parent.top,a.top,0);assertEquals(4,b.top-a.bottom,.001);assertEquals(4,c.top-b.bottom,.001);assertEquals(parent.bottom,c.bottom,.001);}
         }
     }
+
+    @Test public void orderCardsFrontPersistsParallelOrderWhileKeepingHiddenAndUnavailableCards(){
+        WorkspaceDraft d=draft();CardSession s=new CardSession();s.bind(d);
+        s.add(1,"a/.Main");s.add(2,"b/.Main");s.add(3,"c/.Main");
+        assertTrue(s.orderCardsFront(Arrays.asList("c","a","b")));
+        assertEquals("c",d.snapshot().cards.get(0).id);
+        assertEquals("a",d.snapshot().cards.get(1).id);
+        assertEquals("b",d.snapshot().cards.get(2).id);
+        assertEquals("missing",d.snapshot().cards.get(3).id);
+        assertFalse(s.orderCardsFront(Arrays.asList("c","a","b")));
+    }
 }

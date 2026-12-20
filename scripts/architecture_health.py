@@ -32,7 +32,7 @@ LABELS = {
 ROOT_CLASSES = {
     'home': set('''
         AppCatalog AppLaunchEntries AppListOrder AppMetadataReader AppSearchIndex CloneApplications
-        CloneUserPolicy EntryPresentation EntryRoute HomeAppAssets HomeLayout HomePresentation HomeScreen
+        CloneUserPolicy DesktopGestureSettings EntryPresentation EntryRoute HomeAppAssets HomeLayout HomePresentation HomeScreen
         HomeWorkspacePreview MainActivity PackageEvents QuickSettingsTilePolicy RecentEntry
         WorkbenchTileService WorkspaceManager WorkspaceShortcuts
     '''.split()),
@@ -43,15 +43,16 @@ ROOT_CLASSES = {
     'update': {'SoftwareUpdateActivity'},
     'stage': set('''
         EdgeBackGesture GestureWindowCallback HostTouchLayer InputFocusGate LiveDisplayMirror LiveMirrorPolicy MultitouchGesture
-        PowerOverlayView RailActivityPolicy RailLazyLoadPolicy ScreenOnPolicy StageActivity
+        PhysicalHandoffPreview PowerOverlayView RailActivityPolicy RailLazyLoadPolicy ScreenOnPolicy StageActivity
         StageBackGesture StageKeyboard StageReclaimPolicy StageReenterPolicy StageRefreshRatePolicy
         StageRotationController StageTouchGestures WindowLoadQueue
     '''.split()),
     'service': set('''
         ActivityProbePolicy AppCapabilityProfiler AppCapabilitySignals AppLockPolicy
-        CrossAppLaunchPolicy EmptyDisplayRecovery InputPolicy LiveActivityLayout LiveCanvasArea
+        CornerEntryPolicy CornerWindowGuard CrossAppLaunchPolicy DesktopGesture DesktopGestureMonitor
+        DesktopTouchPanel EmptyDisplayRecovery InputPolicy LenovoCloneLaunch LiveActivityLayout LiveCanvasArea
         LiveCanvasPolicy LiveCanvasSync LiveDisplay LiveFocusPolicy LiveInputCompatibility
-        LiveInputSync LiveKeyCoordinator LiveLaunchPolicy LivePower LiveSecureWindowWatcher
+        LiveInputSync LiveKeyCoordinator LiveLaunchPolicy LiveBrightness PlayerBrightness LivePower LiveSecureWindowWatcher
         LiveStageCleanup LiveTaskCompat LiveTaskHandoff LiveTaskOrientationWatcher
         LiveTaskTermination LiveTaskTransaction LiveTaskVisibility LiveTouchQueue LiveTouchTracker
         LiveWindowActivity LiveWindowEngine MemorySampler PlatformCapabilities PowerMonitorPolicy
@@ -62,8 +63,8 @@ ROOT_CLASSES = {
     'layout': set('''
         AppOrientationPolicy AppPanelGeometry CanvasBudget CanvasCommitQueue CanvasMotionMapper
         CanvasSize CardSession DockModel FreeformGestureExclusion ImeCanvasCompat InstancePolicy
-        LayoutEngine PaneLayout ParallelLayout ParallelSession
-        PortraitCompatibility RailLayout RailRadialMenuLayout RotationHysteresisPolicy SplitReturnDrag StageCardPose
+        LayoutEngine PaneLayout ParallelLayout ParallelSession ParallelDividerPlan SplitResizeMaskPolicy
+        PortraitCompatibility RailLayout RailRadialMenuLayout RotationHysteresisPolicy StageCardPose
         StageFullscreenMotion StageGeometry StageLayout StageMotion StagePresentation StageSlots
         ViewportPlanner WindowCanvasPolicy
     '''.split()),
@@ -71,10 +72,10 @@ ROOT_CLASSES = {
         AppPanel ApplicationSetEditor DockAutoHide DockCatalog DockDragOverlay DockFolderEditor
         DockMenuPresentation DockPopover DockPreferencesPanel HostImeLayer HostModalSurface
         ImeCompatBanner InsetBackdropHost MemorySamplingPolicy ParallelControlsPresentation
-        ParallelDividers ParallelDockGesture ParallelDockHandle ParallelDropFeedback
+        ParallelDividers ParallelDividerMenu ParallelDockGesture ParallelDockHandle ParallelDropFeedback
         ParallelEdgeDrop ParallelEdgeGesture ParallelLayoutPicker ParallelSlotPicker ParallelWindowControls
         PickerBackdrop PortraitLayoutHint RailAppBadge RailFramePreview RailGesture RailRadialMenu
-        SecureWindowBanner ShortcutsPanel SplitCardPanel SplitDivider SplitReturnPreview SplitWindowMenu StageControls
+        SecureWindowBanner ShortcutsPanel SplitCardPanel SplitDivider SplitResizeOverlay SplitWindowMenu StageControls
         StageDock StageLoadingView StageMenu StageMenuPresentation StageMorePanel StageScene
         TopRailHandle TransitionScale WallpaperBackdrop WindowArrangementPanel WindowArrangementPreview WindowChrome
         WorkbenchDialog WorkbenchIcon WorkbenchUi WorkspaceBackground WorkspaceLabels

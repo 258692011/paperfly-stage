@@ -18,6 +18,11 @@ final class CanvasBudget {
         used+=reservation.pixels;reservations.put(windowId,reservation);
         return nativePixelsAllowed;
     }
+    /** Optional phone scaling can replace the current reservation, never upgrade a fallback. */
+    boolean canFitNative(int windowId,long pixels){
+        Reservation current=reservations.get(windowId);
+        return current!=null&&current.nativePixels&&pixels>0&&pixels<=limit-(used-current.pixels);
+    }
     void updatePixels(int windowId,long pixels){
         Reservation existing=reservations.get(windowId);
         if(existing==null||pixels<=0||existing.pixels==pixels)return;

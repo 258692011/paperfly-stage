@@ -30,7 +30,7 @@ public final class RecentWorkspace {
         List<WorkspaceCard> cards=new ArrayList<>(draft.snapshot().cards);
         WorkspaceCard first=cards.get(0);
         cards.set(0,first.withFocus(order.get(0)));
-        WorkspaceOptions options=previous.options;
+        WorkspaceOptions options=previous.options.parallelVisibleCards(java.util.Collections.emptyList());
         for(String id:order)options=options.minimized(id,false);
         return previous.withCards(cards).withOptions(options);
     }

@@ -190,4 +190,38 @@ public final class LiveLaunchPolicyTest {
         assertFalse(LiveLaunchPolicy.isIsolatedResumeTarget(
                 704, 704, 0, 999, 0, 1, 120, "oplus-magic-windows", new int[]{704}));
     }
+
+    @Test public void launcherRetryIsRestrictedToLenovoPrimaryDouyin() {
+        for (String pkg : List.of("com.ss.android.ugc.aweme", "com.ss.android.ugc.aweme.lite")) {
+            assertTrue(LiveLaunchPolicy.allowLauncherRetry("LENOVO", pkg, 0, false));
+            assertFalse(LiveLaunchPolicy.allowLauncherRetry("Lenovo", pkg, 999, false));
+            assertFalse(LiveLaunchPolicy.allowLauncherRetry("Lenovo", pkg, 0, true));
+            assertFalse(LiveLaunchPolicy.allowLauncherRetry("Xiaomi", pkg, 0, false));
+        }
+        assertFalse(LiveLaunchPolicy.allowLauncherRetry("Lenovo", "com.ss.android.ugc.aweme.other", 0, false));
+    }
+
+    @Test public void noRetryOnDenialOrUncertainCommandCompletion() {
+        assertTrue(LiveLaunchPolicy.retryableStart(0, "Status: ok", null));
+        assertTrue(LiveLaunchPolicy.retryableStart(1, "Error: Activity not started", null));
+        for (String detail : List.of("Permission Denial", "not allowed", "SecurityException",
+                "Status: timeout", "permission denied", "RemoteException")) {
+            assertFalse(LiveLaunchPolicy.retryableStart(0, detail, null));
+        }
+        assertFalse(LiveLaunchPolicy.retryableStart(-1, "", "命令超时"));
+    }
+
+    @Test public void noRetryAfterRedirectUnlockOrHostDeparture() {
+        assertTrue(LiveLaunchPolicy.canRetryLauncher("app", 0, 8, true, List.of()));
+        assertFalse(LiveLaunchPolicy.canRetryLauncher("app", 0, 8, false, List.of()));
+        assertFalse(LiveLaunchPolicy.canRetryLauncher("app", 0, 0, true, List.of()));
+        for (LiveLaunchPolicy.RootSnapshot root : List.of(
+                new LiveLaunchPolicy.RootSnapshot(1, 8, 0, "lock", "lock", true, false),
+                new LiveLaunchPolicy.RootSnapshot(2, 0, 0, "app", null, false, true),
+                new LiveLaunchPolicy.RootSnapshot(3, 9, 0, null, "app", true, false))) {
+            assertFalse(LiveLaunchPolicy.canRetryLauncher("app", 0, 8, true, List.of(root)));
+        }
+        assertEquals("应用未进入工作台 · 点按重试",
+                LiveLaunchPolicy.userMessageForFailure("此应用未进入工作台显示器，已撤销窗口"));
+    }
 }

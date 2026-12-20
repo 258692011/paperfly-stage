@@ -43,4 +43,12 @@ public final class ShizukuAccessTest {
         assertTrue(ShizukuAccess.shouldChooseManager(1, true));
         assertTrue(ShizukuAccess.shouldChooseManager(2, true));
     }
+
+    @Test public void suiCannotTakeOverShellHandshakeOnUnsupportedDevices() {
+        assertFalse(ShizukuAccess.canInitializeSui(33,true));
+        assertFalse(ShizukuAccess.canInitializeSui(37,false));
+        assertTrue(ShizukuAccess.canInitializeSui(34,true));
+        assertTrue(ShizukuAccess.visible(false,true));
+        assertFalse(ShizukuAccess.supported(12,0,37,true));
+    }
 }

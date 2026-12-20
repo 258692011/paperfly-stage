@@ -42,6 +42,20 @@ public class CanvasBudgetTest {
         budget.updatePixels(1,500);
         assertTrue(budget.reserve(3,300,150));
     }
+    @Test public void optionalPhoneCanvasOnlySpendsTheAvailableNativeBudget(){
+        CanvasBudget budget=new CanvasBudget(1000);
+        assertFalse(budget.canFitNative(1,400));
+        assertTrue(budget.reserve(1,300,100));
+        assertTrue(budget.reserve(2,200,100));
+        assertTrue(budget.canFitNative(1,800));
+        assertFalse(budget.canFitNative(1,801));
+        budget.updatePixels(1,700);
+        assertFalse(budget.reserve(3,500,100));
+        assertFalse(budget.canFitNative(1,701));
+        budget.release(2);
+        assertTrue(budget.canFitNative(1,900));
+        assertFalse(budget.canFitNative(3,200));
+    }
     @Test public void clearingBudgetReleasesAllReservationsForWorkspaceSwitch(){
         CanvasBudget budget=new CanvasBudget(1000);
         assertTrue(budget.reserve(1,600,300));

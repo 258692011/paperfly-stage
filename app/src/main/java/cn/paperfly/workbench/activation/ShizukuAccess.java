@@ -27,6 +27,11 @@ final class ShizukuAccess {
         return launchableManagerCount > 1 || (liveBinder && launchableManagerCount > 0);
     }
 
+    static boolean canInitializeSui(int androidSdk, boolean primaryUser) {
+        // The SDK prioritizes Sui over incoming Shizuku binders. Never mask ADB on older devices.
+        return primaryUser && androidSdk >= 34;
+    }
+
     static boolean supported(int shizukuVersion, int uid, int androidSdk, boolean primaryUser) {
         return primaryUser && shizukuVersion >= 13
                 && (uid == 2000 && androidSdk >= 30 || uid == 0 && androidSdk >= 34);

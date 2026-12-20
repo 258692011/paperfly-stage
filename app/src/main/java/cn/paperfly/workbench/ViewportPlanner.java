@@ -5,7 +5,7 @@ import cn.paperfly.workbench.model.AppDisplayProfile;
 /**
  * Pure-Java viewport and elastic density planner.
  *
- * <p>Preserves 1:1 native physical pixel sharpness while shaping logical dp viewports:
+ * <p>Plans native viewports and optional scaling for narrow multi-app phone panes:
  * <ul>
  *   <li>Large-screen-first default: opens in full pane so tablet/landscape/splash-launcher apps
  *       are never forced into phone windows, adapting to borderless 3:4 (tablets / short panes)
@@ -19,6 +19,8 @@ final class ViewportPlanner {
     static final float PORTRAIT_ASPECT = 9f / 16f;
     static final float MODERATE_ASPECT = 3f / 4f;
     private static final float SNAP_TO_FULL_WIDTH_RATIO = 0.88f;
+    private static final int PHONE_WIDTH_DP = 360;
+    private static final float MAX_PHONE_SCALE = 2.25f;
     private static final int TABLET_BREAKPOINT_DP = 600;
     private static final int TABLET_RESCUE_FLOOR_DP = 500;
     private static final float TABLET_RESCUE_MIN_DPI_FACTOR = 0.82f;
@@ -200,6 +202,41 @@ final class ViewportPlanner {
         return dpi == base.density ? base : CanvasSize.nativeDisplay(base.width, base.height, dpi);
     }
 
+    /**
+     * Some apps size controls with the physical phone density even when Android reports a
+     * 360dp virtual display. Restore pixels and dpi together, keeping the actual pane aspect
+     * and the planned logical viewport. The original object means no extra scaling.
+     */
+    static CanvasSize compactPhonePane(
+            Plan plan, AppDisplayProfile profile, boolean multiPane, boolean nativeLocalCanvas,
+            int paneWidth, int paneHeight, int deviceWidth, int deviceHeight,
+            int displayDensity, int stableDensity) {
+        CanvasSize base = plan.canvas();
+        if (!multiPane || !nativeLocalCanvas || (profile != null && !profile.isDefault())
+                || plan.shape() != Shape.FULL_PANE || plan.tier() == AppCapabilityProfiler.Tier.SPECIAL_NATIVE
+                || paneWidth <= 0 || paneHeight <= 0 || deviceWidth <= 0 || deviceHeight <= 0
+                || paneWidth * 160L >= PHONE_WIDTH_DP * displayDensity
+                || !RotationHysteresisPolicy.isCompactPhoneDisplay(
+                        deviceWidth, deviceHeight, displayDensity / 160f, stableDensity / 160f)) {
+            return base;
+        }
+
+        int targetDpi = clampDpi(displayDensity);
+        int targetWidth = (int) Math.ceil(PHONE_WIDTH_DP * targetDpi / 320f) * 2;
+        float scale = Math.min(targetWidth / (float) paneWidth,
+                Math.min(MAX_PHONE_SCALE, 3200f / Math.max(paneWidth, paneHeight)));
+        if (scale <= 1f) return base;
+        int width = Math.round(paneWidth * scale / 2f) * 2;
+        int height = Math.round(paneHeight * scale / 2f) * 2;
+        if (width <= base.width || height < base.height) return base;
+        // Preserve any stricter height protection already selected for a short pane.
+        int dpi = Math.min(targetDpi, width * 160 / PHONE_WIDTH_DP);
+        if (base.density < base.width * 160 / PHONE_WIDTH_DP) {
+            dpi = Math.min(dpi, Math.round(base.density * width / (float) base.width));
+        }
+        return CanvasSize.nativeDisplay(width, height, clampDpi(dpi));
+    }
+
     private static int applyUserScale(int dpi, int canvasWidth, AppDisplayProfile.Scale scale) {
         if (scale == null || scale == AppDisplayProfile.Scale.STANDARD) return clampDpi(dpi);
         int scaled = Math.round(dpi * scale.densityFactor);
@@ -255,7 +292,7 @@ final class ViewportPlanner {
             int minHeightDp = planned.portraitCompatibility
                     ? PORTRAIT_WINDOW_SAFE_HEIGHT_DP
                     : (planned.height >= planned.width ? FULL_PORTRAIT_MIN_HEIGHT_DP : FULL_LANDSCAPE_MIN_HEIGHT_DP);
-            if (planned.width * 160 / clampedPrevious < 360
+            if (planned.width * 160 / clampedPrevious < PHONE_WIDTH_DP
                     || planned.height * 160 / clampedPrevious < minHeightDp) {
                 return planned;
             }

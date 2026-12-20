@@ -6,6 +6,30 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StagePresentationTest {
+    @Test public void windowMenusStayIndependentOfDockAndNeverAppearInStageMode() {
+        StagePresentation p=new StagePresentation();
+        assertTrue(p.parallelMenusPinned());
+        assertEquals(StagePresentation.WindowMenus.HIDDEN,p.windowMenus());
+        p.setParallelMode(true);
+        assertEquals(StagePresentation.WindowMenus.PINNED,p.windowMenus());
+        assertFalse(p.parallelControlsVisible());
+        p.setWorkspaceFullscreen(true);
+        assertEquals(StagePresentation.WindowMenus.PINNED,p.windowMenus());
+        p.setParallelControlsVisible(true);
+        assertEquals(StagePresentation.WindowMenus.WITH_DOCK,p.windowMenus());
+        p.setParallelMenusPinned(false);
+        assertEquals(StagePresentation.WindowMenus.WITH_DOCK,p.windowMenus());
+        p.setParallelControlsVisible(false);
+        assertEquals(StagePresentation.WindowMenus.HIDDEN,p.windowMenus());
+        p.setParallelMode(false);
+        p.setParallelMode(true);
+        assertEquals(StagePresentation.WindowMenus.HIDDEN,p.windowMenus());
+        p.setParallelMenusPinned(true);
+        assertEquals(StagePresentation.WindowMenus.PINNED,p.windowMenus());
+        p.setParallelMode(false);
+        assertEquals(StagePresentation.WindowMenus.HIDDEN,p.windowMenus());
+    }
+
     @Test public void backgroundSurfaceParkingMatchesTheVerifiedZuxosDevice() {
         assertTrue(StagePresentation.parkBackgroundSurfaces("LENOVO","TB322FC",36));
         assertFalse(StagePresentation.parkBackgroundSurfaces("Lenovo","TB323FU",36));
@@ -146,5 +170,70 @@ public class StagePresentationTest {
         presentation.deferPrimaryCanvas(false, true);
         assertTrue(presentation.takePrimaryCanvasRequest());
         assertFalse(presentation.takePrimaryCanvasRequest());
+    }
+
+    @Test public void parallelFractionsStayIsolatedPerPresetAndRoundTripThroughPreferences() {
+        StagePresentation presentation = new StagePresentation();
+        assertTrue(presentation.setParallelPreset(3, ParallelLayout.Preset.THREE_BOTTOM_MAIN));
+        assertTrue(presentation.setParallelFraction(ParallelLayout.Preset.THREE_BOTTOM_MAIN, ParallelLayout.Axis.ROWS, 0.31f));
+        assertTrue(presentation.setParallelFraction(ParallelLayout.Preset.THREE_BOTTOM_MAIN, ParallelLayout.Axis.COLUMNS, 0.42f));
+
+        assertTrue(presentation.setParallelPreset(4, ParallelLayout.Preset.FOUR_GRID));
+        assertTrue(presentation.setParallelFraction(ParallelLayout.Preset.FOUR_GRID, ParallelLayout.Axis.ROWS, 0.64f));
+        assertTrue(presentation.setParallelFraction(ParallelLayout.Preset.FOUR_GRID, ParallelLayout.Axis.TRAILING_ROWS, 0.36f));
+
+        // Switching 3-tile preset and switching back keeps the custom fractions for THREE_BOTTOM_MAIN.
+        assertTrue(presentation.setParallelPreset(3, ParallelLayout.Preset.THREE_LEFT_MAIN));
+        assertEquals(0.5f, presentation.parallelFraction(ParallelLayout.Preset.THREE_LEFT_MAIN, ParallelLayout.Axis.COLUMNS), 0.0001f);
+        assertTrue(presentation.setParallelPreset(3, ParallelLayout.Preset.THREE_BOTTOM_MAIN));
+        assertEquals(0.31f, presentation.parallelFraction(ParallelLayout.Preset.THREE_BOTTOM_MAIN, ParallelLayout.Axis.ROWS), 0.0001f);
+        assertEquals(0.42f, presentation.parallelFraction(ParallelLayout.Preset.THREE_BOTTOM_MAIN, ParallelLayout.Axis.COLUMNS), 0.0001f);
+
+        // Tri-column first divider keeps second divider valid (>= first + 0.18).
+        assertTrue(presentation.setParallelFraction(ParallelLayout.Preset.THREE_COLUMNS, ParallelLayout.Axis.COLUMNS, 0.54f));
+        assertTrue(presentation.parallelFraction(ParallelLayout.Preset.THREE_COLUMNS, ParallelLayout.Axis.SECOND_COLUMNS) >= 0.72f - 0.0001f);
+
+        // Round-trip into a brand-new StagePresentation (simulating exit + reopen).
+        ParallelLayoutPreferences snapshot = presentation.parallelLayoutPreferences();
+        StagePresentation reopened = new StagePresentation();
+        reopened.restoreParallelLayouts(snapshot);
+        assertEquals(ParallelLayout.Preset.THREE_BOTTOM_MAIN, reopened.parallelPreset(3));
+        assertEquals(ParallelLayout.Preset.FOUR_GRID, reopened.parallelPreset(4));
+        assertEquals(0.31f, reopened.parallelFraction(ParallelLayout.Preset.THREE_BOTTOM_MAIN, ParallelLayout.Axis.ROWS), 0.0001f);
+        assertEquals(0.42f, reopened.parallelFraction(ParallelLayout.Preset.THREE_BOTTOM_MAIN, ParallelLayout.Axis.COLUMNS), 0.0001f);
+        assertEquals(0.64f, reopened.parallelFraction(ParallelLayout.Preset.FOUR_GRID, ParallelLayout.Axis.ROWS), 0.0001f);
+        assertEquals(0.36f, reopened.parallelFraction(ParallelLayout.Preset.FOUR_GRID, ParallelLayout.Axis.TRAILING_ROWS), 0.0001f);
+        assertEquals(snapshot, reopened.parallelLayoutPreferences());
+    }
+
+    @Test public void resetParallelAxisRestoresFullTriGroupEvenFromExtremeFirstDivider() {
+        StagePresentation presentation = new StagePresentation();
+        // Extreme tri-columns: first at 0.56 forces second to 0.74.
+        assertTrue(presentation.setParallelFraction(ParallelLayout.Preset.THREE_COLUMNS, ParallelLayout.Axis.COLUMNS, 0.56f));
+        assertEquals(0.56f, presentation.parallelFraction(ParallelLayout.Preset.THREE_COLUMNS, ParallelLayout.Axis.COLUMNS), 0.0001f);
+        assertEquals(0.74f, presentation.parallelFraction(ParallelLayout.Preset.THREE_COLUMNS, ParallelLayout.Axis.SECOND_COLUMNS), 0.0001f);
+        assertTrue(presentation.resetParallelAxis(ParallelLayout.Preset.THREE_COLUMNS, ParallelLayout.Axis.SECOND_COLUMNS));
+        assertEquals(1f / 3f, presentation.parallelFraction(ParallelLayout.Preset.THREE_COLUMNS, ParallelLayout.Axis.COLUMNS), 0.0001f);
+        assertEquals(2f / 3f, presentation.parallelFraction(ParallelLayout.Preset.THREE_COLUMNS, ParallelLayout.Axis.SECOND_COLUMNS), 0.0001f);
+        assertFalse(presentation.resetParallelAxis(ParallelLayout.Preset.THREE_COLUMNS, ParallelLayout.Axis.SECOND_COLUMNS));
+
+        // Extreme tri-rows on FOUR_LEFT_MAIN: resetting SECOND_ROWS restores tri-rows while preserving COLUMNS.
+        assertTrue(presentation.setParallelFraction(ParallelLayout.Preset.FOUR_LEFT_MAIN, ParallelLayout.Axis.COLUMNS, 0.40f));
+        assertTrue(presentation.setParallelFraction(ParallelLayout.Preset.FOUR_LEFT_MAIN, ParallelLayout.Axis.TRAILING_ROWS, 0.56f));
+        assertEquals(0.74f, presentation.parallelFraction(ParallelLayout.Preset.FOUR_LEFT_MAIN, ParallelLayout.Axis.SECOND_ROWS), 0.0001f);
+        assertTrue(presentation.resetParallelAxis(ParallelLayout.Preset.FOUR_LEFT_MAIN, ParallelLayout.Axis.SECOND_ROWS));
+        assertEquals(0.40f, presentation.parallelFraction(ParallelLayout.Preset.FOUR_LEFT_MAIN, ParallelLayout.Axis.COLUMNS), 0.0001f);
+        assertEquals(1f / 3f, presentation.parallelFraction(ParallelLayout.Preset.FOUR_LEFT_MAIN, ParallelLayout.Axis.TRAILING_ROWS), 0.0001f);
+        assertEquals(2f / 3f, presentation.parallelFraction(ParallelLayout.Preset.FOUR_LEFT_MAIN, ParallelLayout.Axis.SECOND_ROWS), 0.0001f);
+        assertFalse(presentation.resetParallelAxis(ParallelLayout.Preset.FOUR_LEFT_MAIN, ParallelLayout.Axis.SECOND_ROWS));
+
+        // Extreme tri-rows on FOUR_RIGHT_MAIN: resetting SECOND_ROWS restores ROWS + SECOND_ROWS while preserving COLUMNS.
+        assertTrue(presentation.setParallelFraction(ParallelLayout.Preset.FOUR_RIGHT_MAIN, ParallelLayout.Axis.COLUMNS, 0.62f));
+        assertTrue(presentation.setParallelFraction(ParallelLayout.Preset.FOUR_RIGHT_MAIN, ParallelLayout.Axis.ROWS, 0.56f));
+        assertEquals(0.74f, presentation.parallelFraction(ParallelLayout.Preset.FOUR_RIGHT_MAIN, ParallelLayout.Axis.SECOND_ROWS), 0.0001f);
+        assertTrue(presentation.resetParallelAxis(ParallelLayout.Preset.FOUR_RIGHT_MAIN, ParallelLayout.Axis.SECOND_ROWS));
+        assertEquals(0.62f, presentation.parallelFraction(ParallelLayout.Preset.FOUR_RIGHT_MAIN, ParallelLayout.Axis.COLUMNS), 0.0001f);
+        assertEquals(1f / 3f, presentation.parallelFraction(ParallelLayout.Preset.FOUR_RIGHT_MAIN, ParallelLayout.Axis.ROWS), 0.0001f);
+        assertEquals(2f / 3f, presentation.parallelFraction(ParallelLayout.Preset.FOUR_RIGHT_MAIN, ParallelLayout.Axis.SECOND_ROWS), 0.0001f);
     }
 }

@@ -2,124 +2,130 @@ package cn.paperfly.workbench;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
-import android.view.View;
 import android.view.ViewConfiguration;
-import android.view.ViewParent;
-import android.view.animation.DecelerateInterpolator;
-import android.widget.FrameLayout;
-import android.widget.ImageView;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
 
-/** Draggable Monochrome Silver glass button (default bottom-left) that auto-snaps to left/right screen edge. */
+import cn.paperfly.workbench.model.MenuPreferences.DockPosition;
+import cn.paperfly.workbench.ParallelControlsPresentation.Placement;
+
+/** Two accessible buttons. The parent takes over only when a tap becomes a drag. */
 @SuppressLint("ViewConstructor")
-final class ParallelDockHandle extends FrameLayout {
-    private final Runnable reveal;
-    private final int touchSlop;
-    private final DecelerateInterpolator decel = new DecelerateInterpolator(1.6f);
-    private float downRawX, downRawY, startTx, startTy;
-    private boolean dragging, snappedRight;
+final class ParallelDockHandle extends LinearLayout {
+    private final ImageButton dock;
+    private final Runnable dragStart, moved;
+    private final int slop;
+    private DockPosition position = DockPosition.DEFAULT;
+    private Placement bounds;
+    private float downX, downY, startX, startY;
+    private boolean dragging, cancelled, expanded, settling;
 
-    ParallelDockHandle(Context context, Runnable reveal) {
+    ParallelDockHandle(Context context, Runnable toggle, Runnable exit, Runnable dragStart, Runnable moved) {
         super(context);
-        this.reveal = reveal;
-        this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        this.dragStart = dragStart;
+        this.moved = moved;
+        slop = ViewConfiguration.get(context).getScaledTouchSlop();
+        setLayoutDirection(LAYOUT_DIRECTION_LTR);
+        setMotionEventSplittingEnabled(false);
         setBackground(WorkbenchUi.glass(context, 20));
         setElevation(WorkbenchUi.dp(context, 8));
         setClipToOutline(true);
-        setFocusable(true);
-        setContentDescription("显示多任务 Dock 与窗口控制");
-        setTooltipText("轻点唤出 Dock · 拖动可贴边停靠");
-        ImageView icon = WorkbenchUi.icon(context, WorkbenchIcon.Kind.DOCK, WorkbenchUi.INK);
-        int iconSize = WorkbenchUi.dp(context, 19);
-        addView(icon, new LayoutParams(iconSize, iconSize, Gravity.CENTER));
+        StageControls.addActionDivider(this);
+        dock = StageControls.action(context, WorkbenchIcon.Kind.DOCK_APPS, R.string.stage_dock_show, toggle);
+        ImageButton back = StageControls.action(context, WorkbenchIcon.Kind.MULTITASK, R.string.stage_back_from_tiles, exit);
+        back.setImageResource(R.drawable.ic_tile_workbench);
+        addView(dock, new LayoutParams(0, -1, 1));
+        addView(back, new LayoutParams(0, -1, 1));
     }
 
-    @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-        super.onLayout(changed, left, top, right, bottom);
-        if (changed && !dragging) snapToBounds(false);
+    DockPosition position() { return position; }
+    void restore(DockPosition saved) { position = saved; }
+
+    void expanded(boolean value) {
+        if (expanded == value) return;
+        expanded = value;
+        String label = getContext().getString(value ? R.string.stage_dock_hide : R.string.stage_dock_show);
+        dock.setContentDescription(label);
+        dock.setTooltipText(label);
+    }
+
+    void place(Placement next) {
+        if (next.equals(bounds)) return;
+        if (dragging) cancelled = true;
+        bounds = next;
+        if (!settling) snap(false);
+    }
+
+    private void snap(boolean animate) {
+        animate().cancel();
+        if (bounds == null) return;
+        if (animate) {
+            animate().translationX(bounds.handleX()).translationY(bounds.handleY()).setDuration(160).start();
+        } else {
+            setTranslationX(bounds.handleX());
+            setTranslationY(bounds.handleY());
+        }
+    }
+
+    @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                animate().cancel();
+                dragging = cancelled = false;
+                downX = e.getRawX();
+                downY = e.getRawY();
+                startX = getTranslationX();
+                startY = getTranslationY();
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                cancelled = true;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (bounds != null && Math.hypot(e.getRawX() - downX, e.getRawY() - downY) > slop) {
+                    dragging = true;
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    dragStart.run();
+                    // Collapsing the Dock can update our bounds and cancel this gesture.
+                    if (!cancelled) move(e);
+                    return true;
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                snap(false);
+                break;
+        }
+        return false;
+    }
+
+    private void move(MotionEvent event) {
+        setTranslationX(bounds.x(startX + event.getRawX() - downX));
+        setTranslationY(bounds.y(startY + event.getRawY() - downY));
     }
 
     @SuppressLint("ClickableViewAccessibility")
     @Override public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            animate().cancel();
-            downRawX = event.getRawX();
-            downRawY = event.getRawY();
-            startTx = getTranslationX();
-            startTy = getTranslationY();
-            dragging = false;
-            animate().scaleX(.92f).scaleY(.92f).setDuration(80).start();
-            return true;
-        }
-        if (action == MotionEvent.ACTION_MOVE) {
-            float dx = event.getRawX() - downRawX;
-            float dy = event.getRawY() - downRawY;
-            if (!dragging && Math.hypot(dx, dy) >= touchSlop) {
-                dragging = true;
-                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                animate().scaleX(1.08f).scaleY(1.08f).setDuration(100).start();
-            }
-            if (dragging) {
-                ViewParent parent = getParent();
-                if (parent instanceof View) {
-                    View host = (View) parent;
-                    int margin = WorkbenchUi.dp(getContext(), 16);
-                    float maxTx = Math.max(0f, host.getWidth() - getWidth() - margin * 2f);
-                    float minTy = -(Math.max(0f, host.getHeight() - getHeight() - margin * 2f));
-                    setTranslationX(Math.max(0f, Math.min(maxTx, startTx + dx)));
-                    setTranslationY(Math.max(minTy, Math.min(0f, startTy + dy)));
-                }
-            }
-            return true;
-        }
+        if (action == MotionEvent.ACTION_POINTER_DOWN) cancelled = true;
+        if (action == MotionEvent.ACTION_MOVE && dragging && !cancelled) move(event);
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-            boolean wasDragging = dragging;
+            boolean commit = dragging && !cancelled && action == MotionEvent.ACTION_UP;
             dragging = false;
-            if (wasDragging) {
-                ViewParent parent = getParent();
-                if (parent instanceof View) {
-                    View host = (View) parent;
-                    float centerX = getLeft() + getTranslationX() + getWidth() / 2f;
-                    snappedRight = centerX > host.getWidth() / 2f;
-                }
-                snapToBounds(true);
-            } else {
-                animate().scaleX(1f).scaleY(1f).setDuration(110).start();
-                if (action == MotionEvent.ACTION_UP) {
-                    performClick();
-                    reveal.run();
+            if (commit) {
+                move(event);
+                DockPosition next = new DockPosition(bounds.snapRight(getTranslationX()),
+                        bounds.heightPermille(getTranslationY()));
+                if (!position.equals(next)) {
+                    position = next;
+                    settling = true;
+                    moved.run();
+                    settling = false;
                 }
             }
-            return true;
+            snap(true);
         }
-        return super.onTouchEvent(event);
-    }
-
-    @Override public boolean performClick() {
-        return super.performClick();
-    }
-
-    private void snapToBounds(boolean animateMove) {
-        ViewParent parent = getParent();
-        if (!(parent instanceof View)) return;
-        View host = (View) parent;
-        if (host.getWidth() == 0 || host.getHeight() == 0 || getWidth() == 0) return;
-        int margin = WorkbenchUi.dp(getContext(), 16);
-        float maxTx = Math.max(0f, host.getWidth() - getWidth() - margin * 2f);
-        float minTy = -(Math.max(0f, host.getHeight() - getHeight() - margin * 2f));
-        float targetTx = snappedRight ? maxTx : 0f;
-        float targetTy = Math.max(minTy, Math.min(0f, getTranslationY()));
-        if (animateMove) {
-            animate().translationX(targetTx).translationY(targetTy).scaleX(1f).scaleY(1f)
-                    .setDuration(220).setInterpolator(decel).start();
-        } else {
-            setTranslationX(targetTx);
-            setTranslationY(targetTy);
-            setScaleX(1f);
-            setScaleY(1f);
-        }
+        return true;
     }
 }

@@ -158,7 +158,11 @@ public final class ShizukuActivation {
         return installed;
     }
 
-    private static boolean primaryUser() {
+    static boolean usingSui() {
+        return rikka.sui.Sui.isSui();
+    }
+
+    static boolean primaryUser() {
         return Process.myUserHandle().equals(UserHandle.getUserHandleForUid(0));
     }
 

@@ -1,6 +1,7 @@
 package cn.paperfly.workbench.activation;
 
 import android.os.Binder;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
 
@@ -8,8 +9,11 @@ import rikka.shizuku.ShizukuProvider;
 
 /** The official Shizuku handshake, limited to the installed manager's privileged service. */
 public final class WorkbenchShizukuProvider extends ShizukuProvider {
-    static {
-        disableAutomaticSuiInitialization();
+    @Override public boolean onCreate() {
+        if (!ShizukuAccess.canInitializeSui(Build.VERSION.SDK_INT, ShizukuActivation.primaryUser())) {
+            disableAutomaticSuiInitialization();
+        }
+        return super.onCreate();
     }
 
     @Override public Bundle call(String method, String arg, Bundle extras) {

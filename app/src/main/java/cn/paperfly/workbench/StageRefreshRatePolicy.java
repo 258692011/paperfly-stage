@@ -1,29 +1,38 @@
 package cn.paperfly.workbench;
 
 /**
- * Pure-Java refresh-rate arbitration for the host Stage window.
- * Requests high refresh immediately during touch, host animations, or sustained high-FPS
- * content (>66 fps), and relaxes back to 0f (system/LTPO automatic) during static reading
- * or standard 24/30/60 fps video so LTPO/VRR panels can scale down.
+ * Host refresh preference in priority order: touch/motion or high-FPS non-video content,
+ * sustained foreground video at 60 Hz, then system/LTPO automatic.
  */
 final class StageRefreshRatePolicy {
     static final long TOUCH_BOOST_MS = 1800L;
-    static final long HIGH_FPS_HOLD_MS = 1200L;
+    static final long CONTENT_HOLD_MS = 1200L;
     static final long FRAME_SAMPLE_WINDOW_MS = 500L;
     static final float HIGH_FPS_THRESHOLD = 66f;
+    private static final float VIDEO_MIN_FPS = 20f;
+    private static final float VIDEO_REFRESH_HZ = 60f;
     static final float MIN_HIGH_REFRESH_HZ = 65f;
 
     private float maxRefreshRate;
-    private long lastInteractionMs;
-    private boolean hasInteraction;
-    private long lastHighFpsMs;
-    private boolean hasHighFps;
+    private long highRefreshUntilMs;
+    private long videoUntilMs;
     private int generation;
 
+    static boolean isVideoClient(String packageName) {
+        return "tv.danmaku.bili".equals(packageName) || "tv.danmaku.bilibilihd".equals(packageName)
+                || "com.ss.android.ugc.aweme".equals(packageName);
+    }
+
     static final class FrameSample {
+        final boolean videoClient;
         private int generation = -1;
         private long startMs;
         private int startFrames;
+        private boolean videoCadence;
+
+        FrameSample(String packageName) {
+            videoClient = isVideoClient(packageName);
+        }
 
         void reset() {
             generation = -1;
@@ -39,21 +48,26 @@ final class StageRefreshRatePolicy {
     }
 
     void reset() {
-        hasInteraction = false;
-        hasHighFps = false;
+        highRefreshUntilMs = 0L;
+        videoUntilMs = 0L;
         generation++;
     }
 
     void onInteraction(long nowMs) {
-        lastInteractionMs = nowMs;
-        hasInteraction = true;
+        highRefreshUntilMs = Math.max(highRefreshUntilMs, nowMs + TOUCH_BOOST_MS);
     }
 
-    boolean observeFrames(FrameSample sample, long nowMs, int frames) {
+    /** Returns true when a new content request needs the host to re-evaluate its preference. */
+    boolean observeFrames(FrameSample sample, long nowMs, int frames, boolean eligible) {
+        if (!eligible) {
+            sample.reset();
+            return false;
+        }
         if (sample.generation != generation || frames < sample.startFrames || nowMs < sample.startMs) {
             sample.startMs = nowMs;
             sample.startFrames = frames;
             sample.generation = generation;
+            sample.videoCadence = false;
             return false;
         }
         long elapsedMs = nowMs - sample.startMs;
@@ -62,39 +76,34 @@ final class StageRefreshRatePolicy {
         sample.startMs = nowMs;
         sample.startFrames = frames;
         float fps = deltaFrames * 1000f / elapsedMs;
+        if (sample.videoClient) {
+            // Even fast overlays on video must not renew the high-refresh interaction boost.
+            boolean cadence = fps >= VIDEO_MIN_FPS && elapsedMs <= CONTENT_HOLD_MS;
+            boolean sustained = sample.videoCadence && cadence;
+            sample.videoCadence = cadence;
+            if (!sustained) return false;
+            boolean newVideo = nowMs >= videoUntilMs;
+            videoUntilMs = nowMs + CONTENT_HOLD_MS;
+            return newVideo;
+        }
         if (fps > HIGH_FPS_THRESHOLD) {
-            boolean needsBoost = !hasHighFps || nowMs - lastHighFpsMs >= HIGH_FPS_HOLD_MS;
-            lastHighFpsMs = nowMs;
-            hasHighFps = true;
-            return needsBoost;
+            boolean newBoost = nowMs >= highRefreshUntilMs;
+            highRefreshUntilMs = Math.max(highRefreshUntilMs, nowMs + CONTENT_HOLD_MS);
+            return newBoost;
         }
         return false;
     }
 
-    /** Returns {@code maxRefreshRate} when high refresh is needed, or {@code 0f} for system/LTPO auto. */
     float targetRefreshRate(long nowMs, boolean activeMotion) {
         if (maxRefreshRate <= 0f) return 0f;
-        if (activeMotion) return maxRefreshRate;
-        if (hasInteraction && nowMs - lastInteractionMs < TOUCH_BOOST_MS) return maxRefreshRate;
-        if (hasHighFps && nowMs - lastHighFpsMs < HIGH_FPS_HOLD_MS) return maxRefreshRate;
-        return 0f;
+        if (activeMotion || nowMs < highRefreshUntilMs) return maxRefreshRate;
+        return nowMs < videoUntilMs ? VIDEO_REFRESH_HZ : 0f;
     }
 
-    /**
-     * Returns milliseconds until the current boost expires (and should be re-evaluated to drop back
-     * to {@code 0f}), or {@code -1L} when already relaxed or held indefinitely by active motion.
-     */
+    /** Wake at the current priority's expiry, even when a lower-priority request lasts longer. */
     long nextRelaxDelayMs(long nowMs, boolean activeMotion) {
         if (maxRefreshRate <= 0f || activeMotion) return -1L;
-        long remaining = -1L;
-        if (hasInteraction) {
-            long touchLeft = TOUCH_BOOST_MS - (nowMs - lastInteractionMs);
-            if (touchLeft > 0L) remaining = Math.max(remaining, touchLeft);
-        }
-        if (hasHighFps) {
-            long fpsLeft = HIGH_FPS_HOLD_MS - (nowMs - lastHighFpsMs);
-            if (fpsLeft > 0L) remaining = Math.max(remaining, fpsLeft);
-        }
-        return remaining;
+        if (nowMs < highRefreshUntilMs) return highRefreshUntilMs - nowMs;
+        return nowMs < videoUntilMs ? videoUntilMs - nowMs : -1L;
     }
 }

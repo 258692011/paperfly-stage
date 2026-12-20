@@ -15,7 +15,20 @@ final class WindowCanvasPolicy {
 
     static boolean awaitFrame(boolean fullscreenToggle,boolean sceneResize,boolean ready,
                               boolean requested,boolean attached){
-        return (fullscreenToggle||sceneResize)&&ready&&requested&&attached;
+        return awaitFrame(fullscreenToggle,sceneResize,false,ready,requested,attached);
+    }
+    static boolean awaitFrame(boolean fullscreenToggle,boolean sceneResize,boolean interactiveResize,
+                              boolean ready,boolean requested,boolean attached){
+        return (fullscreenToggle||sceneResize||interactiveResize)&&ready&&requested&&attached;
+    }
+    /**
+     * Full-scene orientation resizes roll back logical dimensions when any window fails;
+     * fullscreen toggles, scene resizes, and interactive split/parallel resizes handle failures
+     * per window so succeeding windows keep their frame fence and deferred-interaction cleanup.
+     */
+    static boolean shouldRollbackBatchOnPartialFailure(
+            boolean fullscreenToggle,boolean sceneResize,boolean interactiveResize){
+        return !fullscreenToggle&&!sceneResize&&!interactiveResize;
     }
     static CanvasSize resolve(String manufacturer,String component,CanvasSize pane,int width,int height,int density){
         if(requiresNativeCanvas(manufacturer,component)&&width>=320&&height>=320&&width<=3200&&height<=3200&&density>=100&&density<=640)

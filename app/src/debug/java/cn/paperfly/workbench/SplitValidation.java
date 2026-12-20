@@ -72,6 +72,7 @@ final class SplitValidation {
             require(changed==(i==index||i==index+1),"Divider "+index+" changes only adjacent window "+i+" before release");}
         noCover();result.put("phase","dragging-"+index);save();
         later(1800,()->{
+            if(index==0&&before.apps.size()>=3)checkMaskHandoff(before);
             ReleaseTrace trace=new ReleaseTrace(index);finishDrag(false);noCover();ready(()->{
                 trace.finish();WorkspaceCard after=current();require(!after.weights.equals(before.weights),"Release commits pair weights");require(resources.equals(identities(false)),"Commit preserves live resources");
                 Map<Integer,String> resized=identities(true);for(Object w:windows()){
@@ -80,6 +81,18 @@ final class SplitValidation {
                 noCover();checkFill();boundary(index+1);
             });
         });
+    }
+    private void checkMaskHandoff(WorkspaceCard card)throws Exception{
+        SplitResizeOverlay mask=(SplitResizeOverlay)field(activity,"splitResizeOverlay");
+        require(mask.hasCommittedOpaqueFrame(),"First pair has a committed opaque frame");
+        // Switch pairs before the previous mask fades, then restore the live drag before drawing.
+        String middle=card.apps.get(1).id;
+        try{
+            call("beginSplitResizeMaskDrag",Arrays.asList(middle,card.apps.get(2).id));
+            require(!mask.hasCommittedOpaqueFrame(),"A new pane needs its own committed opaque frame");
+        }finally{
+            call("beginSplitResizeMaskDrag",Arrays.asList(card.apps.get(0).id,middle));
+        }
     }
     private void cancelCheck()throws Exception{
         WorkspaceCard before=current();Map<String,float[]> rects=rectangles();drag(current().apps.size()-2,-.04f,true);
@@ -122,12 +135,34 @@ final class SplitValidation {
         float start=PaneLayout.divider(b,current().weights,index,horizontal,gap),end=start+available*delta;
         float x=horizontal?start:(b.left+b.right)/2,y=horizontal?(b.top+b.bottom)/2:start;endX=horizontal?end:x;endY=horizontal?y:end;
         down=SystemClock.uptimeMillis();event(MotionEvent.ACTION_DOWN,x,y);event(MotionEvent.ACTION_MOVE,endX,endY);
-        require(divider.dragging(),"Adjacent divider owns pointer stream");if(cancel)finishDrag(true);
+        require(divider.dragging(),"Adjacent divider owns pointer stream");
+        require(opaqueMask(),"First divider move immediately covers the resizing panes in white");
+        if(cancel){
+            finishDrag(true);
+            require(opaqueMask(),"Cancellation starts the return motion under the opaque mask");
+        }
+    }
+    private boolean opaqueMask()throws Exception{
+        SplitResizeOverlay mask=(SplitResizeOverlay)field(activity,"splitResizeOverlay");
+        android.graphics.Paint paint=(android.graphics.Paint)field(mask,"basePaint");
+        return mask.isVisiblyActive()&&(Float)field(mask,"maskAlpha")==1f&&field(mask,"alphaAnimator")==null
+                &&paint.getShader()==null&&(paint.getColor()&0xffffff)==0xffffff;
     }
     private void finishDrag(boolean cancel)throws Exception{event(cancel?MotionEvent.ACTION_CANCEL:MotionEvent.ACTION_UP,endX,endY);}
     private final class ReleaseTrace implements ViewTreeObserver.OnPreDrawListener{
         final int boundary;final JSONArray samples=new JSONArray();boolean sawPending;String error;
-        ReleaseTrace(int boundary)throws Exception{this.boundary=boundary;activity.getWindow().getDecorView().getViewTreeObserver().addOnPreDrawListener(this);}
+        final Map<String,LiveDisplayMirror> neighbours=new HashMap<>();
+        final SplitResizeMaskPolicy mask;
+        ReleaseTrace(int boundary)throws Exception{
+            this.boundary=boundary;
+            mask=(SplitResizeMaskPolicy)field(activity,"splitResizeMask");
+            for(Object w:windows()){
+                String id=(String)field(w,"windowId");
+                LiveDisplayMirror mirror=(LiveDisplayMirror)field(w,"mirror");
+                if(!mask.isMasked(id)&&mirror!=null&&mirror.isActive())neighbours.put(id,mirror);
+            }
+            activity.getWindow().getDecorView().getViewTreeObserver().addOnPreDrawListener(this);
+        }
         public boolean onPreDraw(){try{
             boolean pending=(Boolean)field(activity,"resizing"),preview=field(activity,"splitPreview")!=null;
             JSONArray frameWindows=new JSONArray();
@@ -137,7 +172,12 @@ final class SplitValidation {
                 frameWindows.put(new JSONObject().put("id",(String)field(w,"windowId")).put("scaleX",((View)w).getScaleX()).put("scaleY",((View)w).getScaleY())
                         .put("canvas",field(w,"canvasWidth")+"x"+field(w,"canvasHeight")).put("requested",field(w,"requestedCanvas")!=null));
             }
+            for(Map.Entry<String,LiveDisplayMirror> neighbour:neighbours.entrySet()){
+                if(mask.isMasked(neighbour.getKey()))continue;
+                if(!neighbour.getValue().isActive())error="Release detached a stationary neighbour mirror";
+            }
             sawPending|=pending;if(pending&&!preview)error="Divider preview cleared before canvas frames were ready";
+            if(pending&&!opaqueMask())error="Split mask revealed before the new canvas frames were ready";
             samples.put(new JSONObject().put("pending",pending).put("preview",preview).put("windows",frameWindows));
         }catch(Exception e){error=e.toString();}return true;}
         void finish()throws Exception{

@@ -1,0 +1,165 @@
+package cn.paperfly.workbench;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.os.Binder;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+import cn.paperfly.workbench.data.WorkspacePersistence;
+import cn.paperfly.workbench.model.DesktopGestures;
+import cn.paperfly.workbench.model.DesktopGestures.Scope;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+/** Preference changes and shell reconnects share one ordered, short-lived IPC worker. */
+final class DesktopGestureSettings {
+    private static final Binder OWNER = new Binder();
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final ThreadPoolExecutor WORKER = new ThreadPoolExecutor(0, 1, 5, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>());
+    private static volatile DesktopGestures active = DesktopGestures.OFF;
+
+    static void attached(Context context) {
+        Context app = context.getApplicationContext();
+        MAIN.post(() -> WorkspacePersistence.get(app).library(library -> {
+            if (library.desktopGestures != DesktopGestures.OFF) apply(app, library.desktopGestures, false);
+        }, ignored -> {}));
+    }
+
+    private static boolean configure(IWorkbenchService service, DesktopGestures mode) {
+        try {
+            if (mode.pinchScope == Scope.GLOBAL)
+                return service.setGlobalPinchGesture(mode.three, mode.corner, mode.cornerScope == Scope.GLOBAL, OWNER);
+            if (mode.cornerScope == Scope.GLOBAL)
+                return service.setGlobalCornerGesture(mode.three, mode.pinch, OWNER);
+            return service.setDesktopEntryGestures(mode.three, mode.corner, mode.pinch, OWNER);
+        } catch (Exception unavailable) {
+            return false;
+        }
+    }
+
+    private static void apply(Context app, DesktopGestures mode, boolean feedback) {
+        IWorkbenchService service = BridgeState.readyFrom(BridgeSource.SHELL) ? BridgeState.service() : null;
+        WORKER.execute(() -> {
+            DesktopGestures candidate = mode;
+            boolean ok = service != null && configure(service, candidate);
+            while (!ok && service != null && candidate.hasGlobal()) {
+                candidate = candidate.narrowerScope();
+                ok = configure(service, candidate);
+            }
+            active = ok ? candidate : DesktopGestures.OFF;
+            if (feedback) {
+                String result = mode == DesktopGestures.OFF ? (ok || service == null ? "快捷手势已关闭" : "关闭结果未确认，请重新激活")
+                        : !ok ? "偏好已保存，当前设备或连接不支持所选手势"
+                        : candidate != mode ? fallbackMessage(candidate)
+                        : mode.hasGlobal() ? "已开启全局手势，可在普通应用中试用" : "已开启，请回到系统桌面试用";
+                MAIN.post(() -> Toast.makeText(app, result, Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private static String fallbackMessage(DesktopGestures applied) {
+        return applied.hasGlobal() ? "捏合仅桌面生效 · 内滑全局生效" : "全局手势不可用 · 仅桌面生效";
+    }
+
+    static String summary(DesktopGestures mode) {
+        if (mode == DesktopGestures.OFF) return "已关闭 · 可选三种手势";
+        DesktopGestures applied = active;
+        if (!BridgeState.readyFrom(BridgeSource.SHELL) || applied == DesktopGestures.OFF)
+            return "偏好已保存 · 当前未启用";
+        if (applied != mode) {
+            if (mode.hasGlobal() && (applied == mode.narrowerScope()
+                    || applied == DesktopGestures.of(mode.three, mode.corner, mode.pinch)))
+                return fallbackMessage(applied);
+            return "偏好已保存 · 等待生效";
+        }
+        java.util.StringJoiner names = new java.util.StringJoiner("、");
+        if (mode.pinch) names.add(mode.pinchScope == Scope.GLOBAL ? "全局四指捏合" : "四指捏合");
+        if (mode.corner) names.add(mode.cornerScope == Scope.GLOBAL ? "全局内滑" : "右下角内滑");
+        if (mode.three) names.add("三指上滑");
+        return names.toString();
+    }
+
+    private record ScopeButtons(RadioButton off, RadioButton global) {
+        Scope selected() { return Scope.from(!off.isChecked(), global.isChecked()); }
+    }
+
+    private static ScopeButtons scope(WorkbenchDialog dialog, String label, String hint, Scope current,
+                                      boolean connected) {
+        Context c = dialog.getContext();
+        int pad = WorkbenchUi.dp(c, 4);
+        LinearLayout heading = new LinearLayout(c);
+        heading.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        heading.setPadding(pad, pad, pad, pad);
+        heading.addView(WorkbenchUi.text(c, label, 16, WorkbenchUi.INK));
+        TextView description = WorkbenchUi.text(c, hint, 13, WorkbenchUi.MUTED);
+        description.setPadding(WorkbenchUi.dp(c, 12), 0, 0, 0);
+        heading.addView(description, new LinearLayout.LayoutParams(0, -2, 1));
+        dialog.body.addView(heading);
+        RadioGroup group = new RadioGroup(c);
+        group.setContentDescription(label + "生效范围");
+        android.content.res.Configuration config = c.getResources().getConfiguration();
+        group.setOrientation(config.smallestScreenWidthDp >= 380 && config.fontScale <= 1.1f
+                ? RadioGroup.HORIZONTAL : RadioGroup.VERTICAL);
+        dialog.body.addView(group);
+        RadioButton off = option(group, "关闭", true, current == Scope.OFF);
+        option(group, "仅桌面", connected || current != Scope.OFF, current == Scope.DESKTOP);
+        RadioButton global = option(group, "全局生效（实验性）", connected || current == Scope.GLOBAL, current == Scope.GLOBAL);
+        return new ScopeButtons(off, global);
+    }
+
+    private static RadioButton option(RadioGroup group, String text, boolean enabled, boolean checked) {
+        Context c = group.getContext();
+        RadioButton button = new RadioButton(c);
+        button.setId(View.generateViewId());
+        button.setText(text);
+        button.setTextColor(WorkbenchUi.INK);
+        button.setButtonTintList(ColorStateList.valueOf(WorkbenchUi.INK));
+        button.setTextSize(14);
+        button.setMinHeight(WorkbenchUi.dp(c, 46));
+        button.setEnabled(enabled);
+        if (!enabled) button.setAlpha(.45f);
+        boolean horizontal = group.getOrientation() == RadioGroup.HORIZONTAL;
+        group.addView(button, horizontal ? new RadioGroup.LayoutParams(-2, -2, 1)
+                : new RadioGroup.LayoutParams(-1, -2));
+        if (checked) group.check(button.getId());
+        return button;
+    }
+
+    static WorkbenchDialog panel(MainActivity activity, DesktopGestures mode) {
+        Context app = activity.getApplicationContext();
+        boolean connected = Build.VERSION.SDK_INT >= 33 && BridgeState.readyFrom(BridgeSource.SHELL);
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "桌面快捷手势",
+                connected ? "全局识别会读取应用内触摸，可能增加耗电，也可能与系统或应用手势冲突。"
+                        : "需要 Android 13 以上系统及无线或 USB 调试激活。部分设备不支持。", 520).panelSurface();
+        Context c = dialog.getContext();
+        ScopeButtons corner = scope(dialog, "右下角内滑", "从导航条上方向屏幕中心斜滑", mode.cornerScope, connected);
+        ScopeButtons pinch = scope(dialog, "四指捏合", "张开四指，同时向内收拢约三分之一", mode.pinchScope, connected);
+        TextView warning = WorkbenchUi.text(c, "全局手势适用于桌面和普通全屏应用。锁屏、弹出键盘或检测到受保护窗口时暂停，不保存触摸轨迹。", 13, WorkbenchUi.MUTED);
+        int pad = WorkbenchUi.dp(c, 8);
+        warning.setPadding(pad, pad, pad, pad);
+        warning.setLineSpacing(WorkbenchUi.dp(c, 3), 1f);
+        dialog.body.addView(warning);
+        dialog.divider();
+        Switch three = dialog.switchRow(WorkbenchIcon.Kind.SHORTCUT, "三指上滑",
+                "仅在桌面生效，三指同时向上滑动", mode.three, null);
+        three.setEnabled(connected || mode.three);
+        dialog.action("保存", true, () -> {
+            DesktopGestures choice = DesktopGestures.of(three.isChecked(), corner.selected(), pinch.selected());
+            WorkspacePersistence.get(app).setDesktopGestures(choice, saved -> {
+                apply(app, saved.desktopGestures, true);
+                if (dialog.isShowing()) dialog.dismiss();
+            }, message -> Toast.makeText(app, message, Toast.LENGTH_LONG).show());
+        });
+        return dialog;
+    }
+}

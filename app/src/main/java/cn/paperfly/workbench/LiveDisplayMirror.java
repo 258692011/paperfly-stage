@@ -38,6 +38,7 @@ final class LiveDisplayMirror {
     private int inFlightGeneration = -1;
     private int inFlightDisplayId = -1;
     private float inFlightCornerRadiusPx = -1f;
+    private Runnable onAttached;
 
     LiveDisplayMirror(Context context, FrameLayout host) {
         this.host = host;
@@ -68,7 +69,11 @@ final class LiveDisplayMirror {
             @Override public void surfaceDestroyed(SurfaceHolder holder) {
                 hostSurfaceReady = false;
                 attachedToHost = false;
-                detachMirrorFromHost();
+                // SurfaceView removes its own SurfaceControl with the next host draw.
+                // Keep the mirror parented until then: a separate hide/reparent here
+                // would expose the old transparent hole before TextureView draws.
+                appliedCropWidth = 0;
+                appliedCropHeight = 0;
             }
         });
         int insertIndex = Math.min(1, host.getChildCount());
@@ -78,6 +83,19 @@ final class LiveDisplayMirror {
 
     boolean isActive() {
         return active && attachedToHost;
+    }
+
+    boolean isAttachedTo(int displayId, int width, int height) {
+        return isActive() && displayId == mirroredDisplayId
+                && width == appliedCropWidth && height == appliedCropHeight;
+    }
+
+    boolean isPendingAttachment() {
+        return active && !attachedToHost;
+    }
+
+    void setOnAttached(Runnable callback) {
+        this.onAttached = callback;
     }
 
     boolean isEngaged() {
@@ -162,8 +180,6 @@ final class LiveDisplayMirror {
     void deactivate() {
         if (!active && surfaceView.getVisibility() == View.GONE) return;
         active = false;
-        // Hide the SurfaceView first so the window stops punching a hole before surfaceDestroyed
-        // detaches the MirrorLayer; TextureView underneath takes over atomically with zero flash.
         if (surfaceView.getVisibility() != View.GONE) {
             surfaceView.setVisibility(View.GONE);
         }
@@ -229,21 +245,17 @@ final class LiveDisplayMirror {
             // This SurfaceView has no buffer producer of its own; apply directly rather than
             // binding to a SurfaceView frame that will never be queued.
             tx.apply();
+            boolean newlyAttached = !attachedToHost;
             attachedToHost = true;
             appliedCropWidth = cropWidth;
             appliedCropHeight = cropHeight;
+            if (newlyAttached && onAttached != null) {
+                onAttached.run();
+            }
         } catch (RuntimeException ignored) {
             attachedToHost = false;
             deactivate();
         }
-    }
-
-    private void detachMirrorFromHost() {
-        if (mirrorControl != null) {
-            detachSpecificControl(mirrorControl);
-        }
-        appliedCropWidth = 0;
-        appliedCropHeight = 0;
     }
 
     private static void detachSpecificControl(SurfaceControl control) {

@@ -529,7 +529,7 @@ final class LiveSecureWindowWatcher {
      * Cached reflective metadata for {@code WindowInfosListener} and {@code InputWindowHandle},
      * initialized once per process so repeated register/unregister cycles do zero reflection lookup.
      */
-    private static final class BridgeReflection {
+    static final class BridgeReflection {
         private static volatile BridgeReflection cached;
 
         final Field displayIdField;
@@ -538,6 +538,8 @@ final class LiveSecureWindowWatcher {
         final Field layoutParamsTypeField;
         final Field alphaField;
         final Field frameField;
+        final int notFocusableFlag;
+        final int noInputChannelFlag;
         final int notVisibleFlag;
         final int sensitiveForPrivacyFlag;
         final Method registerMethod;
@@ -551,6 +553,8 @@ final class LiveSecureWindowWatcher {
             layoutParamsTypeField = requiredField(handleClass, "layoutParamsType");
             alphaField = optionalField(handleClass, "alpha");
             frameField = optionalField(handleClass, "frame");
+            notFocusableFlag = optionalInputConfigFlag("NOT_FOCUSABLE", 0x4);
+            noInputChannelFlag = optionalInputConfigFlag("NO_INPUT_CHANNEL", 0x1);
             notVisibleFlag = optionalInputConfigFlag("NOT_VISIBLE", 0x2);
             sensitiveForPrivacyFlag = optionalInputConfigFlag("SENSITIVE_FOR_PRIVACY", 0);
             registerMethod = WindowInfosListener.class.getMethod("register");
@@ -576,7 +580,7 @@ final class LiveSecureWindowWatcher {
             return field;
         }
 
-        private static Field optionalField(Class<?> type, String name) {
+        static Field optionalField(Class<?> type, String name) {
             try {
                 Field field = type.getField(name);
                 field.setAccessible(true);
@@ -757,7 +761,7 @@ final class LiveSecureWindowWatcher {
             return false;
         }
 
-        private static InputWindowHandle[] extractInitialHandles(Object initial) {
+        static InputWindowHandle[] extractInitialHandles(Object initial) {
             if (initial instanceof InputWindowHandle[] handles) {
                 return handles;
             }

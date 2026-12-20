@@ -12,6 +12,7 @@ import static cn.paperfly.workbench.ParallelLayout.PAIR_AUTO;
 import static cn.paperfly.workbench.ParallelLayout.PAIR_SIDE_BY_SIDE;
 import static cn.paperfly.workbench.ParallelLayout.PAIR_STACKED;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -251,6 +252,15 @@ public class ParallelLayoutTest {
         assertTrue(layout.divider(Axis.COLUMNS) != null);
         assertTrue(layout.divider(Axis.SECOND_COLUMNS) != null);
         assertNull(layout.divider(Axis.ROWS));
+        assertEquals(.18f, layout.minFraction(Axis.COLUMNS), EPSILON);
+        assertEquals(.56f, layout.maxFraction(Axis.COLUMNS), EPSILON);
+        assertEquals(1f / 3f + .18f, layout.minFraction(Axis.SECOND_COLUMNS), EPSILON);
+        assertEquals(.82f, layout.maxFraction(Axis.SECOND_COLUMNS), EPSILON);
+
+        ParallelLayout pushed = new ParallelLayout(1200, 800, 2, 3,
+                new float[]{.56f, .5f, .5f, .74f, 2f / 3f}, PAIR_AUTO, ParallelLayout.Preset.THREE_COLUMNS);
+        assertEquals(.74f, pushed.minFraction(Axis.SECOND_COLUMNS), EPSILON);
+        assertEquals(.82f, pushed.maxFraction(Axis.SECOND_COLUMNS), EPSILON);
     }
 
     @Test public void fourLeftMainPlacesOneTallTileLeftAndThreeStackedRight() {
@@ -263,6 +273,35 @@ public class ParallelLayoutTest {
         assertTrue(layout.divider(Axis.COLUMNS) != null);
         assertTrue(layout.divider(Axis.TRAILING_ROWS) != null);
         assertTrue(layout.divider(Axis.SECOND_ROWS) != null);
+    }
+
+    @Test public void tileTouchesDividerSelectsOnlyAdjacentTilesForEachAxis() {
+        ParallelLayout threeLeft = new ParallelLayout(1200, 800, 2, 3, .5f, .5f, .5f, PAIR_AUTO);
+        assertTrue(threeLeft.tileTouchesDivider(0, Axis.COLUMNS));
+        assertTrue(threeLeft.tileTouchesDivider(1, Axis.COLUMNS));
+        assertTrue(threeLeft.tileTouchesDivider(2, Axis.COLUMNS));
+        assertFalse(threeLeft.tileTouchesDivider(0, Axis.TRAILING_ROWS));
+        assertTrue(threeLeft.tileTouchesDivider(1, Axis.TRAILING_ROWS));
+        assertTrue(threeLeft.tileTouchesDivider(2, Axis.TRAILING_ROWS));
+        assertFalse(threeLeft.tileTouchesDivider(0, Axis.ROWS));
+
+        ParallelLayout fourGrid = new ParallelLayout(1200, 800, 2, 4, .5f, .5f, .5f, PAIR_AUTO);
+        assertTrue(fourGrid.tileTouchesDivider(0, Axis.ROWS));
+        assertTrue(fourGrid.tileTouchesDivider(2, Axis.ROWS));
+        assertFalse(fourGrid.tileTouchesDivider(1, Axis.ROWS));
+        assertFalse(fourGrid.tileTouchesDivider(3, Axis.ROWS));
+        assertFalse(fourGrid.tileTouchesDivider(0, Axis.TRAILING_ROWS));
+        assertTrue(fourGrid.tileTouchesDivider(1, Axis.TRAILING_ROWS));
+        assertTrue(fourGrid.tileTouchesDivider(3, Axis.TRAILING_ROWS));
+
+        float[] triFractions = new float[]{1f / 3f, .5f, .5f, 2f / 3f, 2f / 3f};
+        ParallelLayout threeCols = new ParallelLayout(1200, 800, 2, 3, triFractions, PAIR_AUTO, ParallelLayout.Preset.THREE_COLUMNS);
+        assertTrue(threeCols.tileTouchesDivider(0, Axis.COLUMNS));
+        assertTrue(threeCols.tileTouchesDivider(1, Axis.COLUMNS));
+        assertFalse(threeCols.tileTouchesDivider(2, Axis.COLUMNS));
+        assertFalse(threeCols.tileTouchesDivider(0, Axis.SECOND_COLUMNS));
+        assertTrue(threeCols.tileTouchesDivider(1, Axis.SECOND_COLUMNS));
+        assertTrue(threeCols.tileTouchesDivider(2, Axis.SECOND_COLUMNS));
     }
 
     private static void assertSoftLimit(ParallelLayout layout, Axis axis) {

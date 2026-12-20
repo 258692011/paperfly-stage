@@ -6,6 +6,7 @@ import cn.paperfly.workbench.model.DockEntry;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
 import cn.paperfly.workbench.model.MenuPreferences;
 import cn.paperfly.workbench.model.DesktopGestures;
+import cn.paperfly.workbench.model.ParallelLayoutPreferences;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceOptions;
 import cn.paperfly.workbench.model.WindowPlacement;
@@ -25,13 +26,26 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /** Versioned local format. New fields require a schema migration, not silent fallback. */
 public final class WorkspaceCodec {
     private static final int UNIFIED_PREFERENCES = 27;
-    public static final int SCHEMA_VERSION = UNIFIED_PREFERENCES;
+    private static final int GLOBAL_CORNER_SCOPE = 28;
+    private static final int GLOBAL_PINCH_SCOPE = 29;
+    private static final int PARALLEL_DOCK_POSITION = 30;
+    private static final int PARALLEL_LAYOUTS = 31;
+    public static final int SCHEMA_VERSION = PARALLEL_LAYOUTS;
 
     public WorkspaceLibrary decode(String json) throws IOException {
+        return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
+    }
+
+    public WorkspaceLibrary decode(String json, Map<Integer, String> legacyParallelPresets) throws IOException {
+        return decode(json, () -> legacyParallelPresets);
+    }
+
+    public WorkspaceLibrary decode(String json, Supplier<Map<Integer, String>> legacyParallelPresets) throws IOException {
         try {
             JSONObject root = new JSONObject(json);
             Object rawVersion = root.get("schemaVersion");
@@ -42,9 +56,16 @@ public final class WorkspaceCodec {
                 migrateDevelopmentFields(root, version);
                 version = UNIFIED_PREFERENCES;
             }
+            // Layouts, dual buttons and pinned menus forked from 27, independently
+            // of the global-gesture releases. Only the layout preview wrote visible IDs.
+            boolean layoutPreview = version == 28 && root.has("parallelLayouts");
+            boolean layouts = version >= PARALLEL_LAYOUTS || layoutPreview;
+            if (layouts != root.has("parallelLayouts"))
+                throw new IllegalArgumentException("Unexpected parallel layout format");
+            int definitionVersion = layoutPreview ? PARALLEL_LAYOUTS : version;
             List<WorkspaceDefinition> saved = new ArrayList<>();
             JSONArray items = root.getJSONArray("saved");
-            for (int i = 0; i < items.length(); i++) saved.add(readDefinition(items.getJSONObject(i),version));
+            for (int i = 0; i < items.length(); i++) saved.add(readDefinition(items.getJSONObject(i),definitionVersion));
             Map<String, WorkspaceLibrary.PortraitChoice> choices = version >= 11
                     ? readPortraitChoices(root.getJSONObject("portraitChoices")) : Collections.emptyMap();
             Object autoImport = version >= 12 ? root.get("autoImportRecentApps") : false;
@@ -56,18 +77,35 @@ public final class WorkspaceCodec {
                     ? ReloadAppPolicy.valueOf(requiredString(root, "reloadAppPolicy")) : ReloadAppPolicy.DEFAULT;
             Map<String, ImeWidthCompatChoice> imeWidthCompat = version >= 22
                     ? readImeWidthCompat(root.getJSONObject("imeWidthCompat")) : Collections.emptyMap();
+            ParallelLayoutPreferences parallelLayouts = layouts
+                    ? readParallelLayouts(root.getJSONObject("parallelLayouts"))
+                    : ParallelLayoutPreferences.fromLegacyPresets(legacyParallelPresets == null ? null : legacyParallelPresets.get());
+            if (layoutPreview && hasDockPosition(root.getJSONObject("menuPreferences")))
+                throw new IllegalArgumentException("Conflicting preview fields");
             if (version >= 15) {
                 Map<String, AppDisplayProfile> profiles = readDisplayProfiles(root.getJSONObject("displayProfiles"));
-                return new WorkspaceLibrary(readDefinition(root.getJSONObject("current"), version), saved, choices,
+                return new WorkspaceLibrary(readDefinition(root.getJSONObject("current"), definitionVersion), saved, choices,
                         (Boolean) autoImport, menuPreferences, profiles, reloadAppPolicy, imeWidthCompat,
-                        version >= UNIFIED_PREFERENCES ? DesktopGestures.valueOf(requiredString(root, "desktopGestures"))
-                                : DesktopGestures.OFF);
+                        readGestures(root, version), parallelLayouts);
             }
             return new WorkspaceLibrary(readDefinition(root.getJSONObject("current"),version), saved, choices,
-                    (Boolean) autoImport, menuPreferences);
+                    (Boolean) autoImport, menuPreferences).withParallelLayouts(parallelLayouts);
         } catch (JSONException | IllegalArgumentException error) {
             throw new IOException("工作台配置无法读取，原文件已保留", error);
         }
+    }
+
+    private DesktopGestures readGestures(JSONObject root, int version) throws JSONException {
+        if (version < UNIFIED_PREFERENCES) return DesktopGestures.OFF;
+        DesktopGestures mode = DesktopGestures.valueOf(requiredString(root, "desktopGestures"));
+        if ((version == 28 || version == 29)
+                && (root.has("parallelLayouts") || hasDockPosition(root.getJSONObject("menuPreferences"))))
+            version = UNIFIED_PREFERENCES;
+        // A file predating a gesture's global option cannot confer consent for that scope.
+        if ((version < GLOBAL_CORNER_SCOPE && mode.cornerScope == DesktopGestures.Scope.GLOBAL)
+                || (version < GLOBAL_PINCH_SCOPE && mode.pinchScope == DesktopGestures.Scope.GLOBAL))
+            throw new IllegalArgumentException("Invalid legacy gesture scope");
+        return mode;
     }
 
     // Three independent development builds used 25. Only the gesture branch advanced to 26.
@@ -140,13 +178,65 @@ public final class WorkspaceCodec {
                     .put("autoImportRecentApps", library.autoImportRecentApps)
                     .put("desktopGestures", library.desktopGestures.name())
                     .put("reloadAppPolicy", library.reloadAppPolicy.name())
-                    .put("menuPreferences", writeMenuPreferences(library.menuPreferences)).toString();
+                    .put("menuPreferences", writeMenuPreferences(library.menuPreferences))
+                    .put("parallelLayouts", writeParallelLayouts(library.parallelLayouts)).toString();
         } catch (JSONException error) { throw new IOException("工作台配置无法保存", error); }
+    }
+
+    private ParallelLayoutPreferences readParallelLayouts(JSONObject value) throws JSONException {
+        JSONObject presetsObj = value.getJSONObject("presets");
+        Map<Integer, String> presets = new LinkedHashMap<>();
+        for (java.util.Iterator<String> keys = presetsObj.keys(); keys.hasNext();) {
+            String key = keys.next();
+            int count;
+            switch (key) {
+                case "2": count = 2; break;
+                case "3": count = 3; break;
+                case "4": count = 4; break;
+                default: throw new IllegalArgumentException("Invalid parallel tile count key");
+            }
+            presets.put(count, requiredString(presetsObj, key));
+        }
+        JSONObject fractionsObj = value.getJSONObject("fractions");
+        Map<String, List<Float>> fractions = new LinkedHashMap<>();
+        for (java.util.Iterator<String> keys = fractionsObj.keys(); keys.hasNext();) {
+            String presetName = keys.next();
+            JSONArray raw = fractionsObj.getJSONArray(presetName);
+            if (raw.length() != ParallelLayoutPreferences.AXIS_COUNT) {
+                throw new IllegalArgumentException("Invalid parallel fraction length");
+            }
+            List<Float> list = new ArrayList<>(ParallelLayoutPreferences.AXIS_COUNT);
+            for (int i = 0; i < raw.length(); i++) {
+                Object item = raw.get(i);
+                if (!(item instanceof Number)) throw new IllegalArgumentException("Expected numeric fraction");
+                list.add(((Number) item).floatValue());
+            }
+            fractions.put(presetName, list);
+        }
+        return new ParallelLayoutPreferences(presets, fractions);
+    }
+
+    private JSONObject writeParallelLayouts(ParallelLayoutPreferences layouts) throws JSONException {
+        JSONObject presetsObj = new JSONObject();
+        for (Map.Entry<Integer, String> entry : layouts.presets.entrySet()) {
+            presetsObj.put(String.valueOf(entry.getKey()), entry.getValue());
+        }
+        JSONObject fractionsObj = new JSONObject();
+        for (Map.Entry<String, List<Float>> entry : layouts.fractions.entrySet()) {
+            JSONArray array = new JSONArray();
+            for (Float value : entry.getValue()) array.put((double) value);
+            fractionsObj.put(entry.getKey(), array);
+        }
+        return new JSONObject().put("presets", presetsObj).put("fractions", fractionsObj);
     }
 
     private MenuPreferences readMenuPreferences(JSONObject value, int version) throws JSONException {
         if (version >= UNIFIED_PREFERENCES && value.has("keepScreenOn"))
             throw new IllegalArgumentException("Conflicting screen modes");
+        boolean pinnedPreview = version == 29 && hasDockPosition(value);
+        boolean hasPinnedMenus = version >= PARALLEL_LAYOUTS || pinnedPreview;
+        if (hasPinnedMenus != value.has("parallelMenusPinned"))
+            throw new IllegalArgumentException("Unexpected parallel menu format");
         return new MenuPreferences(
                 requiredBoolean(value, "railKeepActive"),
                 requiredBoolean(value, "workspaceFullscreen"),
@@ -154,7 +244,24 @@ public final class WorkspaceCodec {
                 requiredBoolean(value, "touchGesturesEnabled"),
                 version >= UNIFIED_PREFERENCES ? MenuPreferences.ScreenOnMode.valueOf(requiredString(value, "screenOnMode"))
                         : legacyScreenMode(value, version),
-                version >= 21 && requiredBoolean(value, "powerOverlay"));
+                version >= 21 && requiredBoolean(value, "powerOverlay"),
+                readDockPosition(value, version),
+                hasPinnedMenus ? requiredBoolean(value, "parallelMenusPinned")
+                        : MenuPreferences.DEFAULT.parallelMenusPinned);
+    }
+
+    private boolean hasDockPosition(JSONObject menu) {
+        return menu.has("parallelDockRight") || menu.has("parallelDockHeightPermille");
+    }
+
+    private MenuPreferences.DockPosition readDockPosition(JSONObject menu, int version) throws JSONException {
+        if (version < PARALLEL_DOCK_POSITION) {
+            if (!hasDockPosition(menu)) return MenuPreferences.DockPosition.DEFAULT;
+            if (version != 28 && version != 29) throw new IllegalArgumentException("Unexpected legacy Dock position");
+        }
+        Object height = menu.get("parallelDockHeightPermille");
+        if (!(height instanceof Integer)) throw new IllegalArgumentException("Expected integer Dock height");
+        return new MenuPreferences.DockPosition(requiredBoolean(menu, "parallelDockRight"), (Integer) height);
     }
 
     private JSONObject writeMenuPreferences(MenuPreferences preferences) throws JSONException {
@@ -164,7 +271,10 @@ public final class WorkspaceCodec {
                 .put("parallelMode", preferences.parallelMode)
                 .put("touchGesturesEnabled", preferences.touchGesturesEnabled)
                 .put("screenOnMode", preferences.screenOnMode.name())
-                .put("powerOverlay", preferences.powerOverlay);
+                .put("powerOverlay", preferences.powerOverlay)
+                .put("parallelMenusPinned", preferences.parallelMenusPinned)
+                .put("parallelDockRight", preferences.dockPosition.right())
+                .put("parallelDockHeightPermille", preferences.dockPosition.heightPermille());
     }
 
     private boolean requiredBoolean(JSONObject value, String key) throws JSONException {
@@ -204,6 +314,10 @@ public final class WorkspaceCodec {
     }
 
     public WorkspaceLibrary migrateLegacy(String components) throws IOException {
+        return migrateLegacy(components, Collections.emptyMap());
+    }
+
+    public WorkspaceLibrary migrateLegacy(String components, Map<Integer, String> legacyParallelPresets) throws IOException {
         try {
             JSONArray values = new JSONArray(components);
             List<WorkspaceCard> cards = new ArrayList<>();
@@ -216,7 +330,8 @@ public final class WorkspaceCodec {
                 if (packages.add(app.packageName)) cards.add(WorkspaceCard.single(UUID.randomUUID().toString(), app));
             }
             return new WorkspaceLibrary(new WorkspaceDefinition(WorkspaceDefinition.CURRENT_ID, "当前工作台",
-                    cards, WorkspaceStyle.DEFAULT), Collections.emptyList());
+                    cards, WorkspaceStyle.DEFAULT), Collections.emptyList())
+                    .withParallelLayouts(ParallelLayoutPreferences.fromLegacyPresets(legacyParallelPresets));
         } catch (JSONException error) { throw new IOException("旧工作台列表无法读取，原数据已保留", error); }
     }
 
@@ -294,7 +409,12 @@ public final class WorkspaceCodec {
                     throw new IllegalArgumentException("Invalid Dock entry kind");
             }
         }
-        return WorkspaceOptions.fromDockEntries(entries, recent, minimizedIds, visible, autoHide);
+        if (version < PARALLEL_LAYOUTS && options.has("parallelVisibleCards"))
+            throw new IllegalArgumentException("Unexpected parallel card list");
+        List<String> parallelVisible = version >= PARALLEL_LAYOUTS
+                ? strings(options.getJSONArray("parallelVisibleCards"))
+                : Collections.emptyList();
+        return WorkspaceOptions.fromDockEntries(entries, recent, minimizedIds, visible, autoHide, parallelVisible);
     }
 
     private String requiredString(JSONObject value, String key) throws JSONException {
@@ -315,6 +435,7 @@ public final class WorkspaceCodec {
         }
         return new JSONObject().put("dockEntries", entries).put("recentApps", new JSONArray(options.recentApps))
                 .put("minimizedWindows", new JSONArray(options.minimizedWindows))
+                .put("parallelVisibleCards", new JSONArray(options.parallelVisibleCards))
                 .put("dockVisible", options.dockVisible).put("dockAutoHide", options.dockAutoHide);
     }
 

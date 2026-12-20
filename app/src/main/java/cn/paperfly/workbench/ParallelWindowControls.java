@@ -4,8 +4,10 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.text.TextUtils;
+import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -15,6 +17,7 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import cn.paperfly.workbench.StagePresentation.WindowMenus;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
@@ -41,8 +44,10 @@ final class ParallelWindowControls extends FrameLayout {
     private final Button pickCancel;
     private final int touchSlop;
     private ParallelLayout layout;
+    private Rect topCutout;
     private List<String> cardIds = Collections.emptyList(), names = Collections.emptyList();
-    private boolean show, picking, dragging;
+    private WindowMenus menus = WindowMenus.HIDDEN;
+    private boolean picking, dragging;
     private int focused = -1;
     private Consumer<String> onPickSlot;
     private Runnable onCancelPick;
@@ -121,6 +126,18 @@ final class ParallelWindowControls extends FrameLayout {
         setVisibility(GONE);
     }
 
+    // Resolve screen coordinates once per insets change, outside the drag/update path.
+    void setTopCutout(DisplayCutout cutout, int sceneLeft, int sceneTop) {
+        Rect next = cutout == null ? null : cutout.getBoundingRectTop();
+        if (next != null) {
+            if (next.isEmpty() || next.bottom <= sceneTop) next = null;
+            else next.offset(-sceneLeft, -sceneTop);
+        }
+        if (java.util.Objects.equals(topCutout, next)) return;
+        topCutout = next;
+        if (layout != null) layoutControls();
+    }
+
     boolean isPickingSlot() {
         return picking;
     }
@@ -142,25 +159,32 @@ final class ParallelWindowControls extends FrameLayout {
         Runnable cancel = onCancelPick;
         onPickSlot = null;
         onCancelPick = null;
-        setClickable(false);
+        // Clearing the listener can implicitly enable clicks. Let the apps receive touches outside a bar.
         setOnClickListener(null);
+        setClickable(false);
         layoutControls();
         if (notify && cancel != null) cancel.run();
         return true;
     }
 
-    void update(ParallelLayout layout, List<String> cardIds, List<String> names, boolean show, int focused) {
+    void update(ParallelLayout layout, List<String> cardIds, List<String> names, WindowMenus menus, int focused) {
         if (layout == null && this.layout == null && getVisibility() == GONE && !picking && !dragging) return;
         this.layout = layout;
         this.cardIds = cardIds;
         this.names = names;
-        this.show = show;
-        this.focused = focused;
+        if (this.menus != menus || this.focused != focused) {
+            this.menus = menus;
+            if (this.focused >= 0 && this.focused < grabbers.length) grabbers[this.focused].invalidate();
+            this.focused = focused;
+            if (focused >= 0 && focused < grabbers.length) grabbers[focused].invalidate();
+            invalidate();
+        }
         if (picking && (layout == null || cardIds.isEmpty())) cancelSlotPick(false);
         layoutControls();
     }
 
     private void layoutControls() {
+        boolean show = menus != WindowMenus.HIDDEN;
         boolean visibleRoot = layout != null && (show || picking || dragging);
         int rootVisibility = visibleRoot ? VISIBLE : GONE;
         boolean rootChanged = getVisibility() != rootVisibility;
@@ -185,12 +209,14 @@ final class ParallelWindowControls extends FrameLayout {
             String name = index < names.size() ? names.get(index) : "该格位";
             if (showBar) {
                 float bx = tile.left + (tile.width() - barW) / 2f;
-                float by = tile.top + topMargin;
+                float by = topMargin + (topCutout == null ? tile.top :
+                        ParallelControlsPresentation.menuTop(tile.top, bx, barW,
+                                topCutout.left, topCutout.right, topCutout.bottom));
                 if (Math.abs(bar.getTranslationX() - bx) > 0.25f) { bar.setTranslationX(bx); rootChanged = true; }
                 if (Math.abs(bar.getTranslationY() - by) > 0.25f) { bar.setTranslationY(by); rootChanged = true; }
-                CharSequence expectedDesc = "操作或拖动 " + name;
-                if (!expectedDesc.equals(bar.getContentDescription())) {
-                    bar.setContentDescription(expectedDesc);
+                if (!name.equals(bar.describedName)) {
+                    bar.describedName = name;
+                    bar.setContentDescription("操作或拖动 " + name);
                     bar.setTooltipText("轻点操作 · 拖动交换位置");
                 }
             }
@@ -241,7 +267,7 @@ final class ParallelWindowControls extends FrameLayout {
             }
             return;
         }
-        if (!show || focused < 0 || focused >= layout.tileCount()) return;
+        if (menus != WindowMenus.WITH_DOCK || focused < 0 || focused >= layout.tileCount()) return;
         StageLayout.Bounds tile = layout.tile(focused);
         canvas.drawRoundRect(tile.left + inset, tile.top + inset, tile.right - inset,
                 tile.bottom - inset, radius, radius, focusPaint);
@@ -252,12 +278,16 @@ final class ParallelWindowControls extends FrameLayout {
         private final Paint capsuleBg = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint capsuleRim = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int pinnedHalfWidth = dp(22);
+        private final int pinnedHeight = dp(20);
+        private String describedName;
         private float downX, downY;
         private boolean pressed, activeDrag;
 
         GrabberBar(Context context, int slot) {
             super(context);
             this.slot = slot;
+            setClickable(true);
             setFocusable(true);
             setVisibility(GONE);
             capsuleBg.setStyle(Paint.Style.FILL);
@@ -296,6 +326,9 @@ final class ParallelWindowControls extends FrameLayout {
             if (picking || slot >= cardIds.size()) return false;
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
+                // Outside the compact target, pass the whole gesture to the app underneath.
+                if (menus == WindowMenus.PINNED && (event.getY() >= pinnedHeight
+                        || Math.abs(event.getX() - getWidth() / 2f) >= pinnedHalfWidth)) return false;
                 downX = event.getRawX();
                 downY = event.getRawY();
                 pressed = true;

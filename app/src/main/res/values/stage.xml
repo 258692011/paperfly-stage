@@ -1,4 +1,8 @@
 <resources>
+    <string name="stage_physical">切回原屏</string>
+    <string name="stage_dock_show">展开 Dock</string>
+    <string name="stage_dock_hide">收起 Dock</string>
+    <string name="stage_back_from_tiles">返回台前调度</string>
     <string name="stage_back_home">返回工作台首页</string>
     <string name="stage_switch_mode">切换工作台和多任务模式</string>
     <string name="stage_switch_mode_unavailable">模式切换，暂不可用</string>

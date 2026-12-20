@@ -31,11 +31,13 @@ public final class WorkspaceDefinition {
         this.style = Objects.requireNonNull(style, "style");
         this.options=Objects.requireNonNull(options,"options");
         if(!windowIds.containsAll(options.minimizedWindows))throw new IllegalArgumentException("Unknown minimized window");
+        if(!ids.containsAll(options.parallelVisibleCards))throw new IllegalArgumentException("Unknown parallel visible card");
     }
 
     public WorkspaceDefinition withCards(List<WorkspaceCard> cards) {
-        HashSet<String> ids=new HashSet<>();for(WorkspaceCard card:cards)for(AppTarget app:card.apps)ids.add(app.id);
-        return new WorkspaceDefinition(id, name, cards, style,options.retainWindows(ids));
+        HashSet<String> windowIds=new HashSet<>(),cardIds=new HashSet<>();
+        for(WorkspaceCard card:cards){cardIds.add(card.id);for(AppTarget app:card.apps)windowIds.add(app.id);}
+        return new WorkspaceDefinition(id, name, cards, style,options.retain(windowIds,cardIds));
     }
     public WorkspaceDefinition withOptions(WorkspaceOptions options){return new WorkspaceDefinition(id,name,cards,style,options);}
     public WorkspaceDefinition withStyle(WorkspaceStyle style){return new WorkspaceDefinition(id,name,cards,style,options);}

@@ -77,12 +77,18 @@ final class LiveTaskHandoff implements TaskHandoff.Backend {
             int expectedTaskId,Object expectedToken,java.util.Set<Object> inputTokens,
             LiveTaskHandoff backend,Predicate<LiveTaskCompat.Root> visibleStage)throws Exception{
         if(inputTokens!=null)backend.focusedTokens.addAll(inputTokens);
-        return TaskHandoff.handoffToMainForeground(displayId,expectedUserId,expectedTaskId,expectedToken,
+        ForegroundReveal reveal=new ForegroundReveal(backend.transactions,backend.logger);
+        TaskHandoff.ForegroundResult result;
+        try{
+            result=TaskHandoff.handoffToMainForeground(displayId,expectedUserId,expectedTaskId,expectedToken,
                 new TaskHandoff.ForegroundBackend(){
                     private LiveTaskCompat.Root stage;
+                    private boolean stageVisible;
                     @Override public List<TaskHandoff.Task> snapshot()throws Exception{
                         List<TaskHandoff.Task> result=new ArrayList<>();
                         for(LiveTaskCompat.Root root:backend.tasks.roots(true)){
+                            if(root.displayId==0&&root.visible&&root.token!=null&&visibleStage!=null
+                                    &&visibleStage.test(root))stageVisible=true;
                             if(root.displayId!=displayId)continue;
                             String pkg=backend.packageNameOf(root);
                             if(expectedPackage!=null&&!expectedPackage.equals(pkg))continue;
@@ -100,14 +106,66 @@ final class LiveTaskHandoff implements TaskHandoff.Backend {
                     }
                     @Override public void prepareForForeground(TaskHandoff.Task task)throws Exception{
                         backend.clearSyntheticTopInsets(Collections.singletonList(task));
+                        // The next snapshot still verifies the exact identity immediately before moving.
+                        if(stageVisible)reveal.prepare(task.token);
                     }
                     @Override public void moveToMain(TaskHandoff.Task task)throws Exception{
                         stage=backend.moveToMainForForeground(task,expectedPackage,visibleStage);
                     }
                     @Override public void bringToFront(TaskHandoff.Task task)throws Exception{
-                        backend.bringTaskToFront(task,expectedPackage,stage);
+                        backend.bringTaskToFront(task,expectedPackage,stage,reveal);
                     }
                 });
+        }finally{
+            reveal.restoreIfNeeded();
+        }
+        if(result.broughtToFront&&reveal.hidden!=null){
+            // AM can accept the order change even while our visibility override remains.
+            return TaskHandoff.ForegroundResult.movedButFrontFailed(result.task,
+                    new IllegalStateException("未能恢复原屏幕应用的可见性"));
+        }
+        return result;
+    }
+
+    // Moving a visible root can hide Stage immediately, before the physical window has
+    // drawn at its new size. Reveal and order it in one system transition instead.
+    private static final class ForegroundReveal {
+        private final LiveTaskTransaction transactions;
+        private final LiveTaskTransaction.Logger logger;
+        private Object hidden;
+
+        ForegroundReveal(LiveTaskTransaction transactions,LiveTaskTransaction.Logger logger){
+            this.transactions=transactions;
+            this.logger=logger;
+        }
+        void prepare(Object token)throws Exception{
+            if(!transactions.canReorder()||!transactions.supportsTransition())return;
+            try{
+                Object tx=transactions.create();
+                transactions.setHidden(tx,token,true);
+                hidden=token; // Even a throwing Binder call may already have applied the hide.
+                transactions.apply(tx);
+            }catch(Exception|LinkageError error){
+                logger.warn("Physical handoff pre-hide unavailable",error);
+                restoreIfNeeded();
+                if(hidden!=null)throw error;
+                // The original visible move remains available on ROMs rejecting pre-hide.
+            }
+        }
+        void apply(Object tx)throws Exception{
+            if(hidden==null)transactions.apply(tx);
+            else transactions.applyTransition(tx);
+            hidden=null;
+        }
+        void restoreIfNeeded(){
+            if(hidden==null)return;
+            // Never reorder a task after failed verification. Undo only our original
+            // token's visibility override, including when AM alone succeeded.
+            for(int attempt=0;attempt<2;attempt++){
+                try{transactions.show(hidden,false);hidden=null;return;}
+                catch(Exception|LinkageError error){logger.warn("Physical handoff visibility restore failed",error);}
+            }
+        }
     }
     @Override public List<TaskHandoff.Task> snapshot()throws Exception{
         List<TaskHandoff.Task> result=new ArrayList<>();
@@ -291,7 +349,8 @@ final class LiveTaskHandoff implements TaskHandoff.Backend {
         }
         return token;
     }
-    private void bringTaskToFront(TaskHandoff.Task task,String expectedPackage,LiveTaskCompat.Root stage)throws Exception{
+    private void bringTaskToFront(TaskHandoff.Task task,String expectedPackage,LiveTaskCompat.Root stage,
+            ForegroundReveal reveal)throws Exception{
         // Confirm the exact verified task landed on display 0 after moveToMain submitted the move,
         // before applying any foreground transaction or AM call. Running inside bringToFront keeps
         // committed-but-unconfirmed failures inside TaskHandoff's recovery boundary.
@@ -303,7 +362,7 @@ final class LiveTaskHandoff implements TaskHandoff.Backend {
                 "移出后应用任务已消失或身份变化",
                 "移出后任务归属已变化",
                 "系统未将应用任务移至原屏幕");
-        bringTaskToFront(task,transactions,returnTarget(roots,stage,task),
+        bringTaskToFront(task,transactions,returnTarget(roots,stage,task),reveal,
                 verified->verifyForegroundTask(tasks.roots(),
                         verified,
                         0,
@@ -320,10 +379,10 @@ final class LiveTaskHandoff implements TaskHandoff.Backend {
     }
     static void bringTaskToFront(TaskHandoff.Task task,LiveTaskTransaction transactions,
             ForegroundVerifier preAmVerifier,ForegroundMover mover,LiveTaskTransaction.Logger logger)throws Exception{
-        bringTaskToFront(task,transactions,null,preAmVerifier,mover,logger);
+        bringTaskToFront(task,transactions,null,new ForegroundReveal(transactions,logger),preAmVerifier,mover,logger);
     }
     private static void bringTaskToFront(TaskHandoff.Task task,LiveTaskTransaction transactions,Object stageToken,
-            ForegroundVerifier preAmVerifier,ForegroundMover mover,LiveTaskTransaction.Logger logger)throws Exception{
+            ForegroundReveal reveal,ForegroundVerifier preAmVerifier,ForegroundMover mover,LiveTaskTransaction.Logger logger)throws Exception{
         boolean reordered=false;
         Exception txFailure=null;
         try{
@@ -337,7 +396,7 @@ final class LiveTaskHandoff implements TaskHandoff.Backend {
                 transactions.putFront(transaction,task.token);
                 requestedReorder=true;
             }
-            transactions.apply(transaction);
+            reveal.apply(transaction);
             reordered=requestedReorder;
         }catch(Exception|LinkageError error){
             txFailure=error instanceof Exception?(Exception)error:new RuntimeException(error);

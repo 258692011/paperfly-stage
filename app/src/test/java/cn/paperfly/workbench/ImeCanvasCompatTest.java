@@ -90,6 +90,8 @@ public final class ImeCanvasCompatTest {
         ImeCanvasCompat.Resolution disabled = ImeCanvasCompat.resolve(BAIDU_HONOR, overrides, detected);
         assertFalse(disabled.isActive());
         assertEquals(ImeCanvasCompat.Source.USER_DISABLED, disabled.source);
+        assertFalse(disabled.sameGeometryPolicy(runtimeOnly));
+        assertFalse(runtimeOnly.sameGeometryPolicy(disabled));
 
         // User opt-in activates width alignment across all orientations for any IME.
         overrides.put("com.samsung.android.honeyboard", ImeWidthCompatChoice.ALIGN_WIDTH);
@@ -184,8 +186,8 @@ public final class ImeCanvasCompatTest {
             CanvasSize aligned = ImeCanvasCompat.alignWidthIfNeeded(
                     planned, 1680, 2520, 420, true, true, false, true, optIn(DOUBAO));
             assertEquals(1680, aligned.width);
-            assertEquals(fullscreen ? 2986 : 2832, aligned.height);
-            assertEquals(fullscreen ? 498 : 505, aligned.density);
+            assertEquals(fullscreen ? 2924 : 2774, aligned.height);
+            assertEquals(fullscreen ? 487 : 495, aligned.density);
             assertFalse(ImeCanvasCompat.isHeightClamped(planned, aligned));
             assertSame(aligned, ImeCanvasCompat.alignWidthIfNeeded(
                     aligned, 1680, 2520, 420, true, true, false, true, optIn(DOUBAO)));

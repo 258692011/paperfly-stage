@@ -110,8 +110,7 @@ final class ParallelLayout {
         float secColF = fractions != null && fractions.length > 3 ? fractions[Axis.SECOND_COLUMNS.ordinal()] : 2f / 3f;
         float secRowF = fractions != null && fractions.length > 4 ? fractions[Axis.SECOND_ROWS.ordinal()] : 2f / 3f;
 
-        Preset resolved = (explicitPreset != null && explicitPreset.tileCount == tileCount)
-                ? explicitPreset : defaultPreset(tileCount, portrait, pairAxis);
+        Preset resolved = resolvePreset(tileCount, portrait, pairAxis, explicitPreset);
         this.preset = resolved;
 
         float leftEnd = left + usableWidth * clampFraction(colF);
@@ -249,6 +248,11 @@ final class ParallelLayout {
         }
     }
 
+    static Preset resolvePreset(int tileCount, boolean portrait, int pairAxis, Preset explicitPreset) {
+        return (explicitPreset != null && explicitPreset.tileCount == tileCount)
+                ? explicitPreset : defaultPreset(tileCount, portrait, pairAxis);
+    }
+
     static Preset defaultPreset(int tileCount, boolean portrait, int pairAxis) {
         if (tileCount == 2) {
             boolean stackPair = pairAxis == PAIR_STACKED || (pairAxis == PAIR_AUTO && portrait);
@@ -284,6 +288,21 @@ final class ParallelLayout {
     }
 
     StageLayout.Bounds divider(Axis axis) { return dividers[axis.ordinal()]; }
+
+    boolean tileTouchesDivider(int tileIndex, Axis axis) {
+        if (axis == null || tileIndex < 0 || tileIndex >= tiles.length) return false;
+        StageLayout.Bounds gutter = divider(axis);
+        if (gutter == null) return false;
+        StageLayout.Bounds tile = tiles[tileIndex];
+        if (axis.isColumn()) {
+            boolean sharesEdge = Math.abs(tile.right - gutter.left) <= 0.5f
+                    || Math.abs(tile.left - gutter.right) <= 0.5f;
+            return sharesEdge && tile.bottom > gutter.top + 0.5f && tile.top < gutter.bottom - 0.5f;
+        }
+        boolean sharesEdge = Math.abs(tile.bottom - gutter.top) <= 0.5f
+                || Math.abs(tile.top - gutter.bottom) <= 0.5f;
+        return sharesEdge && tile.right > gutter.left + 0.5f && tile.left < gutter.right - 0.5f;
+    }
 
     StageLayout.Bounds dividerHit(Axis axis) {
         StageLayout.Bounds gutter = divider(axis);
@@ -367,6 +386,30 @@ final class ParallelLayout {
             }
         }
         return maxHeight;
+    }
+
+    float minFraction(Axis axis) {
+        if (preset != null && preset.usesTriColumns()) {
+            if (axis == Axis.COLUMNS) return TRI_MIN;
+            if (axis == Axis.SECOND_COLUMNS) return Math.min(TRI_MAX, Math.max(triCol1 + TRI_MIN, .36f));
+        }
+        if (preset != null && preset.usesTriRows()) {
+            if (axis == Axis.ROWS || axis == Axis.TRAILING_ROWS) return TRI_MIN;
+            if (axis == Axis.SECOND_ROWS) return Math.min(TRI_MAX, Math.max(triRow1 + TRI_MIN, .36f));
+        }
+        return MIN_FRACTION;
+    }
+
+    float maxFraction(Axis axis) {
+        if (preset != null && preset.usesTriColumns()) {
+            if (axis == Axis.COLUMNS) return .56f;
+            if (axis == Axis.SECOND_COLUMNS) return TRI_MAX;
+        }
+        if (preset != null && preset.usesTriRows()) {
+            if (axis == Axis.ROWS || axis == Axis.TRAILING_ROWS) return .56f;
+            if (axis == Axis.SECOND_ROWS) return TRI_MAX;
+        }
+        return MAX_FRACTION;
     }
 
     static float clampFraction(float fraction) {

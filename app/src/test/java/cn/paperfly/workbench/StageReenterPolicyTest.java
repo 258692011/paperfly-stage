@@ -72,15 +72,27 @@ public class StageReenterPolicyTest {
         long windowRevealAt = 20_000_000_000L;
         // Unverifiable frames (zero timestamp, missing helper threshold, or mismatched epoch)
         // must NOT cancel the 350 ms fallback timer early.
-        assertFalse(StageReenterPolicy.shouldClearPostReclaimOnFrame(true, 0L, windowRevealAt));
-        assertFalse(StageReenterPolicy.shouldClearPostReclaimOnFrame(true, windowRevealAt + 5_000_000L, 0L));
-        assertFalse(StageReenterPolicy.shouldClearPostReclaimOnFrame(true, 1_000_000L, 500_000_000_000L));
+        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(false, false, 0L, windowRevealAt));
+        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(false, false, windowRevealAt + 5_000_000L, 0L));
+        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(false, false, 1_000_000L, 500_000_000_000L));
         // Frame before this window's own show() must NOT clear protection.
-        assertFalse(StageReenterPolicy.shouldClearPostReclaimOnFrame(true, windowRevealAt - 1_000_000L, windowRevealAt));
+        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(false, false, windowRevealAt - 1_000_000L, windowRevealAt));
         // Verified frame at/after this window's show() clears protection immediately.
-        assertTrue(StageReenterPolicy.shouldClearPostReclaimOnFrame(true, windowRevealAt, windowRevealAt));
-        assertTrue(StageReenterPolicy.shouldClearPostReclaimOnFrame(true, windowRevealAt + 8_000_000L, windowRevealAt));
-        assertFalse(StageReenterPolicy.shouldClearPostReclaimOnFrame(false, windowRevealAt + 8_000_000L, windowRevealAt));
+        assertTrue(StageReenterPolicy.canRevealReclaimedFrame(false, false, windowRevealAt, windowRevealAt));
+        assertTrue(StageReenterPolicy.canRevealReclaimedFrame(false, false, windowRevealAt + 8_000_000L, windowRevealAt));
+        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(true, false, windowRevealAt + 8_000_000L, windowRevealAt));
+    }
+
+    @Test
+    public void physicalReturnRequiresBothHostTransitionAndThisDisplaysFrame() {
+        long reveal = 400_000_000L;
+        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(true, false, reveal + 1, reveal));
+        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(true, true, reveal - 1, reveal));
+        assertTrue(StageReenterPolicy.canRevealReclaimedFrame(true, true, reveal, reveal));
+        assertTrue(StageReenterPolicy.canRevealReclaimedFrame(false, false, reveal, reveal));
+        // A cold root or old helper gives no per-display timestamp. Keep the bounded fallback.
+        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(true, true, reveal, 0L));
+        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(true, true, 0L, reveal));
     }
 
     @Test
