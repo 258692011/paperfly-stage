@@ -113,12 +113,19 @@ final class LiveDisplay {
 
     static Created createResult(DisplayManager manager, String packageName, int width, int height,
             int density, Surface surface, int flags, boolean ignoreSizeRestrictions) {
+        return createResult(manager, packageName, width, height, density, surface, flags,
+                ignoreSizeRestrictions, null);
+    }
+
+    static Created createResult(DisplayManager manager, String packageName, int width, int height,
+            int density, Surface surface, int flags, boolean ignoreSizeRestrictions, IStageSession session) {
+        IStageSession player = PlayerBrightness.supported(Build.VERSION.SDK_INT, packageName) ? session : null;
         String name = "OpenWorkbench " + packageName;
         float refreshRate = Build.VERSION.SDK_INT >= 34 ? hostRefreshRate(manager) : 0f;
         boolean ignoreSize = Build.VERSION.SDK_INT >= 36 && ignoreSizeRestrictions;
         DisplayCreator<Created> configCreator = Build.VERSION.SDK_INT >= 34
                 ? (activeFlags, allowIgnore) -> createWithConfig(
-                        manager, name, width, height, density, surface, activeFlags, refreshRate, allowIgnore)
+                        manager, name, width, height, density, surface, activeFlags, refreshRate, allowIgnore, player)
                 : null;
         return createConfigOrLegacy(DisplayManager.class, flags, ignoreSize, configCreator,
                 (activeFlags, allowIgnore) -> {
@@ -180,7 +187,7 @@ final class LiveDisplay {
     }
 
     private static Created createWithConfig(DisplayManager manager, String name, int width, int height,
-            int density, Surface surface, int flags, float refreshRate, boolean ignoreSize) {
+            int density, Surface surface, int flags, float refreshRate, boolean ignoreSize, IStageSession player) {
         if (Build.VERSION.SDK_INT < 34) return null;
         VirtualDisplayConfig.Builder builder = new VirtualDisplayConfig.Builder(name, width, height, density)
                 .setFlags(flags).setSurface(surface);
@@ -197,7 +204,17 @@ final class LiveDisplay {
                 Log.d("WorkbenchLive", "Per-display size compatibility unavailable", unavailable);
             }
         }
-        VirtualDisplay display = manager.createVirtualDisplay(builder.build());
+        LiveBrightness listener = player == null ? null : new LiveBrightness(player);
+        boolean listening = listener != null && listener.install(builder);
+        VirtualDisplay display;
+        try {
+            display = manager.createVirtualDisplay(builder.build());
+        } catch (RuntimeException rejected) {
+            if (!listening) throw rejected;
+            return createWithConfig(manager, name, width, height, density, surface, flags, refreshRate,
+                    ignoreSize, null);
+        }
+        if (listening && display != null) listener.bind(display.getDisplay().getDisplayId());
         return display == null ? null : new Created(display, ignoreApplied);
     }
 

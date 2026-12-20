@@ -13,6 +13,118 @@ public class ViewportPlannerTest {
             "cn.wps.moffice_eng", "cn.wps.moffice_eng/.documentmanager.PreStartActivity2",
             false, false, true, true, false, 34, 0f);
 
+    private static ViewportPlanner.Plan narrowPlan(int width, int height) {
+        return ViewportPlanner.plan(width, height, 1228, 2570, 1280, 2772, 520, true, true,
+                "Xiaomi", "phone", 36, ADAPTIVE_APP, AppDisplayProfile.DEFAULT, null);
+    }
+
+    private static CanvasSize phonePane(int width, int height) {
+        return ViewportPlanner.compactPhonePane(narrowPlan(width, height), AppDisplayProfile.DEFAULT,
+                true, true, width, height, 1280, 2772, 520, 520);
+    }
+
+    @Test public void phoneGridRestoresPhysicalDpiAndPreservesTheLogicalViewport() {
+        CanvasSize before = narrowPlan(612, 1270).canvas();
+        assertTrue(before.matches(612, 1270, 272, false));
+        CanvasSize grid = phonePane(612, 1270);
+        assertTrue(grid.matches(1170, 2428, 520, false));
+        assertEquals(360, grid.width * 160 / grid.density);
+        assertEquals(before.height * 160f / before.density, grid.height * 160f / grid.density, 1f);
+        assertTrue(phonePane(1170, 1840).matches(1170, 1840, 520, false));
+        assertTrue(phonePane(1228, 2570).matches(1228, 2570, 520, false));
+    }
+
+    @Test public void phonePaneFollowsDividerAspectAndCapsTallAndTinyWindows() {
+        CanvasSize tall = phonePane(612, 2570);
+        assertEquals(3200, tall.height);
+        assertEquals(612f * 3200 / 2570, tall.width, 1f);
+        assertTrue(tall.width * 160 / tall.density >= 360);
+        // A divider can make a pane too thin to meet the 320px minimum within the long-edge cap.
+        assertTrue(phonePane(220, 2552).matches(320, 2552, 142, false));
+        CanvasSize tiny = phonePane(280, 590);
+        assertTrue(tiny.matches(630, 1328, 280, false));
+        CanvasSize shortPane = phonePane(1030, 686);
+        assertEquals(narrowPlan(1030, 686).canvas().density * 1170f / 1030, shortPane.density, 1f);
+        for (int width = 320; width < 1170; width++) {
+            CanvasSize size = phonePane(width, 1267);
+            assertEquals(0, size.width % 2);
+            assertEquals(0, size.height % 2);
+            assertTrue(size.width * 160 / size.density >= 360);
+            assertEquals(width * (float) size.height / 1267, size.width, 2f);
+        }
+    }
+
+    @Test public void allParallelPresetsUseEachTileWidthWithoutChangingWideNeighbours() {
+        for (ParallelLayout.Preset preset : ParallelLayout.Preset.values()) {
+            float[] fractions = new float[ParallelLayout.Axis.values().length];
+            for (ParallelLayout.Axis axis : ParallelLayout.Axis.values()) {
+                fractions[axis.ordinal()] = ParallelLayout.defaultFraction(preset, axis);
+            }
+            ParallelLayout layout = new ParallelLayout(1280, 2552, 3.25f, preset.tileCount,
+                    fractions, ParallelLayout.PAIR_AUTO, preset);
+            for (int i = 0; i < preset.tileCount; i++) {
+                StageLayout.Bounds tile = layout.tile(i);
+                int w = (int) tile.width(), h = (int) tile.height();
+                CanvasSize base = narrowPlan(w, h).canvas();
+                CanvasSize actual = phonePane(w, h);
+                if (w >= 1170) {
+                    assertTrue(preset.name(), actual.matches(base.width, base.height, base.density, false));
+                } else {
+                    assertTrue(preset.name(), actual.width > base.width);
+                    assertTrue(preset.name(), actual.width * 160 / actual.density >= 360);
+                    assertTrue(preset.name(), Math.max(actual.width, actual.height) <= 3200);
+                    assertEquals(preset.name(), w * (float) actual.height / h, actual.width, 3f);
+                }
+            }
+        }
+    }
+
+    @Test public void missingProfileUsesTheSamePhoneDefaultsAsPlanning() {
+        ViewportPlanner.Plan plan = ViewportPlanner.plan(
+                612, 1270, 1228, 2570, 1280, 2772, 520, true, true,
+                "Xiaomi", "phone", 36, ADAPTIVE_APP, null, null);
+        CanvasSize actual = ViewportPlanner.compactPhonePane(plan, null,
+                true, true, 612, 1270, 1280, 2772, 520, 520);
+        assertTrue(actual.matches(1170, 2428, 520, false));
+    }
+
+    @Test public void narrowPhonePaneKeepsTheObservedPortraitCanvas() {
+        PortraitCompatibility.Window letterbox = new PortraitCompatibility.Window();
+        letterbox.observe(new PortraitCompatibility.ActivityLayout(
+                "com.eg.android.AlipayGphone/.AlipayLogin", true, true, 300, 0, 660, 640), 960, 640);
+        ViewportPlanner.Plan plan = ViewportPlanner.plan(
+                960, 640, 1280, 2570, 1280, 2772, 520, true, false,
+                "Xiaomi", "phone", 36, LOCKED_PHONE_APP, AppDisplayProfile.DEFAULT, letterbox);
+        assertEquals(ViewportPlanner.Shape.MODERATE_3_4, plan.shape());
+        assertSame(plan.canvas(), ViewportPlanner.compactPhonePane(plan, AppDisplayProfile.DEFAULT,
+                true, true, 960, 640, 1280, 2772, 520, 520));
+    }
+
+    @Test public void compactScalingRequiresDefaultNativeMultiPaneOnAnActualPhone() {
+        ViewportPlanner.Plan plan = narrowPlan(612, 1270);
+        AppDisplayProfile auto = AppDisplayProfile.DEFAULT;
+        assertSame(plan.canvas(), ViewportPlanner.compactPhonePane(plan, auto,
+                false, true, 612, 1270, 1280, 2772, 520, 520));
+        assertSame(plan.canvas(), ViewportPlanner.compactPhonePane(plan, auto,
+                true, false, 612, 1270, 1280, 2772, 520, 520));
+        for (AppDisplayProfile profile : new AppDisplayProfile[]{
+                auto.withMode(AppDisplayProfile.Mode.FILL), auto.withMode(AppDisplayProfile.Mode.PORTRAIT),
+                auto.withMode(AppDisplayProfile.Mode.MODERATE), auto.withScale(AppDisplayProfile.Scale.LARGE),
+                auto.withScale(AppDisplayProfile.Scale.COMPACT)}) {
+            assertSame(plan.canvas(), ViewportPlanner.compactPhonePane(plan, profile,
+                    true, true, 612, 1270, 1280, 2772, 520, 520));
+        }
+        // Zoomed mini-tablet, unfolded display and the exact 600dp boundary.
+        assertSame(plan.canvas(), ViewportPlanner.compactPhonePane(plan, auto,
+                true, true, 612, 1270, 1904, 3040, 540, 440));
+        assertSame(plan.canvas(), ViewportPlanner.compactPhonePane(plan, auto,
+                true, true, 612, 1270, 2184, 1968, 420, 420));
+        assertSame(plan.canvas(), ViewportPlanner.compactPhonePane(plan, auto,
+                true, true, 612, 1270, 1500, 2400, 400, 400));
+        assertNotSame(plan.canvas(), ViewportPlanner.compactPhonePane(plan, auto,
+                true, true, 612, 1270, 2772, 1280, 520, 520));
+    }
+
     @Test public void launcherPortraitAppsStayFullPaneUntilRuntimeLetterboxAndRespectExplicitModes() {
         // Under AUTO without runtime letterbox observation, apps with a portrait launcher/splash
         // activity still open in full pane so tablet/landscape main activities and sw600dp checks work.
@@ -109,6 +221,8 @@ public class ViewportPlannerTest {
                 2000, 1200, 2000, 1200, 2400, 1250, 400, true, false,
                 "Xiaomi", "dali", 36, LOCKED_PHONE_APP, AppDisplayProfile.DEFAULT, tallPhoneLetterbox);
         assertEquals(ViewportPlanner.Shape.PORTRAIT_9_16, tallPhonePlan.shape());
+        assertSame(tallPhonePlan.canvas(), ViewportPlanner.compactPhonePane(tallPhonePlan, AppDisplayProfile.DEFAULT,
+                true, true, 2000, 1200, 2400, 1250, 400, 400));
 
         // 50/50 split on landscape tablet (1310 x 1786 -> width <= height): fills 100% of split pane!
         ViewportPlanner.Plan splitPlan = ViewportPlanner.plan(
@@ -210,6 +324,8 @@ public class ViewportPlannerTest {
                 "HONOR", "YLP-W00", 35, wechat,
                 new AppDisplayProfile(AppDisplayProfile.Mode.PORTRAIT, AppDisplayProfile.Scale.LARGE), null);
         assertEquals(AppCapabilityProfiler.Tier.SPECIAL_NATIVE, plan.tier());
+        assertSame(plan.canvas(), ViewportPlanner.compactPhonePane(plan, AppDisplayProfile.DEFAULT,
+                true, true, 612, 1270, 1280, 2772, 520, 520));
         assertEquals(2800, plan.canvas().width);
         assertEquals(1840, plan.canvas().height);
         assertEquals(420, plan.canvas().density);

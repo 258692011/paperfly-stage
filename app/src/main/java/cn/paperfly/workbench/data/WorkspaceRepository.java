@@ -5,6 +5,7 @@ import cn.paperfly.workbench.model.DraftReloadFilter;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
 import cn.paperfly.workbench.model.MenuPreferences;
 import cn.paperfly.workbench.model.DesktopGestures;
+import cn.paperfly.workbench.model.ParallelLayoutPreferences;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceDefinition;
 import cn.paperfly.workbench.model.WorkspaceLibrary;
@@ -24,7 +25,9 @@ public final class WorkspaceRepository {
     public synchronized WorkspaceLibrary load() throws IOException {
         if (library != null) return library;
         String existing = storage.read();
-        WorkspaceLibrary loaded = existing == null ? codec.migrateLegacy(storage.legacyComponents()) : codec.decode(existing);
+        WorkspaceLibrary loaded = existing == null
+                ? codec.migrateLegacy(storage.legacyComponents(), storage.legacyParallelPresets())
+                : codec.decode(existing, storage::legacyParallelPresets);
         String encoded = codec.encode(loaded);
         if (existing == null || !existing.equals(encoded)) storage.write(encoded); // Commit migrations before publishing the cache.
         library = loaded;
@@ -85,6 +88,17 @@ public final class WorkspaceRepository {
     public synchronized WorkspaceLibrary setMenuPreferences(MenuPreferences preferences) throws IOException {
         if (preferences == null) throw new IOException("菜单设置无效");
         commit(load().withMenuPreferences(preferences));
+        return library;
+    }
+    public synchronized WorkspaceLibrary setParallelLayouts(ParallelLayoutPreferences layouts) throws IOException {
+        if (layouts == null) throw new IOException("多任务布局设置无效");
+        commit(load().withParallelLayouts(layouts));
+        return library;
+    }
+    public synchronized WorkspaceLibrary saveCurrentAndParallelLayouts(
+            WorkspaceDefinition current, ParallelLayoutPreferences layouts) throws IOException {
+        if (current == null || layouts == null) throw new IOException("工作台配置无效");
+        commit(load().withCurrent(current).withParallelLayouts(layouts));
         return library;
     }
     synchronized WorkspaceDefinition enterRecentIfEnabled(List<String> components) throws IOException {

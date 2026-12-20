@@ -4,6 +4,7 @@ import android.annotation.TargetApi;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.RecordingCanvas;
+import android.graphics.Region;
 import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
 import android.graphics.Shader;
@@ -19,6 +20,7 @@ final class StageScene extends FrameLayout {
     private static final int BLUR_RADIUS_DP = 18;
     private FolderBackdrop backdrop;
     private BooleanSupplier mirrorActive;
+    private boolean railOverMirror;
     private boolean recordingBackdrop;
     private boolean backdropDirty = true;
 
@@ -28,6 +30,20 @@ final class StageScene extends FrameLayout {
 
     void setMirrorActiveCheck(BooleanSupplier mirrorActive) {
         this.mirrorActive = mirrorActive;
+    }
+
+    void setRailOverMirror(boolean active) {
+        if (railOverMirror == active) return;
+        railOverMirror = active;
+        requestLayout();
+    }
+
+    @Override public boolean gatherTransparentRegion(Region region) {
+        boolean opaque = super.gatherTransparentRegion(region);
+        // Translation alone doesn't refresh the SurfaceView's transparent region hint.
+        // While a lifted card crosses the mirror, let the host buffer supply its true alpha.
+        if (railOverMirror && region != null) region.setEmpty();
+        return opaque;
     }
 
     private boolean supportsFolderBackdrop() {

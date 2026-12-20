@@ -43,6 +43,7 @@ final class LiveWindowEngine {
     private volatile int focusedDisplay = -1;
     private volatile boolean stagePresented = true;
     private final RecentTaskAccess recentTasks;
+    private final CloneApplications cloneApps;
     private final LivePower power;
     private final LiveInputSync inputSync = new LiveInputSync();
     private final LiveTouchTracker touchTracker = new LiveTouchTracker();
@@ -117,6 +118,13 @@ final class LiveWindowEngine {
     }
     LiveWindowEngine(Context context,RecentTaskAccess recentTasks,int ownerUser) {
         this.context=context;this.recentTasks=recentTasks;this.ownerUser=ownerUser;power=LivePower.create(context);
+        cloneApps = new CloneApplications(context, ownerUser);
+    }
+
+    private volatile IStageSession playerSession;
+
+    void setPlayerSession(IStageSession session) {
+        playerSession = session;
     }
 
     void setScreenOnListener(java.util.function.Consumer<int[]> listener) {
@@ -142,7 +150,6 @@ final class LiveWindowEngine {
         Bundle result = new Bundle();
         VirtualDisplay display = null;
         LiveCanvasArea area = null;
-        CloneApplications cloneApps = new CloneApplications(context,ownerUser);
         try {
             if (!stagePresented) throw new IllegalStateException("工作台已暂离");
             if (surface == null || !surface.isValid() || width < 320 || height < 320
@@ -182,7 +189,7 @@ final class LiveWindowEngine {
             DisplayManager dm = context.getSystemService(DisplayManager.class);
             boolean effectiveIgnore = Build.VERSION.SDK_INT >= 36 && ignoreSizeRestrictions;
             LiveDisplay.Created createdDisplay = LiveDisplay.createResult(
-                    dm, component.getPackageName(), width, height, density, surface, flags, effectiveIgnore);
+                    dm, component.getPackageName(), width, height, density, surface, flags, effectiveIgnore, playerSession);
             display = createdDisplay == null ? null : createdDisplay.display;
             boolean ignoreSizeApplied = createdDisplay != null && createdDisplay.ignoreSizeRestrictionsApplied;
             if (display == null) throw new IllegalStateException("系统未创建应用显示器");
@@ -228,17 +235,22 @@ final class LiveWindowEngine {
                     resumedTask = -1;
                 }
             }
+            boolean retriedLauncher = false;
+            boolean retryEligible = false;
+            WorkbenchService.CommandResult initialLaunch = null;
             if (resumedTask < 0) {
                 revealAtNanos[0] = System.nanoTime();
-                WorkbenchService.CommandResult launch = launchOnDisplay(
-                        AppLaunchEntries.component(info), targetUser, id, additional);
-                if (!launch.ok()) throw new IllegalStateException(launch.describe());
+                initialLaunch = submitOnDisplay(tasks, AppLaunchEntries.component(info), targetUser, id, additional);
+                retryEligible = initialLaunch != null && LiveLaunchPolicy.allowLauncherRetry(Build.MANUFACTURER,
+                        component.getPackageName(), targetUser, additional)
+                        && LiveLaunchPolicy.retryableStart(initialLaunch.exit, initialLaunch.output, initialLaunch.error);
+                if (initialLaunch != null && !initialLaunch.ok() && !retryEligible) throw new IllegalStateException(initialLaunch.describe());
             }
             final int maxSettleAttempts = resumedTask >= 0
                     ? LiveLaunchPolicy.RESUMED_SETTLE_MAX_ATTEMPTS
                     : LiveLaunchPolicy.SETTLE_MAX_ATTEMPTS;
             final List<LiveTaskCompat.Root>[] lastRoots = new List[] { java.util.Collections.emptyList() };
-            Object settled = LiveLaunchPolicy.awaitRoot(new LiveLaunchPolicy.SettleBackend<Object>() {
+            LiveLaunchPolicy.SettleBackend<Object> settle = new LiveLaunchPolicy.SettleBackend<Object>() {
                 @Override public Object pollOnce() throws Exception {
                     List<LiveTaskCompat.Root> afterLaunch = tasks.roots();
                     lastRoots[0] = afterLaunch;
@@ -281,7 +293,24 @@ final class LiveWindowEngine {
                 @Override public void sleep(long millis) {
                     SystemClock.sleep(millis);
                 }
-            }, maxSettleAttempts, LiveLaunchPolicy.SETTLE_INTERVAL_MS);
+            };
+            Object settled = LiveLaunchPolicy.awaitRoot(settle, maxSettleAttempts, LiveLaunchPolicy.SETTLE_INTERVAL_MS);
+            // Retry a missing cold start without forcing fullscreen mode. Require an
+            // empty target, no redirected/sibling task and the original host still visible.
+            if (retryEligible && settled == null && stagePresented
+                    && LiveLaunchPolicy.canRetryLauncher(component.getPackageName(), targetUser, id,
+                            lastRoots[0].stream().anyMatch(root -> isVisibleHost(root, hostTask)),
+                            launchRootSnapshots(lastRoots[0]))) {
+                retriedLauncher = true;
+                Log.i("WorkbenchLive", "LAUNCHER_RETRY pkg=" + component.getPackageName() + " display=" + id);
+                revealAtNanos[0] = System.nanoTime();
+                WorkbenchService.CommandResult retry = launchWithLauncherFlags(
+                        AppLaunchEntries.component(info), targetUser, id);
+                if (!retry.ok()) throw new IllegalStateException("桌面入口重试失败：" + retry.describe());
+                settled = LiveLaunchPolicy.awaitRoot(settle, maxSettleAttempts, LiveLaunchPolicy.SETTLE_INTERVAL_MS);
+            } else if (settled == null && initialLaunch != null && !initialLaunch.ok()) {
+                throw new IllegalStateException(initialLaunch.describe());
+            }
             if (settled instanceof AppLockPolicy.Intercept) {
                 AppLockPolicy.Intercept intercept = (AppLockPolicy.Intercept) settled;
                 Log.i("WorkbenchLive", "APP_LOCK_INTERCEPT pkg=" + component.getPackageName()
@@ -315,7 +344,7 @@ final class LiveWindowEngine {
                         component.getPackageName(), targetUser, id, beforeLaunch, lastRoots[0]);
                 Log.w("WorkbenchLive", "LAUNCH_MISSING pkg=" + component.getPackageName()
                         + " user=" + targetUser + " display=" + id + " reason=" + missing);
-                throw new IllegalStateException(missing);
+                throw new IllegalStateException((retriedLauncher ? "桌面入口重试后，" : "") + missing);
             }
             if (area != null && resumedTask < 0) area.attach(found.token);
             if (resumedTask >= 0 && found.id != resumedTask) throw new IllegalStateException("后台任务已变化，已撤销窗口");
@@ -338,7 +367,8 @@ final class LiveWindowEngine {
             result.putBoolean("reusedTask",window.reusedTask);
             if (revealAtNanos[0] > 0L) result.putLong("frameAfterNanos", revealAtNanos[0]);
             result.putInt("displayId", id); result.putInt("taskId", found.id);
-            result.putString("detail", "实时窗口 " + id + " · 任务 " + found.id);
+            result.putString("detail", "实时窗口 " + id + " · 任务 " + found.id
+                    + (retriedLauncher ? " · 桌面入口重试成功" : ""));
             System.out.println("OPEN display="+id+" task="+found.id+" "+value);
         } catch (Exception | LinkageError e) {
             if (display != null){
@@ -390,13 +420,69 @@ final class LiveWindowEngine {
                 && "cn.paperfly.workbench.StageActivity".equals(root.topActivity.getClassName());
     }
 
-    private static WorkbenchService.CommandResult launchOnDisplay(ComponentName launcher, int user,
-            int display, boolean additional) {
+    private static WorkbenchService.CommandResult launchWithLauncherFlags(ComponentName launcher, int user,
+            int display) {
+        // MAIN + LAUNCHER, NEW_TASK | RESET_TASK_IF_NEEDED, with windowing left to the
+        // owned display. Never start on the desktop or bring the host back to front.
+        // The caller already waits for and verifies the root. Do not block the service
+        // for another full -W timeout after the first launch attempt.
+        return WorkbenchService.runWithTimeout(3,
+                "/system/bin/am", "start", "--user", Integer.toString(user),
+                "--display", Integer.toString(display), "-a", "android.intent.action.MAIN",
+                "-c", "android.intent.category.LAUNCHER", "-n", launcher.flattenToString(),
+                "-f", "0x10200000");
+    }
+
+    private enum LaunchCompletion { SUBMITTED, WAITED }
+
+    private LaunchCompletion launchOnDisplay(LiveTaskCompat tasks, ComponentName launcher,
+            int user, int display, boolean additional) throws ReflectiveOperationException {
+        WorkbenchService.CommandResult result = submitOnDisplay(tasks, launcher, user, display, additional);
+        if (result == null) return LaunchCompletion.SUBMITTED;
+        if (!result.ok()) throw new IllegalStateException(result.describe());
+        return LaunchCompletion.WAITED;
+    }
+
+    // A ZUI Binder submission has no am result and must not be dispatched a second time.
+    private WorkbenchService.CommandResult submitOnDisplay(LiveTaskCompat tasks, ComponentName launcher,
+            int user, int display, boolean additional) throws ReflectiveOperationException {
+        if (LenovoCloneLaunch.shouldRoute(Build.MANUFACTURER, ownerUser, user,
+                () -> cloneApps.hasCloneOf(launcher.getPackageName()))) {
+            if (LenovoCloneLaunch.tryStart(() -> LenovoCloneLaunch.submit(tasks.manager(),
+                    context.getPackageName(), launcher, user, display, additional))) {
+                return null;
+            }
+            Log.w("WorkbenchLive", "ZUI clone routing unavailable, using am start");
+        }
         return WorkbenchService.runWithTimeout(LiveLaunchPolicy.LAUNCH_TIMEOUT_SECONDS,
                 "/system/bin/am", "start", "-W", "--user", Integer.toString(user),
                 "--display", Integer.toString(display), "--windowingMode", "1", "-a", "android.intent.action.MAIN",
                 "-c", "android.intent.category.LAUNCHER", "-n", launcher.flattenToString(),
                 "-f", additional ? "0x18000000" : "0x10000000");
+    }
+
+    // Unlike am start -W, ZUI submission can return before the root is observable. Keep the
+    // entire snapshot for handoff validation and do not hold the engine monitor while waiting.
+    private static List<LiveTaskCompat.Root> restoredRoots(LaunchCompletion completion, LiveTaskCompat tasks,
+            int display, int user, String packageName, java.util.Set<Integer> priorIds) throws Exception {
+        if (completion == LaunchCompletion.WAITED) return tasks.rootsOnDisplay(display);
+        boolean requireToken = PlatformCapabilities.requiresStackToken(Build.VERSION.SDK_INT);
+        List<LiveTaskCompat.Root> found = LiveLaunchPolicy.awaitRoot(
+                new LiveLaunchPolicy.SettleBackend<List<LiveTaskCompat.Root>>() {
+                    @Override public List<LiveTaskCompat.Root> pollOnce() throws Exception {
+                        List<LiveTaskCompat.Root> roots = tasks.rootsOnDisplay(display);
+                        for (LiveTaskCompat.Root task : roots) {
+                            if (task.displayId == display && task.userId == user && task.baseActivity != null
+                                    && packageName.equals(task.baseActivity.getPackageName())
+                                    && (!requireToken || task.token != null)
+                                    && (priorIds == null || !priorIds.contains(task.id))) return roots;
+                        }
+                        return null;
+                    }
+
+                    @Override public void sleep(long millis) { SystemClock.sleep(millis); }
+                }, 4, LiveLaunchPolicy.SETTLE_INTERVAL_MS);
+        return found != null ? found : java.util.Collections.emptyList();
     }
 
     private static WorkbenchService.CommandResult launchOnPhysicalDisplay(ComponentName launcher, int user) {
@@ -564,7 +650,7 @@ final class LiveWindowEngine {
         return wm;
     }
 
-    private static Object windowManager() {
+    static Object windowManager() {
         try {
             android.os.IBinder windowBinder = (android.os.IBinder) Class.forName("android.os.ServiceManager")
                     .getMethod("getService", String.class).invoke(null, "window");
@@ -1096,7 +1182,7 @@ final class LiveWindowEngine {
                     if (component == null) return false;
                     ActivityInfo info = user == ownerUser
                             ? AppLaunchEntries.find(context.getPackageManager(), component)
-                            : new CloneApplications(context, ownerUser).find(component, user);
+                            : cloneApps.find(component, user);
                     if (info == null) return false;
                     boolean additional = new cn.paperfly.workbench.model.AppTarget(
                             windowId, componentFlat, user).additionalInstance();
@@ -1106,13 +1192,13 @@ final class LiveWindowEngine {
                             return false;
                         }
                     }
-                    WorkbenchService.CommandResult restored = launchOnDisplay(
+                    LaunchCompletion restored = launchOnDisplay(tasks,
                             AppLaunchEntries.component(info), user, id, additional);
-                    Log.i("WorkbenchLive", "BACK_ROOT_RESTORE display=" + id + " ok=" + restored.ok());
-                    if (!restored.ok()) return false;
+                    Log.i("WorkbenchLive", "BACK_ROOT_RESTORE display=" + id + " start=" + restored);
                     boolean requireToken = PlatformCapabilities.requiresStackToken(Build.VERSION.SDK_INT);
                     List<LiveTaskCompat.Root> spawnedRoots = new ArrayList<>();
-                    for (LiveTaskCompat.Root task : tasks.rootsOnDisplay(id)) {
+                    for (LiveTaskCompat.Root task : restoredRoots(restored, tasks, id, user,
+                            component.getPackageName(), priorTaskIds)) {
                         if (!priorTaskIds.contains(task.id) && task.displayId == id && task.userId == user
                                 && (!requireToken || task.token != null) && task.baseActivity != null
                                 && component.getPackageName().equals(task.baseActivity.getPackageName())) {
@@ -2182,7 +2268,7 @@ final class LiveWindowEngine {
                             DisplayManager dm=context.getSystemService(DisplayManager.class);
                             LiveDisplay.Created createdDisplay=LiveDisplay.createResult(
                                     dm,component.getPackageName(),width,height,density,
-                                    wasAttached?w.surface:null,virtualDisplayFlagsForDevice(),targetIgnore);
+                                    wasAttached?w.surface:null,virtualDisplayFlagsForDevice(),targetIgnore,playerSession);
                             newDisplay=createdDisplay==null?null:createdDisplay.display;
                             boolean ignoreSizeApplied=createdDisplay!=null&&createdDisplay.ignoreSizeRestrictionsApplied;
                             if(newDisplay==null)throw new IllegalStateException("系统未创建应用显示器");
@@ -2382,7 +2468,7 @@ final class LiveWindowEngine {
             if (hasVisibleTaskOnDisplay(tasks, displayId)) return;
             ActivityInfo info = user == ownerUser
                     ? AppLaunchEntries.find(context.getPackageManager(), component)
-                    : new CloneApplications(context, ownerUser).find(component, user);
+                    : cloneApps.find(component, user);
             if (info == null) return;
             if (handoff != null) {
                 if (!canReopenPhysicalRoot(handoff, component.getPackageName(), tasks.roots())) return;
@@ -2403,12 +2489,12 @@ final class LiveWindowEngine {
                     if (!canRecoverInPlace(displayId, window, expectedWindowId)) return;
                 }
             }
-            WorkbenchService.CommandResult restored = launchOnDisplay(
+            LaunchCompletion restored = launchOnDisplay(tasks,
                     AppLaunchEntries.component(info), user, displayId, additional);
             Log.i("WorkbenchLive", tag + " display=" + displayId + " pkg=" + component.getPackageName()
-                    + " ok=" + restored.ok());
-            if (!restored.ok()) return;
-            List<LiveTaskCompat.Root> afterRoots = tasks.rootsOnDisplay(displayId);
+                    + " start=" + restored);
+            List<LiveTaskCompat.Root> afterRoots = restoredRoots(restored, tasks, displayId, user,
+                    component.getPackageName(), null);
             LiveTaskCompat.Root recoveredTask = null;
             synchronized (this) {
                 if (windows.get(displayId) != window || !expectedWindowId.equals(window.windowId)) return;

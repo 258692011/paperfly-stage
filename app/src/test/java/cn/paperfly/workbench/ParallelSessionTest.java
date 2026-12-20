@@ -9,6 +9,28 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public final class ParallelSessionTest {
+    @Test public void targetedReplacementAfterRestoreKeepsTheOtherSlotsAndHiddenCards() {
+        ParallelSession session = new ParallelSession();
+        session.beginRestore(List.of("b", "a"));
+        session.sync(List.of("a", "b", "hidden"));
+        session.finishRestore();
+        assertSlots(session, "b", "a");
+
+        session.sync(List.of("a", "b", "hidden", "new"), "new");
+        assertSlots(session, "b", "a");
+        assertTrue(session.drop("new", "b"));
+        assertSlots(session, "new", "a");
+
+        List<String> saved = session.visibleCardIds();
+        session.clear();
+        session.beginRestore(saved);
+        session.sync(List.of("hidden", "b", "a", "new"));
+        session.finishRestore();
+        assertSlots(session, "new", "a");
+        assertTrue(session.drop("b", "a"));
+        assertSlots(session, "new", "b");
+    }
+
     @Test public void firstFourCardsAreVisibleAndRevealUsesTheFocusedSlot() {
         ParallelSession session = new ParallelSession();
         session.sync(List.of("a", "b", "c", "d", "e", "f"));
@@ -203,10 +225,98 @@ public final class ParallelSessionTest {
         assertEquals(2, ParallelSession.displayedSlot(2, -1, 3));
     }
 
+    @Test public void reorderVisibleSwapsExactlyCurrentSetAndRejectsStaleLists() {
+        ParallelSession session = new ParallelSession();
+        session.sync(List.of("a", "b", "c", "d", "e"));
+
+        assertTrue(session.reorderVisible(List.of("b", "a", "d", "c")));
+        assertSlots(session, "b", "a", "d", "c");
+        assertFalse(session.reorderVisible(List.of("b", "a", "d", "c")));
+        assertFalse(session.reorderVisible(List.of("b", "a", "d", "e")));
+        assertFalse(session.reorderVisible(List.of("b", "a", "d")));
+        assertSlots(session, "b", "a", "d", "c");
+    }
+
+    @Test public void restorePreservesHiddenCardsAcrossCloseAddModeSwitchAndRestart() {
+        // Start with 5 cards (a, b, c, d, e): a..d visible, e hidden.
+        ParallelSession session = new ParallelSession();
+        session.sync(List.of("a", "b", "c", "d", "e"));
+        assertSlots(session, "a", "b", "c", "d");
+
+        // Close d -> visible shrinks to 3 (a, b, c); e stays hidden.
+        session.sync(List.of("a", "b", "c", "e"));
+        assertSlots(session, "a", "b", "c");
+        List<String> persistedVisible = session.visibleCardIds();
+        assertTrue(session.matchesVisible(persistedVisible));
+
+        // Restart with incremental window restore: e must NOT jump into slot 4.
+        ParallelSession restarted = new ParallelSession();
+        restarted.beginRestore(persistedVisible);
+        restarted.sync(List.of("a"));
+        restarted.sync(List.of("a", "b"));
+        restarted.sync(List.of("a", "b", "c"));
+        restarted.sync(List.of("a", "b", "c", "e"));
+        restarted.finishRestore();
+        assertSlots(restarted, "a", "b", "c");
+        assertEquals(-1, restarted.indexOf("e"));
+
+        // Add f after restore completes: f appears in slot 4 while e stays hidden.
+        restarted.sync(List.of("a", "b", "c", "e", "f"));
+        assertSlots(restarted, "a", "b", "c", "f");
+        assertEquals(-1, restarted.indexOf("e"));
+        List<String> afterAdd = restarted.visibleCardIds();
+
+        // Switch out of parallel mode and back in, then restart again: f stays visible, e stays hidden.
+        restarted.clear();
+        restarted.beginRestore(afterAdd);
+        restarted.sync(List.of("a", "b", "c", "f", "e"));
+        restarted.finishRestore();
+        assertSlots(restarted, "a", "b", "c", "f");
+        assertEquals(-1, restarted.indexOf("e"));
+
+        // If all saved visible cards were removed elsewhere, finishRestore falls back to available cards.
+        ParallelSession fallback = new ParallelSession();
+        fallback.beginRestore(List.of("gone1", "gone2"));
+        fallback.sync(List.of("e", "f"));
+        fallback.finishRestore();
+        assertSlots(fallback, "e", "f");
+    }
+
     private static void assertSlots(ParallelSession session, String... names) {
         assertEquals(names.length, session.size());
         for (int index = 0; index < names.length; index++) {
             assertEquals(index, session.indexOf(names[index]));
         }
+    }
+
+    @Test public void targetedPickerWaitsForLoadAndReplacesWithoutAllocatingAnExtraTile() {
+        for (int count=1; count<=4; count++) {
+            ParallelSession session = new ParallelSession();
+            List<String> original = List.of("a","b","c","d").subList(0,count);
+            List<String> available = new java.util.ArrayList<>(original);
+            session.sync(original);
+            available.add("incoming");
+            session.sync(available, "incoming");
+            session.sync(available); // arrange while loading, or a failed open
+            assertEquals(original, session.visibleCardIds());
+            String last = original.get(count-1);
+            assertTrue(session.drop("incoming", last));
+            assertEquals(count,session.size());
+            assertEquals(count-1,session.indexOf("incoming"));
+            assertEquals(-1,session.indexOf(last));
+            assertTrue(session.drop(last, "incoming")); // already open but hidden
+            assertEquals(original,session.visibleCardIds());
+        }
+    }
+
+    @Test public void staleTargetDoesNotReplaceAnotherCard() {
+        ParallelSession session = new ParallelSession();
+        session.sync(List.of("a","b"));
+        session.sync(List.of("a","b","c"),"c");
+        session.sync(List.of("a","c"));
+        assertFalse(session.drop("c","b"));
+        assertSlots(session,"a");
+        assertTrue(session.reveal("c",null));
+        assertSlots(session,"a","c");
     }
 }

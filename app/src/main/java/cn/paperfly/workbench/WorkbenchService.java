@@ -8,6 +8,8 @@ import android.os.RemoteException;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import cn.paperfly.workbench.model.DesktopGestures;
+import cn.paperfly.workbench.model.DesktopGestures.Scope;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -36,6 +38,9 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     private static final Pattern USER = Pattern.compile("\\buserId=(\\d+)\\b");
     private static final Pattern RECT = Pattern.compile(
             "\\bbounds=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]");
+    private final Context gestureContext;
+    private final Object gestureLock = new Object();
+    private DesktopGestureMonitor gestures;
     private final int ownerUid;
     private final StageEngine stageEngine;
     private final LiveWindowEngine liveEngine;
@@ -49,6 +54,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
 
     WorkbenchService(int ownerUid, Context serviceContext, boolean legacyWindows) {
         this.ownerUid = ownerUid;
+        gestureContext = legacyWindows ? serviceContext : null;
         // Physical-window commands and recovery journals belong to the standalone ADB helper.
         stageEngine = legacyWindows ? new StageEngine() : null;
         recentTasks = new RecentTaskAccess(serviceContext,ownerUid);
@@ -145,6 +151,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
     private void detachSession() {
         if (session != null && sessionDeath != null) session.unlinkToDeath(sessionDeath, 0);
+        liveEngine.setPlayerSession(null);
         liveEngine.setScreenOnListener(null);
         session = null;
         sessionDeath = null;
@@ -162,6 +169,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         sessionDeath = death;
         session = token;
         IStageSession client = IStageSession.Stub.asInterface(token);
+        liveEngine.setPlayerSession(client);
         liveEngine.setScreenOnListener(displays -> {
             try {
                 client.onScreenOnRequests(displays);
@@ -175,6 +183,62 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         if (Binder.getCallingUid() != ownerUid) {
             throw new SecurityException("Only the Workbench application may call this service.");
         }
+    }
+
+    private void gestureOwnerDied(DesktopGestureMonitor dead) {
+        synchronized (gestureLock) {
+            // The previous process can die after a replacement has already registered.
+            if (gestures == dead) gestures = null;
+        }
+    }
+
+    // Reject legacy edge-hold requests without leaving the previous listener active.
+    @Override public boolean configureDesktopGestures(boolean three, boolean edge, IBinder owner) {
+        if (edge) {
+            setDesktopEntryGestures(false, false, false, owner);
+            return false;
+        }
+        return setDesktopEntryGestures(three, false, false, owner);
+    }
+
+    @Override public boolean setDesktopEntryGestures(boolean three, boolean corner, boolean pinch, IBinder owner) {
+        checkCaller();
+        return setEntryGestures(DesktopGestures.of(three, corner, pinch), owner);
+    }
+
+    @Override public boolean setGlobalCornerGesture(boolean three, boolean pinch, IBinder owner) {
+        checkCaller();
+        return setEntryGestures(DesktopGestures.of(three, Scope.GLOBAL, Scope.from(pinch, false)), owner);
+    }
+
+    @Override public boolean setGlobalPinchGesture(boolean three, boolean corner, boolean globalCorner, IBinder owner) {
+        checkCaller();
+        if (globalCorner && !corner) return false;
+        return setEntryGestures(DesktopGestures.of(three, Scope.from(corner, globalCorner), Scope.GLOBAL), owner);
+    }
+
+    private boolean setEntryGestures(DesktopGestures mode, IBinder owner) {
+        if (gestureContext == null || ownerUid >= 100000 || Build.VERSION.SDK_INT < 33
+                || android.os.Process.myUid() != 2000 || !android.os.Process.is64Bit()) return false;
+        long identity = Binder.clearCallingIdentity();
+        try {
+            synchronized (gestureLock) {
+                if (gestures != null) gestures.close();
+                gestures = null;
+                if (mode == DesktopGestures.OFF) return true;
+                if (owner == null) return false;
+                try {
+                    gestures = new DesktopGestureMonitor(gestureContext, owner, mode, this::gestureOwnerDied);
+                    gestures.start();
+                    return true;
+                } catch (Exception | LinkageError error) {
+                    if (gestures != null) gestures.close();
+                    gestures = null;
+                    android.util.Log.w("WorkbenchLive", "Desktop gestures unavailable", error);
+                    return false;
+                }
+            }
+        } finally { Binder.restoreCallingIdentity(identity); }
     }
 
     @Override public synchronized Bundle recentApplications(){

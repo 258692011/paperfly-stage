@@ -26,7 +26,9 @@ import cn.paperfly.workbench.model.WorkspaceLibrary;
 /** A short entry screen. App selection and window management happen inside the workbench. */
 public final class MainActivity extends Activity {
     public static final String EXTRA_SHOW_HOME="show_workbench_home";
+    static final String EXTRA_DESKTOP_GESTURE="workbench_desktop_gesture";
     private static final String AUTHOR_PROFILE="https://space.bilibili.com/3493298314414346";
+    private boolean gestureAwaitingFocus;
     private EntryRoute route;
     private WorkbenchController controller;
     private HomeScreen home;
@@ -72,8 +74,12 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);shortcutId=getIntent().getStringExtra(WorkspaceShortcuts.EXTRA_ID);
         boolean showHome=getIntent().getBooleanExtra(EXTRA_SHOW_HOME,false);
-        if(saved==null&&!showHome&&shortcutId==null&&StageActivity.resumeRetained(this)){resumingRetained=true;finish();return;}
+        if(saved==null&&!showHome&&shortcutId==null){
+            if(deferGestureResume(getIntent()))routingStage=true;
+            else if(StageActivity.resumeRetained(this)){resumingRetained=true;finish();return;}
+        }
         route=new EntryRoute(saved==null?!showHome:saved.getBoolean("auto_entry"));
+        if(gestureAwaitingFocus)route.stayHome();
         rootActivation=RootActivation.get(this);
         shizukuActivation=ShizukuActivation.get(this);
         try{Activation.writeScript(this);}catch(Exception e){Toast.makeText(this,"激活脚本未生成，请重开 App 重试",Toast.LENGTH_LONG).show();}
@@ -214,11 +220,45 @@ public final class MainActivity extends Activity {
         if(activeDialog!=null&&activeDialog.isShowing())activeDialog.dismiss();
         startActivity(new Intent(this,StageActivity.class));
     }
+    // A shell launch can deliver the intent before Android considers Main visible.
+    // Wait for actual window focus before bringing a retained task to the front.
+    private boolean deferGestureResume(Intent intent){
+        gestureAwaitingFocus=intent.getBooleanExtra(EXTRA_DESKTOP_GESTURE,false)
+                &&!hasWindowFocus()&&StageActivity.hasRetained();
+        return gestureAwaitingFocus;
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(!focused||!gestureAwaitingFocus||!active||isFinishing()||isDestroyed())return;
+        gestureAwaitingFocus=false;
+        if(!StageActivity.resumeRetained(this)){
+            routingStage=false;
+            route.launch(false);
+            armAutoEntryFallback();
+            reloadLibrary();
+        }
+    }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);setIntent(intent);
         entryGeneration++;recentEntry.cancel();
         shortcutId=intent.getStringExtra(WorkspaceShortcuts.EXTRA_ID);
-        if(!intent.getBooleanExtra(EXTRA_SHOW_HOME,false)&&shortcutId==null&&StageActivity.resumeRetained(this)){resumingRetained=true;return;}
+        gestureAwaitingFocus=false;
+        if(!intent.getBooleanExtra(EXTRA_SHOW_HOME,false)&&shortcutId==null){
+            if(deferGestureResume(intent)){
+                route.stayHome();
+                routingStage=true;
+                if(activeDialog!=null&&activeDialog.isShowing())activeDialog.dismiss();
+                renderEntry();
+                return;
+            }
+            if(StageActivity.resumeRetained(this)){
+                // A new intent can arrive after onStart. Do not skip the next home start.
+                resumingRetained=!active;
+                routingStage=true;
+                renderEntry();
+                return;
+            }
+        }
         resumingRetained=false;route.launch(intent.getBooleanExtra(EXTRA_SHOW_HOME,false));armAutoEntryFallback();
         shortcutLoaded=false;launching=false;recentLoading=false;routingStage=false;
         workspaceLoaded=false;StageActivity.closeForLaunch();renderEntry();reloadLibrary();if(controller!=null)controller.refresh();
@@ -227,7 +267,7 @@ public final class MainActivity extends Activity {
         super.onStart();if(resumingRetained){resumingRetained=false;active=true;return;}
         rootActivation.observe(rootChanged);
         shizukuActivation.addListener(shizukuChanged);
-        armAutoEntryFallback();active=true;launching=false;recentLoading=false;routingStage=false;workspaceLoaded=false;updateEnter();if(controller!=null)controller.refresh();reloadLibrary();
+        armAutoEntryFallback();active=true;launching=false;recentLoading=false;routingStage=gestureAwaitingFocus;workspaceLoaded=false;updateEnter();if(controller!=null)controller.refresh();reloadLibrary();
     }
     private void reloadLibrary(){
         int generation=++loadGeneration;
@@ -310,6 +350,8 @@ public final class MainActivity extends Activity {
         if(workspaceLoaded){
             dialog.row(WorkbenchIcon.Kind.APPS,getString(R.string.home_reload_policy),
                     reloadPolicyLabel(library.reloadAppPolicy),true,false,this::reloadPolicyPanel);
+            dialog.row(WorkbenchIcon.Kind.SHORTCUT,"桌面快捷手势",DesktopGestureSettings.summary(library.desktopGestures),
+                    true,false,()->showDialog(DesktopGestureSettings.panel(this,library.desktopGestures)));
         }
         dialog.row(WorkbenchIcon.Kind.PLUS,getString(R.string.home_qs_tile_title),
                 QuickSettingsTilePolicy.subtitle(Build.VERSION.SDK_INT),true,false,()->{dialog.dismiss();requestAddQuickSettingsTile();});
@@ -350,7 +392,7 @@ public final class MainActivity extends Activity {
                 .setMessage(getString(R.string.home_copy_failed,AUTHOR_PROFILE))
                 .setPositiveButton(android.R.string.ok,null).create());
     }
-    @Override protected void onStop(){active=false;entryGeneration++;cancelAutoEntryFallback();
+    @Override protected void onStop(){gestureAwaitingFocus=false;active=false;entryGeneration++;cancelAutoEntryFallback();
         if(rootActivation!=null)rootActivation.unobserve(rootChanged);
         if(shizukuActivation!=null)shizukuActivation.removeListener(shizukuChanged);recentEntry.cancel();super.onStop();}
     private void requestAddQuickSettingsTile(){

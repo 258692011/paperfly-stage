@@ -1,5 +1,6 @@
 package cn.paperfly.workbench;
 
+import android.graphics.Region;
 import android.os.*;
 import android.view.*;
 import cn.paperfly.workbench.data.WorkspaceCodec;
@@ -36,7 +37,8 @@ final class RailMergeValidation {
     private void later(long delay,Step next){main.postDelayed(()->{try{next.run();}catch(Exception error){fail(error);}},delay);}
     private void ready(Step next){later(250,()->{
         if(SystemClock.uptimeMillis()>deadline)throw new IOException("Timed out");
-        if(!(Boolean)field(activity,"started")||(Boolean)field(activity,"resizing")||(Boolean)field(activity,"animating")){ready(next);return;}
+        if(!(Boolean)field(activity,"started")||(Boolean)field(activity,"resizing")||(Boolean)field(activity,"animating")
+                ||(Integer)field(activity,"railActivityCalls")!=0){ready(next);return;}
         for(Object w:windows())if(!(Boolean)field(w,"ready")||field(w,"requestedCanvas")!=null){ready(next);return;}
         next.run();
     });}
@@ -74,6 +76,48 @@ final class RailMergeValidation {
         require(original.cards.size()>1&&original.cards.get(1).apps.size()==1,"A single-app side card is available");
         side=window(original.cards.get(1).focusedWindowId);require(side!=null,"Original side window is live");resources=identities();
         result.put("phase","running");save();
+        checkRailOverlayEdges(this::checkMerges);
+    }
+    private void checkRailOverlayEdges(Step next)throws Exception{
+        LiveDisplayMirror mirror=(LiveDisplayMirror)field(call("primary"),"mirror");
+        if(mirror==null||!mirror.isActive()){next.run();return;}
+        View scene=(View)field(activity,"scene");
+        StageLayout.Bounds bounds=(StageLayout.Bounds)call("target",slots().slotOf((Integer)field(side,"id")));
+        float x=(bounds.left+bounds.right)/2,y=(bounds.top+bounds.bottom)/2;
+        float inside=scene.getWidth()*.6f;
+        down=SystemClock.uptimeMillis();
+        event(MotionEvent.ACTION_DOWN,x,y);
+        event(MotionEvent.ACTION_MOVE,x-dp(24),y);
+        event(MotionEvent.ACTION_MOVE,inside,y);
+        require(!(Boolean)field(activity,"railDragArmed")&&(Boolean)field(scene,"railOverMirror"),
+                "Reversing an outward swipe protects the overlay without arming a merge");
+        event(MotionEvent.ACTION_CANCEL,inside,y);
+        ready(()->{
+            require(!(Boolean)field(scene,"railOverMirror"),"Reversed swipe settles without a persistent overlay");
+            // Force the asynchronous resume path, then supersede the request before its
+            // main-thread callback. The card must stay visible until it springs back.
+            RailActivityPolicy policy=(RailActivityPolicy)field(activity,"railActivity");
+            String id=original.cards.get(1).id;
+            RailActivityPolicy.CardOverride previous=policy.cardOverride(id);
+            try{
+                policy.setCardOverride(id,RailActivityPolicy.CardOverride.PAUSE);
+                down=SystemClock.uptimeMillis();
+                event(MotionEvent.ACTION_DOWN,x,y);
+                event(MotionEvent.ACTION_MOVE,inside,y);
+                event(MotionEvent.ACTION_UP,inside,y);
+                require((Integer)field(activity,"railActivityCalls")>0,"Dropped card waits for asynchronous resume");
+                policy.invalidate();
+                call("updateRailPausedVisuals");
+                require((Boolean)field(scene,"railOverMirror")&&mirror.isActive(),"Pending resume preserves the lifted card and mirror");
+            }finally{policy.setCardOverride(id,previous);}
+            ready(()->{
+                require(!(Boolean)field(scene,"railOverMirror")&&!(Boolean)field(side,"railDragging")
+                        &&draft().snapshot()==original,"Superseded resume returns the side card without merging");
+                next.run();
+            });
+        });
+    }
+    private void checkMerges()throws Exception{
         gesture("merge",false,()->restoreAndReady(()->gesture("cancel",true,()->{
             call("setFullscreen",true);later(800,()->gesture("fullscreen-merge",false,()->{
                 call("setFullscreen",false);later(800,this::finish);
@@ -88,7 +132,8 @@ final class RailMergeValidation {
         final float startX=(sideBounds.left+sideBounds.right)/2,startY=(sideBounds.top+sideBounds.bottom)/2;
         final float endX=mainBounds.left+mainBounds.width()*.62f;
         final float endY=Math.max(mainBounds.top+dp(40),Math.min(mainBounds.bottom-dp(40),startY+dp(48)));
-        trace=new Trace((View)side);down=SystemClock.uptimeMillis();result.put("phase",label);save();
+        LiveDisplayMirror mirror=(LiveDisplayMirror)field(call("primary"),"mirror");
+        trace=new Trace((View)side,mirror,cancel);down=SystemClock.uptimeMillis();result.put("phase",label);save();
         event(MotionEvent.ACTION_DOWN,startX,startY);event(MotionEvent.ACTION_MOVE,startX+dp(24),startY);
         require(SystemClock.uptimeMillis()-down<250,label+" inward movement arms merge without long-press");
         require((Boolean)field(activity,"railDragArmed")&&(Boolean)field(activity,"railDragDirect"),label+" direct drag owns the gesture");
@@ -102,10 +147,17 @@ final class RailMergeValidation {
                     require(Math.abs(((StageMotion)field(side,"sweepY")).value-(endY-startY))<.5f,label+" follows vertical finger movement");
                     require(Math.abs(((View)side).getRotationY())<1,label+" flattens side perspective during approach");
                     later(60,()->{
+                        View scene=(View)field(activity,"scene");
+                        if(Build.VERSION.SDK_INT>=LiveMirrorPolicy.MIN_SDK&&trace.primaryMirror!=null){
+                            Region hint=new Region(0,0,scene.getWidth(),scene.getHeight());
+                            scene.gatherTransparentRegion(hint);
+                            require(hint.isEmpty(),label+" never advertises a transparent hole under the lifted card");
+                        }
                         trace.released=true;event(cancel?MotionEvent.ACTION_CANCEL:MotionEvent.ACTION_UP,endX,endY);
                         ready(()->{
                             trace.finish(label);require(resources.equals(identities()),label+" preserves displays and Surfaces");
                             require(!(Boolean)field(side,"railDragging"),label+" finishes the lifted state");
+                            require(!(Boolean)field(scene,"railOverMirror"),label+" restores normal transparent region collection");
                             if(cancel){
                                 require(draft().snapshot()==before,label+" leaves the draft unchanged");
                                 float[] restored=sample((View)side);for(int i=0;i<4;i++)require(Math.abs(initial[i]-restored[i])<3,label+" restores display rectangle "+i);
@@ -128,8 +180,20 @@ final class RailMergeValidation {
     private float[] sample(View view)throws Exception{return new float[]{view.getTranslationX(),view.getTranslationY(),(Integer)field(view,"canvasWidth")*view.getScaleX(),(Integer)field(view,"canvasHeight")*view.getScaleY(),view.getRotationY(),view.getAlpha()};}
     private final class Trace implements ViewTreeObserver.OnPreDrawListener{
         final View view;final JSONArray samples=new JSONArray();float[] previous;boolean released,checkedRelease;String error;
-        Trace(View view){this.view=view;activity.getWindow().getDecorView().getViewTreeObserver().addOnPreDrawListener(this);}
+        final LiveDisplayMirror primaryMirror;
+        final boolean cancel;
+        Trace(View view,LiveDisplayMirror mirror,boolean cancel){
+            this.view=view;this.cancel=cancel;
+            primaryMirror=mirror!=null&&mirror.isActive()?mirror:null;
+            activity.getWindow().getDecorView().getViewTreeObserver().addOnPreDrawListener(this);
+        }
         @Override public boolean onPreDraw(){try{
+            // A successful drop changes the primary geometry. A cancellation never does.
+            if(primaryMirror!=null&&(!released||cancel)&&!primaryMirror.isActive())
+                error="Rail movement detached the stationary primary mirror";
+            if(primaryMirror!=null&&cancel&&(Boolean)field(view,"railDragging")
+                    &&!(Boolean)field(field(activity,"scene"),"railOverMirror"))
+                error="Transparent region restored before the lifted card returned";
             float[] current=sample(view);
             if(released&&!checkedRelease){
                 checkedRelease=true;if(previous==null)error="No pre-release frame";
@@ -142,6 +206,7 @@ final class RailMergeValidation {
             if((Boolean)field(view,"railDragging")&&current[5]<.99f)error="Merge drag reused dismissal fade";
             for(Object w:windows()){View cover=(View)field(w,"cover");if(cover.getVisibility()==View.VISIBLE&&cover.getAlpha()>.05f)error="Loading cover interrupted live drag";}
             JSONObject frame=new JSONObject().put("released",released).put("x",current[0]).put("y",current[1]).put("width",current[2]).put("height",current[3]).put("rotation",current[4]).put("alpha",current[5]);
+            if(primaryMirror!=null)frame.put("primaryMirrored",primaryMirror.isActive());
             Object springY=field(view,"y"),springSweepY=field(view,"sweepY");
             frame.put("baseY",field(springY,"value")).put("sweepY",field(springSweepY,"value"));
             frame.put("resizing",field(activity,"resizing"));frame.put("requested",field(view,"requestedCanvas")!=null);samples.put(frame);previous=current;

@@ -20,6 +20,7 @@ final class StageMenuPresentation {
         OPEN_ON_PHYSICAL,
         BACK_APP,
         WORKSPACE_FULLSCREEN,
+        PIN_PARALLEL_MENUS,
         RAIL_ACTIVITY,
         APPEARANCE,
         KEEP_SCREEN_ON,
@@ -195,13 +196,13 @@ final class StageMenuPresentation {
 
     StageMenuPresentation(boolean hasApp, boolean multiMember, boolean fullscreen, boolean railActive) {
         this(hasApp, multiMember, fullscreen, railActive, PlatformCapabilities.ANDROID_11, true, false, false,
-                ScreenOnMode.PRIMARY, false, WorkspaceStyle.DEFAULT, false);
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
     }
 
     StageMenuPresentation(boolean hasApp, boolean multiMember, boolean fullscreen, boolean railActive,
                           int sdkInt, boolean cardCommands, boolean parallelMode,
                           boolean showPairAxis, ScreenOnMode screenOnMode, boolean powerOverlay,
-                          WorkspaceStyle style, boolean supportsTopRail) {
+                          boolean parallelMenusPinned, WorkspaceStyle style, boolean supportsTopRail) {
         boolean canReturnToPhysical = PlatformCapabilities.supportsWindowTransactions(sdkInt);
         this.parallelMode = parallelMode;
         this.hasApp = hasApp;
@@ -227,6 +228,7 @@ final class StageMenuPresentation {
                     "沉浸全屏",
                     fullscreen ? "已开" : "关", fsSubtitle,
                     true, fullscreen, hasApp || fullscreen, false));
+            heroes.add(parallelMenusRow(parallelMenusPinned));
         } else {
             if (canReturnToPhysical) {
                 heroes.add(new Row(Command.OPEN_ON_PHYSICAL,
@@ -312,6 +314,11 @@ final class StageMenuPresentation {
     }
     String aspectRatioSummary() { return aspectOption.summary; }
     Row modeRow() { return modeRow; }
+    static Row parallelMenusRow(boolean pinned) {
+        return new Row(Command.PIN_PARALLEL_MENUS, "三点常驻", pinned ? "已开" : "关",
+                pinned ? "窗口顶部始终显示" : "随 Dock 显示", true, pinned, true, false);
+    }
+
     List<Row> heroRows() { return heroRows; }
     List<Row> modeActionRows() { return modeActionRows; }
     List<Row> quickActionRows() { return quickActionRows; }

@@ -38,12 +38,38 @@ public class LiveMirrorPolicyTest {
                 1f, 1f, 48f);
     }
 
-    @Test public void stationaryRailHoldKeepsMirrorUntilActualMotion() {
+    @Test public void railMotionDefersNewMirrorsButNotAStationaryHold() {
         assertFalse(LiveMirrorPolicy.railInMotion(true, false, RailGesture.NONE));
         assertTrue(LiveMirrorPolicy.railInMotion(true, true, RailGesture.NONE));
         assertTrue(LiveMirrorPolicy.railInMotion(true, false, RailGesture.HORIZONTAL));
         assertTrue(LiveMirrorPolicy.railInMotion(true, false, RailGesture.VERTICAL));
         assertFalse(LiveMirrorPolicy.railInMotion(false, false, RailGesture.VERTICAL));
+    }
+
+    @Test public void stationaryPrimaryCanKeepItsMirrorThroughoutSideCardMotion() {
+        StageMotion x = new StageMotion(396), y = new StageMotion(0);
+        StageMotion width = new StageMotion(2164), height = new StageMotion(1800);
+        StageMotion tilt = new StageMotion(0), dx = new StageMotion(0), dy = new StageMotion(0);
+        assertTrue(LiveMirrorPolicy.stationaryPose(x, y, width, height, tilt, dx, dy));
+        // Even before the first animation tick, a primary swap or resize must fall back.
+        for (StageMotion axis : new StageMotion[] {x, y, width, height, tilt, dx, dy}) {
+            axis.target(axis.value + 1);
+            assertFalse(LiveMirrorPolicy.stationaryPose(x, y, width, height, tilt, dx, dy));
+            axis.target(axis.value);
+            axis.velocity = -1;
+            assertFalse(LiveMirrorPolicy.stationaryPose(x, y, width, height, tilt, dx, dy));
+            axis.snap(axis.value);
+        }
+        assertTrue(LiveMirrorPolicy.stationaryPose(x, y, width, height, tilt, dx, dy));
+    }
+
+    @Test public void draggedOrTiltedCardIsNotStationaryEvenWithNoSpringMotion() {
+        StageMotion atRest = new StageMotion(0), offset = new StageMotion(0);
+        offset.snap(45);
+        assertFalse(offset.moving());
+        assertFalse(LiveMirrorPolicy.stationaryPose(atRest, atRest, atRest, atRest, offset, atRest, atRest));
+        assertFalse(LiveMirrorPolicy.stationaryPose(atRest, atRest, atRest, atRest, atRest, offset, atRest));
+        assertFalse(LiveMirrorPolicy.stationaryPose(atRest, atRest, atRest, atRest, atRest, atRest, offset));
     }
 
     @Test public void allowsSettledFlatPrimaryWindowOnApi33Plus() {

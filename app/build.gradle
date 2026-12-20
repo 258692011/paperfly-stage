@@ -7,8 +7,8 @@ android {
         applicationId 'cn.paperfly.workbench'
         minSdk 29
         targetSdk 34
-        versionCode 134
-        versionName '1.4.9'
+        versionCode 141
+        versionName '1.4.16'
         buildConfigField 'String', 'UPDATE_ORIGIN', '""'
     }
     buildFeatures { aidl true; buildConfig true }

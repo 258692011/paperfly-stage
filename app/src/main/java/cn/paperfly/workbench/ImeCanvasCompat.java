@@ -123,7 +123,8 @@ final class ImeCanvasCompat {
         }
 
         boolean sameGeometryPolicy(Resolution other) {
-            return other != null && scope == other.scope && clampHeightToDisplay == other.clampHeightToDisplay;
+            return other != null && scope == other.scope && clampHeightToDisplay == other.clampHeightToDisplay
+                    && (source == Source.USER_DISABLED) == (other.source == Source.USER_DISABLED);
         }
 
         @Override public boolean equals(Object other) {

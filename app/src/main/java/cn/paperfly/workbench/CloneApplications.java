@@ -19,7 +19,7 @@ import java.util.Set;
 
 @SuppressLint({"PrivateApi", "BlockedPrivateApi"})
 final class CloneApplications {
-    private static final class Profile {
+    static final class Profile {
         final int id;
         final String name;
         Profile(int id, String name) { this.id = id; this.name = name; }
@@ -82,6 +82,39 @@ final class CloneApplications {
         } catch (ReflectiveOperationException | RuntimeException unavailable) {
             return null;
         }
+    }
+
+    /** A primary-user launch needs explicit routing only if there is also a public clone entry. */
+    boolean hasCloneOf(String packageName) {
+        try {
+            Intent intent = AppLaunchEntries.launcherIntent().setPackage(packageName);
+            return anyPublicClone(profiles(), user -> {
+                for (ResolveInfo resolved : query(intent, user)) {
+                    ActivityInfo info = resolved.activityInfo;
+                    if (AppLaunchEntries.isPublicEntry(info) && packageName.equals(info.packageName)
+                            && info.applicationInfo.uid / 100000 == user) return true;
+                }
+                return false;
+            });
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            android.util.Log.w("WorkbenchLive", "Unable to verify companion clone", unavailable);
+            return false;
+        }
+    }
+
+    interface EntryQuery {
+        boolean hasPublicEntry(int user) throws ReflectiveOperationException;
+    }
+
+    static boolean anyPublicClone(List<Profile> profiles, EntryQuery query) {
+        for (Profile profile : profiles) {
+            try {
+                if (query.hasPublicEntry(profile.id)) return true;
+            } catch (ReflectiveOperationException | RuntimeException unavailable) {
+                // A removed or unavailable profile must not hide another clone of this package.
+            }
+        }
+        return false;
     }
 
     boolean isCloneUser(int userId) {

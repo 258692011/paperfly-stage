@@ -11,9 +11,12 @@ import static org.junit.Assert.*;
 
 public class WorkspaceRepositoryTest {
     private static final class Disk implements WorkspaceStorage {
-        String document,legacy="[\"a/.Main\",\"b/.Main\"]";int writes;boolean fail;
+        String document,legacy="[\"a/.Main\",\"b/.Main\"]";
+        java.util.Map<Integer,String> legacyParallel=Collections.emptyMap();
+        int writes;boolean fail;
         public String read(){return document;}
         public String legacyComponents(){return legacy;}
+        public java.util.Map<Integer,String> legacyParallelPresets(){return legacyParallel;}
         public void write(String value)throws IOException{if(fail)throw new IOException("Disk full");document=value;writes++;}
     }
     private final WorkspaceCodec codec=new WorkspaceCodec();
@@ -1009,6 +1012,44 @@ public class WorkspaceRepositoryTest {
         }
     }
 
+    @Test public void globalScopeNeedsAnExplicitSuccessfulWriteAndCanBeRevoked() throws Exception {
+        Disk disk = new Disk();
+        disk.document = codec.encode(codec.migrateLegacy("[\"a/.Main\"]").withDesktopGestures(DesktopGestures.ALL));
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        assertEquals(DesktopGestures.ALL, repo.load().desktopGestures);
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setDesktopGestures(DesktopGestures.ALL_GLOBAL_CORNER));
+        assertEquals(DesktopGestures.ALL, repo.load().desktopGestures);
+        assertEquals(DesktopGestures.ALL, new WorkspaceRepository(disk).load().desktopGestures);
+        disk.fail = false;
+        repo.setDesktopGestures(DesktopGestures.ALL_GLOBAL_CORNER);
+        WorkspaceRepository reopened = new WorkspaceRepository(disk);
+        assertEquals(DesktopGestures.ALL_GLOBAL_CORNER, reopened.load().desktopGestures);
+        reopened.setDesktopGestures(DesktopGestures.THREE_PINCH);
+        assertEquals(DesktopGestures.THREE_PINCH, new WorkspaceRepository(disk).load().desktopGestures);
+    }
+
+    @Test public void upgradingGlobalCornerDoesNotAuthorizePinchWithoutASuccessfulSave() throws Exception {
+        Disk disk = new Disk();
+        disk.document = developmentFixture(28).put("desktopGestures", "ALL_GLOBAL_CORNER").toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        assertEquals(DesktopGestures.CORNER, repo.load().desktopGestures.inApps());
+        String before = disk.document;
+        disk.fail = true;
+        DesktopGestures both = DesktopGestures.THREE_GLOBAL_CORNER_GLOBAL_PINCH;
+        assertThrows(IOException.class, () -> repo.setDesktopGestures(both));
+        assertEquals(before, disk.document);
+        assertEquals(DesktopGestures.CORNER, repo.load().desktopGestures.inApps());
+        disk.fail = false;
+        repo.setDesktopGestures(both);
+        WorkspaceRepository reopened = new WorkspaceRepository(disk);
+        assertEquals(DesktopGestures.CORNER_PINCH, reopened.load().desktopGestures.inApps());
+        reopened.setDesktopGestures(DesktopGestures.ALL_GLOBAL_PINCH);
+        assertEquals(DesktopGestures.PINCH, new WorkspaceRepository(disk).load().desktopGestures.inApps());
+        reopened.setDesktopGestures(DesktopGestures.ALL);
+        assertEquals(DesktopGestures.OFF, new WorkspaceRepository(disk).load().desktopGestures.inApps());
+    }
+
     @Test public void desktopGestureSchema25DropsOnlyRetiredEdgeAndNeverOptsIn() throws Exception {
         WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\"]");
         WorkspaceDefinition saved = seed.current.named("keep", "组合");
@@ -1036,8 +1077,191 @@ public class WorkspaceRepositoryTest {
             assertEquals(seed.current.cards.get(0).id, migrated.current.cards.get(0).id);
         }
         for (DesktopGestures mode : DesktopGestures.values()) {
-            assertEquals(mode, DesktopGestures.of(mode.three, mode.corner, mode.pinch));
+            assertEquals(mode, DesktopGestures.of(mode.three, mode.cornerScope, mode.pinchScope));
             assertEquals(mode, codec.decode(codec.encode(seed.withDesktopGestures(mode))).desktopGestures);
+        }
+    }
+
+    @Test public void dockPositionMigratesAndSurvivesRetriesAndOtherMenuChanges() throws Exception {
+        Disk disk = new Disk();
+        disk.document = developmentFixture(27).toString();
+        String original = disk.document;
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(original, disk.document);
+        disk.fail = false;
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(MenuPreferences.DockPosition.DEFAULT, migrated.menuPreferences.dockPosition);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        MenuPreferences.DockPosition saved = new MenuPreferences.DockPosition(true, 721);
+        MenuPreferences updated = new MenuPreferences(false, false, false, true, ScreenOnMode.PRIMARY, false, saved);
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(updated));
+        assertEquals(migrated.menuPreferences, repo.load().menuPreferences);
+        disk.fail = false;
+        repo.setMenuPreferences(updated);
+        assertEquals(saved, new WorkspaceRepository(disk).load().menuPreferences.dockPosition);
+        repo.setMenuPreferences(updated.withParallelMode(true).withRailKeepActive(true)
+                .withWorkspaceFullscreen(true).withTouchGesturesEnabled(false)
+                .withScreenOnMode(ScreenOnMode.VISIBLE).withPowerOverlay(true));
+        WorkspaceLibrary opened = new WorkspaceRepository(disk).load();
+        assertEquals(saved, opened.menuPreferences.dockPosition);
+        assertEquals("split", opened.current.cards.get(0).id);
+        assertEquals("preset", opened.saved.get(0).id);
+        assertEquals(2, opened.saved.get(0).cards.get(0).apps.size());
+    }
+
+    @Test public void gestureBuildsKeepScopeAndDefaultDockOnUpgrade() throws Exception {
+        for (int version : new int[]{28, 29}) {
+            DesktopGestures gestures = version == 28 ? DesktopGestures.ALL_GLOBAL_CORNER
+                    : DesktopGestures.THREE_GLOBAL_CORNER_GLOBAL_PINCH;
+            Disk disk = new Disk();
+            disk.document = developmentFixture(version).put("desktopGestures", gestures.name()).toString();
+            WorkspaceRepository repo = new WorkspaceRepository(disk);
+            WorkspaceLibrary migrated = repo.load();
+            assertEquals(MenuPreferences.DockPosition.DEFAULT, migrated.menuPreferences.dockPosition);
+            assertEquals(gestures, migrated.desktopGestures);
+            repo.setMenuPreferences(migrated.menuPreferences.withParallelMode(true));
+            assertEquals(gestures, new WorkspaceRepository(disk).load().desktopGestures);
+        }
+    }
+
+    @Test public void dualButtonPreviewKeepsPositionAndCannotOptIntoGlobalGestures() throws Exception {
+        JSONObject preview = developmentFixture(28).put("desktopGestures", "ALL");
+        JSONObject menu = preview.getJSONObject("menuPreferences");
+        menu.put("parallelDockRight", true);
+        rejectWithoutWriting(preview);
+        menu.put("parallelDockHeightPermille", 684);
+        Disk disk = new Disk();
+        disk.document = preview.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(preview.toString(), disk.document);
+        disk.fail = false;
+        assertEquals(DesktopGestures.ALL, repo.load().desktopGestures);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        WorkspaceLibrary reopened = new WorkspaceRepository(disk).load();
+        assertEquals(new MenuPreferences.DockPosition(true, 684), reopened.menuPreferences.dockPosition);
+        assertEquals("split", reopened.current.cards.get(0).id);
+        assertEquals(2, reopened.saved.get(0).cards.get(0).apps.size());
+        assertEquals(1, disk.writes);
+        rejectWithoutWriting(preview.put("desktopGestures", "ALL_GLOBAL_CORNER"));
+        rejectWithoutWriting(preview.put("desktopGestures", "ALL_GLOBAL_PINCH"));
+    }
+
+    @Test public void pinnedPreviewAndLayoutPreviewMigrateWithoutGrantingGlobalGestures() throws Exception {
+        JSONObject pinned = developmentFixture(29);
+        pinned.getJSONObject("menuPreferences").put("parallelMenusPinned", false)
+                .put("parallelDockRight", true).put("parallelDockHeightPermille", 200);
+        JSONObject layout = developmentFixture(WorkspaceCodec.SCHEMA_VERSION).put("schemaVersion", 28);
+        JSONObject menu = layout.getJSONObject("menuPreferences");
+        menu.remove("parallelDockRight");
+        menu.remove("parallelDockHeightPermille");
+        menu.remove("parallelMenusPinned");
+        layout.getJSONObject("current").getJSONObject("options")
+                .put("parallelVisibleCards", new org.json.JSONArray().put("split"));
+        layout.getJSONObject("parallelLayouts").getJSONObject("presets").put("2", "PAIR_TOP_BOTTOM");
+        for (JSONObject preview : new JSONObject[]{pinned, layout}) {
+            Disk disk = new Disk();
+            disk.document = preview.put("desktopGestures", "ALL").toString();
+            WorkspaceRepository repo = new WorkspaceRepository(disk);
+            disk.fail = true;
+            assertThrows(IOException.class, repo::load);
+            assertEquals(preview.toString(), disk.document);
+            disk.fail = false;
+            repo.load();
+            WorkspaceLibrary opened = new WorkspaceRepository(disk).load();
+            assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+            assertEquals(1, disk.writes);
+            assertEquals(DesktopGestures.ALL, opened.desktopGestures);
+            assertEquals("preset", opened.saved.get(0).id);
+            assertEquals(2, opened.saved.get(0).cards.get(0).apps.size());
+            if (preview == pinned) {
+                assertFalse(opened.menuPreferences.parallelMenusPinned);
+                assertEquals(new MenuPreferences.DockPosition(true, 200), opened.menuPreferences.dockPosition);
+            } else {
+                assertEquals(Collections.singletonList("split"), opened.current.options.parallelVisibleCards);
+                assertEquals("PAIR_TOP_BOTTOM", opened.parallelLayouts.presetFor(2));
+                assertTrue(opened.menuPreferences.parallelMenusPinned);
+            }
+            rejectWithoutWriting(preview.put("desktopGestures", "ALL_GLOBAL_CORNER"));
+            rejectWithoutWriting(preview.put("desktopGestures", "ALL_GLOBAL_PINCH"));
+            preview.put("desktopGestures", "OFF");
+        }
+        pinned.getJSONObject("menuPreferences").remove("parallelDockRight");
+        rejectWithoutWriting(pinned);
+        menu.put("parallelDockRight", true).put("parallelDockHeightPermille", 1);
+        rejectWithoutWriting(layout);
+        rejectWithoutWriting(developmentFixture(28).put("parallelLayouts", new JSONObject()));
+    }
+
+    @Test public void schema30KeepsDockAndGestureScopeWhenAddingLayoutsAndMenus() throws Exception {
+        JSONObject old = developmentFixture(30).put("desktopGestures", "THREE_GLOBAL_CORNER_GLOBAL_PINCH");
+        old.getJSONObject("menuPreferences").put("parallelDockRight", true)
+                .put("parallelDockHeightPermille", 885);
+        Disk disk = new Disk();
+        disk.document = old.toString();
+        disk.legacyParallel = Collections.singletonMap(4, "FOUR_LEFT_MAIN");
+        WorkspaceLibrary migrated = new WorkspaceRepository(disk).load();
+        assertTrue(migrated.menuPreferences.parallelMenusPinned);
+        assertEquals(new MenuPreferences.DockPosition(true, 885), migrated.menuPreferences.dockPosition);
+        assertEquals("FOUR_LEFT_MAIN", migrated.parallelLayouts.presetFor(4));
+        assertEquals(DesktopGestures.THREE_GLOBAL_CORNER_GLOBAL_PINCH, migrated.desktopGestures);
+    }
+
+    @Test public void invalidDockPositionProtectsOriginalDocument() throws Exception {
+        for (Object invalid : new Object[]{null, -1, 1001, 0.2, false, "23", JSONObject.NULL}) {
+            JSONObject json = developmentFixture(WorkspaceCodec.SCHEMA_VERSION);
+            json.getJSONObject("menuPreferences").put("parallelDockHeightPermille", invalid);
+            rejectWithoutWriting(json);
+        }
+        JSONObject json = developmentFixture(WorkspaceCodec.SCHEMA_VERSION);
+        json.getJSONObject("menuPreferences").put("parallelDockRight", 1);
+        rejectWithoutWriting(json);
+    }
+
+    @Test public void pinnedMenusMigrateFrom28AndSurviveOtherPreferencesAndRetries() throws Exception {
+        JSONObject old = developmentFixture(28);
+        old.getJSONObject("menuPreferences").put("parallelDockRight", true)
+                .put("parallelDockHeightPermille", 673).put("parallelMode", true);
+        Disk disk = new Disk();
+        String original = disk.document = old.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(original, disk.document);
+        disk.fail = false;
+        MenuPreferences migrated = repo.load().menuPreferences;
+        assertTrue(migrated.parallelMenusPinned);
+        assertTrue(migrated.parallelMode);
+        assertEquals(new MenuPreferences.DockPosition(true, 673), migrated.dockPosition);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        MenuPreferences off = migrated.withParallelMenusPinned(false);
+        assertNotEquals(migrated, off);
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(off));
+        assertEquals(migrated, repo.load().menuPreferences);
+        disk.fail = false;
+        repo.setMenuPreferences(off);
+        assertEquals(off, new WorkspaceRepository(disk).load().menuPreferences);
+        repo.setMenuPreferences(off.withParallelMode(false).withWorkspaceFullscreen(true)
+                .withScreenOnMode(ScreenOnMode.VISIBLE).withPowerOverlay(true)
+                .withRailKeepActive(true).withTouchGesturesEnabled(false));
+        WorkspaceLibrary reopened = new WorkspaceRepository(disk).load();
+        assertFalse(reopened.menuPreferences.parallelMenusPinned);
+        assertEquals(migrated.dockPosition, reopened.menuPreferences.dockPosition);
+        assertEquals("split", reopened.current.cards.get(0).id);
+        assertEquals("preset", reopened.saved.get(0).id);
+        assertEquals(2, reopened.saved.get(0).cards.get(0).apps.size());
+    }
+
+    @Test public void invalidPinnedMenusFieldProtectsOriginalDocument() throws Exception {
+        for (Object invalid : new Object[]{null, 0, "true", JSONObject.NULL}) {
+            JSONObject json = developmentFixture(WorkspaceCodec.SCHEMA_VERSION);
+            json.getJSONObject("menuPreferences").put("parallelMenusPinned", invalid);
+            rejectWithoutWriting(json);
         }
     }
 
@@ -1060,7 +1284,7 @@ public class WorkspaceRepositoryTest {
         assertEquals(before, disk.document);
         disk.fail = false;
         WorkspaceLibrary migrated = repo.load();
-        assertEquals(27, new JSONObject(disk.document).getInt("schemaVersion"));
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
         assertEquals(1, disk.writes);
         assertEquals(mode, migrated.menuPreferences.screenOnMode);
         assertEquals(gestures, migrated.desktopGestures);
@@ -1108,8 +1332,13 @@ public class WorkspaceRepositoryTest {
             verifyMigration(rail, ScreenOnMode.ALWAYS, DesktopGestures.OFF, flat, !flat);
         }
         for (DesktopGestures mode : DesktopGestures.values()) {
-            verifyMigration(developmentFixture(26).put("desktopGestures", mode.name()),
-                    ScreenOnMode.PRIMARY, mode, false, false);
+            for (int version : new int[]{26, 27, 28}) {
+                JSONObject input = developmentFixture(version).put("desktopGestures", mode.name());
+                if (mode.pinchScope == DesktopGestures.Scope.GLOBAL
+                        || (version < 28 && mode.cornerScope == DesktopGestures.Scope.GLOBAL))
+                    rejectWithoutWriting(input);
+                else verifyMigration(input, ScreenOnMode.PRIMARY, mode, false, false);
+            }
         }
         JSONObject combined = developmentFixture(25);
         JSONObject menu = combined.getJSONObject("menuPreferences");
@@ -1160,8 +1389,208 @@ public class WorkspaceRepositoryTest {
                 }
             }
         }
-        for (Object version : new Object[]{28, "27", 27.5, 4294967323L}) {
-            rejectWithoutWriting(developmentFixture(27).put("schemaVersion", version));
+        for (Object version : new Object[]{WorkspaceCodec.SCHEMA_VERSION + 1, "28", 28.5, 4294967323L}) {
+            rejectWithoutWriting(developmentFixture(WorkspaceCodec.SCHEMA_VERSION).put("schemaVersion", version));
+        }
+    }
+
+    @Test public void schema27MigratesParallelLayoutsPersistsRatiosAndProtectsSavedRecipes() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\",\"c/.Main\",\"d/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("saved-parallel", "办公组合");
+        JSONObject schema27 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(seed.withSaved(Collections.singletonList(saved)))), 27);
+        assertFalse(schema27.has("parallelLayouts"));
+
+        Disk disk = new Disk();
+        disk.document = schema27.toString();
+        java.util.Map<Integer, String> legacyPresets = new java.util.LinkedHashMap<>();
+        legacyPresets.put(3, "THREE_BOTTOM_MAIN");
+        legacyPresets.put(4, "INVALID_LEGACY_PRESET");
+        disk.legacyParallel = legacyPresets;
+
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(schema27.toString(), disk.document);
+        disk.fail = false;
+
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        assertEquals("THREE_BOTTOM_MAIN", migrated.parallelLayouts.presetFor(3));
+        assertNull(migrated.parallelLayouts.presetFor(4));
+
+        ParallelLayoutPreferences custom = migrated.parallelLayouts
+                .withPreset(2, "PAIR_TOP_BOTTOM")
+                .withPreset(4, "FOUR_GRID")
+                .withFractions("THREE_BOTTOM_MAIN", new float[]{0.44f, 0.31f, 0.5f, 2f / 3f, 2f / 3f})
+                .withFractions("FOUR_GRID", new float[]{0.38f, 0.62f, 0.34f, 2f / 3f, 2f / 3f})
+                .withFractions("FOUR_TOP_THREE", new float[]{0.25f, 0.36f, 0.5f, 0.72f, 2f / 3f});
+        String beforeFailure = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setParallelLayouts(custom));
+        assertEquals(beforeFailure, disk.document);
+        assertEquals("THREE_BOTTOM_MAIN", repo.load().parallelLayouts.presetFor(3));
+
+        disk.fail = false;
+        repo.setParallelLayouts(custom);
+        repo.saveCurrent(migrated.current);
+
+        WorkspaceLibrary reopened = new WorkspaceRepository(disk).load();
+        assertEquals(custom, reopened.parallelLayouts);
+        assertEquals("PAIR_TOP_BOTTOM", reopened.parallelLayouts.presetFor(2));
+        assertEquals("THREE_BOTTOM_MAIN", reopened.parallelLayouts.presetFor(3));
+        assertEquals("FOUR_GRID", reopened.parallelLayouts.presetFor(4));
+        assertArrayEquals(new float[]{0.44f, 0.31f, 0.5f, 2f / 3f, 2f / 3f},
+                reopened.parallelLayouts.fractionsFor("THREE_BOTTOM_MAIN"), 0.0001f);
+        assertArrayEquals(new float[]{0.38f, 0.62f, 0.34f, 2f / 3f, 2f / 3f},
+                reopened.parallelLayouts.fractionsFor("FOUR_GRID"), 0.0001f);
+        assertArrayEquals(new float[]{0.25f, 0.36f, 0.5f, 0.72f, 2f / 3f},
+                reopened.parallelLayouts.fractionsFor("FOUR_TOP_THREE"), 0.0001f);
+        assertEquals(saved.id, reopened.saved.get(0).id);
+        assertEquals(4, reopened.saved.get(0).cards.size());
+
+        // Corrupt parallelLayouts documents must be rejected without rewriting the file.
+        String validDoc = disk.document;
+        JSONObject missingLayouts = new JSONObject(validDoc);
+        missingLayouts.remove("parallelLayouts");
+        JSONObject badTileCountKey = new JSONObject(validDoc);
+        badTileCountKey.getJSONObject("parallelLayouts").getJSONObject("presets").put("5", "FOUR_GRID");
+        JSONObject mismatchedPreset = new JSONObject(validDoc);
+        mismatchedPreset.getJSONObject("parallelLayouts").getJSONObject("presets").put("3", "FOUR_GRID");
+        JSONObject badFractionLen = new JSONObject(validDoc);
+        badFractionLen.getJSONObject("parallelLayouts").getJSONObject("fractions")
+                .put("FOUR_GRID", new org.json.JSONArray().put(0.5).put(0.5));
+        JSONObject badFractionType = new JSONObject(validDoc);
+        badFractionType.getJSONObject("parallelLayouts").getJSONObject("fractions")
+                .put("FOUR_GRID", new org.json.JSONArray().put("0.5").put(0.5).put(0.5).put(0.66).put(0.66));
+        JSONObject outOfRange = new JSONObject(validDoc);
+        outOfRange.getJSONObject("parallelLayouts").getJSONObject("fractions")
+                .put("FOUR_GRID", new org.json.JSONArray().put(0.95).put(0.5).put(0.5).put(0.66).put(0.66));
+        JSONObject invertedTri = new JSONObject(validDoc);
+        invertedTri.getJSONObject("parallelLayouts").getJSONObject("fractions")
+                .put("THREE_COLUMNS", new org.json.JSONArray().put(0.50).put(0.5).put(0.5).put(0.52).put(0.66));
+
+        for (JSONObject bad : Arrays.asList(missingLayouts, badTileCountKey, mismatchedPreset,
+                badFractionLen, badFractionType, outOfRange, invertedTri)) {
+            rejectWithoutWriting(bad);
+        }
+    }
+
+    @Test public void parallelVisibleCardsAndAtomicSwapPersistAndIgnoreCorruptLegacyOnCurrentSchema() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\",\"c/.Main\",\"d/.Main\",\"e/.Main\"]");
+        java.util.List<WorkspaceCard> cards = seed.current.cards;
+        java.util.List<String> threeVisible = Arrays.asList(cards.get(0).id, cards.get(1).id, cards.get(2).id);
+        WorkspaceDefinition withVisible = seed.current.withOptions(
+                seed.current.options.parallelVisibleCards(threeVisible));
+
+        Disk disk = new Disk();
+        disk.document = codec.encode(seed.withCurrent(withVisible));
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        WorkspaceLibrary loaded = repo.load();
+        assertEquals(threeVisible, loaded.current.options.parallelVisibleCards);
+
+        // Saved recipes strip session-only parallelVisibleCards.
+        WorkspaceDefinition recipe = repo.saveAs(loaded.current, "五应用组合");
+        assertTrue(recipe.options.parallelVisibleCards.isEmpty());
+        assertEquals(threeVisible, repo.load().current.options.parallelVisibleCards);
+
+        // Removing a card prunes it from parallelVisibleCards automatically.
+        WorkspaceDefinition pruned = loaded.current.withCards(Arrays.asList(cards.get(0), cards.get(2), cards.get(4)));
+        assertEquals(Arrays.asList(cards.get(0).id, cards.get(2).id), pruned.options.parallelVisibleCards);
+
+        // Atomic swap commit: failure must preserve BOTH old card order and old parallelLayouts.
+        java.util.List<WorkspaceCard> swappedCards = Arrays.asList(cards.get(1), cards.get(2), cards.get(0), cards.get(3), cards.get(4));
+        WorkspaceDefinition swappedCurrent = loaded.current.withCards(swappedCards)
+                .withOptions(loaded.current.options.parallelVisibleCards(
+                        Arrays.asList(cards.get(1).id, cards.get(2).id, cards.get(0).id)));
+        ParallelLayoutPreferences mirroredLayouts = loaded.parallelLayouts
+                .withPreset(3, "THREE_RIGHT_MAIN")
+                .withFractions("THREE_RIGHT_MAIN", new float[]{0.64f, 0.35f, 0.5f, 2f / 3f, 2f / 3f});
+        String beforeAtomicFail = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.saveCurrentAndParallelLayouts(swappedCurrent, mirroredLayouts));
+        assertEquals(beforeAtomicFail, disk.document);
+        WorkspaceLibrary afterFailReload = new WorkspaceRepository(disk).load();
+        assertEquals(cards.get(0).id, afterFailReload.current.cards.get(0).id);
+        assertNull(afterFailReload.parallelLayouts.presetFor(3));
+
+        // Atomic swap commit succeeds together when disk recovers.
+        disk.fail = false;
+        repo.saveCurrentAndParallelLayouts(swappedCurrent, mirroredLayouts);
+        WorkspaceLibrary afterSuccessReload = new WorkspaceRepository(disk).load();
+        assertEquals(cards.get(1).id, afterSuccessReload.current.cards.get(0).id);
+        assertEquals(Arrays.asList(cards.get(1).id, cards.get(2).id, cards.get(0).id),
+                afterSuccessReload.current.options.parallelVisibleCards);
+        assertEquals("THREE_RIGHT_MAIN", afterSuccessReload.parallelLayouts.presetFor(3));
+        assertArrayEquals(new float[]{0.64f, 0.35f, 0.5f, 2f / 3f, 2f / 3f},
+                afterSuccessReload.parallelLayouts.fractionsFor("THREE_RIGHT_MAIN"), 0.0001f);
+
+        // Valid current document must NOT touch legacy parallel preferences even if legacy storage throws.
+        String validCurrentSchema = disk.document;
+        WorkspaceStorage throwingLegacyStorage = new WorkspaceStorage() {
+            @Override public String read() { return validCurrentSchema; }
+            @Override public void write(String document) {}
+            @Override public String legacyComponents() { return "[]"; }
+            @Override public java.util.Map<Integer, String> legacyParallelPresets() {
+                throw new ClassCastException("Corrupt legacy preference type");
+            }
+        };
+        WorkspaceLibrary cleanReload = new WorkspaceRepository(throwingLegacyStorage).load();
+        assertEquals("THREE_RIGHT_MAIN", cleanReload.parallelLayouts.presetFor(3));
+
+        // Corrupt parallelVisibleCards (unknown card ID / non-string / too many) must be rejected without writing.
+        JSONObject unknownCard = new JSONObject(validCurrentSchema);
+        unknownCard.getJSONObject("current").getJSONObject("options")
+                .put("parallelVisibleCards", new org.json.JSONArray().put("nonexistent-card"));
+        JSONObject nonStringVisible = new JSONObject(validCurrentSchema);
+        nonStringVisible.getJSONObject("current").getJSONObject("options")
+                .put("parallelVisibleCards", new org.json.JSONArray().put(123));
+        JSONObject missingVisibleField = new JSONObject(validCurrentSchema);
+        missingVisibleField.getJSONObject("current").getJSONObject("options").remove("parallelVisibleCards");
+        for (JSONObject bad : Arrays.asList(unknownCard, nonStringVisible, missingVisibleField)) {
+            rejectWithoutWriting(bad);
+        }
+
+        // Actively importing recent apps clears stale parallelVisibleCards so imported apps lead the parallel view;
+        // empty import leaves parallelVisibleCards untouched.
+        WorkspaceDefinition noImport = cn.paperfly.workbench.model.RecentWorkspace.merge(
+                afterSuccessReload.current, Collections.emptyList());
+        assertEquals(afterSuccessReload.current.options.parallelVisibleCards, noImport.options.parallelVisibleCards);
+        WorkspaceDefinition imported = repo.enterRecent(Arrays.asList("f/.Main", "g/.Main"));
+        assertTrue(imported.options.parallelVisibleCards.isEmpty());
+        assertEquals("f/f.Main", imported.cards.get(0).apps.get(0).component);
+        assertEquals("g/g.Main", imported.cards.get(1).apps.get(0).component);
+    }
+    @Test public void schema24DefaultsToPerspectiveAndFlatDraftIsIsolated() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("keep-tilt","工作");
+        JSONObject old = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(seed.withSaved(Collections.singletonList(saved)))),24);
+        Disk disk = new Disk();
+        disk.document = old.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class,repo::load);
+        assertEquals(old.toString(),disk.document);
+        disk.fail = false;
+        WorkspaceLibrary migrated = repo.load();
+        assertFalse(migrated.current.style.flatRail);
+        WorkspaceStyle flat = new WorkspaceStyle(0,0,0,153,260,.35f,false,0,1,"",0,true,
+                WorkspaceStyle.RailEdge.TOP,false,WorkspaceStyle.RailEdge.SIDE,true);
+        repo.saveCurrent(migrated.current.withStyle(flat.withCardMode(1).withAspectRatio(1.5f)
+                .withRailHidden(true).withRailPosition(false,false,true)));
+        WorkspaceLibrary loaded = new WorkspaceRepository(disk).load();
+        assertTrue(loaded.current.style.flatRail);
+        assertFalse(loaded.saved.get(0).style.flatRail);
+        assertEquals(saved.id,loaded.saved.get(0).id);
+        assertEquals(seed.current.cards.get(0).id,loaded.current.cards.get(0).id);
+        for(Object invalid : new Object[]{null,"true",1}) {
+            JSONObject bad = new JSONObject(disk.document);
+            bad.getJSONObject("current").getJSONObject("style").put("flatRail",invalid);
+            Disk broken = new Disk();
+            broken.document = bad.toString();
+            assertThrows(IOException.class,()->new WorkspaceRepository(broken).load());
+            assertEquals(0,broken.writes);
         }
     }
 }

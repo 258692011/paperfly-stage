@@ -23,6 +23,8 @@ public final class BridgeProvider extends ContentProvider {
             if (service == null || !"cn.paperfly.workbench.IWorkbenchService".equals(service.getInterfaceDescriptor()))
                 throw new SecurityException("Unexpected service interface");
             BridgeState.AttachResult result = BridgeState.attach(service, uid, extras.getString("root_request"));
+            if (uid == 2000 && result == BridgeState.AttachResult.ATTACHED)
+                DesktopGestureSettings.attached(getContext());
             response.putBoolean("attached", result == BridgeState.AttachResult.ATTACHED);
             response.putBoolean("pending", result == BridgeState.AttachResult.PENDING);
             response.putBoolean("in_use", result == BridgeState.AttachResult.IN_USE);

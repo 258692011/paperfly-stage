@@ -3,6 +3,7 @@ package cn.paperfly.workbench;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -78,6 +79,43 @@ final class StageControls extends FrameLayout {
         menuButton.addView(icon, new FrameLayout.LayoutParams(dp(ICON_DP), dp(ICON_DP), Gravity.CENTER));
         strip.addView(menuButton, actionSize());
         addView(strip, new LayoutParams(-2, dp(STRIP_HEIGHT_DP), Gravity.CENTER));
+    }
+
+    /** Keep both actions inside the rail, including the narrow icon-only layout. */
+    static View phoneActions(Context context, Runnable menu, Runnable physical) {
+        LinearLayout pair = new LinearLayout(context);
+        pair.setOrientation(LinearLayout.VERTICAL);
+        pair.setGravity(Gravity.CENTER);
+        addActionDivider(pair);
+        pair.setClipToOutline(true);
+        pair.setBackground(WorkbenchUi.glass(context, StageLayout.ACTION_BUTTON_DP / 2f));
+        pair.setElevation(WorkbenchUi.dp(context, 4));
+        ImageButton open = action(context, WorkbenchIcon.Kind.MENU, R.string.stage_menu_description, menu);
+        ImageButton move = action(context, WorkbenchIcon.Kind.PHYSICAL_SCREEN, R.string.stage_physical, physical);
+        pair.addView(open, new LinearLayout.LayoutParams(-1, 0, 1));
+        pair.addView(move, new LinearLayout.LayoutParams(-1, 0, 1));
+        return pair;
+    }
+
+    static void addActionDivider(LinearLayout pair) {
+        Context context = pair.getContext();
+        int length = WorkbenchUi.dp(context, 20);
+        int thickness = Math.max(1, WorkbenchUi.dp(context, .75f));
+        GradientDrawable divider = WorkbenchUi.shape(context, WorkbenchUi.RIM, 1);
+        if (pair.getOrientation() == LinearLayout.VERTICAL) divider.setSize(length, thickness);
+        else divider.setSize(thickness, length);
+        pair.setForegroundGravity(Gravity.CENTER);
+        pair.setForeground(divider);
+    }
+
+    static ImageButton action(Context context, WorkbenchIcon.Kind icon, int label, Runnable command) {
+        ImageButton button = WorkbenchUi.iconButton(context, icon, context.getString(label));
+        button.setBackground(WorkbenchUi.touch(context, 0, 20));
+        button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int padding = WorkbenchUi.dp(context, 10);
+        button.setPadding(0, padding, 0, padding);
+        button.setOnClickListener(view -> command.run());
+        return button;
     }
 
     View menuAnchor() { return strip; }

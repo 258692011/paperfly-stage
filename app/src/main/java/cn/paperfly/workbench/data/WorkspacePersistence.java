@@ -7,6 +7,7 @@ import cn.paperfly.workbench.model.AppDisplayProfile;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
 import cn.paperfly.workbench.model.MenuPreferences;
 import cn.paperfly.workbench.model.DesktopGestures;
+import cn.paperfly.workbench.model.ParallelLayoutPreferences;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceDefinition;
 import cn.paperfly.workbench.model.WorkspaceLibrary;
@@ -108,6 +109,25 @@ public final class WorkspacePersistence {
     }
     public void setMenuPreferences(MenuPreferences preferences, Consumer<WorkspaceLibrary> done, Consumer<String> failed) {
         submit(() -> repository.setMenuPreferences(preferences), done, failed);
+    }
+    public void setParallelLayouts(ParallelLayoutPreferences layouts, Consumer<WorkspaceLibrary> done, Consumer<String> failed) {
+        submit(() -> repository.setParallelLayouts(layouts), done, failed);
+    }
+    public void saveCurrentAndParallelLayouts(WorkspaceDefinition current, ParallelLayoutPreferences layouts,
+                                              Consumer<WorkspaceLibrary> done, Consumer<String> failed) {
+        main.removeCallbacks(flushCurrentTask);
+        synchronized (pendingLock) {
+            pendingCurrent = null;
+            pendingCurrentFailed = null;
+        }
+        storage.execute(() -> {
+            try {
+                WorkspaceLibrary updated = repository.saveCurrentAndParallelLayouts(current, layouts);
+                main.post(() -> done.accept(updated));
+            } catch (IOException error) {
+                main.post(() -> failed.accept(error.getMessage()));
+            }
+        });
     }
     public void saveAs(WorkspaceDefinition current,String name,Consumer<WorkspaceDefinition> done,Consumer<String> failed){submit(()->repository.saveAs(current,name),done,failed);}
     public void activate(String id,Consumer<WorkspaceDefinition> done,Consumer<String> failed){submit(()->repository.activate(id),done,failed);}

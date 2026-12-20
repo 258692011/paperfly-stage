@@ -2,6 +2,7 @@ package cn.paperfly.workbench;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 
 /** Selects existing workspace cards for the session's tiled view. */
@@ -25,15 +26,57 @@ final class ParallelSession {
 
     private List<String> available = Collections.emptyList();
     private final List<String> visible = new ArrayList<>(MAX_VISIBLE);
+    private List<String> restoreTargets;
+
+    void beginRestore(List<String> savedVisibleCardIds) {
+        if (savedVisibleCardIds == null || savedVisibleCardIds.isEmpty()) {
+            restoreTargets = null;
+            return;
+        }
+        List<String> targets = new ArrayList<>(Math.min(MAX_VISIBLE, savedVisibleCardIds.size()));
+        for (String cardId : savedVisibleCardIds) {
+            if (cardId != null && !cardId.isEmpty() && !targets.contains(cardId)) {
+                targets.add(cardId);
+                if (targets.size() == MAX_VISIBLE) break;
+            }
+        }
+        restoreTargets = targets.isEmpty() ? null : targets;
+    }
+
+    void finishRestore() {
+        if (restoreTargets == null) return;
+        restoreTargets = null;
+        if (visible.isEmpty() && !available.isEmpty()) {
+            for (String cardId : available) {
+                visible.add(cardId);
+                if (visible.size() == MAX_VISIBLE) break;
+            }
+        }
+    }
 
     void sync(List<String> orderedCardIds) {
+        sync(orderedCardIds, null);
+    }
+
+    // Register a replacement for loading without taking a vacant tile before it is ready.
+    void sync(List<String> orderedCardIds, String pendingReplacement) {
         if (available.equals(orderedCardIds)) return;
         List<String> previouslyAvailable = available;
         available = new ArrayList<>(orderedCardIds);
+        if (restoreTargets != null) {
+            visible.clear();
+            for (String cardId : restoreTargets) {
+                if (available.contains(cardId) && !visible.contains(cardId)) {
+                    visible.add(cardId);
+                    if (visible.size() == MAX_VISIBLE) break;
+                }
+            }
+            return;
+        }
         visible.retainAll(available);
         for (String cardId : available) {
             if (visible.size() == MAX_VISIBLE) break;
-            if (!previouslyAvailable.contains(cardId) && !visible.contains(cardId)) visible.add(cardId);
+            if (!cardId.equals(pendingReplacement) && !previouslyAvailable.contains(cardId) && !visible.contains(cardId)) visible.add(cardId);
         }
         if (visible.isEmpty() && !available.isEmpty()) visible.add(available.get(0));
     }
@@ -41,6 +84,11 @@ final class ParallelSession {
     void clear() {
         available = Collections.emptyList();
         visible.clear();
+        restoreTargets = null;
+    }
+
+    boolean matchesVisible(List<String> expected) {
+        return expected != null && visible.equals(expected);
     }
 
     int indexOf(String cardId) {
@@ -105,6 +153,15 @@ final class ParallelSession {
         if (sourceSlot == targetSlot) return false;
         if (sourceSlot < 0) visible.set(targetSlot, cardId);
         else Collections.swap(visible, sourceSlot, targetSlot);
+        return true;
+    }
+
+    boolean reorderVisible(List<String> orderedVisibleCardIds) {
+        if (orderedVisibleCardIds == null || orderedVisibleCardIds.size() != visible.size()) return false;
+        if (visible.equals(orderedVisibleCardIds)) return false;
+        if (!new HashSet<>(visible).equals(new HashSet<>(orderedVisibleCardIds))) return false;
+        visible.clear();
+        visible.addAll(orderedVisibleCardIds);
         return true;
     }
 }

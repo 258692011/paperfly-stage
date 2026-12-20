@@ -87,11 +87,12 @@ final class StageReenterPolicy {
      * Only a verified post-reclaim frame may cancel the {@link #POST_RECLAIM_OPAQUE_FALLBACK_MS}
      * backing protection early; unverifiable frames keep protection until the fallback expires.
      */
-    static boolean shouldClearPostReclaimOnFrame(
-            boolean postReclaimPending,
-            long frameTimestampNanos,
-            long postReclaimThresholdNanos) {
-        return postReclaimPending && isVerifiedPostThresholdFrame(frameTimestampNanos, postReclaimThresholdNanos);
+    static boolean canRevealReclaimedFrame(boolean physicalPreview, boolean enterComplete,
+            long frameTimestampNanos, long postReclaimThresholdNanos) {
+        // A task moving back from display 0 may still belong to the system transition.
+        // Its virtual display can emit timestamped empty buffers until that transition ends.
+        return (!physicalPreview || enterComplete)
+                && isVerifiedPostThresholdFrame(frameTimestampNanos, postReclaimThresholdNanos);
     }
 
     /**

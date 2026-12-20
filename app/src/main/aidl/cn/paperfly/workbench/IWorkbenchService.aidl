@@ -42,5 +42,10 @@ interface IWorkbenchService {
     Bundle openLiveWindowOnPhysicalDisplay(int displayId, IBinder session) = 34;
     Bundle liveStageWindows(IBinder session) = 35;
     SurfaceControl mirrorLiveDisplay(int displayId, float cornerRadiusPx, IBinder session) = 36;
+    boolean configureDesktopGestures(boolean three, boolean edge, IBinder owner) = 37;
+    boolean setDesktopEntryGestures(boolean three, boolean corner, boolean pinch, IBinder owner) = 38;
+    // ID 39 was used by NAS 1.4.11-1.4.13. Keep it reserved.
+    boolean setGlobalCornerGesture(boolean three, boolean pinch, IBinder owner) = 40;
+    boolean setGlobalPinchGesture(boolean three, boolean corner, boolean globalCorner, IBinder owner) = 41;
     void destroy() = 16777114;
 }

@@ -80,8 +80,10 @@ final class WindowCloseValidation {
         later(350,()->{
             WorkbenchDialog dialog=(WorkbenchDialog)field(activity,"activeDialog");require(dialog!=null&&dialog.isShowing(),"Divider "+boundary+" tap opens actions");
             for(int i=0;i<card.apps.size();i++){
-                String label="关闭 "+field(window(card.apps.get(i).id),"name")+" 窗口";
-                require((find(dialog.body,label)!=null)==(i==boundary||i==boundary+1),"Divider "+boundary+" targets only its adjacent member "+i);
+                String name=String.valueOf(field(window(card.apps.get(i).id),"name"));
+                boolean adjacent=i==boundary||i==boundary+1;
+                require((find(dialog.body,"拆分 "+name+" 为独立应用")!=null)==adjacent,"Divider "+boundary+" detach targets only its adjacent member "+i);
+                require((find(dialog.body,"关闭 "+name+" 窗口")!=null)==adjacent,"Divider "+boundary+" targets only its adjacent member "+i);
             }
             same("Divider menu");require(slots().primary()==focus&&draft().snapshot()==before,"Opening actions preserves focus and draft");
             result.put("phase","menu-open-"+boundary);save();later(1200,()->{dialog.onBackPressed();later(250,()->{

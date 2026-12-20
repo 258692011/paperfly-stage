@@ -57,6 +57,9 @@ final class HostModalSurface {
                 Math.min(w,screen.right-safe.right-origin[0]),Math.min(h,screen.bottom-Math.max(safe.bottom,keyboard)-origin[1]));
     }
     void place(int width,int height,Rect safe,View anchor){
+        place(width,height,safe,anchor,false);
+    }
+    void place(int width,int height,Rect safe,View anchor,boolean centerAnchor){
         int gap=WorkbenchUi.dp(panel.getContext(),16);
         FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)panel.getLayoutParams();
         int x,y;
@@ -67,8 +70,15 @@ final class HostModalSurface {
             x=safe.left+(safe.width()-width)/2;y=safe.top+(safe.height()-height)/2;
             if(anchor!=null&&anchor.isAttachedToWindow()&&anchor.isShown()&&anchor.getWidth()>0&&anchor.getHeight()>0){
                 int[] a=new int[2],o=new int[2];anchor.getLocationOnScreen(a);host.getLocationOnScreen(o);
-                x=Math.max(safe.left+gap,Math.min(a[0]-o[0],safe.right-width-gap));
-                y=Math.max(safe.top+gap,Math.min(a[1]+anchor.getHeight()-o[1]+gap/2,safe.bottom-height-gap));
+                if(centerAnchor){
+                    int cx=a[0]+anchor.getWidth()/2-o[0];
+                    int cy=a[1]+anchor.getHeight()/2-o[1];
+                    x=Math.max(safe.left+gap,Math.min(cx-width/2,safe.right-width-gap));
+                    y=Math.max(safe.top+gap,Math.min(cy-height/2,safe.bottom-height-gap));
+                }else{
+                    x=Math.max(safe.left+gap,Math.min(a[0]-o[0],safe.right-width-gap));
+                    y=Math.max(safe.top+gap,Math.min(a[1]+anchor.getHeight()-o[1]+gap/2,safe.bottom-height-gap));
+                }
             }
             positioned=true;placedSafe.set(safe);
         }

@@ -2,6 +2,8 @@ package android.view;
 
 /** Test-only double for AOSP hidden InputWindowHandle. */
 public class InputWindowHandle {
+    public String packageName;
+    public int ownerUid;
     public int displayId;
     public int inputConfig;
     public int layoutParamsFlags;

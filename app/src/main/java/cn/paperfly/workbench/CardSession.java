@@ -65,6 +65,22 @@ final class CardSession {
         cards.remove(fromIndex);cards.add(toIndex,card);
         draft.replace(draft.snapshot().withCards(cards));return true;
     }
+    /** Persist parallel tile arrangement by placing visible cards first while keeping hidden/unavailable cards intact. */
+    boolean orderCardsFront(List<String> frontCardIds){
+        if(draft==null||frontCardIds==null||frontCardIds.isEmpty())return false;
+        List<WorkspaceCard> current=draft.snapshot().cards;
+        List<WorkspaceCard> remaining=new ArrayList<>(current);
+        List<WorkspaceCard> ordered=new ArrayList<>(current.size());
+        for(String id:frontCardIds){
+            for(int i=0;i<remaining.size();i++){
+                if(remaining.get(i).id.equals(id)){ordered.add(remaining.remove(i));break;}
+            }
+        }
+        ordered.addAll(remaining);
+        if(ordered.equals(current))return false;
+        draft.replace(draft.snapshot().withCards(ordered));
+        return true;
+    }
     void mergeIntoPrimary(int id){
         WorkspaceCard other=card(id),main=card(primary());if(other==null||main==null||other.id.equals(main.id))return;
         List<AppTarget> apps=new ArrayList<>(main.apps);apps.addAll(other.apps);

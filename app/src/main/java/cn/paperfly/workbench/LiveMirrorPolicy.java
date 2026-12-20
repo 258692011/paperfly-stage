@@ -77,6 +77,17 @@ final class LiveMirrorPolicy {
         return dragArmed || (tracking && axis != RailGesture.NONE);
     }
 
+    // Side cards can scroll, spring back or fly out while the primary stays put. Check
+    // targets as well as the current pose: a newly retargeted swap hasn't stepped yet,
+    // and a finger-tracked offset can be snapped to a non-zero value with zero velocity.
+    static boolean stationaryPose(StageMotion x, StageMotion y, StageMotion width, StageMotion height,
+            StageMotion tilt, StageMotion sweep, StageMotion sweepY) {
+        return !x.moving() && !y.moving() && !width.moving() && !height.moving()
+                && !tilt.moving() && tilt.value == 0
+                && !sweep.moving() && sweep.value == 0
+                && !sweepY.moving() && sweepY.value == 0;
+    }
+
     static boolean shouldMirror(Inputs in) {
         if (in == null) return false;
         if (in.sdkInt < MIN_SDK || !in.mirrorSupported) return false;

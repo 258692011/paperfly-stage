@@ -9,10 +9,14 @@ import android.graphics.drawable.Drawable;
 
 /** A shared 24-unit grid with refined optical stroke weight and distinct product icons. */
 final class WorkbenchIcon extends Drawable {
-    enum Kind { BACK, MORE, CLOSE, FULLSCREEN, APPS, COLLECTION, APPEARANCE, SPLIT, MEMORY,
+    enum Kind { BACK, MORE, CLOSE, FULLSCREEN, DOCK_APPS, APPS, COLLECTION, APPEARANCE, SPLIT, SPLIT_HORIZONTAL, MEMORY,
         REMOVE, EXIT, PLUS, CHECK, NEXT, SAVE, RENAME, SHORTCUT, TRASH, IMAGE, MENU, SWITCH_MODE, MULTITASK, LAYOUT_GRID,
         FOLDER, SEARCH, SORT, CHEVRON_DOWN, LIVE, DOCK, KEYBOARD, RESIZE, SCREEN_ON, SIDEBAR, PHYSICAL_SCREEN,
         RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE }
+    private static final float[] EXPAND_ARROWS = {
+        13.5f,10.5f,17,7,  13.5f,7,17,7,  17,7,17,10.5f,
+        10.5f,13.5f,7,17,  7,13.5f,7,17,  7,17,10.5f,17
+    };
     private final Kind kind;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path=new Path();
@@ -47,6 +51,14 @@ final class WorkbenchIcon extends Drawable {
                 canvas.drawLine(3.2f,12,5.6f,12,paint);canvas.drawLine(18.4f,12,20.8f,12,paint);
                 canvas.drawLine(5.8f,5.8f,7.5f,7.5f,paint);canvas.drawLine(16.5f,16.5f,18.2f,18.2f,paint);
                 canvas.drawLine(18.2f,5.8f,16.5f,7.5f,paint);canvas.drawLine(7.5f,16.5f,5.8f,18.2f,paint);
+                break;
+            case DOCK_APPS:
+                paint.setStyle(Paint.Style.FILL);
+                for (int i=0;i<3;i++) {
+                    float left=2.1f+7.3f*i;
+                    canvas.drawRoundRect(left,6.6f,left+5.2f,12.1f,1.55f,1.55f,paint);
+                }
+                canvas.drawRoundRect(2.3f,15.85f,21.7f,17.95f,1,1,paint);
                 break;
             case DOCK:
                 canvas.drawRoundRect(3.5f,14,20.5f,20,3,3,paint);
@@ -98,6 +110,7 @@ final class WorkbenchIcon extends Drawable {
             case CHEVRON_DOWN: line(canvas,6.5f,9.5f,12,15,17.5f,9.5f);break;
             case APPEARANCE: canvas.drawCircle(12,12,8,paint);paint.setStyle(Paint.Style.FILL);canvas.drawArc(4,4,20,20,-90,180,true,paint);break;
             case SPLIT: canvas.drawRoundRect(3.5f,5,20.5f,19,2.5f,2.5f,paint);canvas.drawLine(11.5f,5,11.5f,19,paint);break;
+            case SPLIT_HORIZONTAL: canvas.drawRoundRect(3.5f,5,20.5f,19,2.5f,2.5f,paint);canvas.drawLine(3.5f,12,20.5f,12,paint);break;
             case MEMORY: canvas.drawRoundRect(6,6,18,18,2.2f,2.2f,paint);canvas.drawRoundRect(9.5f,9.5f,14.5f,14.5f,1,1,paint);for(int x=8;x<=16;x+=4){canvas.drawLine(x,3,x,6,paint);canvas.drawLine(x,18,x,21,paint);canvas.drawLine(3,x,6,x,paint);canvas.drawLine(18,x,21,x,paint);}break;
             case REMOVE: canvas.drawRoundRect(4,5,20,19,2.5f,2.5f,paint);canvas.drawLine(8,12,16,12,paint);break;
             case EXIT: line(canvas,10,4.5f,4.5f,4.5f,4.5f,19.5f,10,19.5f);canvas.drawLine(10,12,20.5f,12,paint);line(canvas,16.5f,8,20.5f,12,16.5f,16);break;
@@ -109,10 +122,9 @@ final class WorkbenchIcon extends Drawable {
             case TRASH: line(canvas,5,7,19,7);line(canvas,7,7,8,20,16,20,17,7);line(canvas,9,7,9,4,15,4,15,7);canvas.drawLine(11,10,11,16,paint);canvas.drawLine(14,10,14,16,paint);break;
             case IMAGE: canvas.drawRoundRect(3,4,21,20,2.5f,2.5f,paint);canvas.drawCircle(8,9,1.5f,paint);line(canvas,4,18,10,12,14,16,17,13,20,16);break;
             case PHYSICAL_SCREEN:
-                canvas.drawRoundRect(4.8f,3.0f,19.2f,21.0f,2.8f,2.8f,paint);
-                canvas.drawLine(9.4f,18.3f,14.6f,18.3f,paint);
-                line(canvas,8.4f,9.8f,8.4f,6.8f,11.4f,6.8f);
-                line(canvas,15.6f,11.8f,15.6f,14.8f,12.6f,14.8f);
+                canvas.drawRoundRect(3,3,21,21,3,3,paint);
+                canvas.scale(.8f,.8f,12,12);
+                canvas.drawLines(EXPAND_ARROWS,paint);
                 break;
         }
         canvas.restoreToCount(save);
