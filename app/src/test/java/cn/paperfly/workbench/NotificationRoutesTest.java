@@ -1,0 +1,97 @@
+package cn.paperfly.workbench;
+
+import cn.paperfly.workbench.NotificationRoutes.Route;
+import cn.paperfly.workbench.NotificationRoutes.Window;
+import cn.paperfly.workbench.model.NotificationTargets;
+import cn.paperfly.workbench.model.NotificationTargets.Target;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public final class NotificationRoutesTest {
+    private final Target owner = new Target("example.chat", 0);
+    private final Target clone = new Target("example.chat", 10);
+    private final Window first = new Window(0, 3, "Chat");
+    private final Window second = new Window(1, 4, "Chat");
+    private final NotificationRoutes routes = new NotificationRoutes();
+
+    @Test public void optInIsIndependentForOwnerCloneAndOtherPackages() {
+        NotificationTargets choices = NotificationTargets.NONE.with(owner, true);
+        assertNull(NotificationTargets.NONE.find("example.chat", 0));
+        assertEquals(owner, choices.find("example.chat", 0));
+        assertNull(choices.find("example.chat", 10));
+        assertNull(choices.find("another.chat", 0));
+        choices = choices.with(clone, true).with(owner, false);
+        assertNull(choices.find("example.chat", 0));
+        assertEquals(clone, choices.find("example.chat", 10));
+        assertThrows(UnsupportedOperationException.class, () -> NotificationTargets.NONE.enabled().add(clone));
+    }
+
+    @Test public void newerMessageInvalidatesOldClickAndLateDismissCannotRemoveReplacement() {
+        Route old = routes.offer(owner, first, "same", 10);
+        Route next = routes.offer(owner, first, "same", 11);
+        assertNull(routes.find(old.token()));
+        assertFalse(routes.remove(old));
+        assertSame(next, routes.find(next.token()));
+        assertTrue(routes.remove(next));
+        assertFalse(routes.remove(next));
+        assertNull(routes.find(next.token()));
+    }
+
+    @Test public void dismissalAndSessionEndOnlyCancelLiveEntries() {
+        routes.offer(owner, first, "old", 4);
+        Route main = routes.offer(owner, first, "new", 5);
+        Route other = routes.offer(clone, second, "other", 5);
+        List<Route> removed = new ArrayList<>();
+        routes.withdraw(route -> route.key().equals("old"), removed::add);
+        assertTrue(removed.isEmpty());
+        routes.withdraw(route -> route.target().equals(owner), removed::add);
+        assertEquals(1, removed.size());
+        assertSame(main, removed.get(0));
+        assertNull(routes.find(main.token()));
+        assertSame(other, routes.find(other.token()));
+        routes.withdraw(route -> true, removed::add);
+        assertEquals(2, removed.size());
+        assertTrue(routes.isEmpty());
+    }
+
+    @Test public void deliveryWaitsForSelectionAndMatchingFocusAndResolvesOnlyOnce() {
+        Route route = routes.offer(owner, first, "source", 1);
+        NotificationRoutes.Opening opening = new NotificationRoutes.Opening(route);
+        assertFalse(opening.beginResolve(0, 3));
+        assertTrue(opening.beginSelection());
+        assertFalse(opening.beginSelection());
+        assertFalse(opening.beginResolve(0, 3));
+        opening.selected();
+        assertFalse(opening.beginResolve(1, 3));
+        assertFalse(opening.beginResolve(0, 4));
+        assertTrue(opening.beginResolve(0, 3));
+        opening.selected();
+        assertFalse(opening.beginResolve(0, 3));
+        assertFalse(opening.beginSelection());
+    }
+
+    @Test public void displayChangeOrFailureWithdrawsOnlyTheAffectedShortcut() {
+        Route main = routes.offer(owner, first, "owner", 4);
+        Route other = routes.offer(clone, second, "clone", 5);
+        List<Route> cancelled = new ArrayList<>();
+        Window replacement = new Window(first.id(), 8, first.name());
+        routes.withdraw(route -> !route.matches(route.target().equals(owner) ? replacement : second), cancelled::add);
+        assertEquals(Collections.singletonList(main), cancelled);
+        assertNull(routes.find(main.token()));
+        assertSame(other, routes.find(other.token()));
+        routes.withdraw(route -> !route.matches(null), cancelled::add);
+        assertEquals(2, cancelled.size());
+        assertTrue(routes.isEmpty());
+    }
+
+    @Test public void recreatedWindowOrReallocatedDisplayCannotInheritClick() {
+        Route route = routes.offer(owner, first, "source", 1);
+        assertTrue(route.matches(new Window(0, 3, "New name")));
+        assertFalse(route.matches(new Window(1, 3, "Chat")));
+        assertFalse(route.matches(new Window(0, 5, "Chat")));
+        assertFalse(route.matches(null));
+    }
+}

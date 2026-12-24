@@ -56,6 +56,8 @@ import cn.paperfly.workbench.model.MenuPreferences;
 import cn.paperfly.workbench.model.MenuPreferences.ScreenOnMode;
 import cn.paperfly.workbench.model.MenuSlotAction;
 import cn.paperfly.workbench.model.MenuSlots;
+import cn.paperfly.workbench.model.NotificationTargets;
+import cn.paperfly.workbench.model.NotificationTargets.Target;
 import cn.paperfly.workbench.model.WorkspaceDraft;
 import cn.paperfly.workbench.model.WorkspaceDefinition;
 import cn.paperfly.workbench.model.WorkspaceLibrary;
@@ -168,6 +170,10 @@ public final class StageActivity extends Activity {
     private TiledDockHandle tiledTools;
     private StageControls.PhoneActionPair sideActions;
     private MenuSlots menuSlots=MenuSlots.DEFAULT;
+    private NotificationTargets notificationTargets=NotificationTargets.NONE;
+    private NotificationSettingsPanel notificationSettings;
+    private NotificationRoutes.Opening pendingNotification;
+    private final Runnable notificationTimeout=()->finishNotification("窗口未就绪，请重新点通知");
     private boolean sideSecondaryActionVisible=StageMenuCustomization.isSideSecondaryVisible(MenuSlots.DEFAULT.phoneSideAction,Build.VERSION.SDK_INT);
     private boolean stylePreviewing,styleResizeFillPending;
     private WorkspaceStyle styleBeforePreview;
@@ -375,7 +381,17 @@ public final class StageActivity extends Activity {
     private boolean anyDisplayMirrorActive;
 
     @Override public void onCreate(Bundle state){
-        super.onCreate(state);active=new java.lang.ref.WeakReference<>(this);
+        super.onCreate(state);
+        WorkbenchNotificationListener.clear();
+        // A shortcut only belongs to a retained instance. Never attach a bridge or load a draft for it.
+        if(WorkbenchNotificationListener.token(getIntent())!=null){
+            WorkbenchNotificationListener.clearOrphans(this);
+            notice("原工作台已结束，请点应用原通知");
+            ending=true;
+            finish();
+            return;
+        }
+        active=new java.lang.ref.WeakReference<>(this);
         // Keep a focused host for physical-display navigation; live apps retain input ownership.
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
@@ -952,7 +968,7 @@ public final class StageActivity extends Activity {
         if(!started&&draft!=null&&service!=null&&backdropHost.isSceneReady()){relayout();connect();}
     }
     private void connect(){
-        if(ending)return;
+        if(ending||isFinishing())return;
         IWorkbenchService connected=BridgeState.service();
         if(connected==null||started&&service.asBinder()!=connected.asBinder()){
             notice("服务已断开 · 返回 App 后重新激活");
@@ -1277,6 +1293,7 @@ public final class StageActivity extends Activity {
         ActivityInfo info=AppLaunchEntries.find(packages,name);
         String label=info==null?name.getPackageName()+" · 暂不可用":AppLaunchEntries.label(packages,info);
         AppWindow w=new AppWindow(nextId++,target,label,info);windows.add(w);draft.addInstance(target);slots.add(w.id,target);
+        WorkbenchNotificationListener.prune(this);
         if(selectAsPrimary&&!parallelMode())slots.select(w.id);
         if(hyperMode()&&insertAt>=0){
             // Place the new ID before its first canvas and initial motion are computed.
@@ -1563,6 +1580,11 @@ public final class StageActivity extends Activity {
             outlineBottomOnly=bottomOnly;
             outlineRadiusX=storedX;outlineRadiusY=storedY;
             invalidateOutline();
+        }
+        void setLiveDisplay(int next){
+            int previous=display;
+            display=next;
+            if(previous>0&&previous!=next)WorkbenchNotificationListener.prune(StageActivity.this);
         }
         AppWindow(int id,AppTarget target,String name,ActivityInfo resolvedInfo){
             super(StageActivity.this);this.id=id;this.userId=target.userId;this.component=target.component;this.windowId=target.id;this.additionalInstance=target.additionalInstance();this.name=name+(userId!=0?" · 分身":"")+(additionalInstance?" · 新窗口":"");
@@ -2151,7 +2173,7 @@ public final class StageActivity extends Activity {
                             w.portraitImeVisible=false;w.portraitProbedAt=0;
                             w.secureWindow.reset();
                         }
-                        w.display=openedDisplay;
+                        w.setLiveDisplay(openedDisplay);
                         w.pendingCloseDisplay=-1;
                         w.emptyReleaseOnly=false;
                         if(screenOffPaused)reconcileScreenOffDisplays();
@@ -2963,6 +2985,7 @@ public final class StageActivity extends Activity {
         w.emptyReleaseOnly=true;
         w.failed=true;
         w.ready=false;
+        WorkbenchNotificationListener.prune(this);
         if(status!=null)w.cover.showStatus(status);
         w.syncTextureOpacity();
         syncDisplayMirror(w);
@@ -3435,6 +3458,7 @@ public final class StageActivity extends Activity {
         },()->{if(parallelSelection==selected)cancelParallelSelection();},w,false);
     }
     private void failWindowSelection(AppWindow w,boolean waitingForUnlock){
+        WorkbenchNotificationListener.prune(this);
         // Cancel the transfer before openFailed drops its continuation for unlock.
         TransferPreparation pending=transferPreparation;
         if(pending!=null&&pending.delivery.target.instance==w.id&&pending.delivery.waiting())
@@ -5411,6 +5435,7 @@ public final class StageActivity extends Activity {
                 service.focusLiveWindow(w.display,session);
                 if(hasWindowFocus())focusGate.requestFromHost(w.display,SystemClock.uptimeMillis());
                 else focusGate.recordFocusRequested(w.display);
+                if(pendingNotification!=null)resolveFocusedNotification(w);
             }else if(service!=null){
                 service.focusLiveWindow(0,session);
                 focusGate.recordFocusRequested(0);
@@ -5996,6 +6021,18 @@ public final class StageActivity extends Activity {
         showWorkbenchDialog(StageMenuCustomizerPanel.editor(this,externalStageActive()?null:anchor,parallelMode(),menuSlots,
                 Build.VERSION.SDK_INT,this::applyMenuSlots,this::windowMenu));
     }
+    private void showNotificationSettings(){
+        if(ending||draft==null)return;
+        java.util.Map<Target,String> apps=new java.util.LinkedHashMap<>();
+        for(AppWindow w:windows)if(!w.closing&&!w.removed)
+            apps.putIfAbsent(new Target(w.packageName,w.userId),w.name);
+        notificationSettings=new NotificationSettingsPanel(this,apps,notificationTargets,choices->{
+            notificationTargets=choices;
+            WorkbenchNotificationListener.prune(this);
+            saveMenuPreferences();
+        });
+        showWorkbenchDialog(notificationSettings.dialog);
+    }
     private void showMoreSettings(View anchor,AppWindow w,boolean multiMember,WorkspaceModeSpec spec,boolean phonePortrait){
         if(ending)return;
         StageMenuPresentation current=new StageMenuPresentation(
@@ -6004,6 +6041,7 @@ public final class StageActivity extends Activity {
                 screenOnMode,powerOverlayEnabled,presentation.parallelMenusPinned(),style,phonePortrait,
                 menuSlots,currentDockVisible());
         showWorkbenchDialog(StageMorePanel.create(this,externalStageActive()?null:anchor,current.moreRows(),new StageMorePanel.Actions(){
+            public void notificationRouting(){showNotificationSettings();}
             public void customizeMenu(){showMenuCustomizer(anchor);}
             public void openOnPhysicalDisplay(){if(w!=null)StageActivity.this.openOnPhysicalDisplay(w);}
             public void railActivity(){toggleRailActivity();}
@@ -6485,6 +6523,7 @@ public final class StageActivity extends Activity {
         IWorkbenchService remote=service;
         if(remote==null){notice("连接中断，请重新激活后重试");return;}
         w.returningToSystem=true;
+        WorkbenchNotificationListener.prune(this);
         w.cancelTouch();
         Runnable finish=()->{
             if(preview!=null)w.removeView(preview);
@@ -6578,6 +6617,7 @@ public final class StageActivity extends Activity {
         if(emphasis!=null&&emphasis.applies(removedFromCard))emphasis=null;
         String removedCardId=removedFromCard==null?null:removedFromCard.id;
         windows.remove(w);slots.remove(w.id);
+        WorkbenchNotificationListener.prune(this);
         liveReflow=true;layoutDirty=true;
         releaseWindow(w,returned);
         if(removedCardId!=null){
@@ -6890,7 +6930,7 @@ public final class StageActivity extends Activity {
             railActivity.forget(oldDisplay);
             stageSurfaceFailures.remove(oldDisplay);
         }
-        w.display=-1;
+        w.setLiveDisplay(-1);
         syncPlayerBrightness();
         w.pendingCloseDisplay=pendingCloseDisplay;
         w.ready=false;
@@ -6973,7 +7013,7 @@ public final class StageActivity extends Activity {
                         railActivity.forget(w.display);
                         stageSurfaceFailures.remove(w.display);
                     }
-                    w.display=recovery.serverDisplayId;
+                    w.setLiveDisplay(recovery.serverDisplayId);
                     w.pendingCloseDisplay=-1;
                     w.requested=true;
                     w.ready=false;
@@ -7082,6 +7122,7 @@ public final class StageActivity extends Activity {
     }
     private void release(){release(null);}
     private void release(Runnable afterClose){
+        clearNotifications();
         hyperResize.cancel();
         scrollLink.clear();
         TransferRelayHub.invalidate(transferController);
@@ -7340,6 +7381,7 @@ public final class StageActivity extends Activity {
         }
     }
     @Override protected void onPause(){
+        if(pendingNotification!=null)finishNotification(null);
         if(stageMenuDialog instanceof WorkbenchDialog)StageMenu.cancelActiveSliderPreview((WorkbenchDialog)stageMenuDialog);
         cancelStylePreview();
         discardPreparedFrame();
@@ -7383,9 +7425,96 @@ public final class StageActivity extends Activity {
         }
         syncRailActivity();
     }
+    static StageActivity notificationHost(){
+        StageActivity stage=active.get();
+        return stage==null||stage.ending||stage.isFinishing()||stage.isDestroyed()?null:stage;
+    }
+    Target notificationTarget(String packageName,int userId){
+        return notificationTargets.find(packageName,userId);
+    }
+    NotificationRoutes.Window notificationWindow(Target target){
+        if(notificationHost()!=this||service==null||switchingDefinition||!notificationTargets.enabled().contains(target))return null;
+        AppWindow match=null;
+        for(AppWindow w:windows){
+            if(w.removed||w.userId!=target.userId()||!w.packageName.equals(target.packageName()))continue;
+            if(match!=null||w.closing||!w.available||w.failed||w.retrying||w.display<=0
+                    ||w.returningToSystem||w.returnAfterOpen||w.pendingPhysicalReturn)return null;
+            match=w;
+        }
+        return match==null?null:new NotificationRoutes.Window(match.id,match.display,match.name);
+    }
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        String token=WorkbenchNotificationListener.token(intent);
+        if(token==null||ending)return;
+        finishNotification(null);
+        NotificationRoutes.Route route=WorkbenchNotificationListener.find(token);
+        if(route==null){
+            WorkbenchNotificationListener.clearOrphans(this);
+            notice("入口已失效，请点最新通知");
+            return;
+        }
+        pendingNotification=new NotificationRoutes.Opening(route);
+        main.postDelayed(notificationTimeout,8000);
+        // onResume and the existing display-reclaim completion resume this request.
+        main.post(this::openPendingNotification);
+    }
+    private void openPendingNotification(){
+        NotificationRoutes.Opening opening=pendingNotification;
+        if(opening==null||stageSurfacesParked||railPresentationBlocked()||!opening.beginSelection())return;
+        if(activeDialog!=null&&activeDialog.isShowing()){
+            if(notificationSettings!=null&&activeDialog==notificationSettings.dialog)activeDialog.dismiss();
+            else{finishNotification("请先关闭工作台弹窗，再点通知");return;}
+        }
+        NotificationRoutes.Route route=opening.route;
+        AppWindow w=byId(route.window().id());
+        WorkspaceCard card=w==null?null:slots.card(w.id);
+        if(WorkbenchNotificationListener.find(route.token())!=route||!route.matches(notificationWindow(route.target()))
+                ||card==null||!w.ready||stageSurfaceBlocksInput(w)){
+            WorkbenchNotificationListener.discard(route);
+            finishNotification("窗口或消息已变化，请点应用原通知");return;
+        }
+        if(pendingAppLockWindowId!=null){finishNotification("请先解锁应用，再点通知");return;}
+        if(parallelMode()&&parallelTiles.allPinned()&&!parallelTiles.gridCardIds().contains(card.id)){
+            setParallelControlsVisible(true);
+            finishNotification("所有格位已固定，请先取消固定再点通知");return;
+        }
+        select(w,()->{
+            if(pendingNotification!=opening)return;
+            opening.selected();
+            resolveFocusedNotification(w);
+        });
+    }
+    private boolean notificationFocused(AppWindow w){
+        return !railPresentationBlocked()&&!stageSurfacesParked&&pendingAppLockWindowId==null
+                &&(activeDialog==null||!activeDialog.isShowing())&&(!spatialMode()||!board.moving())
+                &&w.ready&&!stageSurfaceBlocksInput(w)&&!railNeedsResume(w)&&inputTarget()==w;
+    }
+    // Reached from both selection and the existing focus callback after resume or camera settling.
+    private void resolveFocusedNotification(AppWindow w){
+        NotificationRoutes.Opening opening=pendingNotification;
+        if(!notificationFocused(w)||!opening.beginResolve(w.id,w.display))return;
+        NotificationRoutes.Route route=opening.route;
+        WorkbenchNotificationListener.resolve(route,action->{
+            if(pendingNotification!=opening)return;
+            boolean sent=route.matches(notificationWindow(route.target()))&&notificationFocused(w)
+                    &&WorkbenchNotificationListener.send(this,action,w.display);
+            finishNotification(sent?null:"未能打开消息，请在应用内查看");
+        });
+    }
+    private void finishNotification(String error){
+        main.removeCallbacks(notificationTimeout);
+        pendingNotification=null;
+        if(error!=null&&!paused&&!stopped)notice(error);
+    }
+    private void clearNotifications(){
+        finishNotification(null);
+        if(active.get()==this)WorkbenchNotificationListener.clear();
+    }
     @Override protected void onResume(){
         boolean returningFromStop=stopped;
         super.onResume();paused=false;stopped=false;stageBackgroundPrepared=false;
+        if(notificationSettings!=null)notificationSettings.refresh();
         if(presentation.immersive())WindowCompat.setSystemBarsVisible(getWindow(),false);
         if(desktopMode()&&desktopController!=null)desktopController.setTrayActive(true);
         if(externalDisplay!=null)externalDisplay.setActive(true);
@@ -7416,6 +7545,7 @@ public final class StageActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] grantResults){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults);
+        if(requestCode==NotificationSettingsPanel.REQUEST_POST&&notificationSettings!=null)notificationSettings.refresh();
     }
     private boolean isDeviceInteractive(){
         android.os.PowerManager pm=getSystemService(android.os.PowerManager.class);
@@ -7555,6 +7685,7 @@ public final class StageActivity extends Activity {
                 if(!resumeLoadedSelection(outcome.restored.length>0?outcome.restored:null))focusCurrent();
                 if(outcome.failed.length>0)railActivityFailed=false;
                 syncRailActivity();
+                if(pendingNotification!=null)openPendingNotification();
             });
         });
         return true;
@@ -7606,6 +7737,7 @@ public final class StageActivity extends Activity {
             scheduleLoads();scheduleMemory(MemorySamplingPolicy.Trigger.OPEN,false);
             loadDockRecents();
             if(!deferFocusAndRail)syncRailActivity();
+            if(pendingNotification!=null&&!deferFocusAndRail)main.post(this::openPendingNotification);
         }
     }
     private int[] openStageDisplays(){
@@ -7833,6 +7965,7 @@ public final class StageActivity extends Activity {
                 externalPicker,stageBackgroundPrepared,false,interactive))snapshotStageTasks();
     }
     @Override protected void onDestroy(){
+        clearNotifications();
         discardPreparedFrame();
         if(desktopController!=null)desktopController.clearVeilsImmediate();
         if(externalPresenter!=null)externalPresenter.close();
@@ -8182,7 +8315,7 @@ public final class StageActivity extends Activity {
                 if(updatedDisplay>0&&updatedDisplay!=w.display){
                     focusGate.invalidate();
                     railActivity.forget(w.display);railActivity.forget(updatedDisplay);
-                    w.display=updatedDisplay;
+                    w.setLiveDisplay(updatedDisplay);
                     update.effectiveDisplay=updatedDisplay;
                     w.activityPaused=false;w.pauseEscapeGuard.onResumedOrReset();railActivityFailed=false;
                     w.portraitLayout.reset();w.portraitSourceValid=false;w.portraitImeKnown=false;
@@ -9446,6 +9579,7 @@ public final class StageActivity extends Activity {
         activeDialog=dialog;syncParallelEdgeGesture();
         dialog.setOnDismissListener(d->{
             if(activeDialog==dialog)activeDialog=null;
+            if(notificationSettings!=null&&notificationSettings.dialog==dialog)notificationSettings=null;
             if(stageMenuDialog==dialog){
                 stageMenuDialog=null;
                 setParallelControlsVisible(false);
@@ -9584,6 +9718,7 @@ public final class StageActivity extends Activity {
         selection.clear();
         emphasis=null;
         switchingDefinition=true;
+        clearNotifications();
         board.cancel();
         desktopController.cancel();
         syncKeepScreenOn();
@@ -10816,6 +10951,7 @@ public final class StageActivity extends Activity {
         int displayToClose=w.display>=0?w.display:w.pendingCloseDisplay;
         if(w.failed&&displayToClose>=0&&service!=null){
             w.retrying=true;
+            WorkbenchNotificationListener.prune(this);
             boolean nonDestructive=w.emptyReleaseOnly;
             IWorkbenchService remote=service;
             int display=displayToClose;
@@ -10871,7 +11007,7 @@ public final class StageActivity extends Activity {
                         return;
                     }
                     w.emptyReleaseOnly=false;
-                    if(w.display==display)w.display=-1;
+                    if(w.display==display)w.setLiveDisplay(-1);
                     if(w.pendingCloseDisplay==display)w.pendingCloseDisplay=-1;
                     w.requested=false;w.resetFrameCount();
                     canvasBudget.release(w.id);w.qualityChosen=false;w.plannedBufferEdge=0;w.bufferEdge=0;
@@ -11026,6 +11162,7 @@ public final class StageActivity extends Activity {
         screenOnMode=preferences.screenOnMode;
         powerOverlayEnabled=preferences.powerOverlay;
         menuSlots=preferences.slots;
+        notificationTargets=preferences.notificationTargets;
         boolean nowSideVisible=StageMenuCustomization.isSideSecondaryVisible(menuSlots.phoneSideAction,Build.VERSION.SDK_INT);
         if(nowSideVisible!=sideSecondaryActionVisible){
             sideSecondaryActionVisible=nowSideVisible;
@@ -11048,7 +11185,7 @@ public final class StageActivity extends Activity {
                 externalPresenter!=null?externalPresenter.persistedWorkspaceMode(workspaceMode()):workspaceMode(),
                 touchGesturesEnabled,
                 screenOnMode,
-                powerOverlayEnabled,tiledTools.position(),presentation.parallelMenusPinned(),menuSlots);
+                powerOverlayEnabled,tiledTools.position(),presentation.parallelMenusPinned(),menuSlots,notificationTargets);
         if(snapshot.equals(lastQueuedMenuPreferences))return;
         lastQueuedMenuPreferences=snapshot;
         persistence.setMenuPreferences(snapshot,library->{},this::saveMenuPreferencesFailed);

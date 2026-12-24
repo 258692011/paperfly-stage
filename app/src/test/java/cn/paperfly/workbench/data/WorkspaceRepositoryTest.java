@@ -1540,6 +1540,72 @@ public class WorkspaceRepositoryTest {
         }
     }
 
+    @Test public void schema31MigratesNotificationChoicesOffWithoutChangingSavedWindows() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"example.chat/.Main\",\"other/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("saved-chat", "聊天");
+        JSONObject legacy = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(seed.withSaved(Collections.singletonList(saved)))), 31);
+        assertFalse(legacy.getJSONObject("menuPreferences").has("notificationTargets"));
+        Disk disk = new Disk();
+        disk.document = legacy.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(legacy.toString(), disk.document);
+        disk.fail = false;
+        WorkspaceLibrary loaded = repo.load();
+        assertEquals(NotificationTargets.NONE, loaded.menuPreferences.notificationTargets);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        NotificationTargets.Target owner = new NotificationTargets.Target("example.chat", 0);
+        NotificationTargets.Target clone = new NotificationTargets.Target("example.chat", 10);
+        NotificationTargets both = NotificationTargets.NONE.with(owner, true).with(clone, true);
+        MenuPreferences enabled = loaded.menuPreferences.withNotificationTargets(both);
+        assertNotEquals(enabled, loaded.menuPreferences);
+        String before = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(enabled));
+        assertEquals(before, disk.document);
+        assertEquals(NotificationTargets.NONE, repo.load().menuPreferences.notificationTargets);
+        disk.fail = false;
+        repo.setMenuPreferences(enabled);
+        repo.setMenuPreferences(repo.load().menuPreferences.withWorkspaceFullscreen(true).withRailKeepActive(true)
+                .withWorkspaceMode(WorkspaceMode.PARALLEL).withPowerOverlay(true));
+        WorkspaceLibrary reopened = new WorkspaceRepository(disk).load();
+        assertEquals(both, reopened.menuPreferences.notificationTargets);
+        assertEquals(saved.id, reopened.saved.get(0).id);
+        assertEquals(saved.cards.get(0).id, reopened.saved.get(0).cards.get(0).id);
+        assertEquals(seed.current.cards.get(0).focusedWindowId, reopened.current.cards.get(0).focusedWindowId);
+        assertFalse(new JSONObject(disk.document).getJSONArray("saved").toString().contains("notificationTargets"));
+        repo.setMenuPreferences(reopened.menuPreferences.withNotificationTargets(both.with(owner, false)));
+        assertEquals(Collections.singleton(clone),
+                new WorkspaceRepository(disk).load().menuPreferences.notificationTargets.enabled());
+    }
+
+    @Test public void invalidNotificationIdentityNeverEnablesAnotherUserOrOverwritesStorage() throws Exception {
+        NotificationTargets selected = NotificationTargets.NONE.with(new NotificationTargets.Target("example.chat", 10), true);
+        String json = codec.encode(codec.migrateLegacy("[]").withMenuPreferences(
+                MenuPreferences.DEFAULT.withNotificationTargets(selected)));
+        JSONObject missing = new JSONObject(json);
+        missing.getJSONObject("menuPreferences").remove("notificationTargets");
+        rejectWithoutWriting(missing);
+        JSONObject duplicate = new JSONObject(json);
+        org.json.JSONArray targets = duplicate.getJSONObject("menuPreferences").getJSONArray("notificationTargets");
+        targets.put(targets.getJSONObject(0));
+        rejectWithoutWriting(duplicate);
+        for (Object user : new Object[]{null, -1, 1.25, "0", JSONObject.NULL, 4294967296L}) {
+            JSONObject invalid = new JSONObject(json);
+            invalid.getJSONObject("menuPreferences").getJSONArray("notificationTargets").getJSONObject(0).put("userId", user);
+            rejectWithoutWriting(invalid);
+        }
+        for (Object pkg : new Object[]{null, "", "example.chat/.Main", "bad::name", 123, JSONObject.NULL}) {
+            JSONObject invalid = new JSONObject(json);
+            invalid.getJSONObject("menuPreferences").getJSONArray("notificationTargets").getJSONObject(0).put("packageName", pkg);
+            rejectWithoutWriting(invalid);
+        }
+        rejectWithoutWriting(new JSONObject(json).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1));
+    }
+
     @Test public void schema30MigratesCustomizationAndGlobalGesturesWithIsolationAndProtection() throws Exception {
         WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
         WorkspaceDefinition savedRecipe = seed.current.named("saved-v30", "保留组合");

@@ -37,6 +37,7 @@ final class StageMenuPresentation {
         POWER_OVERLAY,
         DOCK_VISIBLE,
         DOCK_SETTINGS,
+        NOTIFICATION_ROUTING,
         APP_COMBINATIONS,
         SHORTCUTS,
         EXTERNAL_DISPLAY,
@@ -404,6 +405,10 @@ final class StageMenuPresentation {
             more.add(new Row(Command.KEEP_SCREEN_ON, "息屏策略", null, screenOnLabel(screenOnMode, sdkInt), false, false, true, false));
             more.add(new Row(Command.POWER_OVERLAY, "功耗悬浮胶囊", null, "在角落悬浮显示实时功耗与温度", true, powerOverlay, true, false));
             more.add(new Row(Command.SHORTCUTS, "手势与快捷键", null, "查看多指手势与键盘操作方式", false, false, true, false));
+        }
+        if (sdkInt >= 31) {
+            more.add(new Row(Command.NOTIFICATION_ROUTING, "通知跳转", null,
+                    "从通知栏打开工作台中的应用消息", false, false, true, false));
         }
         this.moreRows = Collections.unmodifiableList(more);
 
