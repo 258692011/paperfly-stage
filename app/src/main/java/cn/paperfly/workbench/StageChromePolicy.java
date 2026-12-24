@@ -10,7 +10,7 @@ final class StageChromePolicy {
     enum GlobalControl {
         /** Unified customizable capsule parked in the open space above the left/right Stage rail (normal & fullscreen). */
         STAGE_BAR,
-        /** Refined bare three-dot handle centered on the main app top edge when Stage uses a top or bottom rail. */
+        /** Refined frosted micro-pill three-dot handle centered on the main app top edge when Stage uses a top or bottom rail. */
         TOP_HANDLE,
         /** Same customizable capsule collapsed to a slim edge bar when no rail space exists (hidden rail or tiled/spatial modes). */
         FLOATING_HUB,

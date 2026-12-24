@@ -38,7 +38,7 @@ final class ShortcutsPanel {
 
         LinearLayout gestures = dialog.settingsGroup("触控与控件手势", "按屏幕区域");
         gestureRow(c, gestures, "贴边银条 · 轻点 / 向内轻滑", "展开悬浮胶囊；长按可编辑按钮", true);
-        gestureRow(c, gestures, "窗口顶边裸三点 · 轻点", "打开当前单窗菜单；拖动可调换或移窗", true);
+        gestureRow(c, gestures, "窗口顶边三点 · 轻点", "打开当前单窗菜单；拖动可调换或移窗", true);
         gestureRow(c, gestures, "分隔条 · 轻点 / 拖动", "轻点管理相邻双窗；拖动实时调比例", true);
         gestureRow(c, gestures, "Dock 图标 · 长按 / 向上拖", "管理应用或拖入分屏与替换格位", true);
         gestureRow(c, gestures, "四指 / 五指横滑与捏合", "切换相邻应用窗口或回到系统桌面", false);

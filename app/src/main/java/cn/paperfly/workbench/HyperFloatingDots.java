@@ -9,9 +9,9 @@ import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 
 /**
- * Minimalist HyperOS-style three floating dots centred at the very top of a ribbon window.
- * No heavy title bar or dark background plate; draws only three subtle dual-contrast dots
- * so they remain legible on both bright and dark apps without obstructing content.
+ * Refined iPadOS / HyperOS-style three-dot floating handle centred at the top of a ribbon window.
+ * Renders a compact frosted micro-pill with crisp dots via {@link WindowHandleRenderer}
+ * so it remains legible on both bright and dark apps without obstructing content.
  */
 @SuppressLint("ViewConstructor")
 final class HyperFloatingDots extends View {
@@ -68,7 +68,7 @@ final class HyperFloatingDots extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         float d = getResources().getDisplayMetrics().density;
-        handleRenderer.draw(canvas, getWidth() * 0.5f, 9.5f * d, d, focusedStyle, pressed || lifting, false);
+        handleRenderer.draw(canvas, getWidth() * 0.5f, 8.5f * d, d, focusedStyle, pressed || lifting, false);
     }
 
     boolean cancelGesture() {
