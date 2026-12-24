@@ -65,6 +65,9 @@ final class OneStepHeaderView extends FrameLayout {
     private final LinearLayout rootColumn;
     private final LinearLayout controlRow;
     private final LinearLayout modeKey;
+    private final ImageView modeIcon;
+    private final TextView modeLabel;
+    private final ImageView modeChevron;
     private final LinearLayout shelfKey;
     private final View shelfDot;
     private final TextView shelfText;
@@ -79,7 +82,9 @@ final class OneStepHeaderView extends FrameLayout {
     private final LinearLayout appStrip;
 
     private final Map<String, ImageView> boundIcons = new HashMap<>();
+    private final Map<String, Drawable> loadedIcons = new HashMap<>();
     private final int chromeDescendantFocusability = getDescendantFocusability();
+    private OneStepCraftUi.Theme theme = OneStepCraftUi.Theme.DEFAULT;
     private boolean chromeInteractive = true;
     private boolean compactMode = true;
     private boolean sideLeft;
@@ -93,7 +98,7 @@ final class OneStepHeaderView extends FrameLayout {
         this.listener = listener;
         this.iconSizePx = dp(28);
         setElevation(dp(8));
-        setBackground(OneStepCraftUi.chromeBar(context));
+        setBackground(OneStepCraftUi.chromeBar(context, theme));
 
         rootColumn = new LinearLayout(context);
         rootColumn.setOrientation(LinearLayout.VERTICAL);
@@ -108,22 +113,22 @@ final class OneStepHeaderView extends FrameLayout {
         modeKey = new LinearLayout(context);
         modeKey.setOrientation(LinearLayout.HORIZONTAL);
         modeKey.setGravity(Gravity.CENTER_VERTICAL);
-        modeKey.setBackground(OneStepCraftUi.keycap(context, 7));
+        modeKey.setBackground(OneStepCraftUi.keycap(context, 7, theme));
         modeKey.setPadding(dp(8), 0, dp(7), 0);
         modeKey.setFocusable(true);
         modeKey.setContentDescription("一步工作台，点按切换工作台模式");
         modeKey.setTooltipText("切换工作台模式");
-        modeKey.addView(WorkbenchUi.icon(context, WorkbenchIcon.Kind.ONE_STEP, OneStepCraftUi.INK),
-                new LinearLayout.LayoutParams(dp(14), dp(14)));
-        TextView modeLabel = WorkbenchUi.text(context, "一步", 12, OneStepCraftUi.INK);
+        modeIcon = WorkbenchUi.icon(context, WorkbenchIcon.Kind.ONE_STEP, OneStepCraftUi.ink(theme));
+        modeKey.addView(modeIcon, new LinearLayout.LayoutParams(dp(14), dp(14)));
+        modeLabel = WorkbenchUi.text(context, "一步", 12, OneStepCraftUi.ink(theme));
         modeLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         LinearLayout.LayoutParams mlLp = new LinearLayout.LayoutParams(-2, -2);
         mlLp.setMarginStart(dp(5));
         modeKey.addView(modeLabel, mlLp);
-        ImageView chevron = WorkbenchUi.icon(context, WorkbenchIcon.Kind.CHEVRON_DOWN, OneStepCraftUi.MUTED);
+        modeChevron = WorkbenchUi.icon(context, WorkbenchIcon.Kind.CHEVRON_DOWN, OneStepCraftUi.muted(theme));
         LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(dp(11), dp(11));
         chLp.setMarginStart(dp(2));
-        modeKey.addView(chevron, chLp);
+        modeKey.addView(modeChevron, chLp);
         modeKey.setOnClickListener(v -> {
             if (listener != null) listener.onSwitchMode(v);
         });
@@ -132,7 +137,7 @@ final class OneStepHeaderView extends FrameLayout {
         shelfKey = new LinearLayout(context);
         shelfKey.setOrientation(LinearLayout.HORIZONTAL);
         shelfKey.setGravity(Gravity.CENTER_VERTICAL);
-        shelfKey.setBackground(OneStepCraftUi.keycap(context, 7));
+        shelfKey.setBackground(OneStepCraftUi.keycap(context, 7, theme));
         shelfKey.setPadding(dp(8), 0, dp(8), 0);
         shelfKey.setFocusable(true);
         shelfKey.setContentDescription("跨窗暂存架");
@@ -143,7 +148,7 @@ final class OneStepHeaderView extends FrameLayout {
         LinearLayout.LayoutParams sdLp = new LinearLayout.LayoutParams(dp(5.5f), dp(5.5f));
         sdLp.setMarginEnd(dp(5));
         shelfKey.addView(shelfDot, sdLp);
-        shelfText = WorkbenchUi.text(context, "暂存", 11, OneStepCraftUi.INK);
+        shelfText = WorkbenchUi.text(context, "暂存", 11, OneStepCraftUi.ink(theme));
         shelfText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         shelfKey.addView(shelfText);
         shelfKey.setOnClickListener(v -> {
@@ -167,11 +172,11 @@ final class OneStepHeaderView extends FrameLayout {
 
         // Iconic Smartisan L-corner diagonal anchor keycap with vermilion corner LED
         cornerKey = new FrameLayout(context);
-        cornerKey.setBackground(OneStepCraftUi.cornerKeycap(context, 7));
+        cornerKey.setBackground(OneStepCraftUi.cornerKeycap(context, 7, theme));
         cornerKey.setFocusable(true);
         cornerKey.setContentDescription("收起一步展开主窗口");
         cornerKey.setTooltipText("收起一步（斜滑可拉回）");
-        cornerArrow = WorkbenchUi.icon(context, WorkbenchIcon.Kind.CORNER_EXPAND, OneStepCraftUi.INK);
+        cornerArrow = WorkbenchUi.icon(context, WorkbenchIcon.Kind.CORNER_EXPAND, OneStepCraftUi.ink(theme));
         cornerKey.addView(cornerArrow, new LayoutParams(dp(15), dp(15), Gravity.CENTER));
         cornerLed = new View(context);
         cornerLed.setBackground(OneStepCraftUi.circleDot(OneStepCraftUi.VERMILION));
@@ -180,9 +185,13 @@ final class OneStepHeaderView extends FrameLayout {
             if (listener != null) listener.onToggleExpand();
         });
 
-        // Recessed dark app track
+        // Iconic Smartisan subtle micro-shadow on white copy over warm walnut / sage surfaces
+        applyLabelShadow(modeLabel, theme);
+        applyLabelShadow(shelfText, theme);
+
+        // Clean translucent inlay app track (lets walnut grain / sage matte surface breathe through)
         trackShell = new FrameLayout(context);
-        trackShell.setBackground(OneStepCraftUi.recessedTrack(context, 8));
+        trackShell.setBackground(OneStepCraftUi.appTrack(context, 8, theme));
         trackShell.setPadding(dp(4), 0, dp(4), 0);
 
         appScroll = new HorizontalScrollView(context);
@@ -201,10 +210,47 @@ final class OneStepHeaderView extends FrameLayout {
         rebuildHierarchy(true, false);
     }
 
+    void setTheme(OneStepCraftUi.Theme nextTheme) {
+        OneStepCraftUi.Theme resolved = nextTheme == null ? OneStepCraftUi.Theme.DEFAULT : nextTheme;
+        if (this.theme == resolved) return;
+        this.theme = resolved;
+        Context c = getContext();
+        int ink = OneStepCraftUi.ink(resolved);
+        int muted = OneStepCraftUi.muted(resolved);
+        setBackground(OneStepCraftUi.chromeBar(c, resolved));
+        modeKey.setBackground(OneStepCraftUi.keycap(c, 7, resolved));
+        modeIcon.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.ONE_STEP, ink));
+        modeLabel.setTextColor(ink);
+        applyLabelShadow(modeLabel, resolved);
+        modeChevron.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.CHEVRON_DOWN, muted));
+        shelfKey.setBackground(OneStepCraftUi.keycap(c, 7, resolved));
+        shelfText.setTextColor(ink);
+        applyLabelShadow(shelfText, resolved);
+        swapBtn.setBackground(OneStepCraftUi.keycap(c, 7, resolved));
+        swapBtn.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.SWAP_SIDE, ink));
+        settingsBtn.setBackground(OneStepCraftUi.keycap(c, 7, resolved));
+        settingsBtn.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.SLIDERS, ink));
+        menuBtn.setBackground(OneStepCraftUi.keycap(c, 7, resolved));
+        menuBtn.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.MENU, ink));
+        cornerKey.setBackground(OneStepCraftUi.cornerKeycap(c, 7, resolved));
+        cornerArrow.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.CORNER_EXPAND, ink));
+        trackShell.setBackground(OneStepCraftUi.appTrack(c, 8, resolved));
+        rebuildAppStrip();
+    }
+
+    private void applyLabelShadow(TextView tv, OneStepCraftUi.Theme targetTheme) {
+        int shadow = OneStepCraftUi.textShadowColor(targetTheme);
+        if (shadow != 0) {
+            tv.setShadowLayer(dp(1.5f), 0f, dp(0.75f), shadow);
+        } else {
+            tv.setShadowLayer(0f, 0f, 0f, 0);
+        }
+    }
+
     private ImageButton keycapButton(Context context, WorkbenchIcon.Kind kind, String desc) {
         ImageButton b = WorkbenchUi.iconButton(context, kind, desc);
-        b.setImageDrawable(new WorkbenchIcon(kind, OneStepCraftUi.INK));
-        b.setBackground(OneStepCraftUi.keycap(context, 7));
+        b.setImageDrawable(new WorkbenchIcon(kind, OneStepCraftUi.ink(theme)));
+        b.setBackground(OneStepCraftUi.keycap(context, 7, theme));
         b.setPadding(dp(7), dp(7), dp(7), dp(7));
         return b;
     }
@@ -371,11 +417,23 @@ final class OneStepHeaderView extends FrameLayout {
 
     void bindApps(List<LaunchApp> apps) {
         this.apps = apps == null ? Collections.emptyList() : apps;
+        Map<String, Drawable> retained = new HashMap<>(this.apps.size());
+        for (LaunchApp app : this.apps) {
+            if (app.icon != null) {
+                retained.put(app.key, app.icon);
+            } else {
+                Drawable cached = loadedIcons.get(app.key);
+                if (cached != null) retained.put(app.key, cached);
+            }
+        }
+        loadedIcons.clear();
+        loadedIcons.putAll(retained);
         rebuildAppStrip();
     }
 
     void updateAppIcon(String key, Drawable icon) {
         if (key == null || icon == null) return;
+        loadedIcons.put(key, icon);
         ImageView iv = boundIcons.get(key);
         if (iv != null) StageDock.bindIcon(iv, icon);
     }
@@ -399,7 +457,7 @@ final class OneStepHeaderView extends FrameLayout {
                 dividerAdded = true;
                 justAddedDivider = true;
                 View divider = new View(c);
-                divider.setBackgroundColor(0x22FFFFFF);
+                divider.setBackgroundColor(OneStepCraftUi.dividerColor(theme));
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Math.max(1, dp(1)), dp(16));
                 dlp.setMarginStart(dp(6));
                 dlp.setMarginEnd(dp(6));
@@ -410,15 +468,16 @@ final class OneStepHeaderView extends FrameLayout {
             box.setContentDescription(describeApp(app));
             box.setTooltipText(app.label);
             if (app.runState == RunState.PRIMARY) {
-                box.setBackground(OneStepCraftUi.primaryAppPad(c, 7));
+                box.setBackground(OneStepCraftUi.primaryAppPad(c, 7, theme));
             } else {
                 box.setBackground(WorkbenchUi.touch(c, 0, 7));
             }
 
             ImageView iv = new ImageView(c);
             OneStepCraftUi.applyIconClip(iv);
-            if (app.icon != null) {
-                StageDock.bindIcon(iv, app.icon);
+            Drawable iconDrawable = app.icon != null ? app.icon : loadedIcons.get(app.key);
+            if (iconDrawable != null) {
+                StageDock.bindIcon(iv, iconDrawable);
             } else {
                 iv.setBackground(WorkbenchUi.shape(c, 0x1EFFFFFF, 6));
             }
@@ -459,8 +518,8 @@ final class OneStepHeaderView extends FrameLayout {
         FrameLayout addBtn = new FrameLayout(c);
         addBtn.setContentDescription("选择更多应用");
         addBtn.setTooltipText("选择更多应用");
-        addBtn.setBackground(OneStepCraftUi.addSlotButton(c, 6.5f));
-        ImageView plus = WorkbenchUi.icon(c, WorkbenchIcon.Kind.PLUS, OneStepCraftUi.INK);
+        addBtn.setBackground(OneStepCraftUi.addSlotButton(c, 6.5f, theme));
+        ImageView plus = WorkbenchUi.icon(c, WorkbenchIcon.Kind.PLUS, OneStepCraftUi.ink(theme));
         addBtn.addView(plus, new LayoutParams(dp(14), dp(14), Gravity.CENTER));
         addBtn.setOnClickListener(v -> {
             if (listener != null) listener.onAddApp();

@@ -35,11 +35,11 @@ final class OneStepSideBadgesView extends FrameLayout {
         boolean needsMeasure = true;
         int lastDotColor;
 
-        Pill(Context c) {
+        Pill(Context c, OneStepCraftUi.Theme theme) {
             root = new LinearLayout(c);
             root.setOrientation(LinearLayout.HORIZONTAL);
             root.setGravity(Gravity.CENTER_VERTICAL);
-            root.setBackground(OneStepCraftUi.microBadge(c));
+            root.setBackground(OneStepCraftUi.microBadge(c, theme));
             root.setClickable(false);
             root.setFocusable(false);
             root.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -49,7 +49,7 @@ final class OneStepSideBadgesView extends FrameLayout {
             int iconPx = WorkbenchUi.dp(c, 13);
             root.addView(icon, new LinearLayout.LayoutParams(iconPx, iconPx));
 
-            title = WorkbenchUi.text(c, "", 10, OneStepCraftUi.INK);
+            title = WorkbenchUi.text(c, "", 10, OneStepCraftUi.ink(theme));
             title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             title.setSingleLine(true);
             title.setEllipsize(TextUtils.TruncateAt.END);
@@ -65,6 +65,11 @@ final class OneStepSideBadgesView extends FrameLayout {
             root.addView(dot, dlp);
 
             root.setVisibility(GONE);
+        }
+
+        void applyTheme(Context c, OneStepCraftUi.Theme theme) {
+            root.setBackground(OneStepCraftUi.microBadge(c, theme));
+            title.setTextColor(OneStepCraftUi.ink(theme));
         }
 
         void bind(Drawable iconDrawable, String rawLabel, int memberCount, boolean showText,
@@ -107,6 +112,7 @@ final class OneStepSideBadgesView extends FrameLayout {
     private final int padV;
     private final int marginEdge;
     private final int minWidthForLabel;
+    private OneStepCraftUi.Theme theme = OneStepCraftUi.Theme.DEFAULT;
     private int usedMask;
 
     OneStepSideBadgesView(Context context) {
@@ -119,9 +125,19 @@ final class OneStepSideBadgesView extends FrameLayout {
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         for (int i = 0; i < POOL_SIZE; i++) {
-            Pill pill = new Pill(context);
+            Pill pill = new Pill(context, theme);
             pool[i] = pill;
             addView(pill.root, new LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
+        }
+    }
+
+    void setTheme(OneStepCraftUi.Theme nextTheme) {
+        OneStepCraftUi.Theme resolved = nextTheme == null ? OneStepCraftUi.Theme.DEFAULT : nextTheme;
+        if (this.theme == resolved) return;
+        this.theme = resolved;
+        Context c = getContext();
+        for (Pill pill : pool) {
+            pill.applyTheme(c, resolved);
         }
     }
 

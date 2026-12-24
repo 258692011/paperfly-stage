@@ -43,6 +43,7 @@ final class WorkbenchDialog extends Dialog {
     WorkbenchDialog anchoredTo(View view){anchor=view;centerAnchor=false;return this;}
     WorkbenchDialog anchoredCenter(View view){anchor=view;centerAnchor=true;return this;}
     WorkbenchDialog panelSurface(){panel.setBackground(WorkbenchUi.panel(getContext(),22));return this;}
+    WorkbenchDialog customSurface(android.graphics.drawable.Drawable background){panel.setBackground(background);return this;}
     WorkbenchDialog menuSurface(){
         Context c=getContext();
         panel.setBackground(WorkbenchUi.glass(c,24));

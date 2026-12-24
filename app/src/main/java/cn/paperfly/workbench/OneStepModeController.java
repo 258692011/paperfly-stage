@@ -125,6 +125,7 @@ final class OneStepModeController implements StageModeController {
     private final int touchSlop;
     private boolean chromeInteractive = true;
     private int preferredSideSlots = OneStepLayout.DEFAULT_SIDE_SLOTS;
+    private OneStepCraftUi.Theme theme = OneStepCraftUi.Theme.DEFAULT;
     private float openProgress = 1f;
     private ValueAnimator openAnimator;
     private OneStepLayout cachedLayout;
@@ -562,30 +563,49 @@ final class OneStepModeController implements StageModeController {
         int maxSlots = currentLayout.maxSideSlots();
         String subtitle = layoutSubtitle(activeCount);
         WorkbenchDialog d = new WorkbenchDialog(activity, "一步精工布局", subtitle, 336).menuSurface();
-        if (anchor != null) d.anchoredTo(anchor);
         Context c = d.getContext();
+        d.customSurface(OneStepCraftUi.panelSurface(c, theme));
+        if (anchor != null) d.anchoredTo(anchor);
 
-        // Compact header inside menuSurface
+        // Compact header inside custom craft surface
         LinearLayout topBar = new LinearLayout(c);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(4), 0, dp(2), dp(10));
+        topBar.setPadding(dp(4), 0, dp(2), dp(8));
         LinearLayout titles = WorkbenchUi.column(c);
-        TextView title = WorkbenchUi.text(c, "一步精工布局", 15, OneStepCraftUi.INK);
+        TextView title = WorkbenchUi.text(c, "一步精工布局", 15, OneStepCraftUi.ink(theme));
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         titles.addView(title);
-        TextView sub = WorkbenchUi.text(c, subtitle, 11, OneStepCraftUi.MUTED);
+        TextView sub = WorkbenchUi.text(c, subtitle, 11, OneStepCraftUi.muted(theme));
         sub.setPadding(0, dp(2), 0, 0);
         titles.addView(sub);
         topBar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
-        View closeBtn = WorkbenchUi.iconButton(c, WorkbenchIcon.Kind.CLOSE, "关闭一步设置");
-        closeBtn.setBackground(OneStepCraftUi.subtleKeycap(c, 16));
+        android.widget.ImageButton closeBtn = WorkbenchUi.iconButton(c, WorkbenchIcon.Kind.CLOSE, "关闭一步设置");
+        closeBtn.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.CLOSE, OneStepCraftUi.ink(theme)));
+        closeBtn.setBackground(OneStepCraftUi.subtleKeycap(c, 16, theme));
         closeBtn.setPadding(dp(7), dp(7), dp(7), dp(7));
         closeBtn.setOnClickListener(v -> d.dismiss());
         topBar.addView(closeBtn, new LinearLayout.LayoutParams(dp(30), dp(30)));
         d.body.addView(topBar);
 
+        // 0. Authentic Smartisan Official Themes (Walnut default / OneStep 3.0 Sage Green / T1 Classic Black)
+        TextView themeLabel = craftLabel(c, "锤子经典主题");
+        d.body.addView(themeLabel);
+        LinearLayout themeGroove = createGroove(c);
+        OneStepCraftUi.Theme[] allThemes = OneStepCraftUi.Theme.values();
+        List<TextView> themeCaps = new ArrayList<>(allThemes.length);
+        for (int i = 0; i < allThemes.length; i++) {
+            OneStepCraftUi.Theme itemTheme = allThemes[i];
+            TextView cap = createSegmentCap(c, itemTheme.label, theme == itemTheme);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+            if (i > 0) lp.setMarginStart(dp(4));
+            themeGroove.addView(cap, lp);
+            themeCaps.add(cap);
+        }
+        d.body.addView(themeGroove);
+
         // 1. Side slot count (aspect-locked ratio groove)
-        d.body.addView(craftLabel(c, "侧窗数量（自动等比联动）"));
+        TextView slotLabel = craftLabel(c, "侧窗数量（自动等比联动）");
+        d.body.addView(slotLabel);
         LinearLayout slotGroove = createGroove(c);
         List<TextView> slotCaps = new ArrayList<>();
         for (int count = OneStepLayout.MIN_SIDE_SLOTS; count <= maxSlots; count++) {
@@ -612,7 +632,8 @@ final class OneStepModeController implements StageModeController {
         d.body.addView(slotGroove);
 
         // 2. Side position (Left / Right)
-        d.body.addView(craftLabel(c, "侧栏与拐角锚点方位"));
+        TextView sideLabel = craftLabel(c, "侧栏与拐角锚点方位");
+        d.body.addView(sideLabel);
         LinearLayout sideGroove = createGroove(c);
         LinearLayout leftCap = createIconSegmentCap(c, WorkbenchIcon.Kind.RAIL_LEFT, "左侧 · 左上角", host.sideLeft());
         LinearLayout rightCap = createIconSegmentCap(c, WorkbenchIcon.Kind.RAIL_RIGHT, "右侧 · 右上角", !host.sideLeft());
@@ -642,14 +663,14 @@ final class OneStepModeController implements StageModeController {
         LinearLayout liveCard = new LinearLayout(c);
         liveCard.setGravity(Gravity.CENTER_VERTICAL);
         liveCard.setPadding(dp(10), dp(9), dp(10), dp(9));
-        liveCard.setBackground(WorkbenchUi.groupCard(c, 10));
+        liveCard.setBackground(OneStepCraftUi.settingsCard(c, 10, theme));
         LinearLayout liveTexts = WorkbenchUi.column(c);
-        TextView liveTitle = WorkbenchUi.text(c, "多活窗实时运行", 13, OneStepCraftUi.INK);
+        TextView liveTitle = WorkbenchUi.text(c, "多活窗实时运行", 13, OneStepCraftUi.ink(theme));
         liveTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         liveTexts.addView(liveTitle);
         TextView liveDetail = WorkbenchUi.text(c,
                 host.isRailActive() ? "侧窗持续动态刷新（功耗略增）" : "已省电暂停 · 点按侧窗瞬间恢复",
-                10, OneStepCraftUi.MUTED);
+                10, OneStepCraftUi.muted(theme));
         liveDetail.setPadding(0, dp(2), 0, 0);
         liveTexts.addView(liveDetail);
         liveCard.addView(liveTexts, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -657,7 +678,7 @@ final class OneStepModeController implements StageModeController {
         liveSwitch.setShowText(false);
         liveSwitch.setContentDescription("多活窗实时运行");
         liveSwitch.setChecked(host.isRailActive());
-        WorkbenchUi.styleSwitch(liveSwitch);
+        OneStepCraftUi.styleCraftSwitch(liveSwitch, theme);
         liveCard.addView(liveSwitch);
         Runnable toggleLive = () -> {
             host.onToggleRailActive();
@@ -676,26 +697,81 @@ final class OneStepModeController implements StageModeController {
         foot.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(-1, -2);
         footLp.topMargin = dp(10);
-        foot.addView(footerKeycap(c, "切换模式", () -> d.runAfterDismiss(() -> host.onSwitchMode(anchor))),
-                new LinearLayout.LayoutParams(0, dp(36), 1f));
+        TextView modeFoot = footerKeycap(c, "切换模式", () -> d.runAfterDismiss(() -> host.onSwitchMode(anchor)));
+        TextView menuFoot = footerKeycap(c, "工作台主菜单", () -> d.runAfterDismiss(() -> host.onOpenMenu(anchor)));
+        TextView homeFoot = footerKeycap(c, "返回首页", () -> d.runAfterDismiss(host::onBackHome));
+        foot.addView(modeFoot, new LinearLayout.LayoutParams(0, dp(36), 1f));
         LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
         midLp.setMarginStart(dp(6));
-        foot.addView(footerKeycap(c, "工作台主菜单", () -> d.runAfterDismiss(() -> host.onOpenMenu(anchor))), midLp);
+        foot.addView(menuFoot, midLp);
         LinearLayout.LayoutParams endLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
         endLp.setMarginStart(dp(6));
-        foot.addView(footerKeycap(c, "返回首页", () -> d.runAfterDismiss(host::onBackHome)), endLp);
+        foot.addView(homeFoot, endLp);
         d.body.addView(foot, footLp);
+
+        Runnable restyleDialog = () -> {
+            int ink = OneStepCraftUi.ink(theme);
+            int muted = OneStepCraftUi.muted(theme);
+            d.customSurface(OneStepCraftUi.panelSurface(c, theme));
+            title.setTextColor(ink);
+            sub.setTextColor(muted);
+            sub.setText(layoutSubtitle(sideSlotCount()));
+            closeBtn.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.CLOSE, ink));
+            closeBtn.setBackground(OneStepCraftUi.subtleKeycap(c, 16, theme));
+            themeLabel.setTextColor(muted);
+            slotLabel.setTextColor(muted);
+            sideLabel.setTextColor(muted);
+            themeGroove.setBackground(OneStepCraftUi.recessedGroove(c, 9, theme));
+            slotGroove.setBackground(OneStepCraftUi.recessedGroove(c, 9, theme));
+            sideGroove.setBackground(OneStepCraftUi.recessedGroove(c, 9, theme));
+            for (int i = 0; i < allThemes.length; i++) {
+                styleSegmentCap(c, themeCaps.get(i), theme == allThemes[i]);
+            }
+            int curSlots = sideSlotCount();
+            for (int i = 0; i < slotCaps.size(); i++) {
+                styleSegmentCap(c, slotCaps.get(i), OneStepLayout.MIN_SIDE_SLOTS + i == curSlots);
+            }
+            styleIconSegmentCap(c, leftCap, WorkbenchIcon.Kind.RAIL_LEFT, host.sideLeft());
+            styleIconSegmentCap(c, rightCap, WorkbenchIcon.Kind.RAIL_RIGHT, !host.sideLeft());
+            liveCard.setBackground(OneStepCraftUi.settingsCard(c, 10, theme));
+            liveTitle.setTextColor(ink);
+            liveDetail.setTextColor(muted);
+            OneStepCraftUi.styleCraftSwitch(liveSwitch, theme);
+            for (TextView btn : new TextView[] {modeFoot, menuFoot, homeFoot}) {
+                btn.setTextColor(ink);
+                btn.setBackground(OneStepCraftUi.keycap(c, 8, theme));
+            }
+        };
+        for (int i = 0; i < allThemes.length; i++) {
+            final OneStepCraftUi.Theme targetTheme = allThemes[i];
+            themeCaps.get(i).setOnClickListener(v -> {
+                if (theme != targetTheme) {
+                    setTheme(targetTheme);
+                    restyleDialog.run();
+                }
+            });
+        }
 
         host.onShowDialog(d);
     }
 
+    private void setTheme(OneStepCraftUi.Theme nextTheme) {
+        OneStepCraftUi.Theme resolved = nextTheme == null ? OneStepCraftUi.Theme.DEFAULT : nextTheme;
+        if (this.theme == resolved) return;
+        this.theme = resolved;
+        headerView.setTheme(resolved);
+        emptySlotsView.setTheme(resolved);
+        edgeHandleOverlay.setTheme(resolved);
+        sideBadgesView.setTheme(resolved);
+    }
+
     private String layoutSubtitle(int slots) {
-        return (host.sideLeft() ? "左侧" : "右侧") + " · " + slots + " 侧窗 ("
+        return theme.label + " · " + (host.sideLeft() ? "左侧" : "右侧") + " · " + slots + " 侧窗 ("
                 + OneStepLayout.ratioSummary(slots) + ")";
     }
 
     private TextView craftLabel(Context c, String text) {
-        TextView t = WorkbenchUi.text(c, text, 11, OneStepCraftUi.MUTED);
+        TextView t = WorkbenchUi.text(c, text, 11, OneStepCraftUi.muted(theme));
         t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         t.setPadding(dp(2), dp(8), 0, dp(5));
         return t;
@@ -704,15 +780,19 @@ final class OneStepModeController implements StageModeController {
     private LinearLayout createGroove(Context c) {
         LinearLayout groove = new LinearLayout(c);
         groove.setOrientation(LinearLayout.HORIZONTAL);
-        groove.setBackground(OneStepCraftUi.recessedTrack(c, 9));
+        groove.setBackground(OneStepCraftUi.recessedGroove(c, 9, theme));
         groove.setPadding(dp(3), dp(3), dp(3), dp(3));
         return groove;
     }
 
     private TextView createSegmentCap(Context c, String label, boolean selected) {
-        TextView cap = WorkbenchUi.text(c, label, 11, selected ? OneStepCraftUi.ON_SILVER : OneStepCraftUi.MUTED);
+        TextView cap = WorkbenchUi.text(c, label, 11,
+                selected ? OneStepCraftUi.onActiveCap(theme) : OneStepCraftUi.muted(theme));
         cap.setGravity(Gravity.CENTER);
         cap.setSingleLine(true);
+        cap.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        cap.setPadding(dp(4), 0, dp(4), 0);
+        cap.setAutoSizeTextTypeUniformWithConfiguration(9, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         cap.setFocusable(true);
         styleSegmentCap(c, cap, selected);
         return cap;
@@ -720,9 +800,9 @@ final class OneStepModeController implements StageModeController {
 
     private void styleSegmentCap(Context c, TextView cap, boolean selected) {
         cap.setSelected(selected);
-        cap.setTextColor(selected ? OneStepCraftUi.ON_SILVER : OneStepCraftUi.MUTED);
+        cap.setTextColor(selected ? OneStepCraftUi.onActiveCap(theme) : OneStepCraftUi.muted(theme));
         cap.setTypeface(Typeface.create(selected ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
-        cap.setBackground(selected ? OneStepCraftUi.silverKeycap(c, 6.5f) : WorkbenchUi.touch(c, 0, 6.5f));
+        cap.setBackground(selected ? OneStepCraftUi.activeKeycap(c, 6.5f, theme) : WorkbenchUi.touch(c, 0, 6.5f));
     }
 
     private LinearLayout createIconSegmentCap(Context c, WorkbenchIcon.Kind kind, String label, boolean selected) {
@@ -730,9 +810,10 @@ final class OneStepModeController implements StageModeController {
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER);
         box.setFocusable(true);
-        ImageView iv = WorkbenchUi.icon(c, kind, selected ? OneStepCraftUi.ON_SILVER : OneStepCraftUi.MUTED);
+        int fg = selected ? OneStepCraftUi.onActiveCap(theme) : OneStepCraftUi.muted(theme);
+        ImageView iv = WorkbenchUi.icon(c, kind, fg);
         box.addView(iv, new LinearLayout.LayoutParams(dp(14), dp(14)));
-        TextView tv = WorkbenchUi.text(c, label, 11, selected ? OneStepCraftUi.ON_SILVER : OneStepCraftUi.MUTED);
+        TextView tv = WorkbenchUi.text(c, label, 11, fg);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
         tlp.setMarginStart(dp(5));
         box.addView(tv, tlp);
@@ -742,21 +823,22 @@ final class OneStepModeController implements StageModeController {
 
     private void styleIconSegmentCap(Context c, LinearLayout box, WorkbenchIcon.Kind kind, boolean selected) {
         box.setSelected(selected);
-        box.setBackground(selected ? OneStepCraftUi.silverKeycap(c, 6.5f) : WorkbenchUi.touch(c, 0, 6.5f));
+        box.setBackground(selected ? OneStepCraftUi.activeKeycap(c, 6.5f, theme) : WorkbenchUi.touch(c, 0, 6.5f));
         ImageView iv = (ImageView) box.getChildAt(0);
         TextView tv = (TextView) box.getChildAt(1);
-        iv.setImageDrawable(new WorkbenchIcon(kind, selected ? OneStepCraftUi.ON_SILVER : OneStepCraftUi.MUTED));
-        tv.setTextColor(selected ? OneStepCraftUi.ON_SILVER : OneStepCraftUi.MUTED);
+        int fg = selected ? OneStepCraftUi.onActiveCap(theme) : OneStepCraftUi.muted(theme);
+        iv.setImageDrawable(new WorkbenchIcon(kind, fg));
+        tv.setTextColor(fg);
         tv.setTypeface(Typeface.create(selected ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
     }
 
     private TextView footerKeycap(Context c, String label, Runnable action) {
-        TextView btn = WorkbenchUi.text(c, label, 11, OneStepCraftUi.INK);
+        TextView btn = WorkbenchUi.text(c, label, 11, OneStepCraftUi.ink(theme));
         btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         btn.setGravity(Gravity.CENTER);
         btn.setSingleLine(true);
         btn.setFocusable(true);
-        btn.setBackground(OneStepCraftUi.keycap(c, 8));
+        btn.setBackground(OneStepCraftUi.keycap(c, 8, theme));
         btn.setOnClickListener(v -> action.run());
         return btn;
     }
