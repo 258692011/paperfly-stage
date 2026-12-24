@@ -359,26 +359,51 @@ public final class StageChromePolicyTest {
     }
 
     @Test
+    public void heldMenuWaitsForSlopThenMovesFreelyInsteadOfOpeningOrClosing() {
+        for (boolean right : new boolean[]{false, true}) {
+            for (boolean expanded : new boolean[]{false, true}) {
+                assertEquals(StageChromePolicy.SidebarMove.PENDING,
+                        StageChromePolicy.classifySidebarMove(expanded, right, true, 3f, -4f, 8f));
+                for (float dx : new float[]{-16f, 16f}) {
+                    assertEquals(StageChromePolicy.SidebarMove.DRAG,
+                            StageChromePolicy.classifySidebarMove(expanded, right, true, dx, 0f, 8f));
+                }
+                assertEquals(StageChromePolicy.SidebarMove.DRAG,
+                        StageChromePolicy.classifySidebarMove(expanded, right, true, 0f, -8f, 8f));
+            }
+        }
+    }
+
+    @Test
+    public void dockingTracksFingerAcrossMidpointRegardlessOfMenuWidth() {
+        for (boolean right : new boolean[]{false, true}) {
+            assertFalse(StageChromePolicy.sidebarDockRight(499f, 1000f, right));
+            assertEquals(right, StageChromePolicy.sidebarDockRight(500f, 1000f, right));
+            assertTrue(StageChromePolicy.sidebarDockRight(501f, 1000f, right));
+        }
+    }
+
+    @Test
     public void sidebarMoveClassifiesPullPushAndDragSymmetrically() {
         float slop = 8f;
         assertEquals(StageChromePolicy.SidebarMove.PENDING,
-                StageChromePolicy.classifySidebarMove(false, true, -5f, 2f, slop));
+                StageChromePolicy.classifySidebarMove(false, true, false, -5f, 2f, slop));
         // Right-docked: inward (-x) pulls open when collapsed, outward (+x) pushes close when expanded.
         assertEquals(StageChromePolicy.SidebarMove.PULL_OPEN,
-                StageChromePolicy.classifySidebarMove(false, true, -10f, 8f, slop));
+                StageChromePolicy.classifySidebarMove(false, true, false, -10f, 8f, slop));
         assertEquals(StageChromePolicy.SidebarMove.PUSH_CLOSE,
-                StageChromePolicy.classifySidebarMove(true, true, 10f, -8f, slop));
+                StageChromePolicy.classifySidebarMove(true, true, false, 10f, -8f, slop));
         // Left-docked mirrors symmetrically.
         assertEquals(StageChromePolicy.SidebarMove.PULL_OPEN,
-                StageChromePolicy.classifySidebarMove(false, false, 10f, 8f, slop));
+                StageChromePolicy.classifySidebarMove(false, false, false, 10f, 8f, slop));
         assertEquals(StageChromePolicy.SidebarMove.PUSH_CLOSE,
-                StageChromePolicy.classifySidebarMove(true, false, -10f, 8f, slop));
+                StageChromePolicy.classifySidebarMove(true, false, false, -10f, 8f, slop));
         // Steep diagonal or opposite direction falls back to repositioning DRAG.
         assertEquals(StageChromePolicy.SidebarMove.DRAG,
-                StageChromePolicy.classifySidebarMove(false, true, -6f, 10f, slop));
+                StageChromePolicy.classifySidebarMove(false, true, false, -6f, 10f, slop));
         assertEquals(StageChromePolicy.SidebarMove.DRAG,
-                StageChromePolicy.classifySidebarMove(false, true, 10f, 0f, slop));
+                StageChromePolicy.classifySidebarMove(false, true, false, 10f, 0f, slop));
         assertEquals(StageChromePolicy.SidebarMove.DRAG,
-                StageChromePolicy.classifySidebarMove(true, true, -10f, 0f, slop));
+                StageChromePolicy.classifySidebarMove(true, true, false, -10f, 0f, slop));
     }
 }

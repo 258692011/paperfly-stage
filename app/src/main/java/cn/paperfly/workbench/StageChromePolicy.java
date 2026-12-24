@@ -121,14 +121,20 @@ final class StageChromePolicy {
     /** Interactive sidebar pull/push/reposition gesture classification for the edge slim bar. */
     enum SidebarMove { PENDING, PULL_OPEN, PUSH_CLOSE, DRAG }
 
-    static SidebarMove classifySidebarMove(boolean expanded, boolean dockedRight,
+    static SidebarMove classifySidebarMove(boolean expanded, boolean dockedRight, boolean held,
                                            float dx, float dy, float touchSlop) {
         if ((float) Math.hypot(dx, dy) < touchSlop) return SidebarMove.PENDING;
+        if (held) return SidebarMove.DRAG;
         float inward = dockedRight ? -dx : dx;
         boolean horizontalDominant = Math.abs(dx) >= Math.abs(dy) * 0.85f;
         if (!expanded && inward > 0f && horizontalDominant) return SidebarMove.PULL_OPEN;
         if (expanded && inward < 0f && horizontalDominant) return SidebarMove.PUSH_CLOSE;
         return SidebarMove.DRAG;
+    }
+
+    static boolean sidebarDockRight(float fingerX, float hostWidth, boolean currentlyRight) {
+        float middle = hostWidth * 0.5f;
+        return fingerX > middle || (fingerX == middle && currentlyRight);
     }
 
     // Distances are in dp, velocity is positive in the direction of the current gesture.

@@ -30,7 +30,7 @@ import java.util.List;
  * - Keeps edgeBar permanently attached inside row across gestures so Android never cancels active touches.
  * - Expanded outward push or tap: smoothly slides capsule back into the edge bar.
  * - Vertical/cross-screen drag repositions height and snaps to left/right edge with spring ease.
- * - Long-press on the edge bar or capsule buttons silently opens FloatingHubEditor.
+ * - Hold the bar or a button to move freely. Release without moving to edit the buttons.
  * - Temporary enlargement displays a clear silver "回到原布局" pill.
  */
 @SuppressLint("ViewConstructor")
@@ -54,6 +54,8 @@ final class WorkbenchFloatingHub extends FrameLayout {
         void onDoubleTap();
     }
 
+    private static final float EDGE_BAR_WIDTH_DP = 4.5f;
+    private static final int EDGE_MARGIN_DP = 3;
     private static final int EDGE_HIT_W_DP = 24;
     private static final int EDGE_HIT_H_DP = 64;
     private static final int CAPSULE_BTN_DP = 36;
@@ -80,7 +82,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
     private FloatingHubConfig config = FloatingHubConfig.DEFAULT;
     private QuickNavHost quickNavHost;
     private List<FloatingHubConfig.Action> builtCapsuleActions;
-    private Boolean builtRowRight;
+    private boolean snapping;
     private boolean expanded;
     private boolean peeking;
     private boolean collapsing;
@@ -95,7 +97,10 @@ final class WorkbenchFloatingHub extends FrameLayout {
     private boolean pullingClose;
     private boolean detentArmed;
     private boolean dragMoved;
-    private boolean longPressFired;
+    private boolean edgeHeld;
+    private boolean buttonHeld;
+    private boolean buttonTouchActive;
+    private boolean secondTap;
     private boolean scrubbing;
     private boolean awaitingSecondTap;
     private float downRawX, downRawY, startTx, startTy;
@@ -104,7 +109,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
     private final int[] parentLoc = new int[2];
     private final Rect scratchExcl = new Rect();
     private final Rect lastNotifiedExcl = new Rect();
-    private final Runnable longPressTask;
+    private final Runnable longPressTask = this::onEdgeHold;
     private final Runnable pendingSingleTap;
 
     WorkbenchFloatingHub(Context context, Listener listener) {
@@ -118,21 +123,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
             awaitingSecondTap = false;
             setExpanded(!expanded);
         };
-        this.longPressTask = () -> {
-            if (!dragMoved && !peeking && !pullingClose && !restoreOnly) {
-                if (!expanded && quickNavHost != null && quickNavHost.canScrub() && startQuickNavScrub()) {
-                    longPressFired = true;
-                    scrubbing = true;
-                    settleInterruptedTransition();
-                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                    return;
-                }
-                longPressFired = true;
-                settleInterruptedTransition();
-                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                this.listener.onOpenEditor(anchorView());
-            }
-        };
         this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         this.longPressMs = ViewConfiguration.getLongPressTimeout();
         setClipChildren(false);
@@ -145,8 +135,8 @@ final class WorkbenchFloatingHub extends FrameLayout {
         row.setClipToPadding(false);
 
         edgeBar = new EdgeBarView(context);
-        edgeBar.setContentDescription("工作台侧边栏把手，轻点或向内拉出展开，上下拖动调位置");
-        edgeBar.setTooltipText("轻点/向内拉展开 · 拖动换位");
+        edgeBar.setContentDescription("工作台侧边栏把手，轻点或向内拉展开，长按拖动换边或调高度，长按松手编辑");
+        edgeBar.setTooltipText("轻点或内拉展开 · 长按拖动换位");
 
         capsule = new LinearLayout(context);
         capsule.setOrientation(LinearLayout.VERTICAL);
@@ -192,7 +182,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
         imeExpandPill.setOnClickListener(v -> listener.onExpandInput());
 
         addView(row, new LayoutParams(-2, -2));
-        syncRowOrder(true);
+        buildRow();
         rebuildCapsuleButtons();
         syncVisibility();
     }
@@ -208,13 +198,27 @@ final class WorkbenchFloatingHub extends FrameLayout {
         if (!dragging) snapToConfig(false);
     }
 
+    private void onEdgeHold() {
+        if (!edgeBar.pressed || dragMoved || peeking || pullingClose || restoreOnly) return;
+        settleInterruptedTransition();
+        // A single hold always belongs to positioning, including on a scrollable ribbon.
+        if (secondTap && !expanded && quickNavHost != null && quickNavHost.canScrub()
+                && startQuickNavScrub()) {
+            scrubbing = true;
+        } else {
+            edgeHeld = true;
+            edgeBar.invalidate();
+        }
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+    }
+
     void finishScrubFromHost() {
         removeCallbacks(longPressTask);
         removeCallbacks(pendingSingleTap);
         awaitingSecondTap = false;
         if (scrubbing) {
             scrubbing = false;
-            longPressFired = false;
+            secondTap = false;
             edgeBar.pressed = false;
             edgeBar.invalidate();
             if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
@@ -222,7 +226,10 @@ final class WorkbenchFloatingHub extends FrameLayout {
     }
 
     @Override public void setVisibility(int visibility) {
-        if (visibility != VISIBLE) finishScrubFromHost();
+        if (visibility != VISIBLE) {
+            cancelActiveTouch();
+            finishScrubFromHost();
+        }
         super.setVisibility(visibility);
     }
 
@@ -289,7 +296,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
             endSlideTracking();
             collapsing = false;
             resetCapsuleTransforms();
-            if (sideChanged) syncRowOrder(false);
             if (actionsChanged) rebuildCapsuleButtons();
             syncVisibility();
         }
@@ -298,6 +304,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
 
     void setRestoreState(boolean showRestore, boolean onlyRestore) {
         if (restoreVisible == showRestore && restoreOnly == onlyRestore) return;
+        if (onlyRestore) cancelActiveTouch();
         restoreVisible = showRestore;
         restoreOnly = onlyRestore;
         if (onlyRestore) {
@@ -356,7 +363,18 @@ final class WorkbenchFloatingHub extends FrameLayout {
         resetCapsuleTransforms();
     }
 
+    // The host also requests collapse when another finger lands outside this view.
+    // Cancel through the hierarchy so pressed buttons and delayed holds are cleared too.
+    private void cancelActiveTouch() {
+        if (!edgeBar.pressed && !buttonTouchActive && !containerDragging && !pullingClose) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+        dispatchTouchEvent(cancel);
+        cancel.recycle();
+    }
+
     boolean collapse() {
+        cancelActiveTouch();
         if (!expanded && !peeking) return false;
         setExpanded(false);
         return true;
@@ -376,11 +394,17 @@ final class WorkbenchFloatingHub extends FrameLayout {
         }
     }
 
-    /** Compute local system gesture exclusion rect for the slim edge bar (null/empty when hidden). */
+    /** Reserve only the edge beside visible controls, including the full stack of draggable buttons. */
     boolean exclusionRect(Rect out, int sceneWidth, int sceneHeight) {
         if (getVisibility() != VISIBLE || sceneWidth <= 0 || sceneHeight <= 0 || restoreOnly) return false;
         int w = dp(StageChromePolicy.EDGE_EXCLUSION_WIDTH_DP);
         int h = dp(StageChromePolicy.EDGE_EXCLUSION_HEIGHT_DP);
+        if (isCapsuleInteractive()) {
+            w = (int) slideDistancePx;
+            if (config.idleStyle == FloatingHubConfig.IdleStyle.TRANSLUCENT_CAPSULE) w -= dp(EDGE_HIT_W_DP);
+            h = Math.max(h, capsuleHeightPx);
+        }
+        w += config.dockedRight ? insetRightPx : insetLeftPx;
         int centerY = Math.round(getTranslationY() + Math.max(dp(EDGE_HIT_H_DP), getHeight()) * 0.5f);
         int[] range = StageChromePolicy.edgeExclusionVerticalRange(centerY, h, sceneHeight);
         if (range[1] <= range[0]) return false;
@@ -482,10 +506,10 @@ final class WorkbenchFloatingHub extends FrameLayout {
         }
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
+            buttonTouchActive = true;
+            buttonHeld = false;
             downRawX = event.getRawX();
             downRawY = event.getRawY();
-            startTx = getTranslationX();
-            startTy = getTranslationY();
             containerDragging = false;
             // A short flick may only produce one MOVE beyond slop. Include the button's
             // initial samples, before we know whether the child click will be intercepted.
@@ -499,9 +523,9 @@ final class WorkbenchFloatingHub extends FrameLayout {
             float dx = event.getRawX() - downRawX;
             float dy = event.getRawY() - downRawY;
             StageChromePolicy.SidebarMove move = StageChromePolicy.classifySidebarMove(
-                    expanded, config.dockedRight, dx, dy, touchSlop);
+                    expanded, config.dockedRight, buttonHeld, dx, dy, touchSlop);
             if (!containerDragging && move != StageChromePolicy.SidebarMove.PENDING) {
-                animate().cancel();
+                buttonTouchActive = false;
                 // The visible handle is only a few dp from the edge. Allow pushing the menu
                 // itself back, while keeping vertical and cross-screen repositioning intact.
                 if (config.idleStyle == FloatingHubConfig.IdleStyle.EDGE_BAR
@@ -510,19 +534,20 @@ final class WorkbenchFloatingHub extends FrameLayout {
                     updateSlide(event);
                     return true;
                 }
-                recycleVelocityTracker();
-                settleInterruptedTransition();
                 containerDragging = true;
-                dragging = true;
-                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                beginReposition(buttonHeld);
+                buttonHeld = false;
+                updatePosition(event);
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 return true;
             }
         }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             recycleVelocityTracker();
-            containerDragging = false;
-            dragging = false;
+            buttonTouchActive = false;
+            boolean edit = buttonHeld && action == MotionEvent.ACTION_UP && isCapsuleInteractive();
+            buttonHeld = false;
+            if (edit) listener.onOpenEditor(anchorView());
         }
         return false;
     }
@@ -541,39 +566,55 @@ final class WorkbenchFloatingHub extends FrameLayout {
         }
         if (!containerDragging) {
             // No button accepted DOWN (for example the space between two actions).
-            if (action == MotionEvent.ACTION_DOWN) recycleVelocityTracker();
+            if (action == MotionEvent.ACTION_DOWN) {
+                buttonTouchActive = false;
+                recycleVelocityTracker();
+            }
             return super.onTouchEvent(event);
         }
         if (action == MotionEvent.ACTION_MOVE) {
-            ViewParent parent = getParent();
-            if (parent instanceof View) {
-                View host = (View) parent;
-                float maxX = Math.max(0f, host.getWidth() - getWidth());
-                float maxY = Math.max(0f, host.getHeight() - getHeight());
-                setTranslationX(Math.max(0f, Math.min(maxX, startTx + (event.getRawX() - downRawX))));
-                setTranslationY(Math.max(0f, Math.min(maxY, startTy + (event.getRawY() - downRawY))));
-            }
-            return true;
-        }
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            updatePosition(event);
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             containerDragging = false;
-            dragging = false;
             if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
-            if (action == MotionEvent.ACTION_UP) {
-                handleEdgeDragEnd(getTranslationX(), getTranslationY());
-            } else {
-                snapToConfig(true);
-            }
-            return true;
+            finishReposition(event);
         }
         return true;
     }
 
-    /** Keep all three children permanently attached in docked order; never remove edgeBar mid-gesture. */
-    private void syncRowOrder(boolean force) {
-        if (!force && builtRowRight != null && builtRowRight == config.dockedRight) return;
-        builtRowRight = config.dockedRight;
-        row.removeAllViews();
+    private void beginReposition(boolean held) {
+        cancelSnap();
+        recycleVelocityTracker();
+        settleInterruptedTransition();
+        // A snap can advance between DOWN and the first drag sample. Pick up the
+        // current pose, but keep the finger's travel through touch slop.
+        startTx = getTranslationX();
+        startTy = getTranslationY();
+        dragging = true;
+        if (!held) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+    }
+
+    private void updatePosition(MotionEvent event) {
+        if (!(getParent() instanceof View)) return;
+        View host = (View) getParent();
+        float maxX = Math.max(0f, host.getWidth() - getWidth());
+        float maxY = Math.max(0f, host.getHeight() - getHeight());
+        setTranslationX(Math.max(0f, Math.min(maxX, startTx + event.getRawX() - downRawX)));
+        setTranslationY(Math.max(0f, Math.min(maxY, startTy + event.getRawY() - downRawY)));
+    }
+
+    private void finishReposition(MotionEvent event) {
+        dragging = false;
+        if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+            updatePosition(event);
+            handleEdgeDragEnd(event.getRawX(), getTranslationY());
+        } else {
+            snapToConfig(true);
+        }
+    }
+
+    /** Mirror only the row. Its children stay attached and retain their own reading direction. */
+    private void buildRow() {
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(dp(EDGE_HIT_W_DP), dp(EDGE_HIT_H_DP));
         LinearLayout.LayoutParams capLp = new LinearLayout.LayoutParams(-2, -2);
         capLp.leftMargin = dp(SIDE_MARGIN_DP);
@@ -584,16 +625,12 @@ final class WorkbenchFloatingHub extends FrameLayout {
         LinearLayout.LayoutParams imeLp = new LinearLayout.LayoutParams(-2, dp(36));
         imeLp.leftMargin = dp(6);
         imeLp.rightMargin = dp(6);
-        if (config.dockedRight) {
-            row.addView(restorePill, resLp);
-            row.addView(imeExpandPill, imeLp);
-            row.addView(capsule, capLp);
-            row.addView(edgeBar, barLp);
-        } else {
-            row.addView(edgeBar, barLp);
-            row.addView(capsule, capLp);
-            row.addView(imeExpandPill, imeLp);
-            row.addView(restorePill, resLp);
+        row.addView(edgeBar, barLp);
+        row.addView(capsule, capLp);
+        row.addView(imeExpandPill, imeLp);
+        row.addView(restorePill, resLp);
+        for (int i = 0; i < row.getChildCount(); i++) {
+            row.getChildAt(i).setLayoutDirection(LAYOUT_DIRECTION_LOCALE);
         }
     }
 
@@ -633,8 +670,10 @@ final class WorkbenchFloatingHub extends FrameLayout {
             });
             btn.setOnLongClickListener(v -> {
                 if (!isCapsuleInteractive()) return false;
-                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                listener.onOpenEditor(anchorView());
+                // Defer touch editing until UP so a held button can become a drag.
+                // Keyboard and accessibility actions have no touch UP to wait for.
+                if (buttonTouchActive) buttonHeld = true;
+                else listener.onOpenEditor(anchorView());
                 return true;
             });
             capsule.addView(btn, new LinearLayout.LayoutParams(btnSize, btnSize));
@@ -659,6 +698,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
     }
 
     private void syncVisibility() {
+        row.setLayoutDirection(config.dockedRight ? LAYOUT_DIRECTION_RTL : LAYOUT_DIRECTION_LTR);
         boolean showCapsule = !restoreOnly
                 && (expanded || peeking || collapsing || config.idleStyle == FloatingHubConfig.IdleStyle.TRANSLUCENT_CAPSULE);
         boolean showEdgeBar = !restoreOnly && (config.idleStyle == FloatingHubConfig.IdleStyle.EDGE_BAR || !showCapsule);
@@ -687,20 +727,19 @@ final class WorkbenchFloatingHub extends FrameLayout {
 
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
-        if (!dragging) {
-            snapToConfig(false);
-            notifyBoundsIfChanged();
-        }
+        // Mirroring the row requests layout during the edge snap, with unchanged bounds.
+        if (!dragging && (!snapping || changed)) snapToConfig(false);
     }
 
     @Override protected void onDetachedFromWindow() {
+        cancelActiveTouch();
         removeCallbacks(longPressTask);
         removeCallbacks(pendingSingleTap);
         awaitingSecondTap = false;
         scrubbing = false;
         recycleVelocityTracker();
         capsule.animate().cancel();
-        animate().cancel();
+        cancelSnap();
         super.onDetachedFromWindow();
     }
 
@@ -728,7 +767,12 @@ final class WorkbenchFloatingHub extends FrameLayout {
                 handleHeight, Math.max(handleHeight, capsuleHeightPx));
     }
 
-    void snapToConfig(boolean animateMove) {
+    private void cancelSnap() {
+        animate().cancel();
+        snapping = false;
+    }
+
+    private void snapToConfig(boolean animateMove) {
         ViewParent parent = getParent();
         if (!(parent instanceof View)) return;
         View host = (View) parent;
@@ -749,11 +793,15 @@ final class WorkbenchFloatingHub extends FrameLayout {
                 / (FloatingHubConfig.MAX_VERTICAL_FRACTION - FloatingHubConfig.MIN_VERTICAL_FRACTION);
         float targetY = minY + spanY * Math.max(0f, Math.min(1f, normalized));
 
-        animate().cancel();
+        cancelSnap();
         if (animateMove) {
+            snapping = true;
             animate().translationX(targetX).translationY(targetY).setDuration(220)
                     .setInterpolator(decel)
-                    .withEndAction(this::notifyBoundsIfChanged).start();
+                    .withEndAction(() -> {
+                        snapping = false;
+                        notifyBoundsIfChanged();
+                    }).start();
         } else {
             setTranslationX(targetX);
             setTranslationY(targetY);
@@ -761,7 +809,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
         }
     }
 
-    private void handleEdgeDragEnd(float finalTx, float finalTy) {
+    private void handleEdgeDragEnd(float rawX, float finalTy) {
         ViewParent parent = getParent();
         if (!(parent instanceof View)) return;
         View host = (View) parent;
@@ -769,7 +817,8 @@ final class WorkbenchFloatingHub extends FrameLayout {
         int hostH = host.getHeight();
         if (hostW <= 0 || hostH <= 0) return;
 
-        boolean nextRight = (finalTx + getWidth() * 0.5f) > hostW * 0.5f;
+        host.getLocationOnScreen(parentLoc);
+        boolean nextRight = StageChromePolicy.sidebarDockRight(rawX - parentLoc[0], hostW, config.dockedRight);
         int height = getHeight();
         float minY = dockInset(TOP_SAFE_DP, insetTopPx, height) - height * 0.5f;
         float maxY = Math.max(minY, hostH - dockInset(BOTTOM_SAFE_DP, insetBottomPx, height) - height * 0.5f);
@@ -777,10 +826,15 @@ final class WorkbenchFloatingHub extends FrameLayout {
         float ratio = Math.max(0f, Math.min(1f, (finalTy - minY) / spanY));
         float nextFrac = FloatingHubConfig.MIN_VERTICAL_FRACTION
                 + ratio * (FloatingHubConfig.MAX_VERTICAL_FRACTION - FloatingHubConfig.MIN_VERTICAL_FRACTION);
-        FloatingHubConfig updated = config.withPosition(nextRight, nextFrac);
-        boolean sideChanged = updated.dockedRight != config.dockedRight;
-        config = updated;
-        if (sideChanged) syncRowOrder(false);
+        if (nextRight != config.dockedRight) {
+            // Mirroring moves children inside the row. Keep the visible control at the
+            // release point, otherwise the first snap frame goes back against the drag.
+            float shift = capsule.getVisibility() == VISIBLE
+                    ? capsule.getLeft() + capsule.getRight() - row.getWidth()
+                    : (nextRight ? -1f : 1f) * (row.getWidth() - 2 * dp(EDGE_MARGIN_DP) - EDGE_BAR_WIDTH_DP * density);
+            setTranslationX(getTranslationX() + shift);
+        }
+        config = config.withPosition(nextRight, nextFrac);
         syncVisibility();
         snapToConfig(true);
         listener.onPositionChanged(config.dockedRight, config.verticalFraction);
@@ -809,15 +863,15 @@ final class WorkbenchFloatingHub extends FrameLayout {
 
         @Override protected void onDraw(Canvas canvas) {
             float d = getResources().getDisplayMetrics().density;
-            float grow = pressed ? 1f : 0f;
+            float grow = edgeHeld ? 1.65f : pressed ? 1f : 0f;
             float stretch = Math.max(grow, pullProgress);
-            float barW = (4.5f + 1.8f * stretch) * d;
+            float barW = (EDGE_BAR_WIDTH_DP + 1.8f * stretch) * d;
             float barH = (48f + 9f * stretch) * d;
             float cy = getHeight() * 0.5f;
             float inwardShift = pullProgress * 4.5f * d;
             float left = config.dockedRight
-                    ? (getWidth() - dp(3) - barW - inwardShift)
-                    : (dp(3) + inwardShift);
+                    ? (getWidth() - dp(EDGE_MARGIN_DP) - barW - inwardShift)
+                    : (dp(EDGE_MARGIN_DP) + inwardShift);
             haloPaint.setColor(pullReady ? 0xb40a0e14 : pressed ? 0x990a0e14 : 0x780a0e14);
             barPaint.setColor(pullReady ? 0xffffffff : pressed ? 0xf8ffffff : 0xeef5f7fa);
             float haloPad = (1.35f + 0.35f * stretch) * d;
@@ -832,14 +886,12 @@ final class WorkbenchFloatingHub extends FrameLayout {
         @Override public boolean onTouchEvent(MotionEvent event) {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
-                WorkbenchFloatingHub.this.animate().cancel();
+                buttonTouchActive = false;
                 downRawX = event.getRawX();
                 downRawY = event.getRawY();
-                startTx = WorkbenchFloatingHub.this.getTranslationX();
-                startTy = WorkbenchFloatingHub.this.getTranslationY();
                 dragging = false;
                 dragMoved = false;
-                longPressFired = false;
+                edgeHeld = false;
                 scrubbing = false;
                 pressed = true;
                 pullProgress = 0f;
@@ -847,18 +899,10 @@ final class WorkbenchFloatingHub extends FrameLayout {
                 invalidate();
                 startVelocityTracking(event);
                 removeCallbacks(longPressTask);
-                if (awaitingSecondTap) {
+                secondTap = awaitingSecondTap;
+                if (secondTap) {
                     removeCallbacks(pendingSingleTap);
                     awaitingSecondTap = false;
-                    if (quickNavHost != null && quickNavHost.canFoldOverview()) {
-                        recycleVelocityTracker();
-                        longPressFired = true;
-                        pressed = false;
-                        invalidate();
-                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                        quickNavHost.onDoubleTap();
-                        return true;
-                    }
                 }
                 postDelayed(longPressTask, longPressMs);
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
@@ -873,21 +917,19 @@ final class WorkbenchFloatingHub extends FrameLayout {
                     }
                     return true;
                 }
-                if (longPressFired) return true;
+                if (!pressed) return true;
                 if (velocityTracker != null) velocityTracker.addMovement(event);
                 float dx = event.getRawX() - downRawX;
                 float dy = event.getRawY() - downRawY;
 
                 if (!dragMoved) {
                     StageChromePolicy.SidebarMove move = StageChromePolicy.classifySidebarMove(
-                            expanded, config.dockedRight, dx, dy, touchSlop);
+                            expanded, config.dockedRight, edgeHeld, dx, dy, touchSlop);
                     if (move == StageChromePolicy.SidebarMove.PENDING) return true;
                     removeCallbacks(longPressTask);
                     dragMoved = true;
                     if (move == StageChromePolicy.SidebarMove.DRAG) {
-                        settleInterruptedTransition();
-                        dragging = true;
-                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                        beginReposition(edgeHeld);
                     } else {
                         beginSlide(move == StageChromePolicy.SidebarMove.PUSH_CLOSE);
                     }
@@ -898,16 +940,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
                     return true;
                 }
 
-                if (dragging) {
-                    ViewParent parent = WorkbenchFloatingHub.this.getParent();
-                    if (parent instanceof View) {
-                        View host = (View) parent;
-                        float maxX = Math.max(0f, host.getWidth() - WorkbenchFloatingHub.this.getWidth());
-                        float maxY = Math.max(0f, host.getHeight() - WorkbenchFloatingHub.this.getHeight());
-                        WorkbenchFloatingHub.this.setTranslationX(Math.max(0f, Math.min(maxX, startTx + dx)));
-                        WorkbenchFloatingHub.this.setTranslationY(Math.max(0f, Math.min(maxY, startTy + dy)));
-                    }
-                }
+                if (dragging) updatePosition(event);
                 return true;
             }
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
@@ -916,11 +949,14 @@ final class WorkbenchFloatingHub extends FrameLayout {
                 boolean wasDragging = dragging;
                 if (!peeking && !pullingClose) recycleVelocityTracker();
                 boolean wasMoved = dragMoved;
-                boolean wasLongPress = longPressFired;
+                boolean wasHeld = edgeHeld;
+                boolean wasSecondTap = secondTap;
+                boolean released = pressed && action == MotionEvent.ACTION_UP;
                 scrubbing = false;
                 dragging = false;
                 dragMoved = false;
-                longPressFired = false;
+                edgeHeld = false;
+                secondTap = false;
                 pressed = false;
                 invalidate();
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
@@ -930,14 +966,16 @@ final class WorkbenchFloatingHub extends FrameLayout {
                 } else if (peeking || pullingClose) {
                     finishSlide(event);
                 } else if (wasDragging) {
-                    if (action == MotionEvent.ACTION_UP) {
-                        handleEdgeDragEnd(WorkbenchFloatingHub.this.getTranslationX(),
-                                WorkbenchFloatingHub.this.getTranslationY());
+                    finishReposition(event);
+                } else if (!wasMoved && released) {
+                    if (wasHeld) {
+                        listener.onOpenEditor(anchorView());
+                    } else if (wasSecondTap && quickNavHost != null && quickNavHost.canFoldOverview()) {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                        quickNavHost.onDoubleTap();
                     } else {
-                        snapToConfig(true);
+                        performClick();
                     }
-                } else if (!wasMoved && !wasLongPress && action == MotionEvent.ACTION_UP) {
-                    performClick();
                 } else if (action == MotionEvent.ACTION_CANCEL) {
                     settleInterruptedTransition();
                 }
