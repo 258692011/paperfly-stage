@@ -226,8 +226,12 @@ public final class WirelessActivationActivity extends Activity implements Wirele
             case NEEDS_PERMISSION -> R.string.activation_shizuku_needs_permission;
             case PERMISSION_DENIED -> sui?R.string.activation_sui_permission_denied:R.string.activation_shizuku_permission_denied;
             case UNSUPPORTED -> shizukuActivation.rootRequiresAndroid14()
-                    ? R.string.activation_shizuku_unsupported_root_sdk
-                    : R.string.activation_shizuku_unsupported;
+                    ? (wirelessPairingSupported
+                            ? R.string.activation_shizuku_unsupported_root_sdk
+                            : R.string.activation_shizuku_unsupported_root_sdk_legacy)
+                    : (wirelessPairingSupported
+                            ? R.string.activation_shizuku_unsupported
+                            : R.string.activation_shizuku_unsupported_legacy);
             case READY -> sui?R.string.activation_sui_ready:R.string.activation_shizuku_ready;
             case CONNECTING -> R.string.activation_shizuku_connecting;
             case CONNECTED -> R.string.activation_shizuku_connected;
