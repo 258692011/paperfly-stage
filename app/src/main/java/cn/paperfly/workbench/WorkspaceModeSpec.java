@@ -94,7 +94,7 @@ final class WorkspaceModeSpec {
                 WorkspaceMode.SPATIAL_CANVAS,
                 "星图白板",
                 "星图",
-                "拖动标题摆放窗口，双指漫游和缩放，轻点标题居中精读",
+                "拖动顶边三点摆放窗口，双指漫游和缩放，轻点三点管理窗口",
                 "不限窗口",
                 "沉浸全屏",
                 false, false, false, true, false, 0, true));

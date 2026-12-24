@@ -36,6 +36,7 @@ final class SpatialCanvasController extends View implements StageModeController 
     private int slop;
     private final int[] origin = new int[2];
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final WindowHandleRenderer handleRenderer = new WindowHandleRenderer();
     private Hit hit = Hit.NONE;
     private Tile held;
     private float startX, startY, lastX, lastY, lastSpan;
@@ -103,6 +104,12 @@ final class SpatialCanvasController extends View implements StageModeController 
     boolean moving() { return moving; }
     boolean holdingMap() { return hit == Hit.MAP; }
     boolean compact() { return compact; }
+    /** Visible top-right minimap width in dp for PowerOverlay collision avoidance. */
+    float mapVisibleWidthDp() {
+        if (getVisibility() != VISIBLE || getWidth() <= 0 || dp <= 0f) return 0f;
+        updateMapRect(getWidth(), getHeight());
+        return mapW / dp;
+    }
     boolean navigating() { return navigating; }
     boolean enterApp() {
         boolean returning = navigating;
@@ -318,19 +325,28 @@ final class SpatialCanvasController extends View implements StageModeController 
         startSpring();
     }
 
-    private float titleWidth(Tile t) {
-        return Math.min(t.right - t.left, Math.min(168 * dp, paint.measureText(t.title) + 34 * dp));
+    private float handleCenterX(Tile t) {
+        return (t.left + t.right) * 0.5f;
     }
-    private boolean coversTitle(int index) {
+
+    private float handleCenterY(Tile t) {
+        return t.top + 8f * dp;
+    }
+
+    private boolean coversHandle(int index) {
         Tile t = board.at(index);
-        float right = t.left + titleWidth(t);
+        float cx = handleCenterX(t);
+        float halfW = Math.min((t.right - t.left) * 0.5f, 24f * dp);
+        float left = cx - halfW, right = cx + halfW;
+        float top = t.top, bottom = t.top + 22f * dp;
         for (int i = index + 1; i < board.size(); i++) {
             Tile other = board.at(i);
-            if (other.visible && other.left < right && other.right > t.left &&
-                    other.top - 32 * dp < t.top && other.bottom > t.top - 32 * dp) return true;
+            if (other.visible && other.left < right && other.right > left
+                    && other.top < bottom && other.bottom > top) return true;
         }
         return false;
     }
+
     private Hit pick(float x, float y) {
         if (x >= mapX && x <= mapX + mapW && y >= mapY && y < mapY + mapH + 34 * dp)
             return y >= mapY + mapH ? Hit.SETTINGS : Hit.MAP;
@@ -338,8 +354,14 @@ final class SpatialCanvasController extends View implements StageModeController 
             Tile t = board.at(i);
             if (!t.visible) continue;
             held = t;
-            if (x >= t.left && x <= t.left + titleWidth(t) && y >= t.top - 34 * dp && y < t.top
-                    && !coversTitle(i)) return Hit.TITLE;
+            float tileW = t.right - t.left;
+            float tileH = t.bottom - t.top;
+            if (!board.preview() && tileW >= 36f * dp && tileH >= 24f * dp && !coversHandle(i)) {
+                float cx = handleCenterX(t);
+                float halfW = Math.min(tileW * 0.5f, 36f * dp);
+                if (x >= cx - halfW && x <= cx + halfW
+                        && y >= t.top - 4f * dp && y <= t.top + 24f * dp) return Hit.TITLE;
+            }
             if (!board.preview() && x > t.right - 10 * dp && x < t.right + 26 * dp
                     && y > t.bottom - 10 * dp && y < t.bottom + 26 * dp) return Hit.RESIZE;
             if (t.hit(x, y)) return board.preview() ? Hit.TILE : Hit.NONE;
@@ -385,6 +407,7 @@ final class SpatialCanvasController extends View implements StageModeController 
                 moved = false;
                 if (hit == Hit.MAP) board.beginMapDrag(x, y, mapOriginX, mapOriginY, mapScale);
                 else board.endMapDrag();
+                if (hit == Hit.TITLE) invalidate();
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (moveTo(x, y)) drawMotion();
@@ -405,14 +428,13 @@ final class SpatialCanvasController extends View implements StageModeController 
                         navigating = true;
                         startSpring();
                     } else if (target != null && board.get(target.id) == target) {
-                        if (end == Hit.TITLE && !board.preview() && startX < target.left + 24 * dp)
-                            host.windowMenu(target.id);
+                        if (end == Hit.TITLE && !board.preview()) host.windowMenu(target.id);
                         else host.select(target.id);
                     }
                 }
                 board.endMapDrag();
                 if (moving && !animating) settle();
-                else if (end == Hit.MAP) invalidate();
+                else if (end == Hit.MAP || end == Hit.TITLE) invalidate();
                 return true;
             default: return hit != Hit.NONE;
         }
@@ -431,15 +453,11 @@ final class SpatialCanvasController extends View implements StageModeController 
                 c.drawRoundRect(t.left, t.top, t.right, t.bottom, 12 * dp, 12 * dp, paint);
                 paint.setStyle(Paint.Style.FILL);
             }
-            float w = titleWidth(t);
-            if (w >= 36 * dp && !coversTitle(i)) {
-                paint.setColor(focus ? 0xff9debdc : 0xee243441);
-                c.drawRoundRect(t.left, t.top - 30 * dp, t.left + w, t.top - 3 * dp, 10 * dp, 10 * dp, paint);
-                paint.setColor(focus ? 0xff113e3b : 0xffedf4f8);
-                for (int j = 0; j < 3; j++)
-                    c.drawCircle(t.left + (9 + j * 4) * dp, t.top - 16 * dp, 1.2f * dp, paint);
-                int count = paint.breakText(t.title, true, w - 30 * dp, null);
-                c.drawText(t.title, 0, count, t.left + 23 * dp, t.top - 12 * dp, paint);
+            float tileW = t.right - t.left;
+            float tileH = t.bottom - t.top;
+            if (!board.preview() && tileW >= 36f * dp && tileH >= 24f * dp && !coversHandle(i)) {
+                boolean pressed = hit == Hit.TITLE && held == t;
+                handleRenderer.draw(c, handleCenterX(t), handleCenterY(t), dp, focus, pressed, false);
             }
             if (!board.preview()) {
                 paint.setColor(0xee243441);

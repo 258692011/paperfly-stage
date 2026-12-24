@@ -110,7 +110,7 @@ final class StageDock extends LinearLayout {
         addView(addButton,new LayoutParams(itemSize,itemSize));
         parallelLayout=dockIconButton(context,WorkbenchIcon.Kind.LAYOUT_GRID,"切换多窗布局",false,openParallelLayout);
         LayoutParams layoutParams=new LayoutParams(itemSize,itemSize);layoutParams.setMarginStart(dp(2));addView(parallelLayout,layoutParams);
-        parallelExit=dockIconButton(context,WorkbenchIcon.Kind.MULTITASK,"返回工作台模式，保留全部窗口",true,exitParallel);
+        parallelExit=dockIconButton(context,WorkbenchIcon.Kind.MULTITASK,"切换工作台模式",true,exitParallel);
         LayoutParams exitParams=new LayoutParams(itemSize,itemSize);exitParams.setMarginStart(dp(2));addView(parallelExit,exitParams);
         parallelMenu=dockIconButton(context,WorkbenchIcon.Kind.MENU,"多任务菜单",false,openParallelMenu);
         LayoutParams menuParams=new LayoutParams(itemSize,itemSize);menuParams.setMarginStart(dp(2));addView(parallelMenu,menuParams);
@@ -166,6 +166,7 @@ final class StageDock extends LinearLayout {
         parallelLayout.setVisibility(show&&showLayout&&parallelLayout.hasOnClickListeners()?VISIBLE:GONE);
     }
     View parallelMenuAnchor(){return parallelMenu;}
+    View parallelModeAnchor(){return parallelExit;}
     View parallelLayoutAnchor(){return parallelLayout;}
     void render(List<Item> items,Consumer<Item> select,Consumer<Item> menu,Runnable add){
         render(items,(item,view)->select.accept(item),(item,view)->menu.accept(item),add);

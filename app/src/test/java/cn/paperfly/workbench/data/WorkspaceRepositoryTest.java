@@ -1326,6 +1326,36 @@ public class WorkspaceRepositoryTest {
         JSONObject missingMode28 = new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]")));
         missingMode28.getJSONObject("menuPreferences").remove("workspaceMode");
         rejectWithoutWriting(missingMode28);
+
+        // Schema 30 missing or invalid floatingHub must fail without writing.
+        JSONObject missingHub30 = new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]")));
+        missingHub30.getJSONObject("menuPreferences").remove("floatingHub");
+        rejectWithoutWriting(missingHub30);
+
+        JSONObject noMenuHub30 = new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]")));
+        noMenuHub30.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                .put("actions", new org.json.JSONArray().put("DOCK"));
+        rejectWithoutWriting(noMenuHub30);
+    }
+
+    @Test public void schema32MigratesFloatingHubAndPersistsCustomConfig() throws Exception {
+        JSONObject v32 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]"))), 32);
+        Disk disk = new Disk();
+        disk.document = v32.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(cn.paperfly.workbench.model.FloatingHubConfig.DEFAULT, migrated.menuPreferences.floatingHub);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        cn.paperfly.workbench.model.FloatingHubConfig custom = cn.paperfly.workbench.model.FloatingHubConfig.DEFAULT
+                .toggleAction(cn.paperfly.workbench.model.FloatingHubConfig.Action.ADD_APP)
+                .withIdleStyle(cn.paperfly.workbench.model.FloatingHubConfig.IdleStyle.TRANSLUCENT_CAPSULE)
+                .withPosition(true, 0.52f);
+        repo.setMenuPreferences(migrated.menuPreferences.withFloatingHub(custom));
+        Disk fresh = new Disk();
+        fresh.document = disk.document;
+        WorkspaceLibrary reloaded = new WorkspaceRepository(fresh).load();
+        assertEquals(custom, reloaded.menuPreferences.floatingHub);
     }
     @Test public void schema27MigratesParallelLayoutsPersistsRatiosAndProtectsSavedRecipes() throws Exception {
         WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\",\"c/.Main\",\"d/.Main\"]");

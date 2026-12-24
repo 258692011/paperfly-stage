@@ -132,6 +132,8 @@ final class StageLayout {
     float dockInset;
     // Auto-hide keeps the reveal button beside the cards without resizing the app canvas.
     int dockRevealWidth;
+    // Actual top-of-rail control capsule height (+ fullscreen cutout) so vertical capsules never overlap side cards.
+    int topControlReservePx;
     float railAspectRatio;
     float railReferenceHeight;
 
@@ -310,12 +312,14 @@ final class StageLayout {
     float railTop() {
         if (sideActionPair && !fullscreen) return actionPairSpace();
         if (bottomRail()) return railBottom() - horizontalRailHeight();
-        return topRail() ? dp(horizontalEdgeDp()) : (fullscreen ? dp(8) : dp(phoneLandscape() || phonePortraitSideRail() ? 48 : 56));
+        if (topRail()) return dp(horizontalEdgeDp());
+        float base = dp(phoneLandscape() || phonePortraitSideRail() ? 48 : 56);
+        return Math.max(base, topControlReservePx);
     }
     float railBottom() {
         if (sideActionPair && fullscreen) return height - actionPairSpace();
         if (bottomRail()) return height - dockInset - dp(horizontalEdgeDp());
-        return topRail() ? railTop() + horizontalRailHeight() : height - dp(fullscreen ? 56 : (phoneLandscape() || phonePortraitSideRail() ? 0 : 8));
+        return topRail() ? railTop() + horizontalRailHeight() : height - dp(phoneLandscape() || phonePortraitSideRail() ? 0 : 8);
     }
     float menuHandleTop(float presentedRailBottom, int touchHeight, int safeTop) {
         // Only a top strip displaces the menu. Keep the whole touch target off the app's bottom edge.

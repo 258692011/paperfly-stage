@@ -9,7 +9,7 @@ final class DockAutoHide implements AutoCloseable {
     private final Runnable hide=()->{if(enabled&&automatic&&!held)set(false);};
     DockAutoHide(Consumer<Boolean> changed){this.changed=changed;}
     void configure(boolean enabled,boolean automatic){if(this.enabled==enabled&&this.automatic==automatic)return;this.enabled=enabled;this.automatic=automatic;main.removeCallbacks(hide);set(enabled);if(enabled&&automatic)later();}
-    boolean visible(){return visible;}boolean revealAvailable(){return enabled&&automatic&&!visible;}
+    boolean enabled(){return enabled;}boolean visible(){return visible;}boolean revealAvailable(){return enabled&&automatic&&!visible;}
     void reveal(){if(!enabled)return;set(true);later();}
     void interact(){if(enabled&&automatic)later();}
     void hold(boolean value){if(held==value)return;held=value;main.removeCallbacks(hide);if(!value)later();}

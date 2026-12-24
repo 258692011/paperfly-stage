@@ -33,9 +33,19 @@ final class StageModePanel {
 
     static WorkbenchDialog create(Activity activity, View anchor, WorkspaceMode currentMode,
                                   Consumer<WorkspaceMode> onSelect) {
+        return create(activity, anchor, currentMode, onSelect, null);
+    }
+
+    static WorkbenchDialog create(Activity activity, View anchor, WorkspaceMode currentMode,
+                                  Consumer<WorkspaceMode> onSelect, Runnable onBack) {
         WorkspaceMode active = WorkspaceModeSpec.resolveAvailable(currentMode);
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "切换工作台模式",
-                "切换时保留所有运行中的应用，不重启窗口", 380).menuSurface();
+                "切换时保留所有运行中的应用，不重启窗口", 390);
+        if (onBack != null) {
+            dialog.panelSurface().backAction("主菜单", onBack);
+        } else {
+            dialog.menuSurface();
+        }
         if (anchor != null) dialog.anchoredTo(anchor);
         Context c = dialog.getContext();
         List<WorkspaceModeSpec> specs = WorkspaceModeSpec.availableSpecs();
@@ -45,7 +55,8 @@ final class StageModePanel {
             LinearLayout card = buildModeCard(c, spec, selected);
             card.setOnClickListener(v -> {
                 if (selected) {
-                    dialog.dismiss();
+                    if (onBack != null) dialog.runAfterDismiss(onBack);
+                    else dialog.dismiss();
                 } else {
                     dialog.runAfterDismiss(() -> onSelect.accept(spec.mode));
                 }

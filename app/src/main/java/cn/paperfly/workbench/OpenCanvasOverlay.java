@@ -43,7 +43,7 @@ final class OpenCanvasOverlay extends FrameLayout {
         void closeSlot(String cardId);
         void exitOverview();
         void openLayoutPicker(View anchor);
-        void onDividerTap(int dividerIndex);
+        void onDividerTap(int dividerIndex, View anchor);
         void onDividerDragStart(int dividerIndex);
         void onDividerDragMove(int dividerIndex, float localCoord);
         void onDividerDragEnd(int dividerIndex, float localCoord, boolean commit);
@@ -660,8 +660,8 @@ final class OpenCanvasOverlay extends FrameLayout {
         }
 
         void describe() {
-            setContentDescription(scrollLinked ? "同步滑动已开启，轻点交换位置，窗口菜单可关闭同步"
-                    : "拖动调节全景窗口大小或切换虚拟屏，轻点交换位置");
+            setContentDescription(scrollLinked ? "同步滑动已开启，轻点管理双窗或关闭同步"
+                    : "拖动调节全景窗口大小或切换虚拟屏，轻点管理双窗");
         }
 
         void cancel() {
@@ -693,7 +693,7 @@ final class OpenCanvasOverlay extends FrameLayout {
 
         @Override public boolean performClick() {
             super.performClick();
-            actions.onDividerTap(dividerIndex);
+            actions.onDividerTap(dividerIndex, this);
             return true;
         }
 
@@ -764,10 +764,7 @@ final class OpenCanvasOverlay extends FrameLayout {
 
     private final class GrabberPill extends View {
         private final int slot;
-        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint dotFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint dotStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final WindowHandleRenderer handleRenderer = new WindowHandleRenderer();
         private boolean pressed;
         private boolean dragging;
         private float downRawX, downRawY;
@@ -777,13 +774,6 @@ final class OpenCanvasOverlay extends FrameLayout {
             this.slot = slot;
             setFocusable(true);
             setVisibility(GONE);
-            float d = getResources().getDisplayMetrics().density;
-            bgPaint.setStyle(Paint.Style.FILL);
-            rimPaint.setStyle(Paint.Style.STROKE);
-            rimPaint.setStrokeWidth(0.8f * d);
-            dotFillPaint.setStyle(Paint.Style.FILL);
-            dotStrokePaint.setStyle(Paint.Style.STROKE);
-            dotStrokePaint.setStrokeWidth(1.1f * d);
         }
 
         void cancel() {
@@ -794,30 +784,7 @@ final class OpenCanvasOverlay extends FrameLayout {
 
         @Override protected void onDraw(Canvas canvas) {
             float d = getResources().getDisplayMetrics().density;
-            boolean focused = slot == focusedSlot;
-            float cx = getWidth() / 2f;
-            float cy = 10f * d;
-            float halfW = (pressed || dragging ? 16.5f : 14f) * d;
-            float halfH = (pressed || dragging ? 6.2f : 5.2f) * d;
-            bgPaint.setColor(pressed || dragging ? 0x9914171c : focused ? 0x5c14171c : 0x3414171c);
-            rimPaint.setColor(pressed || dragging ? 0x77ffffff : focused ? 0x40ffffff : 0x24ffffff);
-            canvas.drawRoundRect(cx - halfW, cy - halfH, cx + halfW, cy + halfH, halfH, halfH, bgPaint);
-            canvas.drawRoundRect(cx - halfW, cy - halfH, cx + halfW, cy + halfH, halfH, halfH, rimPaint);
-
-            float dotR = (pressed || dragging ? 1.8f : 1.6f) * d;
-            float spacing = 5.6f * d;
-            if (focused || pressed || dragging) {
-                dotFillPaint.setColor(pressed || dragging ? 0xffffffff : 0xf2f5f6f8);
-                canvas.drawCircle(cx - spacing, cy, dotR, dotFillPaint);
-                canvas.drawCircle(cx, cy, dotR, dotFillPaint);
-                canvas.drawCircle(cx + spacing, cy, dotR, dotFillPaint);
-            } else {
-                // Authentic OPPO visual: unfocused windows show hollow three-dot indicators!
-                dotStrokePaint.setColor(0xc8f5f6f8);
-                canvas.drawCircle(cx - spacing, cy, dotR, dotStrokePaint);
-                canvas.drawCircle(cx, cy, dotR, dotStrokePaint);
-                canvas.drawCircle(cx + spacing, cy, dotR, dotStrokePaint);
-            }
+            handleRenderer.draw(canvas, getWidth() / 2f, 10f * d, d, slot == focusedSlot, pressed || dragging, false);
         }
 
         @Override public boolean performClick() {

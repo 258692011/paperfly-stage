@@ -250,7 +250,9 @@ final class DockValidation {
         call("setFullscreen",true);ready(()->{
             require(dock().getVisibility()==View.GONE,"Workspace fullscreen hides Dock");
             require(((View)field(activity,"dockReveal")).getVisibility()==View.GONE,"Workspace fullscreen hides Dock reveal");
-            require(((View)field(activity,"restoreButton")).getVisibility()==View.VISIBLE,"Workspace fullscreen keeps menu");
+            require(((View)field(activity,"toolbar")).getVisibility()==View.VISIBLE
+                    ||((View)field(activity,"floatingHub")).getVisibility()==View.VISIBLE,
+                    "Workspace fullscreen keeps unified control capsule visible");
             require(((StageLayout)call("layout")).target(1,0).width()>0,"Workspace fullscreen keeps sidebar geometry");
             require(((StageLayout)call("layout")).dockInset==0,"Workspace fullscreen releases Dock inset");primaryFillsWorkspace();workspaceFullscreenCanvas();fullscreenSwap();
         });

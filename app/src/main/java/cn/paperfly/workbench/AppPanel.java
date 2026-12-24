@@ -111,6 +111,7 @@ final class AppPanel extends Dialog {
     private final Activity activity;
     private final Host host;
     private final Runnable confirmSelection;
+    private Runnable onClose;
     private final AppCatalog catalog;
     private final LibraryAdapter libraryAdapter = new LibraryAdapter();
     private final SelectedAdapter selectedAdapter = new SelectedAdapter();
@@ -184,6 +185,11 @@ final class AppPanel extends Dialog {
         pinning = true;
         bounded();
         order = AppListOrder.Mode.NAME;
+        return this;
+    }
+
+    AppPanel onClose(Runnable action) {
+        onClose = action;
         return this;
     }
 
@@ -380,8 +386,12 @@ final class AppPanel extends Dialog {
                 Toast.makeText(activity, "至少选择一个应用", Toast.LENGTH_SHORT).show();
                 return;
             }
+            Runnable closeAction = onClose;
             dismiss();
             if (choosing()) confirmSelection.run();
+            else if (closeAction != null && activity.getWindow() != null) {
+                activity.getWindow().getDecorView().post(closeAction);
+            }
         });
         return done;
     }
@@ -699,7 +709,11 @@ final class AppPanel extends Dialog {
             box.requestFocus();
             return;
         }
+        Runnable closeAction = onClose;
         super.onBackPressed();
+        if (!choosing() && closeAction != null && activity.getWindow() != null) {
+            activity.getWindow().getDecorView().post(closeAction);
+        }
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {

@@ -1,0 +1,279 @@
+package cn.paperfly.workbench;
+
+import static org.junit.Assert.*;
+
+import cn.paperfly.workbench.model.AppTarget;
+import cn.paperfly.workbench.model.FloatingHubConfig;
+import cn.paperfly.workbench.model.FloatingHubConfig.Action;
+import cn.paperfly.workbench.model.FloatingHubConfig.IdleStyle;
+import cn.paperfly.workbench.model.WorkspaceCard;
+import cn.paperfly.workbench.model.WorkspaceDefinition;
+import cn.paperfly.workbench.model.WorkspaceDraft;
+import cn.paperfly.workbench.model.WorkspaceMode;
+import cn.paperfly.workbench.model.WorkspaceStyle;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import org.junit.Test;
+
+public final class StageChromePolicyTest {
+    @Test
+    public void globalControlSelectsSingleOwnerAcrossAllModesAndStates() {
+        assertEquals(StageChromePolicy.GlobalControl.NONE,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, false));
+        assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, true));
+        // Stage left/right rail retains open space above the rail in fullscreen, so keep STAGE_BAR instead of collapsing.
+        assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, false, false, true));
+        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, true));
+        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, true, false, true));
+        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, true, true));
+        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, false, true, true));
+        assertEquals(StageChromePolicy.GlobalControl.ONE_STEP_HEADER,
+                StageChromePolicy.globalControl(WorkspaceMode.ONE_STEP, false, false, false, true));
+        for (WorkspaceMode mode : new WorkspaceMode[]{
+                WorkspaceMode.PARALLEL, WorkspaceMode.WORKBENCH_WINDOWS,
+                WorkspaceMode.OPEN_CANVAS, WorkspaceMode.SPATIAL_CANVAS}) {
+            assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                    StageChromePolicy.globalControl(mode, false, false, false, true));
+            assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                    StageChromePolicy.globalControl(mode, true, false, false, true));
+        }
+    }
+
+    @Test
+    public void floatingHubVisibilityAndRestorePillRules() {
+        assertTrue(StageChromePolicy.showsFloatingHub(
+                StageChromePolicy.GlobalControl.FLOATING_HUB, true, false, false, false));
+        assertFalse(StageChromePolicy.showsFloatingHub(
+                StageChromePolicy.GlobalControl.FLOATING_HUB, true, true, false, false));
+        assertFalse(StageChromePolicy.showsFloatingHub(
+                StageChromePolicy.GlobalControl.FLOATING_HUB, true, false, true, false));
+        // Stage normal mode shows hub only in restore-pill mode when split pane is temporarily enlarged.
+        assertFalse(StageChromePolicy.showsFloatingHub(
+                StageChromePolicy.GlobalControl.STAGE_BAR, false, false, false, false));
+        assertTrue(StageChromePolicy.showsFloatingHub(
+                StageChromePolicy.GlobalControl.STAGE_BAR, false, false, false, true));
+
+        assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.STAGE, true, false, false, false, false));
+        assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.PARALLEL, false, true, false, false, false));
+        assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.WORKBENCH_WINDOWS, false, false, true, false, false));
+        assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.OPEN_CANVAS, false, false, false, true, false));
+        assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.SPATIAL_CANVAS, false, false, false, false, true));
+        assertFalse(StageChromePolicy.showsRestorePill(WorkspaceMode.ONE_STEP, true, true, true, true, true));
+    }
+
+    @Test
+    public void powerOverlayAvoidsSpatialMinimapAndTopHeaders() {
+        assertEquals(8f, StageChromePolicy.powerOverlayRightInsetDp(WorkspaceMode.PARALLEL, true, 118f), 0.01f);
+        assertEquals(138f, StageChromePolicy.powerOverlayRightInsetDp(WorkspaceMode.SPATIAL_CANVAS, true, 118f), 0.01f);
+        assertEquals(8f, StageChromePolicy.powerOverlayRightInsetDp(WorkspaceMode.SPATIAL_CANVAS, false, 118f), 0.01f);
+        assertEquals(120f, StageChromePolicy.powerOverlayRightInsetDp(WorkspaceMode.STAGE, false, 0f, true, 110f), 0.01f);
+        assertEquals(8f, StageChromePolicy.powerOverlayRightInsetDp(WorkspaceMode.STAGE, false, 0f, false, 110f), 0.01f);
+
+        // StageLayout respects vertical top-of-rail control capsule reserve so side cards never overlap.
+        WorkspaceStyle portraitSide = new WorkspaceStyle(
+                WorkspaceStyle.DEFAULT.backgroundStart, WorkspaceStyle.DEFAULT.backgroundMiddle, WorkspaceStyle.DEFAULT.backgroundEnd,
+                112, 190, WorkspaceStyle.DEFAULT.maxRailFraction, false, WorkspaceStyle.CARDS_DEFAULT, 1f, "", 0f, true,
+                WorkspaceStyle.RailEdge.SIDE, false, WorkspaceStyle.RailEdge.SIDE, false);
+        StageLayout narrow = new StageLayout(1120, 2436, 3f, true, 8, portraitSide);
+        narrow.topControlReservePx = Math.round(140 * 3f);
+        assertEquals(Math.round(140 * 3f), narrow.railTop(), 0.01f);
+        assertTrue(narrow.target(1, 0).top >= narrow.railTop());
+
+        assertEquals(64f, StageChromePolicy.powerOverlayTopInsetDp(WorkspaceMode.ONE_STEP, 0f, 56f, false), 0.01f);
+        assertEquals(86f, StageChromePolicy.powerOverlayTopInsetDp(WorkspaceMode.STAGE, 80f, 0f, false), 0.01f);
+        assertEquals(10f, StageChromePolicy.powerOverlayTopInsetDp(WorkspaceMode.PARALLEL, 0f, 0f, true), 0.01f);
+    }
+
+    @Test
+    public void edgeExclusionVerticalRangeClampsWithinSceneBounds() {
+        int[] mid = StageChromePolicy.edgeExclusionVerticalRange(500, 100, 1000);
+        assertArrayEquals(new int[]{450, 550}, mid);
+        int[] top = StageChromePolicy.edgeExclusionVerticalRange(10, 100, 1000);
+        assertArrayEquals(new int[]{0, 100}, top);
+        int[] bottom = StageChromePolicy.edgeExclusionVerticalRange(990, 100, 1000);
+        assertArrayEquals(new int[]{900, 1000}, bottom);
+        int[] tiny = StageChromePolicy.edgeExclusionVerticalRange(20, 100, 60);
+        assertArrayEquals(new int[]{0, 60}, tiny);
+    }
+
+    @Test
+    public void floatingHubConfigEnforcesBoundsAndMandatoryMenuAction() {
+        FloatingHubConfig def = FloatingHubConfig.DEFAULT;
+        assertEquals(Arrays.asList(Action.MENU, Action.SWITCH_MODE), def.actions);
+        assertEquals(IdleStyle.EDGE_BAR, def.idleStyle);
+
+        // Cannot remove MENU
+        assertSame(def, def.toggleAction(Action.MENU));
+
+        // Add up to MAX_ACTIONS (4), keeping MENU leading (top in vertical capsules)
+        FloatingHubConfig three = def.toggleAction(Action.OPEN_ON_PHYSICAL);
+        assertEquals(Arrays.asList(Action.MENU, Action.SWITCH_MODE, Action.OPEN_ON_PHYSICAL), three.actions);
+        FloatingHubConfig four = three.toggleAction(Action.DOCK);
+        assertEquals(Arrays.asList(Action.MENU, Action.SWITCH_MODE, Action.OPEN_ON_PHYSICAL, Action.DOCK), four.actions);
+        // 5th action ignored cleanly
+        assertSame(four, four.toggleAction(Action.FULLSCREEN));
+        // Removing an optional action works
+        FloatingHubConfig backToThree = four.toggleAction(Action.SWITCH_MODE);
+        assertEquals(Arrays.asList(Action.MENU, Action.OPEN_ON_PHYSICAL, Action.DOCK), backToThree.actions);
+
+        // Vertical ordering pins MENU first even for legacy configs where MENU was trailing
+        FloatingHubConfig trailingMenu = new FloatingHubConfig(
+                Arrays.asList(Action.SWITCH_MODE, Action.OPEN_ON_PHYSICAL, Action.MENU),
+                IdleStyle.EDGE_BAR, false, 0.3f);
+        assertEquals(Arrays.asList(Action.MENU, Action.SWITCH_MODE, Action.OPEN_ON_PHYSICAL),
+                trailingMenu.verticalOrderedActions());
+
+        // Position clamping
+        FloatingHubConfig pos = def.withPosition(true, 0.99f);
+        assertTrue(pos.dockedRight);
+        assertEquals(FloatingHubConfig.MAX_VERTICAL_FRACTION, pos.verticalFraction, 0.0001f);
+
+        // Validation guards
+        assertThrows(IllegalArgumentException.class, () ->
+                new FloatingHubConfig(Collections.singletonList(Action.DOCK), IdleStyle.EDGE_BAR, false, 0.3f));
+        assertThrows(IllegalArgumentException.class, () ->
+                new FloatingHubConfig(Arrays.asList(Action.DOCK, Action.DOCK, Action.MENU), IdleStyle.EDGE_BAR, false, 0.3f));
+        assertThrows(IllegalArgumentException.class, () ->
+                new FloatingHubConfig(Arrays.asList(Action.DOCK, Action.SWITCH_MODE, Action.ADD_APP, Action.FULLSCREEN, Action.MENU),
+                        IdleStyle.EDGE_BAR, false, 0.3f));
+        assertThrows(IllegalArgumentException.class, () ->
+                new FloatingHubConfig(Collections.singletonList(Action.MENU), IdleStyle.EDGE_BAR, false, Float.NaN));
+    }
+
+    @Test
+    public void windowAndDividerActionSpecsMatchModeCapabilities() {
+        WindowActionSpec parallelPinned = WindowActionSpec.build(
+                WorkspaceMode.PARALLEL, true, true, false, true,
+                false, true, true, true, true, false, false, false, true, true);
+        assertEquals("已固定", parallelPinned.statusBadge);
+        assertFalse(parallelPinned.showReplaceTile);
+        assertTrue(parallelPinned.showSyncScroll);
+        assertTrue(parallelPinned.syncScrollChecked);
+        assertEquals(4, parallelPinned.quickItems.size());
+
+        WindowActionSpec hyper = WindowActionSpec.build(
+                WorkspaceMode.WORKBENCH_WINDOWS, true, false, false, true,
+                true, true, false, false, false, false, false, true, false, false);
+        assertTrue(hyper.showHyperWidthTiers);
+        assertTrue(hyper.showReturnToStage);
+
+        DividerActionSpec stageSplit = DividerActionSpec.build(
+                WorkspaceMode.STAGE, true, true, true, false, false, true, true, false);
+        assertFalse(stageSplit.compactRelationshipOnly);
+        assertEquals("分屏布局", stageSplit.secondaryCardTitle);
+        assertTrue(stageSplit.showReturnToRailHint);
+        assertEquals("左侧", stageSplit.firstPositionLabel());
+        assertEquals("右侧", stageSplit.secondPositionLabel());
+
+        DividerActionSpec parallelDivider = DividerActionSpec.build(
+                WorkspaceMode.PARALLEL, false, true, true, true, true, false, true, false);
+        assertTrue(parallelDivider.compactRelationshipOnly);
+        assertEquals("50/50 均分", parallelDivider.secondaryCardTitle);
+        assertFalse(parallelDivider.showReturnToRailHint);
+        assertEquals("上方", parallelDivider.firstPositionLabel());
+        assertEquals("下方", parallelDivider.secondPositionLabel());
+    }
+
+    @Test
+    public void parallelLayoutAdjacentTilesCoverMultiTilePresetsAndTapCoordinates() {
+        ParallelLayout fourGrid = new ParallelLayout(2400, 1600, 2f, 4,
+                new float[]{.5f, .35f, .65f, 2f / 3f, 2f / 3f}, ParallelLayout.PAIR_AUTO, ParallelLayout.Preset.FOUR_GRID);
+        // Upper half of vertical center divider flanks tiles 0 and 1; lower half flanks tiles 2 and 3.
+        assertArrayEquals(new int[]{0, 1}, fourGrid.adjacentTilesAt(ParallelLayout.Axis.COLUMNS, 1200f, 200f));
+        assertArrayEquals(new int[]{2, 3}, fourGrid.adjacentTilesAt(ParallelLayout.Axis.COLUMNS, 1200f, 1300f));
+        assertArrayEquals(new int[]{0, 2}, fourGrid.adjacentTilesAt(ParallelLayout.Axis.ROWS, 500f, 560f));
+        assertArrayEquals(new int[]{1, 3}, fourGrid.adjacentTilesAt(ParallelLayout.Axis.TRAILING_ROWS, 1800f, 1040f));
+
+        ParallelLayout threeLeftMain = new ParallelLayout(2400, 1600, 2f, 3,
+                new float[]{.5f, .5f, .4f, 2f / 3f, 2f / 3f}, ParallelLayout.PAIR_AUTO, ParallelLayout.Preset.THREE_LEFT_MAIN);
+        assertArrayEquals(new int[]{0, 1}, threeLeftMain.adjacentTilesAt(ParallelLayout.Axis.COLUMNS, 1200f, 200f));
+        assertArrayEquals(new int[]{0, 2}, threeLeftMain.adjacentTilesAt(ParallelLayout.Axis.COLUMNS, 1200f, 1200f));
+        assertArrayEquals(new int[]{1, 2}, threeLeftMain.adjacentTilesAt(ParallelLayout.Axis.TRAILING_ROWS, 1800f, 640f));
+
+        ParallelLayout triCols = new ParallelLayout(2400, 1600, 2f, 3,
+                new float[]{1f / 3f, .5f, .5f, 2f / 3f, 2f / 3f}, ParallelLayout.PAIR_AUTO, ParallelLayout.Preset.THREE_COLUMNS);
+        assertArrayEquals(new int[]{0, 1}, triCols.adjacentTiles(ParallelLayout.Axis.COLUMNS));
+        assertArrayEquals(new int[]{1, 2}, triCols.adjacentTiles(ParallelLayout.Axis.SECOND_COLUMNS));
+
+        // Non-50/50 multi-column divider uses honest "恢复默认比例" label instead of "50/50 均分".
+        DividerActionSpec triSpec = DividerActionSpec.build(
+                WorkspaceMode.PARALLEL, true, true, false, false, true, false, false, false, false);
+        assertEquals("恢复默认比例", triSpec.secondaryCardTitle);
+    }
+
+    @Test
+    public void hyperRibbonEqualizePairPreservesSiblingsAndScrollPosition() {
+        HyperRibbonSession session = new HyperRibbonSession();
+        session.sync(Arrays.asList("w1", "w2", "w3", "w4"), true);
+        session.setWindowWidth("w1", 0.30f);
+        session.setWindowWidth("w2", 0.60f);
+        session.setWindowWidth("w3", 0.30f);
+        session.setWindowWidth("w4", 0.50f);
+        session.setScrollX(320f, 2000f, 1200f, 2f, false);
+        float beforeScroll = session.layout(2000f, 1200f, 2f, false).scrollX;
+        assertTrue(beforeScroll > 0f);
+
+        assertTrue(session.equalizePair("w2", "w3"));
+        assertEquals(0.30f, session.widthFraction("w1"), 0.001f);
+        assertEquals(0.45f, session.widthFraction("w2"), 0.001f);
+        assertEquals(0.45f, session.widthFraction("w3"), 0.001f);
+        assertEquals(0.50f, session.widthFraction("w4"), 0.001f);
+        assertEquals(beforeScroll, session.layout(2000f, 1200f, 2f, false).scrollX, 0.5f);
+    }
+
+    @Test
+    public void cardSessionSwapsPrimarySplitMembersPreservingIdentitiesAndWeights() {
+        AppTarget a = new AppTarget("com.a/.Main");
+        AppTarget b = new AppTarget("com.b/.Main");
+        WorkspaceCard card = new WorkspaceCard("card-1", Arrays.asList(a, b), a.id, 0.35f, 1);
+        WorkspaceDraft draft = new WorkspaceDraft(new WorkspaceDefinition(
+                WorkspaceDefinition.CURRENT_ID, "当前", Collections.singletonList(card), WorkspaceStyle.DEFAULT));
+        CardSession session = new CardSession();
+        session.bind(draft);
+        session.add(1, a);
+        session.add(2, b);
+
+        assertTrue(session.swapPrimarySplitMembers(0, 1));
+        WorkspaceCard swapped = draft.snapshot().cards.get(0);
+        assertEquals("card-1", swapped.id);
+        assertEquals(Arrays.asList(b, a), swapped.apps);
+        assertEquals(a.id, swapped.focusedWindowId);
+        assertEquals(0.65f, swapped.weights.get(0), 0.001f);
+        assertEquals(0.35f, swapped.weights.get(1), 0.001f);
+    }
+
+    @Test
+    public void edgeBarInwardSwipeDoesNotRaceWithTouchSlop() {
+        float slop = 8f, expand = 12f;
+        // Right-docked inward swipe: 9 -> 11 -> 15 remains PENDING until expand threshold, never enters DRAG.
+        assertEquals(StageChromePolicy.EdgeBarMove.PENDING,
+                StageChromePolicy.classifyEdgeBarMove(false, true, -9f, 0f, slop, expand));
+        assertEquals(StageChromePolicy.EdgeBarMove.PENDING,
+                StageChromePolicy.classifyEdgeBarMove(false, true, -11f, 1f, slop, expand));
+        assertEquals(StageChromePolicy.EdgeBarMove.EXPAND,
+                StageChromePolicy.classifyEdgeBarMove(false, true, -15f, 1f, slop, expand));
+
+        // Left-docked inward swipe behaves symmetrically.
+        assertEquals(StageChromePolicy.EdgeBarMove.PENDING,
+                StageChromePolicy.classifyEdgeBarMove(false, false, 10f, 0f, slop, expand));
+        assertEquals(StageChromePolicy.EdgeBarMove.EXPAND,
+                StageChromePolicy.classifyEdgeBarMove(false, false, 12.5f, 0f, slop, expand));
+
+        // Vertical drag or outward movement enters DRAG immediately once past touchSlop.
+        assertEquals(StageChromePolicy.EdgeBarMove.DRAG,
+                StageChromePolicy.classifyEdgeBarMove(false, true, -2f, 9f, slop, expand));
+        assertEquals(StageChromePolicy.EdgeBarMove.DRAG,
+                StageChromePolicy.classifyEdgeBarMove(false, true, 9f, 0f, slop, expand));
+
+        // Already expanded edge bar always drags horizontally across edges.
+        assertEquals(StageChromePolicy.EdgeBarMove.DRAG,
+                StageChromePolicy.classifyEdgeBarMove(true, true, -10f, 0f, slop, expand));
+    }
+}

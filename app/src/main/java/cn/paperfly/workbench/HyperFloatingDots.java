@@ -3,7 +3,6 @@ package cn.paperfly.workbench;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -28,9 +27,9 @@ final class HyperFloatingDots extends View {
 
     private final Actions actions;
     private final int touchSlop;
-    private final Paint haloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final WindowHandleRenderer handleRenderer = new WindowHandleRenderer();
     private boolean focusedStyle = true;
+    private boolean pressed;
     private float downRawX, downRawY;
     private boolean tracking, lifting;
 
@@ -38,9 +37,6 @@ final class HyperFloatingDots extends View {
         super(context);
         this.actions = actions;
         this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
-        haloPaint.setStyle(Paint.Style.FILL);
-        dotPaint.setStyle(Paint.Style.FILL);
-        updateColors();
         name(appName);
         setFocusable(true);
     }
@@ -53,7 +49,6 @@ final class HyperFloatingDots extends View {
     void setFocusedStyle(boolean focused) {
         if (focusedStyle == focused) return;
         focusedStyle = focused;
-        updateColors();
         invalidate();
     }
 
@@ -71,27 +66,16 @@ final class HyperFloatingDots extends View {
         setTranslationZ(z);
     }
 
-    private void updateColors() {
-        // Dual-contrast soft dots: light outer rim + cool neutral grey core, clearly visible
-        // on both white pages (Notes/Gallery) and dark apps without any bulky pill backdrop.
-        haloPaint.setColor(focusedStyle ? 0x55ffffff : 0x33ffffff);
-        dotPaint.setColor(focusedStyle ? 0xc8636973 : 0x786c727d);
-    }
-
     @Override protected void onDraw(Canvas canvas) {
-        float cx = getWidth() * 0.5f;
-        float cy = dp(9.5f);
-        float spacing = dp(6.5f);
-        float r = dp(1.85f);
-        float haloR = r + dp(0.9f);
-        for (int i = -1; i <= 1; i++) {
-            float x = cx + i * spacing;
-            canvas.drawCircle(x, cy, haloR, haloPaint);
-            canvas.drawCircle(x, cy, r, dotPaint);
-        }
+        float d = getResources().getDisplayMetrics().density;
+        handleRenderer.draw(canvas, getWidth() * 0.5f, 9.5f * d, d, focusedStyle, pressed || lifting, false);
     }
 
     boolean cancelGesture() {
+        if (pressed) {
+            pressed = false;
+            invalidate();
+        }
         if (!tracking) return false;
         tracking = false;
         if (lifting) {
@@ -113,6 +97,8 @@ final class HyperFloatingDots extends View {
             tracking = true;
             downRawX = event.getRawX();
             downRawY = event.getRawY();
+            pressed = true;
+            invalidate();
             return true;
         }
         if (!tracking) return true;
@@ -128,13 +114,20 @@ final class HyperFloatingDots extends View {
         if (!lifting && Math.max(Math.abs(dx), Math.abs(dy)) > touchSlop) {
             if (Math.abs(dx) <= Math.abs(dy) || !actions.onLiftStart()) {
                 tracking = false;
+                if (pressed) {
+                    pressed = false;
+                    invalidate();
+                }
                 return true;
             }
             lifting = true;
+            invalidate();
         }
         if (lifting) actions.onLiftMove(dx, dy);
         if (action == MotionEvent.ACTION_UP && tracking) {
             tracking = false;
+            pressed = false;
+            invalidate();
             if (lifting) {
                 lifting = false;
                 actions.onLiftEnd(true);

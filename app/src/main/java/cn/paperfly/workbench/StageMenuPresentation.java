@@ -26,6 +26,7 @@ final class StageMenuPresentation {
         OPEN_CANVAS_OVERVIEW,
         OPEN_CANVAS_LAYOUT,
         FOCUS_WORKBENCH,
+        REVEAL_DOCK,
         REPLACE_TILE,
         OPEN_ON_PHYSICAL,
         BACK_APP,
@@ -38,6 +39,7 @@ final class StageMenuPresentation {
         DOCK_VISIBLE,
         DOCK_SETTINGS,
         NOTIFICATION_ROUTING,
+        FLOATING_HUB_SETTINGS,
         APP_COMBINATIONS,
         SHORTCUTS,
         EXTERNAL_DISPLAY,
@@ -341,6 +343,9 @@ final class StageMenuPresentation {
         if (hasApp && spec.usesFloatingControls) {
             modeActions.add(new Row(Command.FOCUS_WORKBENCH, "切回台前", null, "聚焦此应用", false, false, true, false));
         }
+        if (spec.usesFloatingControls && this.mode != WorkspaceMode.PC_DESKTOP) {
+            modeActions.add(new Row(Command.REVEAL_DOCK, "展开 Dock", null, "底部应用栏", false, false, true, false));
+        }
         this.modeActionRows = Collections.unmodifiableList(modeActions);
 
         List<Row> quick = new ArrayList<>();
@@ -391,6 +396,12 @@ final class StageMenuPresentation {
                 Row fallback = buildMoreRow(action, hasApp, multiMember, fullscreen, railActive, sdkInt,
                         cardCommands, parallel, canReturnToPhysical, screenOnMode, powerOverlay, parallelMenusPinned);
                 if (fallback != null) more.add(fallback);
+                if (action == MenuSlotAction.DOCK_SETTINGS) {
+                    more.add(floatingHubRow());
+                }
+            }
+            if (!containsCommand(more, Command.FLOATING_HUB_SETTINGS)) {
+                more.add(floatingHubRow());
             }
             more.add(externalDisplayRow());
         } else {
@@ -402,6 +413,7 @@ final class StageMenuPresentation {
             }
             more.add(externalDisplayRow());
             more.add(new Row(Command.DOCK_SETTINGS, "Dock 栏设置", null, "显示、自动隐藏与固定应用", false, false, true, false));
+            more.add(floatingHubRow());
             more.add(new Row(Command.KEEP_SCREEN_ON, "息屏策略", null, screenOnLabel(screenOnMode, sdkInt), false, false, true, false));
             more.add(new Row(Command.POWER_OVERLAY, "功耗悬浮胶囊", null, "在角落悬浮显示实时功耗与温度", true, powerOverlay, true, false));
             more.add(new Row(Command.SHORTCUTS, "手势与快捷键", null, "查看多指手势与键盘操作方式", false, false, true, false));
@@ -414,6 +426,18 @@ final class StageMenuPresentation {
 
         quick.add(new Row(Command.MORE_SETTINGS, "更多设置", null, moreSummary(more), false, false, true, false));
         this.quickActionRows = Collections.unmodifiableList(quick);
+    }
+
+    private static Row floatingHubRow() {
+        return new Row(Command.FLOATING_HUB_SETTINGS, "悬浮胶囊设置", null,
+                "自定义 1~4 个快捷按钮与贴边细条形态", false, false, true, false);
+    }
+
+    private static boolean containsCommand(List<Row> rows, Command command) {
+        for (Row row : rows) {
+            if (row.command == command) return true;
+        }
+        return false;
     }
 
     private static Row appearanceRow() {

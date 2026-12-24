@@ -63,6 +63,7 @@ final class StageMenu {
         default void openCanvasOverview() {}
         default void openCanvasLayout() {}
         void focusWorkbench();
+        default void revealDock() {}
         void replaceTile();
         default void moreSettings() {}
         void dock();
@@ -484,7 +485,7 @@ final class StageMenu {
             styleFooterButton(close, WorkbenchUi.TILE, WorkbenchUi.LINE, WorkbenchUi.INK);
             close.setContentDescription("关闭当前应用窗口，保留其他窗口");
         }
-        Button exit = d.action("退出工作台", false, () -> d.runAfterDismiss(actions::exit));
+        Button exit = d.action("回到主页面", false, () -> d.runAfterDismiss(actions::exit));
         styleFooterButton(exit, WorkbenchUi.DANGER_SURFACE, 0x44ff8c82, WorkbenchUi.DANGER);
         return d;
     }
@@ -1336,6 +1337,7 @@ final class StageMenu {
             case HYPER_ARRANGE: return WorkbenchIcon.Kind.FREEFORM_WINDOWS;
             case OPEN_CANVAS_OVERVIEW: return WorkbenchIcon.Kind.OPEN_CANVAS;
             case FOCUS_WORKBENCH: return WorkbenchIcon.Kind.SIDEBAR;
+            case REVEAL_DOCK: return WorkbenchIcon.Kind.DOCK;
             case REPLACE_TILE: return WorkbenchIcon.Kind.SWITCH_MODE;
             case OPEN_ON_PHYSICAL: return WorkbenchIcon.Kind.PHYSICAL_SCREEN;
             case WORKSPACE_FULLSCREEN: return WorkbenchIcon.Kind.FULLSCREEN;
@@ -1367,6 +1369,7 @@ final class StageMenu {
             case OPEN_CANVAS_OVERVIEW: return actions::openCanvasOverview;
             case OPEN_CANVAS_LAYOUT: return actions::openCanvasLayout;
             case FOCUS_WORKBENCH: return actions::focusWorkbench;
+            case REVEAL_DOCK: return actions::revealDock;
             case REPLACE_TILE: return actions::replaceTile;
             case OPEN_ON_PHYSICAL: return actions::openOnPhysicalDisplay;
             case WORKSPACE_FULLSCREEN: return actions::fullscreen;

@@ -277,13 +277,10 @@ final class ParallelWindowControls extends FrameLayout {
 
     private final class GrabberBar extends View {
         private final int slot;
-        private final Paint capsuleBg = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint capsuleRim = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final WindowHandleRenderer handleRenderer = new WindowHandleRenderer();
         private final int pinnedHalfWidth = dp(22);
         private final int pinnedHeight = dp(20);
         private float downX, downY;
-        private final WorkbenchIcon pin = new WorkbenchIcon(WorkbenchIcon.Kind.PIN, WorkbenchUi.ON_ACCENT);
         private boolean pressed, activeDrag, pinned, enlarged;
         private String describedName;
 
@@ -303,36 +300,11 @@ final class ParallelWindowControls extends FrameLayout {
             setClickable(true);
             setFocusable(true);
             setVisibility(GONE);
-            capsuleBg.setStyle(Paint.Style.FILL);
-            capsuleRim.setStyle(Paint.Style.STROKE);
-            capsuleRim.setStrokeWidth(.8f * getResources().getDisplayMetrics().density);
-            dotPaint.setStyle(Paint.Style.FILL);
-            pin.setBounds(dp(21), dp(2), dp(35), dp(16));
         }
 
         @Override protected void onDraw(Canvas canvas) {
             float d = getResources().getDisplayMetrics().density;
-            boolean isFocused = slot == focused;
-            float cx = getWidth() / 2f;
-            float cy = 9f * d;
-            if (pinned) {
-                capsuleBg.setColor(pressed ? 0xffbcc7ce : WorkbenchUi.ACCENT);
-                canvas.drawRoundRect(cx - 16*d, cy - 8*d, cx + 16*d, cy + 8*d, 8*d, 8*d, capsuleBg);
-                pin.draw(canvas);
-                return;
-            }
-            float halfW = (pressed ? 14.5f : 13f) * d;
-            float halfH = (pressed ? 5.8f : 5.2f) * d;
-            capsuleBg.setColor(pressed ? 0x8014171c : isFocused ? 0x5214171c : 0x3614171c);
-            capsuleRim.setColor(pressed ? 0x58ffffff : isFocused ? 0x38ffffff : 0x24ffffff);
-            canvas.drawRoundRect(cx - halfW, cy - halfH, cx + halfW, cy + halfH, halfH, halfH, capsuleBg);
-            canvas.drawRoundRect(cx - halfW, cy - halfH, cx + halfW, cy + halfH, halfH, halfH, capsuleRim);
-            dotPaint.setColor(pressed ? 0xffffffff : isFocused ? 0xebf5f6f8 : 0xb8f5f6f8);
-            float dotR = (pressed ? 1.75f : 1.55f) * d;
-            float spacing = 5.4f * d;
-            canvas.drawCircle(cx - spacing, cy, dotR, dotPaint);
-            canvas.drawCircle(cx, cy, dotR, dotPaint);
-            canvas.drawCircle(cx + spacing, cy, dotR, dotPaint);
+            handleRenderer.draw(canvas, getWidth() / 2f, 9f * d, d, slot == focused, pressed, pinned);
         }
 
         @Override public boolean performClick() {

@@ -13,9 +13,10 @@ import android.widget.*;
 
 /** Shared Monochrome Silver frosted primitives, independent of storage and live windows. */
 final class WorkbenchUi {
-    static final int INK=0xfff5f6f8,MUTED=0xa8e0e4ea,ACCENT=0xfff2f4f7,ON_ACCENT=0xff121418;
-    static final int SURFACE=0xcc16181d,TILE=0x1cffffff,FIELD=0x16ffffff,GROUP=0x0effffff;
+    static final int INK=0xfff5f6f8,MUTED=0xa8e0e4ea,MUTED_READABLE=0xcce2e7ef,ACCENT=0xfff2f4f7,ON_ACCENT=0xff121418;
+    static final int SURFACE=0xcc16181d,TILE=0x1cffffff,FIELD=0x16ffffff,GROUP=0x0effffff,GROUP_CARD=0x14ffffff;
     static final int LINE=0x22ffffff,RIM=0x36ffffff,DANGER=0xffff8a80,DANGER_SURFACE=0x22ff6e64,SUCCESS=0xff5ce0a0;
+    static final int SCOPE_BG=0x247bc9f0,SCOPE_INK=0xffbfe6fb,STATUS_ON_BG=0x265ce0a0,STATUS_OFF_BG=0x18ffffff;
     private WorkbenchUi(){}
     static int dp(Context c,float value){return Math.round(value*c.getResources().getDisplayMetrics().density);}
     static GradientDrawable shape(Context c,int color,float radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(c,radius));return d;}
@@ -44,7 +45,7 @@ final class WorkbenchUi {
         return new LayerDrawable(new Drawable[]{base,sheen});
     }
     static Drawable panel(Context c,float radius){
-        return glass(c,radius,0xee1a1d22,0xf5111317,RIM,0x14ffffff);
+        return glass(c,radius,0xf7181b21,0xfc111318,RIM,0x16ffffff);
     }
     static GradientDrawable field(Context c,float radius){
         GradientDrawable background=shape(c,FIELD,radius);

@@ -636,8 +636,9 @@ public class StageLayoutTest {
                 assertEquals(normalSlot1.height(),fullSlot1.height(),.001f);
                 assertEquals(normal.railItem(),full.railItem(),.001f);
                 assertTrue(full.railHeight()>normal.railHeight());
-                assertTrue(fullSlot1.top<normalSlot1.top);
-                assertTrue(full.target(5,0).top<normal.target(5,0).top);
+                // Unified top-of-rail control capsule stays pinned at the same railTop in normal and fullscreen.
+                assertEquals(normalSlot1.top,fullSlot1.top,.001f);
+                assertEquals(normal.target(5,0).top,full.target(5,0).top,.001f);
 
                 StageLayout.Bounds shownNormal1=StageLayout.fitCanvas(fullSlot1,normalCanvas.width,normalCanvas.height);
                 StageLayout.Bounds shownNormal2=StageLayout.fitCanvas(fullSlot2,normalCanvas.width,normalCanvas.height);
@@ -700,8 +701,8 @@ public class StageLayoutTest {
             StageLayout.Bounds fullMain=full.target(0,0);
             assertEquals(0,fullMain.top,.001f);
             assertEquals(height,fullMain.bottom,.001f);
-            assertEquals(Math.round(8*density),full.railTop(),.001f);
-            assertEquals(height-Math.round(56*density),full.railBottom(),.001f);
+            assertEquals(Math.round(48*density),full.railTop(),.001f);
+            assertEquals(height,full.railBottom(),.001f);
         }
     }
 

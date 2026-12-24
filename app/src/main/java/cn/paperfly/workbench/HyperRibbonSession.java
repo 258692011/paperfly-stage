@@ -455,6 +455,18 @@ final class HyperRibbonSession {
         return changed;
     }
 
+    /** Equalize only the two given windows using their combined width; siblings and scrollX stay intact. */
+    boolean equalizePair(String firstWindowId, String secondWindowId) {
+        if (firstWindowId == null || secondWindowId == null || firstWindowId.equals(secondWindowId)) return false;
+        Float first = widthFractions.get(firstWindowId);
+        Float second = widthFractions.get(secondWindowId);
+        if (first == null || second == null) return false;
+        float average = clampWidth((first + second) * 0.5f);
+        boolean changed = setWindowWidth(firstWindowId, average);
+        changed |= setWindowWidth(secondWindowId, average);
+        return changed;
+    }
+
     /** Fit all windows evenly into one screen when count <= 4 (or compact columns if > 4). */
     boolean fitEvenly(float viewportWidth, float density, boolean landscape) {
         int n = order.size();

@@ -176,6 +176,17 @@ final class CardSession {
     void splitOptions(List<Float> weights,int axis){
         WorkspaceCard card=card(primary());if(card!=null)replace(card,card.withSplit(weights,axis));
     }
+    boolean swapPrimarySplitMembers(int firstIndex,int secondIndex){
+        WorkspaceCard card=card(primary());
+        if(card==null||firstIndex<0||secondIndex<0||firstIndex>=card.apps.size()
+                ||secondIndex>=card.apps.size()||firstIndex==secondIndex)return false;
+        List<AppTarget> reordered=new ArrayList<>(card.apps);
+        Collections.swap(reordered,firstIndex,secondIndex);
+        List<Float> swappedWeights=new ArrayList<>(card.weights);
+        Collections.swap(swappedWeights,firstIndex,secondIndex);
+        replace(card,card.withApps(reordered,card.focusedWindowId,SplitWeights.ordered(reordered,swappedWeights)));
+        return true;
+    }
 
     void freeform(int id,boolean value){replace(card(id),card(id).withFreeform(value));}
     void place(int id,WindowPlacement value){WorkspaceCard card=card(id);if(card!=null)replace(card,card.withPlacement(bindings.get(id),value));}

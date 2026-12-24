@@ -263,6 +263,47 @@ final class ParallelLayout {
         return null;
     }
 
+    /** Returns the two primary adjacent tile indices flanking the given divider axis, or null if absent. */
+    int[] adjacentTiles(Axis axis) {
+        if (preset == null || axis == null || dividers[axis.ordinal()] == null) return null;
+        StageLayout.Bounds d = dividers[axis.ordinal()];
+        return adjacentTilesAt(axis, (d.left + d.right) * 0.5f, (d.top + d.bottom) * 0.5f);
+    }
+
+    /**
+     * Resolves the exact two tiles flanking {@code axis} at the tapped scene coordinate
+     * {@code (sceneX, sceneY)}, so multi-row/multi-column grids (e.g. FOUR_GRID lower half)
+     * always target the tiles directly beside the user's finger.
+     */
+    int[] adjacentTilesAt(Axis axis, float sceneX, float sceneY) {
+        if (preset == null || axis == null || dividers[axis.ordinal()] == null || tiles.length < 2) return null;
+        StageLayout.Bounds d = dividers[axis.ordinal()];
+        boolean column = axis.isColumn();
+        float seamBefore = column ? d.left : d.top;
+        float seamAfter = column ? d.right : d.bottom;
+        float orthoCoord = column ? sceneY : sceneX;
+        float eps = Math.max(2f, (column ? columnGutter : rowGutter) + 2f);
+        int first = -1, second = -1;
+        float bestFirstDist = Float.MAX_VALUE, bestSecondDist = Float.MAX_VALUE;
+        for (int i = 0; i < tiles.length; i++) {
+            StageLayout.Bounds t = tiles[i];
+            float orthoStart = column ? t.top : t.left;
+            float orthoEnd = column ? t.bottom : t.right;
+            float orthoDist = orthoCoord < orthoStart ? (orthoStart - orthoCoord)
+                    : (orthoCoord > orthoEnd ? (orthoCoord - orthoEnd) : 0f);
+            float tileEnd = column ? t.right : t.bottom;
+            float tileStart = column ? t.left : t.top;
+            if (Math.abs(tileEnd - seamBefore) <= eps && orthoDist < bestFirstDist) {
+                bestFirstDist = orthoDist;
+                first = i;
+            } else if (Math.abs(tileStart - seamAfter) <= eps && orthoDist < bestSecondDist) {
+                bestSecondDist = orthoDist;
+                second = i;
+            }
+        }
+        return (first >= 0 && second >= 0 && first != second) ? new int[]{first, second} : null;
+    }
+
     static float defaultFraction(Preset preset, Axis axis) {
         if (preset != null) {
             if (preset.usesTriColumns()) {

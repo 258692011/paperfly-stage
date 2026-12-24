@@ -124,7 +124,9 @@ public final class StageMenuPresentationTest {
         StageMenuPresentation board = new StageMenuPresentation(
                 false, false, false, false, PlatformCapabilities.ANDROID_11, false, WorkspaceMode.SPATIAL_CANVAS, false,
                 ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, true);
-        assertEquals(Collections.singletonList(StageMenuPresentation.Command.SPATIAL_SETTINGS),
+        assertEquals(Arrays.asList(
+                StageMenuPresentation.Command.SPATIAL_SETTINGS,
+                StageMenuPresentation.Command.REVEAL_DOCK),
                 commands(board.modeActionRows()));
     }
 
@@ -266,6 +268,7 @@ public final class StageMenuPresentationTest {
                 StageMenuPresentation.Command.CUSTOMIZE_MENU,
                 StageMenuPresentation.Command.NEW_WINDOW,
                 StageMenuPresentation.Command.DOCK_SETTINGS,
+                StageMenuPresentation.Command.FLOATING_HUB_SETTINGS,
                 StageMenuPresentation.Command.KEEP_SCREEN_ON,
                 StageMenuPresentation.Command.POWER_OVERLAY,
                 StageMenuPresentation.Command.SHORTCUTS,
@@ -297,7 +300,8 @@ public final class StageMenuPresentationTest {
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.PARALLEL_PAIR_AXIS,
                 StageMenuPresentation.Command.REPLACE_TILE,
-                StageMenuPresentation.Command.FOCUS_WORKBENCH), commands(parallelTwo.modeActionRows()));
+                StageMenuPresentation.Command.FOCUS_WORKBENCH,
+                StageMenuPresentation.Command.REVEAL_DOCK), commands(parallelTwo.modeActionRows()));
         assertTrue(commands(parallelTwo.moreRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
 
         StageMenuPresentation parallelThree = new StageMenuPresentation(
@@ -305,14 +309,16 @@ public final class StageMenuPresentationTest {
                 ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.REPLACE_TILE,
-                StageMenuPresentation.Command.FOCUS_WORKBENCH), commands(parallelThree.modeActionRows()));
+                StageMenuPresentation.Command.FOCUS_WORKBENCH,
+                StageMenuPresentation.Command.REVEAL_DOCK), commands(parallelThree.modeActionRows()));
 
         StageMenuPresentation hyper = new StageMenuPresentation(
                 true, false, false, false, PlatformCapabilities.ANDROID_11, false, WorkspaceMode.WORKBENCH_WINDOWS, false,
                 ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.HYPER_ARRANGE,
-                StageMenuPresentation.Command.FOCUS_WORKBENCH), commands(hyper.modeActionRows()));
+                StageMenuPresentation.Command.FOCUS_WORKBENCH,
+                StageMenuPresentation.Command.REVEAL_DOCK), commands(hyper.modeActionRows()));
         assertTrue(commands(hyper.moreRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
 
         StageMenuPresentation canvasMulti = new StageMenuPresentation(
@@ -322,7 +328,8 @@ public final class StageMenuPresentationTest {
                 StageMenuPresentation.Command.OPEN_CANVAS_OVERVIEW,
                 StageMenuPresentation.Command.OPEN_CANVAS_LAYOUT,
                 StageMenuPresentation.Command.REPLACE_TILE,
-                StageMenuPresentation.Command.FOCUS_WORKBENCH), commands(canvasMulti.modeActionRows()));
+                StageMenuPresentation.Command.FOCUS_WORKBENCH,
+                StageMenuPresentation.Command.REVEAL_DOCK), commands(canvasMulti.modeActionRows()));
         assertTrue(commands(canvasMulti.moreRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
     }
 

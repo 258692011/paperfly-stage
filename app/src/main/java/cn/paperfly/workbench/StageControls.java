@@ -13,73 +13,51 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import cn.paperfly.workbench.model.FloatingHubConfig;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
-/** Soft pill navigation fitted to the rail above the app cards, harmonised with the Dock. */
+/**
+ * Unified customizable control capsule docked in the open space above the left/right Stage rail
+ * (both normal and workspace-fullscreen). Renders the exact same 1..4 actions configured in
+ * {@link FloatingHubConfig} — horizontal on wide rails, vertical on narrow portrait rails —
+ * without dropping buttons or adding hardcoded navigation extras.
+ */
 @SuppressLint("ViewConstructor")
 final class StageControls extends FrameLayout {
     private static final int STRIP_HEIGHT_DP = 48;
+    private static final int VERTICAL_WIDTH_DP = 44;
     private static final int PILL_RADIUS_DP = 18;
     private static final int BUTTON_RADIUS_DP = 15;
     private static final int STRIP_INSET_X_DP = 2;
     private static final int STRIP_INSET_Y_DP = 6;
-    private static final int STRIP_PAD_X_DP = 5;
-    private static final int BUTTON_INSET_X_DP = 2;
-    private static final int BUTTON_INSET_Y_DP = 9;
-    private static final int ACTION_WIDTH_DP = 38;
-    private static final int TWO_BUTTONS_MIN_DP = 84;
-    private static final int THREE_BUTTONS_MIN_DP = 112;
+    private static final int STRIP_PAD_DP = 5;
+    private static final int ACTION_SIZE_DP = 38;
     private static final int ICON_DP = 19;
 
     private final LinearLayout strip;
-    private final FrameLayout menuButton;
-    private final ImageButton backButton, modeButton;
+    private final BiConsumer<FloatingHubConfig.Action, View> onAction;
+    private final Consumer<View> onOpenEditor;
     private final int chromeDescendantFocusability = getDescendantFocusability();
+    private FloatingHubConfig config = FloatingHubConfig.DEFAULT;
+    private List<FloatingHubConfig.Action> builtActions;
     private boolean chromeInteractive = true;
-    private boolean singleButtonMode;
+    private boolean verticalLayout;
+    private int lastAvailableWidthPx;
+    private String currentAppName = "";
 
-    StageControls(Context c, Runnable back, Runnable openMenu) {
-        this(c, back, openMenu, null);
-    }
-
-    StageControls(Context c, Runnable back, Runnable openMenu, Runnable switchMode) {
+    StageControls(Context c, BiConsumer<FloatingHubConfig.Action, View> onAction,
+                  Consumer<View> onOpenEditor) {
         super(c);
+        this.onAction = onAction;
+        this.onOpenEditor = onOpenEditor;
         strip = new LinearLayout(c);
-        strip.setGravity(Gravity.CENTER_VERTICAL);
-        strip.setBackground(insetChrome(WorkbenchUi.glassBorderless(c, PILL_RADIUS_DP), STRIP_INSET_X_DP, STRIP_INSET_Y_DP));
-        // Insets shape the 36dp visual pill while preserving the 48dp touch height.
-        strip.setPadding(dp(STRIP_PAD_X_DP), 0, dp(STRIP_PAD_X_DP), 0);
+        strip.setGravity(Gravity.CENTER);
         strip.setElevation(dp(4));
-
-        backButton = WorkbenchUi.iconButton(c, WorkbenchIcon.Kind.BACK, c.getString(R.string.stage_back_home));
-        backButton.setBackground(insetChrome(WorkbenchUi.touch(c, 0, BUTTON_RADIUS_DP), BUTTON_INSET_X_DP, BUTTON_INSET_Y_DP));
-        backButton.setPadding(dp(9), dp(14), dp(9), dp(14));
-        backButton.setOnClickListener(v -> back.run());
-        strip.addView(backButton, actionSize());
-
-        boolean modeAvailable = switchMode != null;
-        String modeLabel = c.getString(modeAvailable ? R.string.stage_switch_mode : R.string.stage_switch_mode_unavailable);
-        modeButton = WorkbenchUi.iconButton(c, WorkbenchIcon.Kind.MULTITASK, modeLabel);
-        modeButton.setBackground(insetChrome(WorkbenchUi.touch(c, 0, BUTTON_RADIUS_DP), BUTTON_INSET_X_DP, BUTTON_INSET_Y_DP));
-        modeButton.setPadding(dp(9), dp(14), dp(9), dp(14));
-        if (modeAvailable) {
-            modeButton.setOnClickListener(v -> switchMode.run());
-        } else {
-            modeButton.setEnabled(false);
-            modeButton.setFocusable(false);
-            modeButton.setAlpha(.4f);
-        }
-        strip.addView(modeButton, actionSize());
-
-        menuButton = new FrameLayout(c);
-        menuButton.setBackground(insetChrome(WorkbenchUi.touch(c, 0x1cffffff, BUTTON_RADIUS_DP), BUTTON_INSET_X_DP, BUTTON_INSET_Y_DP));
-        menuButton.setFocusable(true);
-        menuButton.setOnClickListener(v -> openMenu.run());
-        menuButton.setContentDescription(c.getString(R.string.stage_menu_description));
-        menuButton.setTooltipText(c.getString(R.string.stage_menu_description));
-        ImageView icon = WorkbenchUi.icon(c, WorkbenchIcon.Kind.MENU, WorkbenchUi.INK);
-        menuButton.addView(icon, new FrameLayout.LayoutParams(dp(ICON_DP), dp(ICON_DP), Gravity.CENTER));
-        strip.addView(menuButton, actionSize());
-        addView(strip, new LayoutParams(-2, dp(STRIP_HEIGHT_DP), Gravity.CENTER));
+        addView(strip, new LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.TOP));
+        rebuild(false);
     }
 
     /** Dual pill in phone portrait side rail: fixed menu button + customizable shortcut (auto-orients when wide enough). */
@@ -190,6 +168,17 @@ final class StageControls extends FrameLayout {
 
     View menuAnchor() { return strip; }
 
+    void applyConfig(FloatingHubConfig next) {
+        FloatingHubConfig resolved = next == null ? FloatingHubConfig.DEFAULT : next;
+        if (resolved.actions.equals(config.actions)) {
+            config = resolved;
+            return;
+        }
+        config = resolved;
+        if (lastAvailableWidthPx > 0) fit(lastAvailableWidthPx);
+        else rebuild(verticalLayout);
+    }
+
     void setChromeInteractive(boolean value) {
         if (chromeInteractive == value) return;
         chromeInteractive = value;
@@ -207,45 +196,97 @@ final class StageControls extends FrameLayout {
     }
 
     void appName(String name) {
-        menuButton.setContentDescription(getContext().getString(R.string.stage_menu_current_app, name));
-        menuButton.setTooltipText(getContext().getString(R.string.stage_menu_tooltip, name));
-    }
-
-    void fit(int width) {
-        int pad = dp(STRIP_PAD_X_DP);
-        int inner = Math.max(dp(36), width - 2 * pad - 2 * dp(STRIP_INSET_X_DP));
-        boolean showMode = width >= dp(THREE_BUTTONS_MIN_DP);
-        boolean showBack = width >= dp(TWO_BUTTONS_MIN_DP);
-        int count = 1 + (showBack ? 1 : 0) + (showMode ? 1 : 0);
-        int actionWidth = Math.min(dp(ACTION_WIDTH_DP), inner / count);
-        int singleWidth = Math.min(dp(44), inner);
-
-        boolean single = count == 1;
-        if (singleButtonMode != single) {
-            singleButtonMode = single;
-            menuButton.setBackground(insetChrome(WorkbenchUi.touch(getContext(), single ? 0 : 0x1cffffff, BUTTON_RADIUS_DP),
-                    BUTTON_INSET_X_DP, BUTTON_INSET_Y_DP));
+        currentAppName = name == null ? "" : name;
+        for (int i = 0; i < strip.getChildCount(); i++) {
+            View child = strip.getChildAt(i);
+            if (child.getTag() == FloatingHubConfig.Action.MENU) {
+                if (currentAppName.isEmpty()) {
+                    child.setContentDescription(getContext().getString(R.string.stage_menu_description));
+                    child.setTooltipText(getContext().getString(R.string.stage_menu_description));
+                } else {
+                    child.setContentDescription(getContext().getString(R.string.stage_menu_current_app, currentAppName));
+                    child.setTooltipText(getContext().getString(R.string.stage_menu_tooltip, currentAppName));
+                }
+            }
         }
-        backButton.setVisibility(showBack ? VISIBLE : GONE);
-        modeButton.setVisibility(showMode ? VISIBLE : GONE);
-        setActionWidth(backButton, actionWidth);
-        setActionWidth(modeButton, actionWidth);
-        setActionWidth(menuButton, single ? singleWidth : actionWidth);
     }
 
-    private LinearLayout.LayoutParams actionSize() {
-        return new LinearLayout.LayoutParams(dp(ACTION_WIDTH_DP), dp(STRIP_HEIGHT_DP));
+    int desiredHeightPx(int availableWidthPx) {
+        boolean vertical = shouldStackVertically(availableWidthPx, config.actions.size());
+        if (!vertical) return dp(STRIP_HEIGHT_DP);
+        int count = config.actions.size();
+        return count * dp(ACTION_SIZE_DP) + dp(STRIP_PAD_DP * 2 + 8);
+    }
+
+    void fit(int widthPx) {
+        lastAvailableWidthPx = widthPx;
+        boolean vertical = shouldStackVertically(widthPx, config.actions.size());
+        rebuild(vertical);
+    }
+
+    private boolean shouldStackVertically(int availableWidthPx, int count) {
+        if (count <= 1) return false;
+        int neededHorizontal = count * dp(ACTION_SIZE_DP) + dp(STRIP_PAD_DP * 2 + STRIP_INSET_X_DP * 2);
+        return availableWidthPx > 0 && availableWidthPx < neededHorizontal;
+    }
+
+    private void rebuild(boolean vertical) {
+        if (builtActions != null && builtActions.equals(config.actions) && verticalLayout == vertical) {
+            return;
+        }
+        builtActions = new ArrayList<>(config.actions);
+        verticalLayout = vertical;
+        Context c = getContext();
+        strip.removeAllViews();
+        strip.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        if (vertical) {
+            strip.setBackground(insetChrome(WorkbenchUi.glassBorderless(c, PILL_RADIUS_DP), 0, 2));
+            strip.setPadding(dp(3), dp(STRIP_PAD_DP), dp(3), dp(STRIP_PAD_DP));
+            strip.setLayoutParams(new LayoutParams(dp(VERTICAL_WIDTH_DP), -2, Gravity.CENTER_HORIZONTAL | Gravity.TOP));
+        } else {
+            strip.setBackground(insetChrome(WorkbenchUi.glassBorderless(c, PILL_RADIUS_DP), STRIP_INSET_X_DP, STRIP_INSET_Y_DP));
+            strip.setPadding(dp(STRIP_PAD_DP), 0, dp(STRIP_PAD_DP), 0);
+            strip.setLayoutParams(new LayoutParams(-2, dp(STRIP_HEIGHT_DP), Gravity.CENTER));
+        }
+
+        List<FloatingHubConfig.Action> actions = vertical ? config.verticalOrderedActions() : config.actions;
+        boolean single = actions.size() == 1;
+        int btnW = dp(ACTION_SIZE_DP);
+        int btnH = vertical ? dp(ACTION_SIZE_DP) : dp(STRIP_HEIGHT_DP);
+        for (int i = 0; i < actions.size(); i++) {
+            FloatingHubConfig.Action action = actions.get(i);
+            boolean isMenu = action == FloatingHubConfig.Action.MENU;
+            FrameLayout btn = new FrameLayout(c);
+            btn.setTag(action);
+            int fill = (isMenu && !single) ? 0x1cffffff : 0;
+            btn.setBackground(vertical
+                    ? WorkbenchUi.touch(c, fill, BUTTON_RADIUS_DP)
+                    : insetChrome(WorkbenchUi.touch(c, fill, BUTTON_RADIUS_DP), 2, 9));
+            btn.setFocusable(true);
+            String desc = action.label;
+            if (isMenu && !currentAppName.isEmpty()) {
+                desc = c.getString(R.string.stage_menu_current_app, currentAppName);
+            }
+            btn.setContentDescription(desc);
+            btn.setTooltipText(action.label);
+            ImageView icon = WorkbenchUi.icon(c, WorkbenchFloatingHub.iconFor(action), WorkbenchUi.INK);
+            btn.addView(icon, new LayoutParams(dp(ICON_DP), dp(ICON_DP), Gravity.CENTER));
+            btn.setOnClickListener(v -> {
+                if (onAction != null) onAction.accept(action, strip);
+            });
+            if (onOpenEditor != null) {
+                btn.setOnLongClickListener(v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    onOpenEditor.accept(strip);
+                    return true;
+                });
+            }
+            strip.addView(btn, new LinearLayout.LayoutParams(btnW, btnH));
+        }
     }
 
     private Drawable insetChrome(Drawable drawable, int insetX, int insetY) {
         return new InsetDrawable(drawable, dp(insetX), dp(insetY), dp(insetX), dp(insetY));
-    }
-
-    private static void setActionWidth(View view, int width) {
-        LinearLayout.LayoutParams size = (LinearLayout.LayoutParams) view.getLayoutParams();
-        if (size.width == width) return;
-        size.width = width;
-        view.setLayoutParams(size);
     }
 
     private int dp(float value) { return WorkbenchUi.dp(getContext(), value); }

@@ -50,6 +50,7 @@ public final class MainActivity extends Activity {
     private boolean active,launching,routingStage,autoEntryFallback;
     private boolean waitingForShizukuAtFallback;
     private int loadGeneration;
+    private int dialogNavGeneration;
     private int entryGeneration;
     private boolean authorized,workspaceLoaded,shortcutLoaded,resumingRetained;
     private String shortcutId;
@@ -369,11 +370,18 @@ public final class MainActivity extends Activity {
             home.library(loaded);
         }
     }
-    private void setReloadAppPolicy(ReloadAppPolicy policy) {
+    private void setReloadAppPolicy(ReloadAppPolicy policy, Runnable afterSaved) {
         int generation=++loadGeneration;
+        int navGen=dialogNavGeneration;
         workspaceLoaded=false;
         updateEnter();
-        WorkspacePersistence.get(this).setReloadAppPolicy(policy,loaded->showLibrary(generation,loaded),message->{
+        WorkspacePersistence.get(this).setReloadAppPolicy(policy,loaded->{
+            showLibrary(generation,loaded);
+            if(afterSaved!=null&&active&&!isFinishing()&&!isDestroyed()
+                    &&generation==loadGeneration&&navGen==dialogNavGeneration&&activeDialog==null){
+                afterSaved.run();
+            }
+        },message->{
             if(!active||isFinishing()||isDestroyed()||generation!=loadGeneration)return;
             Toast.makeText(this,message,Toast.LENGTH_LONG).show();
             reloadLibrary();
@@ -387,25 +395,32 @@ public final class MainActivity extends Activity {
     private void reloadPolicyPanel() {
         ReloadAppPolicy current = library == null ? ReloadAppPolicy.DEFAULT : library.reloadAppPolicy;
         WorkbenchDialog dialog = new WorkbenchDialog(this, getString(R.string.home_reload_policy),
-                getString(R.string.home_reload_policy_subtitle), 400);
-        addReloadPolicyOption(dialog, ReloadAppPolicy.KEEP_RUNNING, current,
-                R.string.home_reload_keep_running, R.string.home_reload_keep_running_detail);
-        addReloadPolicyOption(dialog, ReloadAppPolicy.START_EMPTY, current,
-                R.string.home_reload_start_empty, R.string.home_reload_start_empty_detail);
-        addReloadPolicyOption(dialog, ReloadAppPolicy.RESTORE_LAST, current,
-                R.string.home_reload_restore_last, R.string.home_reload_restore_last_detail);
+                getString(R.string.home_reload_policy_subtitle) + " · 选定后自动返回设置页", 440)
+                .panelSurface().backAction("帮助与设置", this::helpPanel);
+        LinearLayout group = dialog.settingsGroup("冷启动加载策略", "进入工作台时");
+        addReloadPolicyOption(dialog, group, ReloadAppPolicy.KEEP_RUNNING, current,
+                R.string.home_reload_keep_running, R.string.home_reload_keep_running_detail, true);
+        addReloadPolicyOption(dialog, group, ReloadAppPolicy.START_EMPTY, current,
+                R.string.home_reload_start_empty, R.string.home_reload_start_empty_detail, true);
+        addReloadPolicyOption(dialog, group, ReloadAppPolicy.RESTORE_LAST, current,
+                R.string.home_reload_restore_last, R.string.home_reload_restore_last_detail, false);
+        dialog.action("返回帮助与设置", false, () -> dialog.runAfterDismiss(this::helpPanel));
         showDialog(dialog);
     }
-    private void addReloadPolicyOption(WorkbenchDialog dialog, ReloadAppPolicy option, ReloadAppPolicy current,
-                                       int titleRes, int detailRes) {
-        WorkbenchIcon.Kind icon = option == current ? WorkbenchIcon.Kind.CHECK : WorkbenchIcon.Kind.APPS;
-        dialog.row(icon, getString(titleRes), getString(detailRes), false, false, () -> setReloadAppPolicy(option));
+    private void addReloadPolicyOption(WorkbenchDialog dialog, LinearLayout group, ReloadAppPolicy option,
+                                       ReloadAppPolicy current, int titleRes, int detailRes, boolean dividerBelow) {
+        boolean chosen = option == current;
+        WorkbenchIcon.Kind icon = chosen ? WorkbenchIcon.Kind.CHECK : WorkbenchIcon.Kind.APPS;
+        dialog.settingsRow(group, icon, getString(titleRes), getString(detailRes),
+                chosen ? "当前生效" : null, chosen, false, dividerBelow, true,
+                () -> setReloadAppPolicy(option, this::helpPanel));
     }
     private void createSet(){if(library!=null)new ApplicationSetEditor(this,library.current.style,this::showDialog,this::reloadLibrary).display();}
     private void manageSets(){if(library!=null)new WorkspaceManager(this,library.current,this::showDialog,definition->{
         if(!active)return;if(authorized){launching=true;updateEnter();startStage();}else{reloadLibrary();Toast.makeText(this,"已选择应用组合，请先完成激活",Toast.LENGTH_LONG).show();}
     }).display();}
     private void showDialog(Dialog dialog){
+        dialogNavGeneration++;
         activeDialog=dialog;dialog.setOnDismissListener(d->{if(activeDialog==dialog){activeDialog=null;if(active&&!launching)reloadLibrary();}});dialog.show();
     }
     private void updateEnter(){
@@ -433,29 +448,42 @@ public final class MainActivity extends Activity {
     }
     private void openActivation(){startActivity(new Intent(this,WirelessActivationActivity.class));}
     private void helpPanel(){
-        WorkbenchDialog dialog=new WorkbenchDialog(this,"帮助与设置",getString(R.string.app_name)+" · "+BuildConfig.VERSION_NAME,400);
-        if(workspaceLoaded){
-            dialog.row(WorkbenchIcon.Kind.APPS,getString(R.string.home_reload_policy),
-                    reloadPolicyLabel(library.reloadAppPolicy),true,false,this::reloadPolicyPanel);
-            dialog.row(WorkbenchIcon.Kind.SHORTCUT,"桌面快捷手势",DesktopGestureSettings.summary(library.desktopGestures),
-                    true,false,()->showDialog(DesktopGestureSettings.panel(this,library.desktopGestures)));
+        WorkbenchDialog dialog=new WorkbenchDialog(this,"帮助与设置",getString(R.string.app_name)+" · "+BuildConfig.VERSION_NAME,440).panelSurface();
+        LinearLayout startupGroup=dialog.settingsGroup("启动与跨窗体验","首页 · 系统入口");
+        if(workspaceLoaded&&library!=null){
+            dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.APPS,getString(R.string.home_reload_policy),
+                    "控制冷启动或退出后再次进入工作台时保留哪些应用",
+                    reloadPolicyLabel(library.reloadAppPolicy),true,true,true,true,this::reloadPolicyPanel);
+            dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.SHORTCUT,"桌面快捷手势",
+                    DesktopGestureSettings.summary(library.desktopGestures),
+                    null,false,true,true,true,()->showDialog(DesktopGestureSettings.panel(this,library.desktopGestures)));
         }
-        dialog.row(WorkbenchIcon.Kind.SHORTCUT,"外部手势 / URL 调用",
-                "复制 paperfly:// 链接，供第三方手势软件调用",true,false,
-                ()->UrlSchemePanel.show(this,library==null?null:library.saved,this::showDialog));
-        dialog.row(WorkbenchIcon.Kind.PLUS,getString(R.string.home_qs_tile_title),
-                QuickSettingsTilePolicy.subtitle(Build.VERSION.SDK_INT),true,false,()->{dialog.dismiss();requestAddQuickSettingsTile();});
+        dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.SHORTCUT,"外部手势 / URL 调用",
+                "复制 paperfly:// 链接，供第三方手势软件调用",
+                null,false,true,true,true,()->UrlSchemePanel.show(this,library==null?null:library.saved,this::showDialog));
         boolean overlayReady=VirtualDisplayDragCatcher.canUseOverlayCatcher(this);
-        dialog.row(WorkbenchIcon.Kind.SPLIT,"跨窗拖放通信",
-                overlayReady?"已开启：支持应用内长按直拖与「分享 → 传到工作台窗口」":"授权悬浮窗可开启应用内长按直拖（分享中转已可用）",
-                true,false,()->{dialog.dismiss();openOverlayPermissionSettings();});
+        dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.SPLIT,"跨窗拖放通信",
+                overlayReady?"支持应用内长按直拖与「分享 → 传到工作台窗口」":"授权悬浮窗可开启应用内长按直拖（分享中转已可用）",
+                overlayReady?"已授权":"未授权",overlayReady,true,true,true,this::openOverlayPermissionSettings);
+        dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.PLUS,getString(R.string.home_qs_tile_title),
+                QuickSettingsTilePolicy.subtitle(Build.VERSION.SDK_INT),
+                null,false,true,false,true,this::requestAddQuickSettingsTile);
+
+        LinearLayout serviceGroup=dialog.settingsGroup("激活与版本","服务连接");
+        dialog.settingsRow(serviceGroup,WorkbenchIcon.Kind.CHECK,authorized?"连接状态":"激活工作台",
+                authorized?"服务已连接，可查看激活方式与权限状态":"在这台平板上通过无线调试完成激活，无需电脑",
+                authorized?"已连接":"待激活",authorized,true,true,true,this::openActivation);
+        dialog.settingsRow(serviceGroup,WorkbenchIcon.Kind.SHORTCUT,"USB 激活说明",
+                "使用电脑连接数据线执行激活命令的步骤指南",null,false,true,true,true,this::activation);
         String updateSource=UpdateClient.usesGitHub()?"从 GitHub 检查并安装新版本":"从 NAS 检查并安装新版本";
-        dialog.row(WorkbenchIcon.Kind.NEXT,"软件更新",updateSource,true,false,()->{dialog.dismiss();startActivity(new Intent(this,SoftwareUpdateActivity.class));});
-        dialog.row(WorkbenchIcon.Kind.CHECK,authorized?"连接状态":"激活工作台",authorized?"已连接，可查看激活设置":"在这台平板上完成，无需电脑",true,false,this::openActivation);
-        dialog.row(WorkbenchIcon.Kind.SHORTCUT,"USB 激活说明","使用电脑连接平板激活",true,false,this::activation);
-        dialog.divider();dialog.row(WorkbenchIcon.Kind.MEMORY,"诊断记录","查看最近的窗口运行情况",true,false,this::report);
-        dialog.row(WorkbenchIcon.Kind.SHORTCUT,getString(R.string.home_author_feedback),
-                getString(R.string.home_author_feedback_detail),false,false,this::openAuthorProfile);
+        dialog.settingsRow(serviceGroup,WorkbenchIcon.Kind.NEXT,"软件更新",updateSource,
+                BuildConfig.VERSION_NAME,false,true,false,true,()->startActivity(new Intent(this,SoftwareUpdateActivity.class)));
+
+        LinearLayout infoGroup=dialog.settingsGroup("诊断与反馈","关于应用");
+        dialog.settingsRow(infoGroup,WorkbenchIcon.Kind.MEMORY,"诊断记录","查看最近的窗口运行日志与异常记录",
+                null,false,true,true,true,this::report);
+        dialog.settingsRow(infoGroup,WorkbenchIcon.Kind.SHORTCUT,getString(R.string.home_author_feedback),
+                getString(R.string.home_author_feedback_detail),null,false,false,false,true,this::openAuthorProfile);
         showDialog(dialog);
     }
     private void openAuthorProfile(){

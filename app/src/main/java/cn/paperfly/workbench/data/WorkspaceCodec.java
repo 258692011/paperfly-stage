@@ -6,6 +6,7 @@ import cn.paperfly.workbench.model.SceneLibrary;
 import cn.paperfly.workbench.model.CropRegion;
 import cn.paperfly.workbench.model.AppTarget;
 import cn.paperfly.workbench.model.DockEntry;
+import cn.paperfly.workbench.model.FloatingHubConfig;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
 import cn.paperfly.workbench.model.MenuPreferences;
 import cn.paperfly.workbench.model.MenuSlotAction;
@@ -41,7 +42,8 @@ public final class WorkspaceCodec {
     private static final int PARALLEL_LAYOUTS = 30;
     private static final int CUSTOMIZATION_AND_GLOBAL_GESTURES = 31;
     private static final int NOTIFICATION_TARGETS = 32;
-    public static final int SCHEMA_VERSION = NOTIFICATION_TARGETS;
+    private static final int FLOATING_HUB = 33;
+    public static final int SCHEMA_VERSION = FLOATING_HUB;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -369,6 +371,9 @@ public final class WorkspaceCodec {
         }
         if (format.hasMenuSlots != value.has("menuSlots"))
             throw new IllegalArgumentException("Unexpected menu slots format");
+        FloatingHubConfig floatingHub = version >= FLOATING_HUB
+                ? readFloatingHub(value.getJSONObject("floatingHub"))
+                : FloatingHubConfig.DEFAULT;
         return new MenuPreferences(
                 requiredBoolean(value, "railKeepActive"),
                 requiredBoolean(value, "workspaceFullscreen"),
@@ -380,7 +385,8 @@ public final class WorkspaceCodec {
                 format.hasParallelMenusPinned ? requiredBoolean(value, "parallelMenusPinned") : MenuPreferences.DEFAULT.parallelMenusPinned,
                 format.hasMenuSlots ? readMenuSlots(value.getJSONObject("menuSlots")) : MenuSlots.DEFAULT,
                 version >= NOTIFICATION_TARGETS ? readNotificationTargets(value.getJSONArray("notificationTargets"))
-                        : NotificationTargets.NONE);
+                        : NotificationTargets.NONE,
+                floatingHub);
     }
 
     private NotificationTargets readNotificationTargets(JSONArray items) throws JSONException {
@@ -421,7 +427,30 @@ public final class WorkspaceCodec {
                 .put("phoneSideAction", slots.phoneSideAction.name());
     }
 
+    private FloatingHubConfig readFloatingHub(JSONObject hub) throws JSONException {
+        List<String> rawActions = strings(hub.getJSONArray("actions"));
+        List<FloatingHubConfig.Action> actions = new ArrayList<>(rawActions.size());
+        for (String name : rawActions) {
+            actions.add(FloatingHubConfig.Action.valueOf(name));
+        }
+        FloatingHubConfig.IdleStyle idleStyle = FloatingHubConfig.IdleStyle.valueOf(requiredString(hub, "idleStyle"));
+        boolean dockedRight = requiredBoolean(hub, "dockedRight");
+        Object rawVertical = hub.get("verticalFraction");
+        if (!(rawVertical instanceof Number)) throw new IllegalArgumentException("Expected verticalFraction number");
+        float verticalFraction = ((Number) rawVertical).floatValue();
+        return new FloatingHubConfig(actions, idleStyle, dockedRight, verticalFraction);
+    }
+
     private JSONObject writeMenuPreferences(MenuPreferences preferences) throws JSONException {
+        JSONArray hubActions = new JSONArray();
+        for (FloatingHubConfig.Action action : preferences.floatingHub.actions) {
+            hubActions.put(action.name());
+        }
+        JSONObject hubJson = new JSONObject()
+                .put("actions", hubActions)
+                .put("idleStyle", preferences.floatingHub.idleStyle.name())
+                .put("dockedRight", preferences.floatingHub.dockedRight)
+                .put("verticalFraction", (double) preferences.floatingHub.verticalFraction);
         return new JSONObject()
                 .put("railKeepActive", preferences.railKeepActive)
                 .put("workspaceFullscreen", preferences.workspaceFullscreen)
@@ -434,7 +463,8 @@ public final class WorkspaceCodec {
                 .put("menuSlots", writeMenuSlots(preferences.slots))
                 .put("notificationTargets", writeNotificationTargets(preferences.notificationTargets))
                 .put("parallelDockRight", preferences.dockPosition.right())
-                .put("parallelDockHeightPermille", preferences.dockPosition.heightPermille());
+                .put("parallelDockHeightPermille", preferences.dockPosition.heightPermille())
+                .put("floatingHub", hubJson);
     }
 
     private boolean requiredBoolean(JSONObject value, String key) throws JSONException {

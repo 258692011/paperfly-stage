@@ -4,48 +4,84 @@ import android.app.Activity;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.view.Display;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
-/** Offer a host move only to a physical, public presentation display identified by the OS. */
+/** Offer spatial canvas zoom/map controls and physical presentation display moves. */
 final class SpatialDisplayPanel {
     private SpatialDisplayPanel() {}
 
     static WorkbenchDialog create(Activity host, SpatialCanvasController controller, SpatialCanvasSession board,
             StageExternalDisplay externalDisplay, Runnable openExternalPanel) {
+        return create(host, null, controller, board, externalDisplay, openExternalPanel, null);
+    }
+
+    static WorkbenchDialog create(Activity host, View anchor, SpatialCanvasController controller,
+                                  SpatialCanvasSession board, StageExternalDisplay externalDisplay,
+                                  Runnable openExternalPanel, Runnable onBack) {
         WorkbenchDialog panel = new WorkbenchDialog(host, "星图白板 · " + Math.round(board.zoom() * 100) + "%",
-                "拖标题移动，拖右下角调大小。滚轮滚动应用，空白区或 Ctrl+滚轮缩放白板。", 360);
-        panel.row(WorkbenchIcon.Kind.SPATIAL_CANVAS, "鸟瞰白板", "轻点任意窗口回到精读", false, false, controller::fitBoard);
-        if (board.focusedId() != null)
-            panel.row(WorkbenchIcon.Kind.RESIZE, "精读当前窗口", "居中并按屏幕大小适配", false, false,
+                "拖动窗口顶边裸三点移动，拖右下角调大小 · 滚轮缩放，触控板双指漫游", 400).panelSurface();
+        if (anchor != null) panel.anchoredTo(anchor);
+        if (onBack != null) panel.backAction("主菜单", onBack);
+
+        LinearLayout canvasGroup = panel.settingsGroup("视野与小地图", "星图画布");
+        panel.settingsRow(canvasGroup, WorkbenchIcon.Kind.SPATIAL_CANVAS, "鸟瞰白板",
+                "缩放至全局总览，轻点任意窗口回到精读", null, false, false, true, true, controller::fitBoard);
+        if (board.focusedId() != null) {
+            panel.settingsRow(canvasGroup, WorkbenchIcon.Kind.RESIZE, "精读当前窗口",
+                    "将焦点窗口居中并适配屏幕视野", null, false, false, true, true,
                     () -> controller.align(board.focusedId()));
-        panel.row(WorkbenchIcon.Kind.PLUS, "放大视野", "Ctrl + Alt + =", false, false, () -> controller.zoom(1.25f));
-        panel.row(WorkbenchIcon.Kind.COLLAPSE, "缩小视野", "Ctrl + Alt + −", false, false, () -> controller.zoom(.8f));
-        panel.switchRow(WorkbenchIcon.Kind.LAYOUT_GRID, "显示小地图", "轻点或拖动地图移动视口", !controller.compact(), controller::toggleMap);
-        panel.divider();
+        }
+        panel.settingsRow(canvasGroup, WorkbenchIcon.Kind.PLUS, "放大视野",
+                "快捷键 Ctrl + Alt + =", null, false, false, true, true, () -> controller.zoom(1.25f));
+        panel.settingsRow(canvasGroup, WorkbenchIcon.Kind.COLLAPSE, "缩小视野",
+                "快捷键 Ctrl + Alt + −", null, false, false, true, true, () -> controller.zoom(.8f));
+        panel.switchRowLive(canvasGroup, WorkbenchIcon.Kind.LAYOUT_GRID, "显示右上角小地图",
+                "轻点或拖动小地图快速移动画布视口（拨动即时生效）", !controller.compact(), false,
+                checked -> {
+                    if (controller.compact() == checked) controller.toggleMap();
+                });
+
+        LinearLayout extGroup = panel.settingsGroup("外接显示器", "扩展屏幕");
         if (openExternalPanel != null) {
-            panel.row(WorkbenchIcon.Kind.DISPLAY, "外接显示器 · 扩展大屏",
-                    "所有模式无缝投屏，本机变伴侣触控板与键盘", false, false, openExternalPanel);
+            panel.settingsRow(extGroup, WorkbenchIcon.Kind.DISPLAY, "外接显示器 · 扩展大屏",
+                    "所有模式无缝投屏，本机变伴侣触控板与键盘", null, false, true, true, true, openExternalPanel);
         }
         boolean external = false;
         if (Build.VERSION.SDK_INT >= 31 && host.getDisplay() != null) {
             DisplayManager manager = host.getSystemService(DisplayManager.class);
             int current = host.getDisplay().getDisplayId();
             if (current != Display.DEFAULT_DISPLAY) {
-                panel.row(WorkbenchIcon.Kind.PHYSICAL_SCREEN, "移回本机屏幕", null, false, false,
+                panel.settingsRow(extGroup, WorkbenchIcon.Kind.PHYSICAL_SCREEN, "移回本机屏幕",
+                        "把星图白板移回平板主屏幕", null, false, false, false, true,
                         () -> externalDisplay.move(Display.DEFAULT_DISPLAY));
                 external = true;
             }
-            if (manager != null) for (Display candidate : manager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
-                if (candidate.getDisplayId() == current || !externalDisplay.canMove(candidate)) continue;
-                int id = candidate.getDisplayId();
-                panel.row(WorkbenchIcon.Kind.PHYSICAL_SCREEN, "移到外屏（系统接管）· " + candidate.getName(),
-                        "由系统移动工作台，保留应用虚拟显示器", false, false, () -> externalDisplay.move(id));
-                external = true;
+            if (manager != null) {
+                for (Display candidate : manager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
+                    if (candidate.getDisplayId() == current || !externalDisplay.canMove(candidate)) continue;
+                    int id = candidate.getDisplayId();
+                    panel.settingsRow(extGroup, WorkbenchIcon.Kind.PHYSICAL_SCREEN, "移到外屏 · " + candidate.getName(),
+                            "由系统移动工作台，保留应用虚拟显示器", null, false, false, false, true,
+                            () -> externalDisplay.move(id));
+                    external = true;
+                }
             }
         }
         if (!external && openExternalPanel == null) {
-            panel.body.addView(WorkbenchUi.text(host, "未发现允许扩展的有线显示器。系统镜像投屏也支持星图手势。", 12, WorkbenchUi.MUTED));
+            TextView empty = WorkbenchUi.text(host,
+                    "未发现允许扩展的有线显示器。使用系统镜像投屏时同样支持星图手势。",
+                    12, WorkbenchUi.MUTED_READABLE);
+            empty.setPadding(WorkbenchUi.dp(host, 14), WorkbenchUi.dp(host, 12),
+                    WorkbenchUi.dp(host, 14), WorkbenchUi.dp(host, 12));
+            empty.setLineSpacing(0f, 1.22f);
+            extGroup.addView(empty, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        if (onBack != null) {
+            panel.action("返回主菜单", false, () -> panel.runAfterDismiss(onBack));
         }
         return panel;
     }
-
 }
