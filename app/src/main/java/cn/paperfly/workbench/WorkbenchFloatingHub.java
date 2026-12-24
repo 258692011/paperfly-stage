@@ -54,7 +54,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
         void onDoubleTap();
     }
 
-    private static final int EDGE_HIT_W_DP = 24;
+    private static final int EDGE_HIT_W_DP = 28;
     private static final int EDGE_HIT_H_DP = 64;
     private static final int CAPSULE_BTN_DP = 36;
     private static final int SIDE_MARGIN_DP = 8;
@@ -155,6 +155,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
         capsule.setBackground(WorkbenchUi.glass(context, 22));
         capsule.setElevation(dp(10));
         capsule.setPadding(dp(4), dp(5), dp(4), dp(5));
+        capsule.setClickable(true);
 
         restorePill = new LinearLayout(context);
         restorePill.setOrientation(LinearLayout.HORIZONTAL);
@@ -225,6 +226,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
     @Override public void setVisibility(int visibility) {
         if (visibility != VISIBLE) finishScrubFromHost();
         super.setVisibility(visibility);
+        notifyBoundsIfChanged();
     }
 
     private boolean startQuickNavScrub() {
@@ -341,6 +343,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
             peeking = false;
             if (config.idleStyle == FloatingHubConfig.IdleStyle.EDGE_BAR && capsule.getVisibility() == VISIBLE) {
                 collapsing = true;
+                syncCapsuleInteractivity();
                 float offEdge = capsuleOffEdgeTranslation();
                 capsule.animate()
                         .translationX(offEdge)
@@ -384,8 +387,10 @@ final class WorkbenchFloatingHub extends FrameLayout {
             syncVisibility();
             snapToConfig(false);
         } else if (expanded) {
+            pullingClose = false;
             resetCapsuleTransforms();
             capsule.setAlpha(1f);
+            syncCapsuleInteractivity();
         }
     }
 
@@ -460,6 +465,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
             peeking = false;
             collapsing = false;
             expanded = true;
+            syncCapsuleInteractivity();
             capsule.animate()
                     .translationX(0f)
                     .scaleX(1f)

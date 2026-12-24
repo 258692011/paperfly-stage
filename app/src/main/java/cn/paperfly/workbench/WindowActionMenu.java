@@ -36,12 +36,17 @@ final class WindowActionMenu {
     static final class HyperOptions {
         final float currentWidthFrac;
         final boolean landscape;
+        final int count;
+        final boolean compactPortrait;
         final boolean canMoveLeft;
         final boolean canMoveRight;
 
-        HyperOptions(float currentWidthFrac, boolean landscape, boolean canMoveLeft, boolean canMoveRight) {
+        HyperOptions(float currentWidthFrac, boolean landscape, int count, boolean compactPortrait,
+                     boolean canMoveLeft, boolean canMoveRight) {
             this.currentWidthFrac = currentWidthFrac;
             this.landscape = landscape;
+            this.count = count;
+            this.compactPortrait = compactPortrait;
             this.canMoveLeft = canMoveLeft;
             this.canMoveRight = canMoveRight;
         }
@@ -184,8 +189,10 @@ final class WindowActionMenu {
 
         LinearLayout bar = new LinearLayout(c);
         bar.setBaselineAligned(false);
-        HyperRibbonSession.WidthTier snapped = HyperRibbonSession.snapTier(hyper.currentWidthFrac, hyper.landscape);
-        List<HyperRibbonSession.WidthTier> tiers = HyperRibbonSession.widthTiers(hyper.landscape);
+        HyperRibbonSession.WidthTier snapped = HyperRibbonSession.snapTier(
+                hyper.currentWidthFrac, hyper.landscape, hyper.count, hyper.compactPortrait);
+        List<HyperRibbonSession.WidthTier> tiers = HyperRibbonSession.widthTiers(
+                hyper.landscape, hyper.count, hyper.compactPortrait);
         for (int i = 0; i < tiers.size(); i++) {
             HyperRibbonSession.WidthTier tier = tiers.get(i);
             boolean active = tier == snapped;

@@ -1364,7 +1364,7 @@ public class WorkspaceRepositoryTest {
         assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
 
         cn.paperfly.workbench.model.FloatingHubConfig custom = cn.paperfly.workbench.model.FloatingHubConfig.DEFAULT
-                .toggleAction(cn.paperfly.workbench.model.FloatingHubConfig.Action.ADD_APP)
+                .toggleAction(cn.paperfly.workbench.model.FloatingHubConfig.Action.DOCK)
                 .withIdleStyle(cn.paperfly.workbench.model.FloatingHubConfig.IdleStyle.TRANSLUCENT_CAPSULE)
                 .withPosition(true, 0.52f);
         repo.setMenuPreferences(migrated.menuPreferences.withFloatingHub(custom));
@@ -1372,6 +1372,50 @@ public class WorkspaceRepositoryTest {
         fresh.document = disk.document;
         WorkspaceLibrary reloaded = new WorkspaceRepository(fresh).load();
         assertEquals(custom, reloaded.menuPreferences.floatingHub);
+    }
+
+    @Test public void schema34MigratesLegacyTwoActionFloatingHubWithoutOverridingCustomOrV35Removal() throws Exception {
+        // 1. Legacy v34 untouched default [MENU, SWITCH_MODE] migrates once to [MENU, SWITCH_MODE, ADD_APP].
+        JSONObject v34LegacyDefault = new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]")));
+        v34LegacyDefault.put("schemaVersion", 34);
+        v34LegacyDefault.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                .put("actions", new org.json.JSONArray().put("MENU").put("SWITCH_MODE"));
+        Disk disk = new Disk();
+        disk.document = v34LegacyDefault.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(v34LegacyDefault.toString(), disk.document);
+        disk.fail = false;
+
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(cn.paperfly.workbench.model.FloatingHubConfig.DEFAULT_ACTIONS, migrated.menuPreferences.floatingHub.actions);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        // 2. Legacy v34 custom choice [MENU, DOCK] is preserved untouched.
+        JSONObject v34Custom = new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]")));
+        v34Custom.put("schemaVersion", 34);
+        v34Custom.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                .put("actions", new org.json.JSONArray().put("MENU").put("DOCK"));
+        Disk customDisk = new Disk();
+        customDisk.document = v34Custom.toString();
+        WorkspaceLibrary customLoaded = new WorkspaceRepository(customDisk).load();
+        assertEquals(Arrays.asList(
+                cn.paperfly.workbench.model.FloatingHubConfig.Action.MENU,
+                cn.paperfly.workbench.model.FloatingHubConfig.Action.DOCK),
+                customLoaded.menuPreferences.floatingHub.actions);
+
+        // 3. Explicit removal of ADD_APP in schema 35 persists [MENU, SWITCH_MODE] across reloads.
+        cn.paperfly.workbench.model.FloatingHubConfig removedAdd = migrated.menuPreferences.floatingHub
+                .toggleAction(cn.paperfly.workbench.model.FloatingHubConfig.Action.ADD_APP);
+        assertEquals(Arrays.asList(
+                cn.paperfly.workbench.model.FloatingHubConfig.Action.MENU,
+                cn.paperfly.workbench.model.FloatingHubConfig.Action.SWITCH_MODE), removedAdd.actions);
+        repo.setMenuPreferences(migrated.menuPreferences.withFloatingHub(removedAdd));
+        Disk reloadedDisk = new Disk();
+        reloadedDisk.document = disk.document;
+        WorkspaceLibrary reloaded = new WorkspaceRepository(reloadedDisk).load();
+        assertEquals(removedAdd.actions, reloaded.menuPreferences.floatingHub.actions);
     }
     @Test public void schema27MigratesParallelLayoutsPersistsRatiosAndProtectsSavedRecipes() throws Exception {
         WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\",\"c/.Main\",\"d/.Main\"]");

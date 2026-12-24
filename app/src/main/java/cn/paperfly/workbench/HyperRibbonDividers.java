@@ -5,9 +5,10 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
-import android.view.Gravity;
+import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -41,7 +42,10 @@ final class HyperRibbonDividers extends FrameLayout {
     private String pendingPeek;
     private final Runnable addApp;
     private LinearLayout addButton;
+    private android.widget.ImageView addIcon;
+    private View addSpacer;
     private TextView addLabel;
+    private boolean addCompactVisual;
     private final int touchSlop;
     private int linkedIndex = -1;
     private float startRawY;
@@ -118,7 +122,7 @@ final class HyperRibbonDividers extends FrameLayout {
     }
 
     private float screenX(HyperRibbonSession.DividerHandle handle) {
-        if (snapshot.order.size() == 2) return handle.pairGripX(pairLeft, pairRight, snapshot.gapPx);
+        if (snapshot.pairSplit) return handle.pairGripX(pairLeft, pairRight, snapshot.gapPx);
         if (movingPane < 0) return handle.screenX;
         if (handle.rightWindowIndex < 0 && !Float.isNaN(lastEdge)) return lastEdge + snapshot.gapPx * 0.5f;
         return handle.screenX + (handle.leftWindowIndex < movingPane ? leadingOffset : trailingOffset);
@@ -130,22 +134,34 @@ final class HyperRibbonDividers extends FrameLayout {
             if (addButton != null) addButton.setVisibility(GONE);
             return;
         }
+        boolean compactSide = slot.width() < dp(104f);
         if (addButton == null) {
             addButton = WorkbenchUi.column(getContext());
             addButton.setGravity(Gravity.CENTER);
             addButton.setFocusable(true);
-            addButton.setBackground(WorkbenchUi.touchBorder(getContext(), 0x9916181d,
-                    WorkbenchUi.RIM, HyperRibbonSession.PAIR_CORNER_RADIUS_DP));
-            int icon = Math.round(dp(40));
-            addButton.addView(WorkbenchUi.icon(getContext(), WorkbenchIcon.Kind.PLUS, WorkbenchUi.ACCENT),
-                    new LinearLayout.LayoutParams(icon, icon));
-            WorkbenchUi.space(addButton, 10);
+            addIcon = WorkbenchUi.icon(getContext(), WorkbenchIcon.Kind.PLUS, WorkbenchUi.ACCENT);
+            addButton.addView(addIcon, new LinearLayout.LayoutParams(Math.round(dp(40)), Math.round(dp(40))));
+            addSpacer = new View(getContext());
+            addButton.addView(addSpacer, new LinearLayout.LayoutParams(1, Math.round(dp(10))));
             addLabel = WorkbenchUi.text(getContext(), "", 16, WorkbenchUi.INK);
             addLabel.setGravity(Gravity.CENTER);
             addLabel.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             addButton.addView(addLabel);
             addButton.setOnClickListener(v -> addApp.run());
             addView(addButton);
+            addCompactVisual = !compactSide; // force initial style bind
+        }
+        if (addCompactVisual != compactSide) {
+            addCompactVisual = compactSide;
+            float radiusDp = compactSide ? HyperRibbonSession.CORNER_RADIUS_DP : HyperRibbonSession.PAIR_CORNER_RADIUS_DP;
+            addButton.setBackground(WorkbenchUi.touchBorder(getContext(), 0x9916181d, WorkbenchUi.RIM, radiusDp));
+            int iconPx = Math.round(dp(compactSide ? 24f : 40f));
+            LinearLayout.LayoutParams iconLp = (LinearLayout.LayoutParams) addIcon.getLayoutParams();
+            iconLp.width = iconPx;
+            iconLp.height = iconPx;
+            addIcon.setLayoutParams(iconLp);
+            addSpacer.setVisibility(compactSide ? GONE : VISIBLE);
+            addLabel.setVisibility(compactSide ? GONE : VISIBLE);
         }
         String label = next.order.isEmpty() ? "添加第一个应用" : "添加第二个应用";
         addLabel.setText(label);
@@ -203,7 +219,7 @@ final class HyperRibbonDividers extends FrameLayout {
         if (s == null || s.order.isEmpty()) return;
 
         float pillW = dp(2f), activePillW = dp(3f);
-        boolean pair = s.order.size() == 2;
+        boolean pair = s.pairSplit;
         float pillH = dp(pair ? 44f : 34f), activePillH = dp(56f);
         float midY = (s.top + s.bottom) * 0.5f;
 

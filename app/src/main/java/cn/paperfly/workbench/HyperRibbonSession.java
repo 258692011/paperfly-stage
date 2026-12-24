@@ -24,6 +24,10 @@ final class HyperRibbonSession {
     static final float PRESET_HALF = 0.454f;     // Matches HyperOS 4 1.5-col (1452/3200)
     static final float PRESET_WIDE = 0.608f;     // Matches HyperOS 4 2-col (1944/3200)
     static final float PRESET_FULL = 0.915f;     // Matches HyperOS 4 3-col (2928/3200)
+    static final float PHONE_PORTRAIT_HALF = 0.50f;
+    static final float PHONE_PORTRAIT_WIDE = 0.68f;
+    static final float PHONE_PORTRAIT_MAIN = 0.84f;
+    static final float PHONE_PORTRAIT_OUTER_MARGIN_DP = 8f;
     static final float LANDSCAPE_OUTER_FRAC = 0.042f; // Matches HyperOS 4 134/3200 (~40dp peek safe from back gesture)
 
     static final class WidthTier {
@@ -54,6 +58,12 @@ final class HyperRibbonSession {
     private static final List<WidthTier> PORTRAIT_TIERS = Collections.unmodifiableList(java.util.Arrays.asList(
             new WidthTier(PRESET_HALF, "半屏", "45%"),
             new WidthTier(PRESET_WIDE, "宽屏", "61%"),
+            new WidthTier(PRESET_FULL, "全宽", "92%")));
+
+    private static final List<WidthTier> PHONE_PORTRAIT_TIERS = Collections.unmodifiableList(java.util.Arrays.asList(
+            new WidthTier(PHONE_PORTRAIT_HALF, "半屏", "50%"),
+            new WidthTier(PHONE_PORTRAIT_WIDE, "宽屏", "68%"),
+            new WidthTier(PHONE_PORTRAIT_MAIN, "主窗", "84%"),
             new WidthTier(PRESET_FULL, "全宽", "92%")));
 
     private static final float TIER_HYSTERESIS = 0.008f;
@@ -135,6 +145,8 @@ final class HyperRibbonSession {
         final float contentWidth;
         final float scrollX, maxScroll;
         final boolean scrollable;
+        final boolean pairSplit;
+        final boolean compactPortrait;
         final List<String> order;
         final Map<String, StageLayout.Bounds> bounds;
         final List<DividerHandle> handles;
@@ -143,9 +155,9 @@ final class HyperRibbonSession {
 
         LayoutSnapshot(float viewportWidth, float viewportHeight, float density, float top, float bottom,
                        float gapPx, float outerMarginPx, float contentWidth,
-                       float scrollX, float maxScroll, List<String> order,
-                       Map<String, StageLayout.Bounds> bounds, List<DividerHandle> handles,
-                       StageLayout.Bounds addSlot) {
+                       float scrollX, float maxScroll, boolean pairSplit, boolean compactPortrait,
+                       List<String> order, Map<String, StageLayout.Bounds> bounds,
+                       List<DividerHandle> handles, StageLayout.Bounds addSlot) {
             this.viewportWidth = viewportWidth;
             this.viewportHeight = viewportHeight;
             this.density = density;
@@ -157,6 +169,8 @@ final class HyperRibbonSession {
             this.scrollX = scrollX;
             this.maxScroll = maxScroll;
             this.scrollable = maxScroll > 0.5f;
+            this.pairSplit = pairSplit;
+            this.compactPortrait = compactPortrait;
             this.order = Collections.unmodifiableList(order);
             this.bounds = Collections.unmodifiableMap(bounds);
             this.handles = Collections.unmodifiableList(handles);
@@ -222,6 +236,7 @@ final class HyperRibbonSession {
     private final Map<String, Float> widthFractions = new LinkedHashMap<>();
     private String focusedWindowId;
     private float scrollX;
+    private boolean compactPortrait;
     record Position(String focus, float scrollFraction) {}
     private Position returnPosition;
     private HyperImeLayout.Expansion inputExpansion;
@@ -231,12 +246,23 @@ final class HyperRibbonSession {
     private float cachedDensity;
     private boolean cachedImmersive;
 
+    static boolean isCompactPortrait(float viewportWidth, float viewportHeight, float density) {
+        return StageLayout.isPhonePortrait(Math.round(viewportWidth), Math.round(viewportHeight), density);
+    }
+
+    boolean compactPortrait() { return compactPortrait; }
+
+    boolean usesPairSplit() { return !compactPortrait && size() == 2; }
+
+    boolean usesPairSplitOrSingle() { return !compactPortrait && (size() == 1 || size() == 2); }
+
     void clear() {
         cachedLayout = null;
         order.clear();
         widthFractions.clear();
         focusedWindowId = null;
         scrollX = 0f;
+        compactPortrait = false;
         returnPosition = null;
         inputExpansion = null;
     }
@@ -310,7 +336,9 @@ final class HyperRibbonSession {
         if (hadFocus) focus(origin.focus);
         LayoutSnapshot view = layout(width, height, density, immersive);
         scrollX = view.maxScroll * origin.scrollFraction;
-        if (hadFocus && !layout(width, height, density, immersive).isOnScreen(origin.focus)) {
+        LayoutSnapshot restored = layout(width, height, density, immersive);
+        if (hadFocus && (!restored.isOnScreen(origin.focus)
+                || (compactPortrait && restored.isPartiallyOffScreen(origin.focus)))) {
             scrollToReveal(focusedWindowId(), width, height, density, immersive);
         }
         return true;
@@ -322,12 +350,24 @@ final class HyperRibbonSession {
      * layout starts the new arrangement at its default widths.
      */
     boolean sync(List<String> activeWindowIds, boolean landscape) {
+        return sync(activeWindowIds, landscape, false);
+    }
+
+    /**
+     * Synchronize the ordered ribbon with live window IDs (unlimited count).
+     * Preserve custom widths within a ribbon. Entering or leaving the two-pane
+     * layout or crossing the phone-portrait breakpoint starts at default widths.
+     */
+    boolean sync(List<String> activeWindowIds, boolean landscape, boolean compactPortraitMode) {
         Objects.requireNonNull(activeWindowIds, "activeWindowIds");
         Set<String> valid = new LinkedHashSet<>();
         for (String id : activeWindowIds) {
             if (id != null && !id.isEmpty()) valid.add(id);
         }
-        boolean wasPairOrSmaller = size() <= 2;
+        boolean wasCompactPortrait = this.compactPortrait;
+        this.compactPortrait = compactPortraitMode;
+        boolean compactChanged = wasCompactPortrait != compactPortraitMode;
+        boolean wasPairOrSmaller = !wasCompactPortrait && size() <= 2;
         boolean changed = false;
         for (int i = order.size() - 1; i >= 0; i--) {
             String id = order.get(i);
@@ -341,10 +381,18 @@ final class HyperRibbonSession {
         for (String id : valid) {
             if (!widthFractions.containsKey(id)) added.add(id);
         }
+        if (compactChanged && !order.isEmpty()) {
+            float targetDefault = defaultWidthForCount(order.size() + added.size(), landscape, compactPortraitMode);
+            for (String existing : order) {
+                widthFractions.put(existing, targetDefault);
+            }
+            scrollX = 0f;
+            cachedLayout = null;
+        }
         if (!added.isEmpty()) {
             int count = order.size() + added.size();
-            float defaultWidth = defaultWidthForCount(count, landscape);
-            if (wasPairOrSmaller && count >= 3) {
+            float defaultWidth = defaultWidthForCount(count, landscape, compactPortraitMode);
+            if (!compactPortraitMode && wasPairOrSmaller && count >= 3) {
                 for (String existing : order) widthFractions.put(existing, defaultWidth);
             }
             for (String id : added) {
@@ -368,9 +416,9 @@ final class HyperRibbonSession {
         }
         if (changed) {
             cachedLayout = null;
-            resetOpeningSplit();
+            if (!compactPortraitMode || order.size() <= 1) resetOpeningSplit();
         }
-        return changed;
+        return changed || compactChanged;
     }
 
     /** Change the occupant without crossing a pane-count boundary or moving the viewport. */
@@ -391,6 +439,12 @@ final class HyperRibbonSession {
 
     /** Re-entering the mode or closing back to a pair starts with both panes visible. */
     void resetOpeningSplit() {
+        if (compactPortrait) {
+            for (String id : order) widthFractions.put(id, PHONE_PORTRAIT_MAIN);
+            scrollX = 0f;
+            cachedLayout = null;
+            return;
+        }
         if (order.size() > 2) return;
         for (String id : order) widthFractions.put(id, 0.5f);
         scrollX = 0f;
@@ -412,7 +466,7 @@ final class HyperRibbonSession {
     /** A two-pane split always commits complementary widths in one operation. */
     boolean setWindowWidth(String windowId, float fraction) {
         if (size() < 2 || !widthFractions.containsKey(windowId) || !Float.isFinite(fraction)) return false;
-        if (size() == 2) {
+        if (usesPairSplit()) {
             int tier = nearestTierIndex(fraction, PAIR_TIERS);
             float target = PAIR_TIERS.get(tier).fraction;
             if (widthFraction(windowId) == target) return false;
@@ -447,7 +501,7 @@ final class HyperRibbonSession {
     /** Restore the default columns for the current window count and orientation. */
     boolean resetToUniformColumns(boolean landscape) {
         if (order.isEmpty()) return false;
-        float target = defaultWidthForCount(size(), landscape);
+        float target = defaultWidthForCount(size(), landscape, compactPortrait);
         boolean changed = false;
         for (String id : order) {
             if (setWindowWidth(id, target)) changed = true;
@@ -471,9 +525,9 @@ final class HyperRibbonSession {
     boolean fitEvenly(float viewportWidth, float density, boolean landscape) {
         int n = order.size();
         if (n < 2 || viewportWidth <= 0) return false;
-        if (n == 2) return resetToUniformColumns(landscape);
+        if (usesPairSplit()) return resetToUniformColumns(landscape);
         float gapPx = gapPx(density);
-        float outerPx = outerMarginPx(viewportWidth, landscape ? viewportWidth * 0.65f : viewportWidth * 1.5f, density);
+        float outerPx = outerMarginPx(viewportWidth, landscape ? viewportWidth * 0.65f : viewportWidth * 1.5f, density, compactPortrait);
         float usable = Math.max(1f, viewportWidth - outerPx * 2f - gapPx * Math.max(0, n - 1));
         // Leave any remainder at the outer margins instead of scrolling by one pixel.
         float evenFrac = clampWidth((float) Math.floor(usable / n) / viewportWidth);
@@ -516,7 +570,12 @@ final class HyperRibbonSession {
         if (b == null) return false;
         float margin = snap.outerMarginPx;
         float targetScroll = scrollX;
-        if (b.left < margin) {
+        int idx = order.indexOf(windowId);
+        if (snap.compactPortrait && idx > 0 && idx < order.size() - 1) {
+            // Center middle windows on compact portrait phones so both neighbours stay visible as side peeks.
+            float desiredLeft = (viewportWidth - b.width()) * 0.5f;
+            targetScroll = scrollX + (b.left - desiredLeft);
+        } else if (b.left < margin) {
             targetScroll = scrollX - (margin - b.left);
         } else if (b.right > viewportWidth - margin) {
             targetScroll = scrollX + (b.right - (viewportWidth - margin));
@@ -525,6 +584,31 @@ final class HyperRibbonSession {
         if (Math.abs(targetScroll - scrollX) < 0.5f) return false;
         scrollX = targetScroll;
         return true;
+    }
+
+    /**
+     * In compact phone-portrait mode, snap after pan/fling/scrub settles so the window nearest
+     * the viewport center becomes the focused full main pane instead of stopping mid-clip.
+     */
+    String snapToNearestMainWindow(float viewportWidth, float viewportHeight, float density, boolean immersive) {
+        if (!compactPortrait || enlarged() || order.isEmpty() || viewportWidth <= 0f) return null;
+        LayoutSnapshot snap = layout(viewportWidth, viewportHeight, density, immersive);
+        float centerX = viewportWidth * 0.5f;
+        String best = null;
+        float bestDist = Float.MAX_VALUE;
+        for (String id : order) {
+            StageLayout.Bounds b = snap.boundsOf(id);
+            if (b == null) continue;
+            float dist = Math.abs((b.left + b.right) * 0.5f - centerX);
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = id;
+            }
+        }
+        if (best == null) return null;
+        focus(best);
+        scrollToReveal(best, viewportWidth, viewportHeight, density, immersive);
+        return best;
     }
 
     LayoutSnapshot layout(float viewportWidth, float viewportHeight, float density, boolean immersive) {
@@ -558,14 +642,15 @@ final class HyperRibbonSession {
         float w = Math.max(1f, viewportWidth);
         float h = Math.max(1f, viewportHeight);
         float d = Math.max(0.5f, density);
-        if (size() == 1 || size() == 2) return splitLayout(w, h, d, previewWindowIndex, previewWidthFrac);
+        boolean compact = compactPortrait;
+        if (!compact && (size() == 1 || size() == 2)) return splitLayout(w, h, d, previewWindowIndex, previewWidthFrac);
         float gapPx = gapPx(d);
-        float outerPx = outerMarginPx(w, h, d);
+        float outerPx = outerMarginPx(w, h, d, compact);
         // The host already supplies the usable scene, including system bar and IME insets.
         // Adding a third pane or crossing the overflow threshold must not resize its siblings vertically.
         float top = 0f, bottom = h;
 
-        if (enlarged()) return enlargedLayout(w, h, d, top, bottom, gapPx, outerPx);
+        if (enlarged()) return enlargedLayout(w, h, d, top, bottom, gapPx, outerPx, compact);
 
         int n = order.size();
         float[] widths = new float[n];
@@ -589,7 +674,9 @@ final class HyperRibbonSession {
 
         // While dragging, allow the pinned edge to remain where it was, even if part
         // of the pane is off screen. Only the committed scroll is clamped to the strip.
-        float origin = maxScroll <= 0.5f ? Math.round((w - contentWidth) * 0.5f) : outerPx;
+        // In compact phone portrait with 1 app, anchor the app on the left and leave a side add slot on the right.
+        float origin = (compact && n == 1) || maxScroll > 0.5f
+                ? outerPx : Math.round((w - contentWidth) * 0.5f);
         float startX = origin - (previewWindowIndex >= 0 ? overrideScrollX : effectiveScroll);
 
         Map<String, StageLayout.Bounds> boundsMap = new LinkedHashMap<>(n);
@@ -599,16 +686,27 @@ final class HyperRibbonSession {
             String id = order.get(i);
             float right = cursor + widths[i];
             boundsMap.put(id, new StageLayout.Bounds(cursor, top, right, bottom));
-            if (i == 0) {
-                handles.add(new DividerHandle(-1, 0, cursor - gapPx * 0.5f, top, bottom));
+            if (!(compact && n == 1)) {
+                if (i == 0) {
+                    handles.add(new DividerHandle(-1, 0, cursor - gapPx * 0.5f, top, bottom));
+                }
+                handles.add(new DividerHandle(i, i + 1 < n ? i + 1 : -1, right + gapPx * 0.5f, top, bottom));
             }
-            handles.add(new DividerHandle(i, i + 1 < n ? i + 1 : -1, right + gapPx * 0.5f, top, bottom));
             cursor = right + gapPx;
         }
 
-        StageLayout.Bounds addSlot = n == 0 ? new StageLayout.Bounds(outerPx, top, w - outerPx, bottom) : null;
+        StageLayout.Bounds addSlot = null;
+        if (n == 0) {
+            addSlot = new StageLayout.Bounds(outerPx, top, w - outerPx, bottom);
+        } else if (compact && n == 1) {
+            float slotLeft = cursor;
+            float slotRight = Math.max(slotLeft + 1f, w - Math.round(outerPx * 0.5f));
+            if (slotRight > slotLeft + 1f) {
+                addSlot = new StageLayout.Bounds(slotLeft, top, slotRight, bottom);
+            }
+        }
         return new LayoutSnapshot(w, h, d, top, bottom, gapPx, outerPx, contentWidth,
-                effectiveScroll, maxScroll, new ArrayList<>(order), boundsMap, handles, addSlot);
+                effectiveScroll, maxScroll, false, compact, new ArrayList<>(order), boundsMap, handles, addSlot);
     }
 
     // One real app reserves the same right half as a new pair.
@@ -616,7 +714,7 @@ final class HyperRibbonSession {
         // Limit the gap if a transient viewport is narrower than the divider.
         float halfGap = Math.min(gapPx(density) * 0.5f, Math.max(0f, w * MIN_WIDTH_FRAC - 1f));
         float gap = halfGap * 2f;
-        if (enlarged()) return enlargedLayout(w, h, density, 0f, h, gap, 0f);
+        if (enlarged()) return enlargedLayout(w, h, density, 0f, h, gap, 0f, false);
         boolean pair = size() == 2;
         float centre;
         if (pair && (previewIndex == 0 || previewIndex == 1) && previewFrac > 0f) {
@@ -631,8 +729,8 @@ final class HyperRibbonSession {
         if (pair) bounds.put(order.get(1), right);
         List<DividerHandle> handles = pair ? Collections.singletonList(new DividerHandle(0, 1, centre, 0f, h))
                 : Collections.emptyList();
-        return new LayoutSnapshot(w, h, density, 0f, h, gap, 0f, w, 0f, 0f, new ArrayList<>(order),
-                bounds, handles, pair ? null : right);
+        return new LayoutSnapshot(w, h, density, 0f, h, gap, 0f, w, 0f, 0f, pair, false,
+                new ArrayList<>(order), bounds, handles, pair ? null : right);
     }
 
     private static float splitCentre(float width, float fraction, float halfGap) {
@@ -647,13 +745,13 @@ final class HyperRibbonSession {
 
     private float hiddenWidth(float w, String id, float gap) {
         float fraction = widthFraction(id);
-        return size() == 2 ? splitCentre(w, fraction, gap * .5f) - gap * .5f : Math.max(1f, Math.round(w * fraction));
+        return usesPairSplit() ? splitCentre(w, fraction, gap * .5f) - gap * .5f : Math.max(1f, Math.round(w * fraction));
     }
 
     // Project the focused window over the ribbon without editing its width or
     // dropping siblings. Off-screen bounds keep gesture, pause and render tests aligned.
     private LayoutSnapshot enlargedLayout(float w, float h, float density, float top, float bottom,
-                                          float gap, float margin) {
+                                          float gap, float margin, boolean compact) {
         float left = Math.min(margin, (w - 1f) / 2f);
         float right = w - left;
         boolean typing = inputExpansion != null && inputExpansion.fits(w, h);
@@ -681,7 +779,7 @@ final class HyperRibbonSession {
             after += width + gap;
         }
         return new LayoutSnapshot(w, h, density, top, bottom, gap, typing ? margin : left, right - left,
-                0f, 0f, new ArrayList<>(order), bounds, Collections.emptyList(), null);
+                0f, 0f, false, compact, new ArrayList<>(order), bounds, Collections.emptyList(), null);
     }
 
     /**
@@ -698,7 +796,7 @@ final class HyperRibbonSession {
                                       float velocityX, LayoutSnapshot startSnap, boolean landscape) {
         int n = order.size();
         if (startSnap == null || startSnap.viewportWidth <= 0f || n < 2 || enlarged()) return null;
-        if (n == 2) {
+        if (startSnap.pairSplit) {
             return leftWindowIndex == 0 && rightWindowIndex == 1
                     ? resolveEdgeDrag(0, false, deltaX, velocityX, startSnap, landscape) : null;
         }
@@ -712,7 +810,7 @@ final class HyperRibbonSession {
                 || leftWindowIndex >= n || rightWindowIndex >= n) {
             return null;
         }
-        float minTier = widthTiers(landscape).get(0).fraction;
+        float minTier = widthTiers(landscape, n, startSnap.compactPortrait).get(0).fraction;
         float eps = 0.015f;
         String leftId = order.get(leftWindowIndex);
         String rightId = order.get(rightWindowIndex);
@@ -776,7 +874,7 @@ final class HyperRibbonSession {
         if (windowIndex < 0 || windowIndex >= size() || size() < 2 || enlarged() || startSnap == null
                 || startSnap.viewportWidth <= 0f || startSnap.order.size() != size()
                 || !order.get(windowIndex).equals(startSnap.order.get(windowIndex))) return null;
-        boolean pair = size() == 2;
+        boolean pair = startSnap.pairSplit;
         if (pair && windowIndex != (fromLeftEdge ? 1 : 0)) return null;
         float w = startSnap.viewportWidth;
         float startFrac = widthFraction(order.get(windowIndex));
@@ -788,7 +886,7 @@ final class HyperRibbonSession {
             float slack = w - startSnap.contentWidth - 2f * startSnap.outerMarginPx;
             widthDelta += slack >= 0f ? Math.min(travel, slack * 0.5f) : Math.min(0f, travel - slack);
         }
-        List<WidthTier> tiers = widthTiers(landscape, size());
+        List<WidthTier> tiers = widthTiers(landscape, size(), startSnap.compactPortrait);
         float raw = startFrac + widthDelta / w;
         float previewFrac = clampDragWidth(raw, tiers, startFrac, pair);
         float velocity = (fromLeftEdge ? -velocityX : velocityX) / w;
@@ -812,7 +910,7 @@ final class HyperRibbonSession {
     // Once the last pane is pinned to the right margin, shrinking the pane
     // immediately before it must not pull blank space in from the right.
     int fillIndex(int index, boolean fromLeftEdge, float fraction, LayoutSnapshot start) {
-        if (fromLeftEdge || size() < 3 || index != size() - 2 || !start.scrollable
+        if (fromLeftEdge || start.pairSplit || size() < 3 || index != size() - 2 || !start.scrollable
                 || start.maxScroll - start.scrollX > 1f || fraction >= widthFraction(order.get(index))
                 || start.isPartiallyOffScreen(order.get(index))) return -1;
         return index + 1;
@@ -843,7 +941,7 @@ final class HyperRibbonSession {
                 || viewportWidth != startSnap.viewportWidth || viewportHeight != startSnap.viewportHeight
                 || !order.equals(startSnap.order)) return false;
         String id = order.get(windowIndex);
-        if (size() == 2) {
+        if (startSnap.pairSplit) {
             if (windowIndex != (fromLeftEdge ? 1 : 0)) return false;
             return setWindowWidth(id, targetWidthFrac);
         }
@@ -866,15 +964,24 @@ final class HyperRibbonSession {
     }
 
     static List<WidthTier> widthTiers(boolean landscape, int count) {
+        return widthTiers(landscape, count, false);
+    }
+
+    static List<WidthTier> widthTiers(boolean landscape, int count, boolean compactPortrait) {
+        if (compactPortrait) return PHONE_PORTRAIT_TIERS;
         return count == 2 ? PAIR_TIERS : widthTiers(landscape);
     }
 
     static WidthTier snapTier(float rawFraction, boolean landscape) {
-        return snapTier(rawFraction, landscape, 3);
+        return snapTier(rawFraction, landscape, 3, false);
     }
 
     static WidthTier snapTier(float rawFraction, boolean landscape, int count) {
-        List<WidthTier> tiers = widthTiers(landscape, count);
+        return snapTier(rawFraction, landscape, count, false);
+    }
+
+    static WidthTier snapTier(float rawFraction, boolean landscape, int count, boolean compactPortrait) {
+        List<WidthTier> tiers = widthTiers(landscape, count, compactPortrait);
         return tiers.get(nearestTierIndex(rawFraction, tiers));
     }
 
@@ -964,11 +1071,19 @@ final class HyperRibbonSession {
     }
 
     static float defaultWidthForCount(int count, boolean landscape) {
+        return defaultWidthForCount(count, landscape, false);
+    }
+
+    static float defaultWidthForCount(int count, boolean landscape, boolean compactPortrait) {
+        if (compactPortrait) return PHONE_PORTRAIT_MAIN;
         if (count <= 2) return 0.5f;
         return landscape ? PRESET_COMPACT : PRESET_HALF;
     }
 
-    private static float outerMarginPx(float viewportWidth, float viewportHeight, float density) {
+    private static float outerMarginPx(float viewportWidth, float viewportHeight, float density, boolean compact) {
+        if (compact) {
+            return Math.round(PHONE_PORTRAIT_OUTER_MARGIN_DP * density);
+        }
         float base = Math.round(OUTER_MARGIN_DP * density);
         if (viewportWidth >= viewportHeight) {
             return Math.max(base, Math.round(viewportWidth * LANDSCAPE_OUTER_FRAC));

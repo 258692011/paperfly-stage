@@ -85,7 +85,7 @@ public final class StageSettingsSpecTest {
                 new WorkspaceOptions(Collections.emptyList(), Collections.emptyList(), Collections.emptySet(), false, false), true));
         assertEquals("浮钮呼出 · 1 固定", StageSettingsSpec.dockSummary(
                 WorkspaceOptions.DEFAULT.pin("com.a/.Main", true), true));
-        assertEquals("2 键 · 贴边细条", StageSettingsSpec.floatingHubSummary(FloatingHubConfig.DEFAULT));
+        assertEquals("3 键 · 贴边细条", StageSettingsSpec.floatingHubSummary(FloatingHubConfig.DEFAULT));
         assertEquals("多指手势已开", StageSettingsSpec.gesturesSummary(true));
         assertEquals("多指手势已关", StageSettingsSpec.gesturesSummary(false));
         assertTrue(StageSettingsSpec.buildMoreSections(Collections.emptyList(), null).isEmpty());

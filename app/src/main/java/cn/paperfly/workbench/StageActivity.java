@@ -610,6 +610,12 @@ public final class StageActivity extends Activity {
                 focusCurrent();
             }
             public void settle(){
+                if(hyperSession.compactPortrait()&&!hyperSession.enlarged()&&scene!=null&&scene.getWidth()>0){
+                    String snapped=hyperSession.snapToNearestMainWindow(scene.getWidth(),scene.getHeight(),
+                            stageDensity(),presentation.workspaceFullscreen());
+                    AppWindow focused=byWindowId(snapped);
+                    if(focused!=null)focusHyperWindow(focused,false);
+                }
                 validateScrollPair();
                 enqueueDeferredWindows();
                 // A pane the user stopped on need not wait for the touch idle timeout.
@@ -1491,7 +1497,7 @@ public final class StageActivity extends Activity {
         }
         attachWindow(w,info);
         if(!restoring){
-            arrangeAfterMembershipChange(windows.size()==3);
+            arrangeAfterMembershipChange(!isPhonePortraitNow()&&windows.size()==3);
             changed();
         }
         return w;
@@ -1720,7 +1726,7 @@ public final class StageActivity extends Activity {
             if(slice!=null)return dp(14);
             if(desktopMode()&&desktop.fillsWorkArea(desktop.get(windowId)))return 0f;
             boolean primaryCard=slots.primaryCard(id);
-            if(hyperMode()&&hyperSession.size()<=2)return dp(HyperRibbonSession.PAIR_CORNER_RADIUS_DP);
+            if(hyperMode()&&hyperSession.usesPairSplitOrSingle())return dp(HyperRibbonSession.PAIR_CORNER_RADIUS_DP);
             float radius=dp(StagePresentation.cardCornerRadiusDp(
                     workspaceMode(),presentation.immersive(),primaryCard,portraitImeVisible&&bufferEdge==0));
             if(!primaryCard&&workspaceMode()==WorkspaceMode.STAGE){
@@ -3015,9 +3021,16 @@ public final class StageActivity extends Activity {
             restoreSceneLayout();
             notice("左开 Dock，右回台前 · 可拖动");
         }else if(current==WorkspaceMode.WORKBENCH_WINDOWS){
+            syncHyperSession();
             hyperSession.resetOpeningSplit();
             AppWindow currentWindow=primary();
-            if(currentWindow!=null&&hyperSession.size()<=2)hyperSession.focus(currentWindow.windowId);
+            if(currentWindow!=null&&(hyperSession.size()<=2||hyperSession.compactPortrait())){
+                hyperSession.focus(currentWindow.windowId);
+                if(hyperSession.compactPortrait()&&scene!=null&&scene.getWidth()>0){
+                    hyperSession.scrollToReveal(currentWindow.windowId,scene.getWidth(),scene.getHeight(),
+                            stageDensity(),presentation.workspaceFullscreen());
+                }
+            }
             if(previous==WorkspaceMode.STAGE)prepareSplitEntry(currentWindow);
         }else if(current==WorkspaceMode.OPEN_CANVAS){
             AppWindow cur=primary();
@@ -3938,7 +3951,14 @@ public final class StageActivity extends Activity {
             for(AppTarget target:initial)if(target!=null&&target.id!=null&&!ids.contains(target.id))ids.add(target.id);
         }
         boolean landscape=scene==null||scene.getWidth()>=scene.getHeight();
-        hyperSession.sync(ids,landscape);
+        boolean compactPortrait=isPhonePortraitNow();
+        boolean orientationModeChanged=hyperSession.compactPortrait()!=compactPortrait;
+        hyperSession.sync(ids,landscape,compactPortrait);
+        if(orientationModeChanged&&compactPortrait&&scene!=null&&scene.getWidth()>0){
+            String focus=hyperSession.focusedWindowId();
+            if(focus!=null)hyperSession.scrollToReveal(focus,scene.getWidth(),scene.getHeight(),
+                    stageDensity(),presentation.workspaceFullscreen());
+        }
     }
     private AppWindow byWindowId(String windowId){
         if(windowId==null)return null;
@@ -4020,9 +4040,9 @@ public final class StageActivity extends Activity {
         boolean canReplace=!w.closing&&!w.removed;
         WindowActionSpec spec=WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
                 w.windowId.equals(hyperSession.focusedWindowId()),false,enlarged,canMoveLeft||canMoveRight,
-                w.region!=null,canSlice,canPhysical,canReplace,false,false,false,true,false,false);
+                w.region!=null,canSlice,canPhysical,canReplace,false,false,false,order.size()>=2,false,false);
         WindowActionMenu.HyperOptions hyperOpts=new WindowActionMenu.HyperOptions(
-                hyperSession.widthFraction(w.windowId),landscape,canMoveLeft,canMoveRight);
+                hyperSession.widthFraction(w.windowId),landscape,order.size(),hyperSession.compactPortrait(),canMoveLeft,canMoveRight);
         WorkbenchDialog menu=WindowActionMenu.create(this,anchor,w.name,w.badge.icon.getDrawable(),spec,hyperOpts,
                 new WindowActionMenu.Callbacks(){
             @Override public void toggleEnlarge(){
@@ -4147,7 +4167,7 @@ public final class StageActivity extends Activity {
         if(ending||w==null||w.removed||w.closing||!hyperMode())return;
         // Both changed surfaces share a generation and stay covered until
         // the last matching frame arrives. Translating siblings keep their canvas.
-        List<AppWindow> panes=hyperSession.size()==2?windows:
+        List<AppWindow> panes=hyperSession.usesPairSplit()?windows:
                 fill==null?Collections.singletonList(w):java.util.Arrays.asList(w,fill);
         resizeCanvas(CanvasSize.nativeDisplay(logicalWidth,logicalHeight,density),true,false,false,panes);
     }
@@ -4199,7 +4219,7 @@ public final class StageActivity extends Activity {
             w.syncClipBounds(false,0,0,0,0);
             float wx=(float)w.x.value,wy=(float)w.y.value,ww=(float)w.width.value,wh=(float)w.height.value;
             if(!hideDividers&&hyperDividers!=null){
-                if(snap.order.size()==2)hyperDividers.trackPair(w.windowId,wx,wx+ww);
+                if(snap.pairSplit)hyperDividers.trackPair(w.windowId,wx,wx+ww);
                 else if(settlingRibbonPane!=null&&!snap.order.isEmpty()){
                     hyperDividers.trackLastEdge(w.windowId,wx+ww);
                     if(w.windowId.equals(settlingRibbonPane))hyperDividers.followPane(w.windowId,wx,wx+ww);
@@ -4264,7 +4284,7 @@ public final class StageActivity extends Activity {
                 }
             }
         }
-        boolean pair=stripPreview&&hyperSession.size()==2&&!hyperSession.enlarged()&&!inserting;
+        boolean pair=stripPreview&&hyperSession.usesPairSplit()&&!hyperSession.enlarged()&&!inserting;
         if(!stripPreview||inserting||ribbon.resizingWindow()!=null)typingResizeWindow=null;
         String leftPane=pair?ribbon.layout(false).order.get(0):null;
         boolean coverStagePrimary=false;
@@ -6804,7 +6824,7 @@ public final class StageActivity extends Activity {
             changed();
             return;
         }
-        AppWindow promoted=primary();arrangeAfterMembershipChange(windows.size()==2);
+        AppWindow promoted=primary();arrangeAfterMembershipChange(!isPhonePortraitNow()&&windows.size()==2);
         if(promoted!=null&&!spatialMode())ensureCardLoading(promoted,true);
         if(!spatialMode()&&promoted!=null&&promoted.id!=previousPrimary&&railNeedsResume(promoted))resumeRailCard(promoted,this::focusCurrent,null);
         else focusCurrent();
@@ -9192,7 +9212,7 @@ public final class StageActivity extends Activity {
                 StageLayout.Bounds target=WindowCanvasPolicy.requiresNativeCanvas(android.os.Build.MANUFACTURER,w.component)
                         ? StageLayout.fitCanvas(pane,w.canvasWidth,w.canvasHeight):presentCanvas(pane,w,true);
                 // Even-pixel native canvases may leave one spare pixel. Keep it at the seam.
-                if(hyperSession.size()<=2&&pane.left==0&&target.left==1&&pane.width()-target.width()<2f)
+                if(hyperSession.usesPairSplitOrSingle()&&pane.left==0&&target.left==1&&pane.width()-target.width()<2f)
                     return new StageLayout.Bounds(0f,target.top,target.width(),target.bottom);
                 return target;
             }
