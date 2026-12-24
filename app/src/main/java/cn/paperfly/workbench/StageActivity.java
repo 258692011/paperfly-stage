@@ -72,6 +72,7 @@ import java.util.concurrent.Executors;
 
 /** Persistent live surfaces share one scene. A swap never restores an OEM freeform task. */
 public final class StageActivity extends Activity {
+    static final String EXTRA_GESTURE_APP="workbench_gesture_app";
     private static final long INTERACTION_FRAME_GRACE_MS=1200;
     private static final long PORTRAIT_PROBE_INTERVAL_MS=1000;
     private static final long LEGACY_FULLSCREEN_SETTLE_MS=240;
@@ -90,15 +91,22 @@ public final class StageActivity extends Activity {
         StageActivity current=active.get();
         return current!=null&&!current.ending&&!current.isFinishing();
     }
-    static boolean resumeRetained(android.content.Context from){
-        if(!hasRetained())return false;
-        from.startActivity(new Intent(from,StageActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT|Intent.FLAG_ACTIVITY_SINGLE_TOP));return true;
-    }
     static void closeForLaunch(){StageActivity current=active.get();if(current!=null&&!current.ending)current.leave();}
     private final PlayerBrightness playerBrightness=new PlayerBrightness();
     private int touchSlop;
     private int[] screenOnDisplays=ScreenOnPolicy.NONE;
     private final IBinder session=new IStageSession.Stub(){
+        @Override public void onGestureReturn(int display){
+            main.post(()->{
+                if(ending||isDestroyed()||switchingDefinition||display<=0)return;
+                for(AppWindow w:windows)if(w.display==display&&!w.removed&&!w.closing){
+                    gestureApp=null;
+                    gestureWindow=w;
+                    if(applyGestureEntry())arrange(false);
+                    return;
+                }
+            });
+        }
         @Override public void onPlayerBrightness(int display,float value){
             long receivedAt=SystemClock.uptimeMillis();
             main.post(()->{
@@ -318,6 +326,8 @@ public final class StageActivity extends Activity {
     private ScreenOnMode screenOnMode=ScreenOnMode.PRIMARY;
     private boolean ending,started,stopped,keepScreenOnApplied,switchingDefinition;
     private AppTarget[] initial;
+    private AppTarget gestureApp;
+    private AppWindow gestureWindow;
     private WorkspacePersistence persistence;
     private final CanvasBudget canvasBudget=new CanvasBudget();
     private WorkspaceDraft draft;
@@ -374,8 +384,22 @@ public final class StageActivity extends Activity {
     private int mirrorFailureCount;
     private boolean anyDisplayMirrorActive;
 
+    // Only MainActivity can forward the helper's validated launcher to this private activity.
+    private void receiveGestureEntry(Intent intent){
+        String component=intent.getStringExtra(EXTRA_GESTURE_APP);
+        intent.removeExtra(EXTRA_GESTURE_APP);
+        gestureApp=component==null?null:new AppTarget(component);
+        gestureWindow=null;
+        if(gestureApp!=null&&appPanel!=null)appPanel.dismiss();
+    }
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        receiveGestureEntry(intent);
+    }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);active=new java.lang.ref.WeakReference<>(this);
+        if(state==null&&(getIntent().getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0)
+            receiveGestureEntry(getIntent());
         // Keep a focused host for physical-display navigation; live apps retain input ownership.
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
@@ -970,14 +994,59 @@ public final class StageActivity extends Activity {
         if(!started&&!backdropHost.isSceneReady()){scene.post(this::connect);return;}
         if(!started){started=true;restoring=true;
             lastSceneWidth=scene.getWidth();lastSceneHeight=scene.getHeight();
+            if(gestureApp!=null&&workspaceMode()==WorkspaceMode.STAGE){
+                slots.preparePrimary(gestureApp);
+                initial=draft.targets();
+                gestureApp=null;
+            }
             if(parallelMode())parallelTiles.beginRestore(draft.snapshot().options.parallelVisibleCards);
             try{if(initial!=null)for(AppTarget c:initial)addTarget(c);}
             finally{restoring=false;parallelTiles.finishRestore();}
             restoreSceneLayout();
             if(desktopMode()&&primary()!=null)desktop.raise(desktop.add(primary().windowId));
+            applyGestureEntry();
             loadDockRecents();arrange(false);changed();
-            if(windows.isEmpty())pickApp();}
+            if(windows.isEmpty()&&gestureApp==null)pickApp();}
         flushPendingImeCompatResize();
+    }
+    // Reclaim can span several frames. Position the card before the first draw, but leave
+    // display wake, retries and input focus to select() after the existing reclaim gate.
+    private void prepareRetainedGestureLayout(){
+        if(gestureApp==null||!started||ending||workspaceMode()!=WorkspaceMode.STAGE
+                ||presentation.workspaceFullscreen()||stageSurfacesParked||resizing||splitPreview!=null)return;
+        AppTarget member=slots.entryMember(gestureApp);
+        AppWindow target=byWindowId(member.id);
+        if(target==null)target=addTarget(member,true,false);
+        else if(!target.ready||target.removed||target.closing||target.returningToSystem
+                ||target.returnAfterOpen||cardHasStaleCanvas(target.id)||!slots.select(target.id))return;
+        gestureApp=null;
+        gestureWindow=target;
+        if(target!=null)arrange(false);
+    }
+    // Use the normal wake/selection gates. Snap only if the new primary is already selected,
+    // so the first scene doesn't animate in from the previous visit's card positions.
+    private boolean applyGestureEntry(){
+        if((gestureApp==null&&gestureWindow==null)||!started||paused||stopped||ending||switchingDefinition)return false;
+        AppWindow target=gestureWindow;
+        gestureWindow=null;
+        if(gestureApp!=null){
+            AppTarget member=slots.entryMember(gestureApp);
+            gestureApp=null;
+            target=byWindowId(member.id);
+            if(target==null){
+                if(parallelMode()&&parallelTiles.allPinned()){
+                    notice("所有格位已固定，请点窗口顶部取消固定");
+                    return false;
+                }
+                target=addTarget(member,workspaceMode()==WorkspaceMode.STAGE,false);
+            }
+        }
+        if(target==null||target.removed||target.closing)return false;
+        select(target);
+        if(workspaceMode()!=WorkspaceMode.STAGE||!slots.primaryCard(target.id))return false;
+        if(target.ready&&slots.card(target.id).apps.size()>1)ensureCardLoading(target,true);
+        // Fullscreen adapts only the settled primary canvas after the usual swap motion.
+        return !presentation.workspaceFullscreen();
     }
     private void addApp(String component){
         addApp(component,0,null);
@@ -7340,6 +7409,8 @@ public final class StageActivity extends Activity {
         }
     }
     @Override protected void onPause(){
+        gestureApp=null;
+        gestureWindow=null;
         if(stageMenuDialog instanceof WorkbenchDialog)StageMenu.cancelActiveSliderPreview((WorkbenchDialog)stageMenuDialog);
         cancelStylePreview();
         discardPreparedFrame();
@@ -7395,6 +7466,7 @@ public final class StageActivity extends Activity {
         syncHostRefreshRate(returningFromStop);
         if(rotationController!=null)rotationController.onResume();
         if(switchingDefinition){syncTouchLayer();return;}
+        prepareRetainedGestureLayout();
         if(stageSurfacesParked&&service!=null){
             syncAllTextureOpacity();
             restoreStageSurfaces(0);
@@ -7600,8 +7672,9 @@ public final class StageActivity extends Activity {
         schedulePower(true);
         syncTouchLayer();
         if(started){
+            boolean enteredPrimary=applyGestureEntry();
             if(hyperMode()&&layoutDirty)relayout(false);
-            else if(!animating){liveReflow=false;arrange(false);}
+            else if(enteredPrimary||!animating){liveReflow=false;arrange(false);}
             if(!deferFocusAndRail&&!resumeLoadedSelection(null))main.post(this::focusCurrent);
             scheduleLoads();scheduleMemory(MemorySamplingPolicy.Trigger.OPEN,false);
             loadDockRecents();

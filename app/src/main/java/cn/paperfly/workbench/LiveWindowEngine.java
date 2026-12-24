@@ -2115,6 +2115,13 @@ final class LiveWindowEngine {
                     () -> verifyHostStageOnMainDisplay(tasks, expectedHostId, expectedHostToken));
             Log.i("WorkbenchLive", "HOT_RETURN_PHYSICAL display=" + id + " task=" + arrived.id
                     + " stage=" + expectedHostId + " stageFront=" + stageFront);
+            IStageSession client = playerSession;
+            if (stageFront && client != null) {
+                try { client.onGestureReturn(id); }
+                catch (android.os.RemoteException | RuntimeException ignored) {
+                    // A failed callback must not launch the already visible host a second time.
+                }
+            }
             return stageFront
                     ? DesktopGestureMonitor.HotReturnResult.HANDLED
                     : DesktopGestureMonitor.HotReturnResult.FALLBACK_MOVED;
