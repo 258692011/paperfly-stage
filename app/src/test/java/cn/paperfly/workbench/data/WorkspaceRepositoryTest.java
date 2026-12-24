@@ -1376,8 +1376,8 @@ public class WorkspaceRepositoryTest {
 
     @Test public void schema34MigratesLegacyTwoActionFloatingHubWithoutOverridingCustomOrV35Removal() throws Exception {
         // 1. Legacy v34 untouched default [MENU, SWITCH_MODE] migrates once to [MENU, SWITCH_MODE, ADD_APP].
-        JSONObject v34LegacyDefault = new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]")));
-        v34LegacyDefault.put("schemaVersion", 34);
+        JSONObject v34LegacyDefault = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]"))), 34);
         v34LegacyDefault.getJSONObject("menuPreferences").getJSONObject("floatingHub")
                 .put("actions", new org.json.JSONArray().put("MENU").put("SWITCH_MODE"));
         Disk disk = new Disk();
@@ -1393,8 +1393,8 @@ public class WorkspaceRepositoryTest {
         assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
 
         // 2. Legacy v34 custom choice [MENU, DOCK] is preserved untouched.
-        JSONObject v34Custom = new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]")));
-        v34Custom.put("schemaVersion", 34);
+        JSONObject v34Custom = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]"))), 34);
         v34Custom.getJSONObject("menuPreferences").getJSONObject("floatingHub")
                 .put("actions", new org.json.JSONArray().put("MENU").put("DOCK"));
         Disk customDisk = new Disk();
