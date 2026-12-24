@@ -1,5 +1,7 @@
 # 开放工作台
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-dc2626?style=flat-square)](LICENSE)
+
 **联想拯救者 Y700 四代兼容修复**。从桌面打开同一个游戏后可以回到原工作台会话。普通 B 站的章节条回到播放器底边，暂停侧卡保留最后画面。 实机验证
 
 **小米平板 8 Pro 接续修复** 针对 HyperOS 4 中应用已绘制但卡片一直等待画面的情况，接续通过系统转换恢复图层，首帧超时可在原窗口尝试一次恢复。已安装 Debug 验证包。 实机验证
@@ -196,3 +198,9 @@ python3 scripts/check-architecture.py
 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。0.16.0 本轮 App 183 项单元测试通过，架构检查、构建与 Lint 通过；Lint 0 错误、37 项警告，无新增警告。无线协议未改动，本轮未重跑其独立测试；上次 0.15.2 为 26 项通过。
 
 设计依据：[vivo 实机与 Apple 官方资料](docs/native-stage-study.md)。历史验证：0.9.1 侧栏卡片、0.8 全屏、0.7 竖屏、0.6 应用管理、0.5 重做。
+
+## 许可协议
+
+本项目自有源码与文档采用 **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`），属于 Source-Available 协议（非 OSI 开源定义）。除协议中定义的 Excluded Party（Anthropic 及其关联实体与自动化系统）外，其他个人与组织可按 MIT 条款自由使用、修改、分发与商用。
+
+`third_party/` 与 `app/src/main/assets/` 中的第三方开源组件继续保留并遵循其各自的原始开源许可协议（如 Apache-2.0、BSD-3-Clause、MIT）。
