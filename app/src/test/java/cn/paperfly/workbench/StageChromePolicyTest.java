@@ -307,46 +307,121 @@ public final class StageChromePolicyTest {
     }
 
     @Test
-    public void sidebarPullPhysicsSupportsThresholdFlickAndDampedOverdrag() {
-        float commit = 24f, minFlick = 10f, minVel = 360f;
-        // Displacement past commit distance commits even at zero velocity
-        assertTrue(StageChromePolicy.shouldCommitSidebarPull(25f, 0f, commit, minFlick, minVel));
-        // Short quick flick commits via velocity
-        assertTrue(StageChromePolicy.shouldCommitSidebarPull(12f, 420f, commit, minFlick, minVel));
-        // Short slow drag retracts cleanly
-        assertFalse(StageChromePolicy.shouldCommitSidebarPull(14f, 120f, commit, minFlick, minVel));
-        // Tiny tap-like twitch never commits even with high velocity
-        assertFalse(StageChromePolicy.shouldCommitSidebarPull(4f, 800f, commit, minFlick, minVel));
+    public void sidebarDetentKeepsMinorRetreatsButAllowsReversing() {
+        assertFalse(StageChromePolicy.sidebarReady(19f, false));
+        assertTrue(StageChromePolicy.sidebarReady(20f, false));
+        assertTrue(StageChromePolicy.sidebarReady(16f, true));
+        assertFalse(StageChromePolicy.sidebarReady(13f, true));
+        assertTrue(StageChromePolicy.shouldCommitSidebarPull(20f, 0f, false));
+        assertFalse(StageChromePolicy.shouldCommitSidebarPull(16f, 0f, false));
+        assertTrue(StageChromePolicy.shouldCommitSidebarPull(16f, -45f, true));
+        assertFalse(StageChromePolicy.shouldCommitSidebarPull(16f, -420f, true));
+        assertFalse(StageChromePolicy.shouldCommitSidebarPull(13f, 0f, true));
+        assertTrue(StageChromePolicy.shouldCommitSidebarPull(12f, 420f, false));
+        assertFalse(StageChromePolicy.shouldCommitSidebarPull(4f, 800f, false));
+    }
 
-        // Rubber-band damping: linear up to 1.0, soft resistance beyond 1.0
-        assertEquals(0f, StageChromePolicy.dampedSidebarProgress(-5f, 52f), 0.0001f);
-        assertEquals(0.5f, StageChromePolicy.dampedSidebarProgress(26f, 52f), 0.0001f);
-        assertEquals(1.0f, StageChromePolicy.dampedSidebarProgress(52f, 52f), 0.0001f);
-        float over = StageChromePolicy.dampedSidebarProgress(104f, 52f);
-        assertTrue(over > 1.0f && over < 1.2f);
+    @Test
+    public void sidebarTravelIsContinuousAndOverdragIsBounded() {
+        assertEquals(0f, StageChromePolicy.dampedSidebarProgress(-1f, 60f), 0f);
+        assertEquals(0f, StageChromePolicy.dampedSidebarProgress(10f, 0f), 0f);
+        assertEquals(1f, StageChromePolicy.dampedSidebarProgress(60f, 60f), 0f);
+        float previous = 0f;
+        for (int distance = 1; distance <= 300; distance++) {
+            float progress = StageChromePolicy.dampedSidebarProgress(distance, 60f);
+            assertTrue(progress > previous && progress - previous < 0.023f);
+            assertTrue(progress < 1.063f);
+            previous = progress;
+        }
+        float before = 1f - StageChromePolicy.dampedSidebarProgress(59.9f, 60f);
+        float after = StageChromePolicy.dampedSidebarProgress(60.1f, 60f) - 1f;
+        assertEquals(before, after, 0.00002f);
+    }
+
+    @Test
+    public void sidebarCanReverseFromTheVisiblePoseWithoutJumpingOnInterception() {
+        assertTrue(StageChromePolicy.sidebarReveal(0f, 8f, 8f, false) > 0f);
+        assertEquals(1f, StageChromePolicy.sidebarReveal(1f, 8f, 8f, true), 0f);
+        assertEquals(0.6f, StageChromePolicy.sidebarReveal(0.6f, 8f, 8f, true), 0f);
+        assertTrue(StageChromePolicy.sidebarReveal(0.6f, 10f, 8f, true) < 0.6f);
+        assertTrue(StageChromePolicy.sidebarReveal(0.6f, 10f, 8f, false) > 0.6f);
+        assertEquals(0f, StageChromePolicy.sidebarReveal(0.6f, 80f, 8f, true), 0f);
+        assertTrue(StageChromePolicy.sidebarReveal(0.6f, 80f, 8f, false) < 1.063f);
+    }
+
+    @Test
+    public void sidebarSettleDependsOnRemainingDistanceAndDirection() {
+        long slow = StageChromePolicy.sidebarSettleMillis(0.6f, 0f);
+        assertTrue(StageChromePolicy.sidebarSettleMillis(0.1f, 0f) < slow);
+        assertTrue(StageChromePolicy.sidebarSettleMillis(0.6f, 700f) < slow);
+        assertEquals(slow, StageChromePolicy.sidebarSettleMillis(-0.6f, -700f));
+        assertTrue(StageChromePolicy.sidebarSettleMillis(0f, 3000f) > 0);
+    }
+
+    @Test
+    public void sidebarCenterKeepsTheHandleInPlaceAndClearsCutouts() {
+        for (int menuHeight : new int[]{64, 87, 128, 168}) {
+            assertEquals(90f, StageChromePolicy.sidebarCenterInset(58f, 0f, 64f, menuHeight), 0f);
+            assertEquals(108f, StageChromePolicy.sidebarCenterInset(76f, 0f, 64f, menuHeight), 0f);
+        }
+        assertEquals(124f, StageChromePolicy.sidebarCenterInset(58f, 40f, 64f, 168f), 0f);
+    }
+
+    @Test
+    public void heldMenuWaitsForSlopThenMovesFreelyInsteadOfOpeningOrClosing() {
+        for (boolean right : new boolean[]{false, true}) {
+            for (boolean expanded : new boolean[]{false, true}) {
+                assertEquals(StageChromePolicy.SidebarMove.PENDING,
+                        StageChromePolicy.classifySidebarMove(expanded, right, true, 3f, -4f, 8f));
+                for (float dx : new float[]{-16f, 16f}) {
+                    assertEquals(StageChromePolicy.SidebarMove.DRAG,
+                            StageChromePolicy.classifySidebarMove(expanded, right, true, dx, 0f, 8f));
+                }
+                assertEquals(StageChromePolicy.SidebarMove.DRAG,
+                        StageChromePolicy.classifySidebarMove(expanded, right, true, 0f, -8f, 8f));
+            }
+        }
+    }
+
+    @Test
+    public void oppoRightHandleClearsSmartSidebarWithoutMovingOtherEdges() {
+        assertEquals(20, StageChromePolicy.sidebarBarMarginDp("OPPO", true));
+        assertEquals(20, StageChromePolicy.sidebarBarMarginDp("oppo", true));
+        assertEquals(3, StageChromePolicy.sidebarBarMarginDp("OPPO", false));
+        assertEquals(3, StageChromePolicy.sidebarBarMarginDp("Other", true));
+        assertEquals(3, StageChromePolicy.sidebarBarMarginDp(null, false));
+    }
+
+    @Test
+    public void dockingTracksFingerAcrossMidpointRegardlessOfMenuWidth() {
+        for (boolean right : new boolean[]{false, true}) {
+            assertFalse(StageChromePolicy.sidebarDockRight(499f, 1000f, right));
+            assertEquals(right, StageChromePolicy.sidebarDockRight(500f, 1000f, right));
+            assertTrue(StageChromePolicy.sidebarDockRight(501f, 1000f, right));
+        }
     }
 
     @Test
     public void sidebarMoveClassifiesPullPushAndDragSymmetrically() {
         float slop = 8f;
         assertEquals(StageChromePolicy.SidebarMove.PENDING,
-                StageChromePolicy.classifySidebarMove(false, true, -5f, 2f, slop));
+                StageChromePolicy.classifySidebarMove(false, true, false, -5f, 2f, slop));
         // Right-docked: inward (-x) pulls open when collapsed, outward (+x) pushes close when expanded.
         assertEquals(StageChromePolicy.SidebarMove.PULL_OPEN,
-                StageChromePolicy.classifySidebarMove(false, true, -10f, 8f, slop));
+                StageChromePolicy.classifySidebarMove(false, true, false, -10f, 8f, slop));
         assertEquals(StageChromePolicy.SidebarMove.PUSH_CLOSE,
-                StageChromePolicy.classifySidebarMove(true, true, 10f, -8f, slop));
+                StageChromePolicy.classifySidebarMove(true, true, false, 10f, -8f, slop));
         // Left-docked mirrors symmetrically.
         assertEquals(StageChromePolicy.SidebarMove.PULL_OPEN,
-                StageChromePolicy.classifySidebarMove(false, false, 10f, 8f, slop));
+                StageChromePolicy.classifySidebarMove(false, false, false, 10f, 8f, slop));
         assertEquals(StageChromePolicy.SidebarMove.PUSH_CLOSE,
-                StageChromePolicy.classifySidebarMove(true, false, -10f, 8f, slop));
+                StageChromePolicy.classifySidebarMove(true, false, false, -10f, 8f, slop));
         // Steep diagonal or opposite direction falls back to repositioning DRAG.
         assertEquals(StageChromePolicy.SidebarMove.DRAG,
-                StageChromePolicy.classifySidebarMove(false, true, -6f, 10f, slop));
+                StageChromePolicy.classifySidebarMove(false, true, false, -6f, 10f, slop));
         assertEquals(StageChromePolicy.SidebarMove.DRAG,
-                StageChromePolicy.classifySidebarMove(false, true, 10f, 0f, slop));
+                StageChromePolicy.classifySidebarMove(false, true, false, 10f, 0f, slop));
         assertEquals(StageChromePolicy.SidebarMove.DRAG,
-                StageChromePolicy.classifySidebarMove(true, true, -10f, 0f, slop));
+                StageChromePolicy.classifySidebarMove(true, true, false, -10f, 0f, slop));
     }
 }

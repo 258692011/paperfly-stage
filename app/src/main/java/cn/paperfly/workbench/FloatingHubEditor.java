@@ -35,7 +35,7 @@ final class FloatingHubEditor {
                                   Consumer<FloatingHubConfig> onChange,
                                   Runnable onBack) {
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "控制胶囊",
-                "有侧栏空档时直接展开，无空档时贴边显示", 420).panelSurface();
+                "长按细条或按钮后拖动，松手就近贴边", 420).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onBack != null) dialog.backAction("更多设置", onBack);
         Context c = dialog.getContext();

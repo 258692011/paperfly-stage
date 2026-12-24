@@ -121,9 +121,10 @@ final class StageChromePolicy {
     /** Interactive sidebar pull/push/reposition gesture classification for the edge slim bar. */
     enum SidebarMove { PENDING, PULL_OPEN, PUSH_CLOSE, DRAG }
 
-    static SidebarMove classifySidebarMove(boolean expanded, boolean dockedRight,
+    static SidebarMove classifySidebarMove(boolean expanded, boolean dockedRight, boolean held,
                                            float dx, float dy, float touchSlop) {
         if ((float) Math.hypot(dx, dy) < touchSlop) return SidebarMove.PENDING;
+        if (held) return SidebarMove.DRAG;
         float inward = dockedRight ? -dx : dx;
         boolean horizontalDominant = Math.abs(dx) >= Math.abs(dy) * 0.85f;
         if (!expanded && inward > 0f && horizontalDominant) return SidebarMove.PULL_OPEN;
@@ -131,23 +132,59 @@ final class StageChromePolicy {
         return SidebarMove.DRAG;
     }
 
-    /**
-     * Evaluate whether an interactive inward pull or outward push on the edge sidebar should commit
-     * on release, accounting for both displacement and flick velocity (ColorOS / HyperOS feel).
-     */
-    static boolean shouldCommitSidebarPull(float travelPx, float velocityPxPerSec,
-                                           float commitDistancePx, float minFlickDistancePx,
-                                           float minFlickVelocityPxPerSec) {
-        if (travelPx >= commitDistancePx) return true;
-        return travelPx >= minFlickDistancePx && velocityPxPerSec >= minFlickVelocityPxPerSec;
+    static boolean sidebarDockRight(float fingerX, float hostWidth, boolean currentlyRight) {
+        float middle = hostWidth * 0.5f;
+        return fingerX > middle || (fingerX == middle && currentlyRight);
     }
 
-    /** Damped rubber-band pull progress: linear up to 1.0, soft resistance beyond 1.0. */
-    static float dampedSidebarProgress(float travelPx, float fullTravelPx) {
-        if (fullTravelPx <= 0f || travelPx <= 0f) return 0f;
-        float raw = travelPx / fullTravelPx;
-        if (raw <= 1f) return raw;
-        return 1f + (raw - 1f) * 0.18f / (1f + (raw - 1f) * 0.35f);
+    // On OPPO, Smart Sidebar can claim inward swipes beyond its visible edge strip.
+    // Keep the 4.5 dp handle centered about 22 dp in, inside the same 28 dp target.
+    static int sidebarBarMarginDp(String manufacturer, boolean right) {
+        return right && "OPPO".equalsIgnoreCase(manufacturer) ? 20 : 3;
+    }
+
+    // Distances are in dp, velocity is positive in the direction of the current gesture.
+    private static final float DETENT_DP = 20f;
+    private static final float RELEASE_DP = 14f;
+    private static final float FLICK_DP_PER_SECOND = 360f;
+    private static final float FULL_TRAVEL_DP = 60f;
+    private static final float MAX_OVERDRAG = 1f / 16f;
+
+    static boolean sidebarReady(float travelDp, boolean wasReady) {
+        return travelDp >= (wasReady ? RELEASE_DP : DETENT_DP);
+    }
+
+    static boolean shouldCommitSidebarPull(float travelDp, float velocityDp, boolean wasReady) {
+        if (velocityDp <= -FLICK_DP_PER_SECOND && travelDp < DETENT_DP) return false;
+        return sidebarReady(travelDp, wasReady)
+                || (travelDp >= 10f && velocityDp >= FLICK_DP_PER_SECOND);
+    }
+
+    /** Ease into the stop, matching the slope of the rubber band at full travel. */
+    static float dampedSidebarProgress(float travelDp, float fullTravelDp) {
+        if (fullTravelDp <= 0f || travelDp <= 0f) return 0f;
+        float raw = travelDp / fullTravelDp;
+        if (raw <= 1f) return raw + 0.8f * raw * raw * (1f - raw);
+        float extra = raw - 1f;
+        return 1f + extra / (5f + extra / MAX_OVERDRAG);
+    }
+
+    /** A button owns its touch until interception. Don't replay that slop as a jump. */
+    static float sidebarReveal(float start, float travelDp, float slopDp, boolean closing) {
+        if (closing) return Math.max(0f, start - dampedSidebarProgress(travelDp - slopDp, FULL_TRAVEL_DP));
+        return Math.min(1f + MAX_OVERDRAG, start + dampedSidebarProgress(travelDp, FULL_TRAVEL_DP));
+    }
+
+    /** Keep short releases short. A flick towards the target can shorten the remaining settle. */
+    static long sidebarSettleMillis(float remaining, float towardTargetDpPerSecond) {
+        float fraction = Math.min(1f, Math.abs(remaining));
+        float speed = Math.max(0f, Math.min(1f, towardTargetDpPerSecond / 900f));
+        return Math.round((80f + 120f * fraction) * (1f - 0.35f * speed));
+    }
+
+    /** The handle and the taller menu share one center range, including near cutouts. */
+    static float sidebarCenterInset(float margin, float safeInset, float handleHeight, float menuHeight) {
+        return Math.max(margin + handleHeight * 0.5f, safeInset + menuHeight * 0.5f);
     }
 
     /** Clamp vertical exclusion band for the slim edge bar inside [0, sceneHeightPx]. */
