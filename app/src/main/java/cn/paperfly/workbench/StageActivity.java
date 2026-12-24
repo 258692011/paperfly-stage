@@ -373,6 +373,7 @@ public final class StageActivity extends Activity {
     private final WorkspaceBackground background=new WorkspaceBackground();
     private StageBackGesture backGesture;
     private StageRotationController rotationController;
+    private int miniProgramDisplay=-1;
     private ParallelEdgeGesture parallelEdgeGesture;
     private float parallelEdgeProgress;
     private HostImeLayer imeLayer;
@@ -7027,6 +7028,7 @@ public final class StageActivity extends Activity {
             stageSurfaceFailures.remove(oldDisplay);
         }
         w.setLiveDisplay(-1);
+        if(miniProgramDisplay==oldDisplay&&oldDisplay>=0)syncAppRequestedOrientation();
         syncPlayerBrightness();
         w.pendingCloseDisplay=pendingCloseDisplay;
         w.ready=false;
@@ -8196,6 +8198,7 @@ public final class StageActivity extends Activity {
             stageSurfacesParked=interrupted==StageReclaimPolicy.InterruptedResume.SURFACES;
             stageReclaimPending=!stageSurfacesParked;
         }
+        if(!isChangingConfigurations())miniProgramDisplay=-1;
         if(rotationController!=null)rotationController.onStop(isChangingConfigurations());
         if(externalPresenter!=null)externalPresenter.onStop(!ending&&!switchingDefinition&&!externalPicker&&!isChangingConfigurations());
         if(!ending&&!switchingDefinition&&!externalPicker&&!isChangingConfigurations()){
@@ -9264,6 +9267,10 @@ public final class StageActivity extends Activity {
                         &&report.containsKey("requestedOrientation")){
                     w.requestedOrientation=report.getInt("requestedOrientation",
                             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                    if(!paused&&!stopped&&w.portraitInputGeneration==inputGeneration&&w.id==slots.primary()){
+                        miniProgramDisplay=AppOrientationPolicy.isMiniProgram(w.packageName,
+                                report.getString("component"))?display:-1;
+                    }
                     syncAppRequestedOrientation();
                 }
                 if(!w.removed&&!w.closing&&w.display==display&&report!=null
@@ -9346,9 +9353,12 @@ public final class StageActivity extends Activity {
         AppWindow mainWindow=floatingControlsMode()?null:primary();
         WorkspaceCard card=mainWindow==null?null:slots.card(mainWindow.id);
         boolean singlePrimary=mainWindow!=null&&card!=null&&card.apps.size()==1;
-        rotationController.setAppRequestedOrientation(
-                singlePrimary?mainWindow.id:-1,
-                singlePrimary?mainWindow.requestedOrientation:android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        // Never restore a mini-program lock from a side card. Its top task can change while paused.
+        if(miniProgramDisplay>=0&&(!singlePrimary||mainWindow.display!=miniProgramDisplay
+                ||mainWindow.failed||mainWindow.closing||externalStageActive()))miniProgramDisplay=-1;
+        AppOrientationPolicy.Request request=miniProgramDisplay>=0?AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT
+                :singlePrimary?AppOrientationPolicy.classify(mainWindow.requestedOrientation):AppOrientationPolicy.Request.NONE;
+        rotationController.setAppRequestedOrientation(singlePrimary?mainWindow.id:-1,request);
     }
 
     private boolean canShowSecureBanner(AppWindow w){
@@ -11261,7 +11271,10 @@ public final class StageActivity extends Activity {
                         return;
                     }
                     w.emptyReleaseOnly=false;
-                    if(w.display==display)w.setLiveDisplay(-1);
+                    if(w.display==display){
+                        w.setLiveDisplay(-1);
+                        if(miniProgramDisplay==display)syncAppRequestedOrientation();
+                    }
                     if(w.pendingCloseDisplay==display)w.pendingCloseDisplay=-1;
                     w.requested=false;w.resetFrameCount();
                     canvasBudget.release(w.id);w.qualityChosen=false;w.plannedBufferEdge=0;w.bufferEdge=0;

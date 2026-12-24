@@ -806,6 +806,8 @@ final class LiveWindowEngine {
                     dynamic != null ? dynamic.sequence : 0L,
                     dynamic != null && dynamic.fromTaskLevel);
         }
+        // The full layout report can be unavailable (notably before API 31).
+        if (sameTopPackage && !result.containsKey("component")) result.putString("component", topComponent);
         result.putInt("requestedOrientation", effectiveOrientation);
     }
 
