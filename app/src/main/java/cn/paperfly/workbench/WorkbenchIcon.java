@@ -100,8 +100,15 @@ final class WorkbenchIcon extends Drawable {
                 line(canvas,5.5f,12.5f,5.5f,19.2f,18.5f,19.2f,18.5f,12.5f);
                 break;
             case PIN:
-                line(canvas,14.5f,4.5f,19.5f,9.5f);
-                line(canvas,15.2f,5.2f,10.2f,10.2f,7.5f,10.2f,13.8f,16.5f,13.8f,13.8f,18.8f,8.8f);
+                canvas.drawLine(14.5f,4.5f,19.5f,9.5f,paint);
+                path.rewind();
+                path.moveTo(15.2f,5.2f);
+                path.lineTo(10.2f,10.2f);
+                path.lineTo(7.5f,10.2f);
+                path.lineTo(13.8f,16.5f);
+                path.lineTo(13.8f,13.8f);
+                path.lineTo(18.8f,8.8f);
+                canvas.drawPath(path,paint);
                 canvas.drawLine(10.5f,13.5f,5.0f,19.0f,paint);
                 break;
             case PASTE:

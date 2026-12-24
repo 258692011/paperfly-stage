@@ -115,22 +115,22 @@ public final class StageChromePolicyTest {
     @Test
     public void floatingHubConfigEnforcesBoundsAndMandatoryMenuAction() {
         FloatingHubConfig def = FloatingHubConfig.DEFAULT;
-        assertEquals(Arrays.asList(Action.MENU, Action.SWITCH_MODE), def.actions);
+        assertEquals(Arrays.asList(Action.MENU, Action.SWITCH_MODE, Action.ADD_APP), def.actions);
         assertEquals(IdleStyle.EDGE_BAR, def.idleStyle);
 
         // Cannot remove MENU
         assertSame(def, def.toggleAction(Action.MENU));
 
         // Add up to MAX_ACTIONS (4), keeping MENU leading (top in vertical capsules)
-        FloatingHubConfig three = def.toggleAction(Action.OPEN_ON_PHYSICAL);
-        assertEquals(Arrays.asList(Action.MENU, Action.SWITCH_MODE, Action.OPEN_ON_PHYSICAL), three.actions);
-        FloatingHubConfig four = three.toggleAction(Action.DOCK);
-        assertEquals(Arrays.asList(Action.MENU, Action.SWITCH_MODE, Action.OPEN_ON_PHYSICAL, Action.DOCK), four.actions);
+        FloatingHubConfig four = def.toggleAction(Action.OPEN_ON_PHYSICAL);
+        assertEquals(Arrays.asList(Action.MENU, Action.SWITCH_MODE, Action.ADD_APP, Action.OPEN_ON_PHYSICAL), four.actions);
         // 5th action ignored cleanly
         assertSame(four, four.toggleAction(Action.FULLSCREEN));
         // Removing an optional action works
         FloatingHubConfig backToThree = four.toggleAction(Action.SWITCH_MODE);
-        assertEquals(Arrays.asList(Action.MENU, Action.OPEN_ON_PHYSICAL, Action.DOCK), backToThree.actions);
+        assertEquals(Arrays.asList(Action.MENU, Action.ADD_APP, Action.OPEN_ON_PHYSICAL), backToThree.actions);
+        FloatingHubConfig downToTwo = backToThree.toggleAction(Action.ADD_APP);
+        assertEquals(Arrays.asList(Action.MENU, Action.OPEN_ON_PHYSICAL), downToTwo.actions);
 
         // Vertical ordering pins MENU first even for legacy configs where MENU was trailing
         FloatingHubConfig trailingMenu = new FloatingHubConfig(

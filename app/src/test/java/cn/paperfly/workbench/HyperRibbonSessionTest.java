@@ -9,6 +9,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
@@ -1195,5 +1196,124 @@ public final class HyperRibbonSessionTest {
         HyperRibbonSession.LayoutSnapshot rotated = session.layout(H, W, D, true);
         assertNotSame(full, rotated);
         assertNotSame(rotated, session.layout(H, W, 1f, true));
+    }
+
+    @Test public void phonePortraitUsesLargeMainPaneAndSidePeekInsteadOfFiftyFiftyPair() {
+        float pw = 1272f, ph = 2573f, pd = 3.5f; // ~363dp portrait phone
+        HyperRibbonSession session = new HyperRibbonSession();
+        // 1 app: 84% main on left + compact add slot on right
+        session.sync(Collections.singletonList("a"), false, true);
+        HyperRibbonSession.LayoutSnapshot single = session.layout(pw, ph, pd, false);
+        assertTrue(single.compactPortrait);
+        assertFalse(single.pairSplit);
+        assertNotNull(single.addSlot);
+        assertEquals(Math.round(pw * HyperRibbonSession.PHONE_PORTRAIT_MAIN), single.boundsOf("a").width(), 1f);
+        assertTrue(single.addSlot.left > single.boundsOf("a").right);
+        assertTrue(single.addSlot.width() > 30f * pd);
+
+        // 2 apps: both keep 84% main width, scrollable ribbon with 2nd app peeking on side edge
+        session.sync(Arrays.asList("a", "b"), false, true);
+        HyperRibbonSession.LayoutSnapshot pair = session.layout(pw, ph, pd, false);
+        assertTrue(pair.compactPortrait);
+        assertFalse(pair.pairSplit);
+        assertTrue(pair.scrollable);
+        assertNull(pair.addSlot);
+        assertEquals(Math.round(pw * HyperRibbonSession.PHONE_PORTRAIT_MAIN), pair.boundsOf("a").width(), 1f);
+        assertEquals(Math.round(pw * HyperRibbonSession.PHONE_PORTRAIT_MAIN), pair.boundsOf("b").width(), 1f);
+        assertTrue(pair.isOnScreen("a"));
+        assertFalse(pair.isPartiallyOffScreen("a"));
+        assertTrue(pair.isOnScreen("b"));
+        assertTrue(pair.isPartiallyOffScreen("b"));
+        float peekWidthDp = (pw - pair.boundsOf("b").left) / pd;
+        assertTrue("Second app peek should be clearly visible and tappable: " + peekWidthDp,
+                peekWidthDp >= 38f && peekWidthDp <= 64f);
+        assertEquals("b", pair.peekAt(pw - 10f * pd));
+
+        // Tapping peek reveals B as main pane and moves A into left peek with zero width resize
+        assertTrue(session.scrollToReveal("b", pw, ph, pd, false));
+        HyperRibbonSession.LayoutSnapshot revealedB = session.layout(pw, ph, pd, false);
+        assertEquals(pair.boundsOf("a").width(), revealedB.boundsOf("a").width(), 0f);
+        assertEquals(pair.boundsOf("b").width(), revealedB.boundsOf("b").width(), 0f);
+        assertFalse(revealedB.isPartiallyOffScreen("b"));
+        assertTrue(revealedB.isPartiallyOffScreen("a"));
+        assertEquals("a", revealedB.peekAt(10f * pd));
+
+        // 3 apps: middle app centers so both left and right neighbours peek
+        session.sync(Arrays.asList("a", "b", "c"), false, true);
+        assertTrue(session.scrollToReveal("b", pw, ph, pd, false));
+        HyperRibbonSession.LayoutSnapshot middle = session.layout(pw, ph, pd, false);
+        assertTrue(middle.isOnScreen("a") && middle.isPartiallyOffScreen("a"));
+        assertTrue(middle.isOnScreen("b") && !middle.isPartiallyOffScreen("b"));
+        assertTrue(middle.isOnScreen("c") && middle.isPartiallyOffScreen("c"));
+    }
+
+    @Test public void phonePortraitToLandscapeRotationTransitionsBetweenMainPeekAndPairSplit() {
+        float pw = 1272f, ph = 2573f, pd = 3.5f;
+        HyperRibbonSession session = new HyperRibbonSession();
+        session.sync(Arrays.asList("a", "b"), false, true);
+        assertEquals(HyperRibbonSession.PHONE_PORTRAIT_MAIN, session.widthFraction("a"), 0.001f);
+        assertFalse(session.usesPairSplit());
+
+        // Phone portrait tiers allow independent resizing without pairing coupling
+        assertEquals(4, HyperRibbonSession.widthTiers(false, 2, true).size());
+        assertTrue(session.setWindowWidth("a", HyperRibbonSession.PHONE_PORTRAIT_WIDE));
+        assertEquals(HyperRibbonSession.PHONE_PORTRAIT_WIDE, session.widthFraction("a"), 0.001f);
+        assertEquals(HyperRibbonSession.PHONE_PORTRAIT_MAIN, session.widthFraction("b"), 0.001f);
+
+        // Rotate to landscape -> switches back to normal 50/50 side-by-side pair split
+        assertTrue(session.sync(Arrays.asList("a", "b"), true, false));
+        assertTrue(session.usesPairSplit());
+        assertEquals(0.5f, session.widthFraction("a"), 0.001f);
+        assertEquals(0.5f, session.widthFraction("b"), 0.001f);
+        HyperRibbonSession.LayoutSnapshot land = session.layout(ph, pw, pd, false);
+        assertTrue(land.pairSplit);
+        assertFalse(land.compactPortrait);
+        assertFalse(land.scrollable);
+    }
+
+    @Test public void phonePortraitSnapReduceToSingleAndRotateRestoreWorkCleanly() {
+        float pw = 1272f, ph = 2573f, pd = 3.5f;
+        HyperRibbonSession session = new HyperRibbonSession();
+        session.sync(Arrays.asList("a", "b", "c"), false, true);
+        HyperRibbonSession.LayoutSnapshot start = session.layout(pw, ph, pd, false);
+        float startW = start.boundsOf("b").width();
+
+        // 1. Slow pan past midpoint snaps to nearest full main pane (b) and updates focus with zero resize
+        assertTrue(session.scrollBy(pw * 0.55f, pw, ph, pd, false));
+        assertEquals("b", session.snapToNearestMainWindow(pw, ph, pd, false));
+        assertEquals("b", session.focusedWindowId());
+        HyperRibbonSession.LayoutSnapshot snappedMid = session.layout(pw, ph, pd, false);
+        assertEquals(startW, snappedMid.boundsOf("b").width(), 0f);
+        assertFalse(snappedMid.isPartiallyOffScreen("b"));
+        assertTrue(snappedMid.isPartiallyOffScreen("a"));
+        assertTrue(snappedMid.isPartiallyOffScreen("c"));
+
+        // Pan all the way toward c -> snaps to c
+        assertTrue(session.scrollBy(pw * 0.7f, pw, ph, pd, false));
+        assertEquals("c", session.snapToNearestMainWindow(pw, ph, pd, false));
+        assertEquals("c", session.focusedWindowId());
+        assertFalse(session.layout(pw, ph, pd, false).isPartiallyOffScreen("c"));
+
+        // 2. Reducing from custom-width multi-pane to single window restores 84% main + valid add slot
+        session.sync(Arrays.asList("a", "b"), false, true);
+        assertTrue(session.setWindowWidth("a", HyperRibbonSession.PHONE_PORTRAIT_HALF));
+        assertTrue(session.sync(Collections.singletonList("a"), false, true));
+        assertEquals(HyperRibbonSession.PHONE_PORTRAIT_MAIN, session.widthFraction("a"), 0.001f);
+        HyperRibbonSession.LayoutSnapshot single = session.layout(pw, ph, pd, false);
+        assertEquals(Math.round(pw * HyperRibbonSession.PHONE_PORTRAIT_MAIN), single.boundsOf("a").width(), 1f);
+        assertNotNull(single.addSlot);
+
+        // 3. Enlarged 2nd window in landscape pair, rotated to phone portrait, then restored reveals 2nd window as full main
+        HyperRibbonSession rot = new HyperRibbonSession();
+        rot.sync(Arrays.asList("a", "b"), true, false);
+        rot.focus("b");
+        HyperRibbonSession.Position origin = rot.position(rot.layout(ph, pw, pd, false), "b");
+        assertTrue(rot.enlarge("b", origin));
+        rot.sync(Arrays.asList("a", "b"), false, true);
+        assertTrue(rot.restore(pw, ph, pd, false));
+        HyperRibbonSession.LayoutSnapshot afterRestore = rot.layout(pw, ph, pd, false);
+        assertEquals("b", rot.focusedWindowId());
+        assertFalse("Restored focused window must be full main, not clipped peek", afterRestore.isPartiallyOffScreen("b"));
+        assertTrue(afterRestore.isPartiallyOffScreen("a"));
     }
 }

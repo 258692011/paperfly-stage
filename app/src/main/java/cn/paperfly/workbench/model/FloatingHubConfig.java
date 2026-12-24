@@ -54,7 +54,7 @@ public final class FloatingHubConfig {
     }
 
     public static final List<Action> DEFAULT_ACTIONS = Collections.unmodifiableList(
-            Arrays.asList(Action.MENU, Action.SWITCH_MODE));
+            Arrays.asList(Action.MENU, Action.SWITCH_MODE, Action.ADD_APP));
 
     public static final FloatingHubConfig DEFAULT = new FloatingHubConfig(
             DEFAULT_ACTIONS, IdleStyle.EDGE_BAR, false, DEFAULT_VERTICAL_FRACTION);

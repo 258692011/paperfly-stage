@@ -38,8 +38,8 @@ final class HyperDockInsert {
         // insertion slot. Cover the mirror handoff in this same frame.
         arming = true;
         projection = new HyperRibbonSession();
-        projection.sync(order, layout.viewportWidth >= layout.viewportHeight);
-        if (layout.order.size() > 2) {
+        projection.sync(order, layout.viewportWidth >= layout.viewportHeight, layout.compactPortrait);
+        if (!layout.pairSplit) {
             for (String id : layout.order) projection.setWindowWidth(id, live.widthFraction(id));
         }
     }

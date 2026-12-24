@@ -21,7 +21,7 @@ final class SpatialDisplayPanel {
                                   SpatialCanvasSession board, StageExternalDisplay externalDisplay,
                                   Runnable openExternalPanel, Runnable onBack) {
         WorkbenchDialog panel = new WorkbenchDialog(host, "星图白板 · " + Math.round(board.zoom() * 100) + "%",
-                "拖动窗口顶边裸三点移动，拖右下角调大小 · 滚轮缩放，触控板双指漫游", 400).panelSurface();
+                "拖动窗口顶边三点移动，拖右下角调大小 · 滚轮缩放，触控板双指漫游", 400).panelSurface();
         if (anchor != null) panel.anchoredTo(anchor);
         if (onBack != null) panel.backAction("主菜单", onBack);
 

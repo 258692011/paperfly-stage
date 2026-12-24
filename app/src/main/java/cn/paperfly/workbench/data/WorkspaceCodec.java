@@ -45,7 +45,8 @@ public final class WorkspaceCodec {
     private static final int NOTIFICATION_TARGETS = 32;
     private static final int FLOATING_HUB = 33;
     private static final int APP_PICKER_PREFERENCES = 34;
-    public static final int SCHEMA_VERSION = APP_PICKER_PREFERENCES;
+    private static final int FLOATING_HUB_DEFAULT_ADD_APP = 35;
+    public static final int SCHEMA_VERSION = FLOATING_HUB_DEFAULT_ADD_APP;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -380,7 +381,7 @@ public final class WorkspaceCodec {
         if ((version >= APP_PICKER_PREFERENCES) != value.has("appPicker"))
             throw new IllegalArgumentException("Unexpected appPicker format");
         FloatingHubConfig floatingHub = version >= FLOATING_HUB
-                ? readFloatingHub(value.getJSONObject("floatingHub"))
+                ? readFloatingHub(value.getJSONObject("floatingHub"), version)
                 : FloatingHubConfig.DEFAULT;
         AppPickerPreferences appPicker = version >= APP_PICKER_PREFERENCES
                 ? readAppPicker(value.getJSONObject("appPicker"))
@@ -459,7 +460,7 @@ public final class WorkspaceCodec {
                 .put("phoneSideAction", slots.phoneSideAction.name());
     }
 
-    private FloatingHubConfig readFloatingHub(JSONObject hub) throws JSONException {
+    private FloatingHubConfig readFloatingHub(JSONObject hub, int version) throws JSONException {
         List<String> rawActions = strings(hub.getJSONArray("actions"));
         List<FloatingHubConfig.Action> actions = new ArrayList<>(rawActions.size());
         for (String name : rawActions) {
@@ -470,7 +471,14 @@ public final class WorkspaceCodec {
         Object rawVertical = hub.get("verticalFraction");
         if (!(rawVertical instanceof Number)) throw new IllegalArgumentException("Expected verticalFraction number");
         float verticalFraction = ((Number) rawVertical).floatValue();
-        return new FloatingHubConfig(actions, idleStyle, dockedRight, verticalFraction);
+        FloatingHubConfig parsed = new FloatingHubConfig(actions, idleStyle, dockedRight, verticalFraction);
+        if (version < FLOATING_HUB_DEFAULT_ADD_APP
+                && parsed.actions.size() == 2
+                && parsed.actions.get(0) == FloatingHubConfig.Action.MENU
+                && parsed.actions.get(1) == FloatingHubConfig.Action.SWITCH_MODE) {
+            return parsed.withActions(FloatingHubConfig.DEFAULT_ACTIONS);
+        }
+        return parsed;
     }
 
     private JSONObject writeMenuPreferences(MenuPreferences preferences) throws JSONException {
