@@ -2,6 +2,30 @@ package cn.paperfly.workbench;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public final class StageMotionTest {
+    @Test public void sharedFrameMatchesScalarStepsThroughStallsReversalAndRest(){
+        StageMotion.Frame frame=new StageMotion.Frame();
+        StageMotion[] shared={new StageMotion(600),new StageMotion(0),new StageMotion(35)};
+        StageMotion[] scalar={new StageMotion(600),new StageMotion(0),new StageMotion(35)};
+        shared[0].target(40);scalar[0].target(40);
+        shared[1].target(1200);scalar[1].target(1200);
+        double[] intervals={0,1.0/120,1.0/120,1.0/90,1.0/60,-.01,.15,.05};
+        for(int i=0;i<120;i++){
+            if(i==5){
+                shared[0].target(600);scalar[0].target(600);
+                shared[1].target(shared[1].value);scalar[1].target(scalar[1].value);
+            }
+            double seconds=intervals[i%intervals.length];
+            frame.prepare(seconds);
+            for(int j=0;j<shared.length;j++){
+                assertEquals(scalar[j].step(seconds),shared[j].step(frame));
+                assertEquals(scalar[j].value,shared[j].value,0);
+                assertEquals(scalar[j].velocity,shared[j].velocity,0);
+            }
+            if(i==6)assertTrue(shared[1].value>shared[1].target);
+        }
+        for(StageMotion component:shared)assertFalse(component.moving());
+    }
+
     @Test public void retargetPreservesPositionAndVelocity(){
         StageMotion m=new StageMotion(0);m.target(1000);for(int i=0;i<7;i++)m.step(1.0/60);
         double position=m.value,velocity=m.velocity;m.target(0);assertEquals(position,m.value,0);assertEquals(velocity,m.velocity,0);

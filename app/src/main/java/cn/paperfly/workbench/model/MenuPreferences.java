@@ -15,6 +15,7 @@ public final class MenuPreferences {
     }
     public final DockPosition dockPosition;
     public final boolean parallelMenusPinned;
+    public final MenuSlots slots;
     public final boolean railKeepActive;
     public final boolean workspaceFullscreen;
     public final boolean parallelMode;
@@ -44,8 +45,16 @@ public final class MenuPreferences {
     public MenuPreferences(boolean railKeepActive, boolean workspaceFullscreen, boolean parallelMode,
                            boolean touchGesturesEnabled, ScreenOnMode screenOnMode, boolean powerOverlay,
                            DockPosition dockPosition, boolean parallelMenusPinned) {
+        this(railKeepActive, workspaceFullscreen, parallelMode, touchGesturesEnabled, screenOnMode, powerOverlay,
+                dockPosition, parallelMenusPinned, MenuSlots.DEFAULT);
+    }
+
+    public MenuPreferences(boolean railKeepActive, boolean workspaceFullscreen, boolean parallelMode,
+                           boolean touchGesturesEnabled, ScreenOnMode screenOnMode, boolean powerOverlay,
+                           DockPosition dockPosition, boolean parallelMenusPinned, MenuSlots slots) {
         this.parallelMenusPinned = parallelMenusPinned;
         this.dockPosition = java.util.Objects.requireNonNull(dockPosition);
+        this.slots = java.util.Objects.requireNonNull(slots);
         this.railKeepActive = railKeepActive;
         this.workspaceFullscreen = workspaceFullscreen;
         this.parallelMode = parallelMode;
@@ -56,38 +65,45 @@ public final class MenuPreferences {
 
     public MenuPreferences withRailKeepActive(boolean value) {
         return railKeepActive == value ? this
-                : new MenuPreferences(value, workspaceFullscreen, parallelMode, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned);
+                : new MenuPreferences(value, workspaceFullscreen, parallelMode, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots);
     }
 
     public MenuPreferences withWorkspaceFullscreen(boolean value) {
         return workspaceFullscreen == value ? this
-                : new MenuPreferences(railKeepActive, value, parallelMode, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned);
+                : new MenuPreferences(railKeepActive, value, parallelMode, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots);
     }
 
     public MenuPreferences withParallelMode(boolean value) {
         return parallelMode == value ? this
-                : new MenuPreferences(railKeepActive, workspaceFullscreen, value, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned);
+                : new MenuPreferences(railKeepActive, workspaceFullscreen, value, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots);
     }
 
     public MenuPreferences withTouchGesturesEnabled(boolean value) {
         return touchGesturesEnabled == value ? this
-                : new MenuPreferences(railKeepActive, workspaceFullscreen, parallelMode, value, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned);
+                : new MenuPreferences(railKeepActive, workspaceFullscreen, parallelMode, value, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots);
     }
 
     public MenuPreferences withScreenOnMode(ScreenOnMode value) {
         return screenOnMode == value ? this
-                : new MenuPreferences(railKeepActive, workspaceFullscreen, parallelMode, touchGesturesEnabled, value, powerOverlay, dockPosition, parallelMenusPinned);
+                : new MenuPreferences(railKeepActive, workspaceFullscreen, parallelMode, touchGesturesEnabled, value, powerOverlay, dockPosition, parallelMenusPinned, slots);
     }
 
     public MenuPreferences withPowerOverlay(boolean value) {
         return powerOverlay == value ? this
-                : new MenuPreferences(railKeepActive, workspaceFullscreen, parallelMode, touchGesturesEnabled, screenOnMode, value, dockPosition, parallelMenusPinned);
+                : new MenuPreferences(railKeepActive, workspaceFullscreen, parallelMode, touchGesturesEnabled, screenOnMode, value, dockPosition, parallelMenusPinned, slots);
     }
 
     public MenuPreferences withParallelMenusPinned(boolean value) {
         return parallelMenusPinned == value ? this
                 : new MenuPreferences(railKeepActive, workspaceFullscreen, parallelMode, touchGesturesEnabled,
-                        screenOnMode, powerOverlay, dockPosition, value);
+                        screenOnMode, powerOverlay, dockPosition, value, slots);
+    }
+
+    public MenuPreferences withSlots(MenuSlots value) {
+        MenuSlots nonNull = java.util.Objects.requireNonNull(value);
+        return slots.equals(nonNull) ? this
+                : new MenuPreferences(railKeepActive, workspaceFullscreen, parallelMode, touchGesturesEnabled,
+                        screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, nonNull);
     }
 
     @Override
@@ -102,7 +118,8 @@ public final class MenuPreferences {
                 && screenOnMode == that.screenOnMode
                 && powerOverlay == that.powerOverlay
                 && parallelMenusPinned == that.parallelMenusPinned
-                && dockPosition.equals(that.dockPosition);
+                && dockPosition.equals(that.dockPosition)
+                && slots.equals(that.slots);
     }
 
     @Override
@@ -114,6 +131,7 @@ public final class MenuPreferences {
         result = 31 * result + screenOnMode.hashCode();
         result = 31 * result + (powerOverlay ? 1 : 0);
         result = 31 * result + (parallelMenusPinned ? 1 : 0);
-        return 31 * result + dockPosition.hashCode();
+        result = 31 * result + dockPosition.hashCode();
+        return 31 * result + slots.hashCode();
     }
 }

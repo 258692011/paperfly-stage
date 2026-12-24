@@ -20,7 +20,7 @@ final class HostModalSurface {
     private final List<View> hidden=new ArrayList<>();
     private final List<Integer> accessibility=new ArrayList<>();
     private final Rect placedSafe=new Rect();
-    private boolean showing,exiting,positioned;
+    private boolean showing,exiting,positioned,previewPeek;
 
     HostModalSurface(Activity activity,View panel,Runnable dismiss,Runnable fit){
         host=activity.findViewById(android.R.id.content);this.panel=panel;previousFocus=activity.getCurrentFocus();
@@ -50,6 +50,12 @@ final class HostModalSurface {
         panel.animate().scaleX(1).scaleY(1).translationY(0).setDuration(165).setInterpolator(new DecelerateInterpolator(1.6f)).start();
     }
     boolean isShowing(){return showing;}
+    void setPreviewPeek(boolean active){
+        if(previewPeek==active)return;
+        previewPeek=active;
+        overlay.setBackgroundColor(active?0x00000000:0x5e080a0e);
+        panel.setElevation(active?0f:WorkbenchUi.dp(panel.getContext(),24));
+    }
     Rect available(Rect screen,Insets safe,int keyboard){
         int[] origin=new int[2];host.getLocationOnScreen(origin);
         int w=host.getWidth()>0?host.getWidth():screen.width(),h=host.getHeight()>0?host.getHeight():screen.height();
@@ -102,6 +108,7 @@ final class HostModalSurface {
     }
     private void finishExit(){
         if(!exiting)return;exiting=false;positioned=false;placedSafe.setEmpty();
+        setPreviewPeek(false);
         overlay.animate().cancel();panel.animate().cancel();
         host.removeView(overlay);overlay.removeView(panel);
         overlay.setClickable(true);panel.setClickable(true);

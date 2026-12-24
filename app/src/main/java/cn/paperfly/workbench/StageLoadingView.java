@@ -15,17 +15,23 @@ final class StageLoadingView extends View {
     private static final Typeface MEDIUM=Typeface.create("sans-serif-medium",Typeface.NORMAL);
     private static final Typeface REGULAR=Typeface.create("sans-serif",Typeface.NORMAL);
     private final android.text.TextPaint paint=new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint plateFillPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint plateRimPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private String name;
     private String status;
     private String title="";
     private Drawable icon;
     private final android.graphics.Rect iconBounds=new android.graphics.Rect();
+    private final android.graphics.RectF plateRect=new android.graphics.RectF();
     private Shader background;
     private boolean revealing;
     private int generation;
 
     StageLoadingView(Context context,String name){
         super(context);this.name=name;
+        plateFillPaint.setColor(0x14ffffff);
+        plateRimPaint.setStyle(Paint.Style.STROKE);
+        plateRimPaint.setColor(0x22ffffff);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         showStatus("正在打开");
     }
@@ -35,6 +41,7 @@ final class StageLoadingView extends View {
     }
     void name(String value){name=value;onSizeChanged(getWidth(),getHeight(),getWidth(),getHeight());setContentDescription(name+"，"+status);invalidate();}
     void showStatus(String value){
+        if(getVisibility()==VISIBLE&&!revealing&&getAlpha()==1f&&java.util.Objects.equals(status,value))return;
         generation++;animate().cancel();revealing=false;status=value;
         setContentDescription(name+"，"+value);
         setAlpha(1f);setVisibility(VISIBLE);invalidate();
@@ -55,6 +62,12 @@ final class StageLoadingView extends View {
         super.onDraw(canvas);paint.setShader(background);canvas.drawRect(0,0,getWidth(),getHeight(),paint);paint.setShader(null);
         float unit=Math.min(getWidth(),getHeight())/640f,cx=getWidth()/2f,cy=getHeight()/2f;
         float size=88*unit,top=cy-96*unit;
+        float pad=16*unit;
+        plateRect.set(cx-size/2f-pad,top-pad,cx+size/2f+pad,top+size+pad);
+        float plateRadius=28*unit;
+        plateRimPaint.setStrokeWidth(Math.max(1f,1.2f*unit));
+        canvas.drawRoundRect(plateRect,plateRadius,plateRadius,plateFillPaint);
+        canvas.drawRoundRect(plateRect,plateRadius,plateRadius,plateRimPaint);
         if(icon!=null){
             // Drawables without ConstantState may also be used by the rail badge.
             icon.copyBounds(iconBounds);
@@ -64,9 +77,9 @@ final class StageLoadingView extends View {
         else{paint.setColor(0xff52656b);canvas.drawRoundRect(cx-size/2,top,cx+size/2,top+size,22*unit,22*unit,paint);}
         paint.setTextAlign(Paint.Align.CENTER);paint.setTypeface(MEDIUM);
         paint.setTextSize(24*unit);paint.setColor(0xfff0f4f4);
-        canvas.drawText(title,cx,cy+37*unit,paint);
+        canvas.drawText(title,cx,cy+44*unit,paint);
         paint.setTypeface(REGULAR);paint.setTextSize(16*unit);paint.setColor(0xffbbcbd0);
-        canvas.drawText(status,cx,cy+70*unit,paint);
+        canvas.drawText(status,cx,cy+77*unit,paint);
     }
     @Override protected void onDetachedFromWindow(){generation++;animate().cancel();revealing=false;super.onDetachedFromWindow();}
 }

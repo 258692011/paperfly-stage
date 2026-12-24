@@ -12,6 +12,7 @@ final class LiveWindowActivity {
     interface Window {
         int displayId();
         int userId();
+        boolean matchesRememberedTask(Task task);
         boolean isActive();
         void setActive(boolean active);
         Set<Object> inputTokens();
@@ -21,8 +22,13 @@ final class LiveWindowActivity {
         final int id,display,user;
         final Object token;
         final boolean focused;
+        final boolean hasTopActivity;
         Task(int id,int display,int user,Object token,boolean focused){
+            this(id,display,user,token,focused,true);
+        }
+        Task(int id,int display,int user,Object token,boolean focused,boolean hasTopActivity){
             this.id=id;this.display=display;this.user=user;this.token=token;this.focused=focused;
+            this.hasTopActivity=hasTopActivity;
         }
     }
 
@@ -39,6 +45,11 @@ final class LiveWindowActivity {
         void run() throws Exception;
     }
 
+    static boolean hasActiveWindow(Iterable<? extends Window> windows) {
+        for (Window window : windows) if (window.isActive()) return true;
+        return false;
+    }
+
     static boolean runInputIfActive(Map<Integer,? extends Window> windows,int displayId,
             CheckedOperation input) throws Exception{
         if(windows==null||input==null)return false;
@@ -51,12 +62,24 @@ final class LiveWindowActivity {
     static final class Result {
         final boolean success;
         final String detail;
+        final boolean stateChanged;
         private final int[] resumed;
-        Result(boolean success,String detail){this(success,detail,new int[0]);}
-        Result(boolean success,String detail,int[] resumed){
-            this.success=success;this.detail=detail;this.resumed=resumed==null?new int[0]:resumed.clone();
+        private final int[] empty;
+        private final int[] missing;
+        private final int[] changed;
+        Result(boolean success,String detail){this(success,detail,new int[0],new int[0],new int[0],new int[0],success);}
+        Result(boolean success,String detail,int[] resumed){this(success,detail,resumed,new int[0],new int[0],new int[0],success);}
+        Result(boolean success,String detail,int[] resumed,int[] empty,int[] missing,int[] changed,boolean stateChanged){
+            this.success=success;this.detail=detail;this.stateChanged=stateChanged;
+            this.resumed=resumed==null?new int[0]:resumed.clone();
+            this.empty=empty==null?new int[0]:empty.clone();
+            this.missing=missing==null?new int[0]:missing.clone();
+            this.changed=changed==null?new int[0]:changed.clone();
         }
         int[] resumedDisplays(){return resumed.clone();}
+        int[] emptyDisplays(){return empty.clone();}
+        int[] missingDisplays(){return missing.clone();}
+        int[] changedDisplays(){return changed.clone();}
     }
 
     static Result runResumed(List<? extends Window> windows,int[] displayIds,BackendFactory backendFactory,
@@ -80,11 +103,65 @@ final class LiveWindowActivity {
             Result changed;
             try{changed=setActive(windows,resumed,true,backendFactory.create());}
             catch(Exception|LinkageError error){return new Result(false,"窗口状态事务不可用："+describe(error));}
-            if(!changed.success)return new Result(false,changed.detail);
+            if(!changed.success)return new Result(false,changed.detail,new int[0],changed.emptyDisplays(),changed.missingDisplays(),new int[0],false);
         }
         try{operation.run();}
         catch(Exception error){return new Result(false,describe(error),resumed);}
         return new Result(true,resumed.length==0?"窗口无需恢复":"已恢复 "+resumed.length+" 个显示器",resumed);
+    }
+
+    static final String EMPTY_DISPLAY_PREFIX = "显示器当前没有可操作的根任务：";
+
+    /**
+     * Resolves truly empty displays (zero root tasks). When the service returns any structured
+     * emptyDisplays or missingDisplays array, never fall back to legacy detail-prefix parsing,
+     * otherwise a display with a non-empty task missing topActivity would be misclassified as empty.
+     */
+    static int[] resolveEmptyDisplays(int[] explicitEmpty, int[] explicitMissing,
+            String detail, int[] requestedDisplays) {
+        if (requestedDisplays == null || requestedDisplays.length == 0) return new int[0];
+        if (explicitEmpty != null || explicitMissing != null) {
+            if (explicitEmpty == null || explicitEmpty.length == 0) return new int[0];
+            int[] matched = new int[explicitEmpty.length];
+            int count = 0;
+            for (int id : explicitEmpty) {
+                if (id <= 0) continue;
+                for (int req : requestedDisplays) {
+                    if (req == id) {
+                        boolean seen = false;
+                        for (int i = 0; i < count; i++) if (matched[i] == id) { seen = true; break; }
+                        if (!seen) matched[count++] = id;
+                        break;
+                    }
+                }
+            }
+            return count == matched.length ? matched : java.util.Arrays.copyOf(matched, count);
+        }
+        return parseLegacyEmptyDisplays(detail, requestedDisplays);
+    }
+
+    /**
+     * Strict legacy fallback for older helpers that do not populate the structured emptyDisplays
+     * array. Accepts only the exact missing-root prefix for a display present in requestedDisplays.
+     */
+    static int[] parseLegacyEmptyDisplays(String detail, int[] requestedDisplays) {
+        if (detail == null || requestedDisplays == null || requestedDisplays.length == 0
+                || !detail.startsWith(EMPTY_DISPLAY_PREFIX)) {
+            return new int[0];
+        }
+        String tail = detail.substring(EMPTY_DISPLAY_PREFIX.length()).trim();
+        if (tail.isEmpty()) return new int[0];
+        int parsed;
+        try {
+            parsed = Integer.parseInt(tail);
+        } catch (NumberFormatException ignored) {
+            return new int[0];
+        }
+        if (parsed <= 0) return new int[0];
+        for (int display : requestedDisplays) {
+            if (display == parsed) return new int[]{parsed};
+        }
+        return new int[0];
     }
 
     static Result restoreForBackground(List<? extends Window> windows,Backend backend){
@@ -97,19 +174,55 @@ final class LiveWindowActivity {
         if(paused.isEmpty())return new Result(true,"没有暂停窗口需要后台恢复");
         int[] displays=new int[paused.size()];
         for(int i=0;i<displays.length;i++)displays[i]=paused.get(i).displayId();
-        return setActive(paused,displays,true,backend,false,false);
+        return setActive(paused,displays,true,backend,false,false,null,true);
     }
 
     static Result reapplyActive(List<? extends Window> windows,int[] displayIds,boolean active,Backend backend){
-        return setActive(windows,displayIds,active,backend,true,true);
+        return setActive(windows,displayIds,active,backend,true,true,null,false);
     }
 
     static Result setActive(List<? extends Window> windows,int[] displayIds,boolean active,Backend backend){
-        return setActive(windows,displayIds,active,backend,true,false);
+        return setActive(windows,displayIds,active,backend,true,false,null,false);
+    }
+
+    static Result resume(List<? extends Window> windows, int[] displayIds, Backend backend,
+                         Runnable reclaimDisplacedTasks) {
+        return setActive(windows, displayIds, true, backend, true, false, reclaimDisplacedTasks, false);
+    }
+
+    // Only bypass displacement checks for a complete, unambiguous snapshot. No IPC or
+    // mutation may intervene between this check and the ordinary ownership validation.
+    private static boolean hasRememberedRoots(List<Window> windows, List<Task> snapshot) {
+        if (snapshot == null) return false;
+        for (Window window : windows) {
+            int display = window.displayId();
+            boolean found = false;
+            for (Task task : snapshot) {
+                if (task == null || task.display != display) continue;
+                if (found || task.id < 0 || task.token == null || !task.hasTopActivity
+                        || task.user != window.userId()
+                        || !window.matchesRememberedTask(task)) return false;
+                found = true;
+            }
+            if (!found) return false;
+        }
+        return true;
+    }
+
+    private static List<Task> snapshotForResume(List<Window> windows, Backend backend,
+                                                 Runnable reclaimDisplacedTasks) throws Exception {
+        try {
+            List<Task> current = backend.snapshot();
+            if (hasRememberedRoots(windows, current)) return current;
+        } catch (Exception | LinkageError unavailable) {
+            // Fall back to the existing per-display checks, then require a new snapshot.
+        }
+        reclaimDisplacedTasks.run();
+        return backend.snapshot();
     }
 
     private static Result setActive(List<? extends Window> windows,int[] displayIds,boolean active,Backend backend,
-            boolean updatePreference,boolean force){
+            boolean updatePreference,boolean force,Runnable reclaimDisplacedTasks,boolean skipEmpty){
         if(windows==null||backend==null)return new Result(false,"窗口事务不可用");
         if(displayIds==null||displayIds.length==0)return new Result(false,"显示器列表不能为空");
         Map<Integer,Window> owned=new HashMap<>();
@@ -125,43 +238,83 @@ final class LiveWindowActivity {
             selectedWindows.add(window);
         }
         List<Task> snapshot;
-        try{snapshot=backend.snapshot();}
+        try{snapshot=reclaimDisplacedTasks==null?backend.snapshot()
+                :snapshotForResume(selectedWindows,backend,reclaimDisplacedTasks);}
         catch(Exception|LinkageError error){return new Result(false,"无法核实当前根任务："+describe(error));}
         List<Task> selectedTasks=new ArrayList<>();
         Set<Integer> populated=new LinkedHashSet<>();
+        Set<Integer> livePopulated=new LinkedHashSet<>();
         if(snapshot!=null)for(Task task:snapshot){
             if(task==null||!requested.contains(task.display))continue;
             Window owner=owned.get(task.display);
             if(task.id<0||task.token==null)return new Result(false,"显示器根任务身份无效："+task.display);
             if(task.user!=owner.userId())return new Result(false,"显示器根任务用户不匹配："+task.display);
             selectedTasks.add(task);populated.add(task.display);
+            if(task.hasTopActivity)livePopulated.add(task.display);
         }
-        for(int display:requested)if(!populated.contains(display))
-            return new Result(false,"显示器当前没有可操作的根任务："+display);
+        List<Integer> missingList=null;
+        List<Integer> emptyList=null;
+        for(int display:requested){
+            boolean hasRoot=populated.contains(display);
+            boolean ok=active?livePopulated.contains(display):hasRoot;
+            if(!hasRoot){
+                if(emptyList==null)emptyList=new ArrayList<>();
+                emptyList.add(display);
+            }
+            if(!ok){
+                if(missingList==null)missingList=new ArrayList<>();
+                missingList.add(display);
+            }
+        }
+        if(missingList!=null){
+            if(!skipEmpty){
+                int[] empty=emptyList==null?new int[0]:new int[emptyList.size()];
+                if(emptyList!=null)for(int i=0;i<empty.length;i++)empty[i]=emptyList.get(i);
+                int[] missing=new int[missingList.size()];
+                for(int i=0;i<missing.length;i++)missing[i]=missingList.get(i);
+                return new Result(false,EMPTY_DISPLAY_PREFIX+missing[0],new int[0],empty,missing,new int[0],false);
+            }
+            List<Window> surviving=new ArrayList<>();
+            for(Window window:selectedWindows)if(populated.contains(window.displayId()))surviving.add(window);
+            if(surviving.isEmpty())return new Result(true,"暂停窗口当前没有需要恢复的根任务",
+                    new int[0],new int[0],new int[0],new int[0],false);
+            selectedWindows=surviving;
+        }
         for(Task task:selectedTasks)if(task.focused)
             owned.get(task.display).inputTokens().add(task.token);
-        boolean unchanged=true;
+        List<Integer> changedList=new ArrayList<>(selectedWindows.size());
         Set<Object> inputTokens=new LinkedHashSet<>();
         for(Window window:selectedWindows){
-            if(window.isActive()!=active)unchanged=false;
+            if(window.isActive()!=active)changedList.add(window.displayId());
             inputTokens.addAll(window.inputTokens());
         }
-        if(unchanged&&!force)return new Result(true,active?"窗口已经处于恢复状态":"窗口已经处于暂停状态");
+        boolean unchanged=changedList.isEmpty();
+        if(unchanged&&!force)return new Result(true,active?"窗口已经处于恢复状态":"窗口已经处于暂停状态",
+                new int[0],new int[0],new int[0],new int[0],false);
         try{backend.apply(selectedTasks,active,inputTokens);}
         catch(Exception|LinkageError error){
             String detail=(active?"恢复窗口失败：":"暂停窗口失败：")+describe(error);
             try{
                 backend.apply(selectedTasks,true,inputTokens);
-                if(updatePreference)for(Window window:selectedWindows)window.setActive(true);
-                return new Result(false,detail+"；已恢复可见和输入");
+                List<Integer> compensated=new ArrayList<>(selectedWindows.size());
+                for(Window window:selectedWindows){
+                    if(!window.isActive())compensated.add(window.displayId());
+                    if(updatePreference)window.setActive(true);
+                }
+                int[] compensatedArray=new int[compensated.size()];
+                for(int i=0;i<compensatedArray.length;i++)compensatedArray[i]=compensated.get(i);
+                return new Result(false,detail+"；已恢复可见和输入",
+                        new int[0],new int[0],new int[0],compensatedArray,compensatedArray.length>0);
             }catch(Exception|LinkageError cleanup){
                 if(updatePreference)for(Window window:selectedWindows)window.setActive(false);
                 return new Result(false,detail+"；恢复可见和输入失败："+describe(cleanup));
             }
         }
         if(updatePreference)for(Window window:selectedWindows)window.setActive(active);
+        int[] changedArray=new int[changedList.size()];
+        for(int i=0;i<changedArray.length;i++)changedArray[i]=changedList.get(i);
         return new Result(true,(active?"已恢复 ":"已暂停 ")+selectedWindows.size()+" 个显示器，共 "
-                +selectedTasks.size()+" 个根任务");
+                +selectedTasks.size()+" 个根任务",new int[0],new int[0],new int[0],changedArray,!unchanged);
     }
 
     private static String describe(Throwable error){

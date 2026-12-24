@@ -113,7 +113,14 @@ final class SplitValidation {
         });
     }
     private void sameResources(String label)throws Exception{require(resources.equals(identities(false)),label+" preserves displays and Surfaces");}
-    private void sameCanvases(String label)throws Exception{require(canvases.equals(identities(true)),label+" preserves canvases");}
+    private void sameCanvases(String label)throws Exception{
+        Map<Integer,String> actual=identities(true);
+        if(!canvases.equals(actual)){
+            result.put("expectedCanvases",canvases.toString());
+            result.put("actualCanvases",actual.toString());
+        }
+        require(canvases.equals(actual),label+" preserves canvases");
+    }
     private void same(String label)throws Exception{sameResources(label);sameCanvases(label);}
     private void fullscreenAdaptation(String label)throws Exception{
         sameResources(label);Map<Integer,String> now=identities(true);

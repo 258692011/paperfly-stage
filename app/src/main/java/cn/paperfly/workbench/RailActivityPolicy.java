@@ -12,13 +12,20 @@ final class RailActivityPolicy {
         final String id;
         final boolean primary,ready,pauseReady;
         private final int[] displays;
+        private final int[] readyDisplays;
         Card(String id,boolean primary,boolean ready,int... displays){
-            this(id,primary,ready,ready,displays);
+            this(id,primary,ready,ready,displays,ready?displays:new int[0]);
         }
         Card(String id,boolean primary,boolean ready,boolean pauseReady,int... displays){
-            this.id=id;this.primary=primary;this.ready=ready;this.pauseReady=pauseReady;this.displays=displays.clone();
+            this(id,primary,ready,pauseReady,displays,ready?displays:new int[0]);
+        }
+        Card(String id,boolean primary,boolean ready,boolean pauseReady,int[] displays,int[] readyDisplays){
+            this.id=id;this.primary=primary;this.ready=ready;this.pauseReady=pauseReady;
+            this.displays=displays==null?new int[0]:displays.clone();
+            this.readyDisplays=readyDisplays==null?new int[0]:readyDisplays.clone();
         }
         int[] displays(){return displays.clone();}
+        int[] readyDisplays(){return readyDisplays.clone();}
     }
     /** One wake per preview. A timeout releases only the overlay, never a canvas commit. */
     static final class PreviewGate {
@@ -54,6 +61,86 @@ final class RailActivityPolicy {
         boolean canReveal(int ticket,long timestamp,boolean presentable){
             return waiting&&generation==ticket&&presentable
                     &&(expired||StageReenterPolicy.isVerifiedPostThresholdFrame(timestamp,after));
+        }
+    }
+    /**
+     * Tracks a window's post-wake frame readiness regardless of whether a static rail preview
+     * exists (covering icon-only mode, hidden rail, failed preview capture, screen-off wake,
+     * and slow/stalled OEM resume transitions). Prevents opaque TextureView or translucent
+     * LiveDisplayMirror from exposing the workspace wallpaper before a real frame arrives.
+     */
+    static final class WakeGate {
+        static final long SOFT_GRACE_MS=600L;
+        static final long RECOVERY_MS=900L;
+        static final long STALL_COVER_MS=1600L;
+        static final long RETRY_READY_MS=4000L;
+        private int generation;
+        private long afterNanos;
+        private int startFrames;
+        private boolean pending,softExpired,recoveryTriggered,stallCovered,retryOffered;
+
+        int begin(long thresholdNanos,int currentFrames){
+            pending=true;
+            softExpired=false;
+            recoveryTriggered=false;
+            stallCovered=false;
+            retryOffered=false;
+            afterNanos=thresholdNanos;
+            startFrames=currentFrames;
+            return ++generation;
+        }
+        void reset(){
+            generation++;
+            pending=false;
+            softExpired=false;
+            recoveryTriggered=false;
+            stallCovered=false;
+            retryOffered=false;
+            afterNanos=0L;
+            startFrames=0;
+        }
+        boolean pending(){return pending;}
+        boolean softExpired(){return pending&&softExpired;}
+        int generation(){return generation;}
+        boolean stallCovered(){return pending&&stallCovered;}
+        boolean retryOffered(){return pending&&retryOffered;}
+        boolean tryComplete(long frameTimestampNanos,int currentFrames,boolean presentable){
+            if(!pending||!presentable)return false;
+            boolean verified=StageReenterPolicy.isVerifiedPostThresholdFrame(frameTimestampNanos,afterNanos);
+            boolean unverifiedNewFrame=softExpired&&currentFrames>startFrames;
+            if(!verified&&!unverifiedNewFrame)return false;
+            reset();
+            return true;
+        }
+        boolean onSoftGrace(int ticket){
+            if(!pending||generation!=ticket)return false;
+            softExpired=true;
+            return true;
+        }
+        /**
+         * Completes a pending wake after soft grace when a static window is confirmed to already
+         * hold readable non-blank pixels (or cannot be sampled due to FLAG_SECURE) despite not
+         * submitting a fresh buffer on unhide.
+         */
+        boolean completeStaticFallback(int ticket,boolean presentable){
+            if(!pending||generation!=ticket||!presentable)return false;
+            reset();
+            return true;
+        }
+        boolean shouldRecover(int ticket,int currentFrames){
+            if(!pending||generation!=ticket||recoveryTriggered||currentFrames>startFrames)return false;
+            recoveryTriggered=true;
+            return true;
+        }
+        boolean shouldShowStallCover(int ticket,int currentFrames){
+            if(!pending||generation!=ticket||stallCovered||currentFrames>startFrames)return false;
+            stallCovered=true;
+            return true;
+        }
+        boolean shouldOfferRetry(int ticket,int currentFrames){
+            if(!pending||generation!=ticket||retryOffered||currentFrames>startFrames)return false;
+            retryOffered=true;
+            return true;
         }
     }
     static final class FrameGate {
@@ -172,20 +259,23 @@ final class RailActivityPolicy {
         for(Card card:cards){
             next.append(card.id).append(':').append(card.primary).append(':').append(card.ready).append(':').append(card.pauseReady).append(':').append(cardOverride(card.id).ordinal()).append(':');
             for(int display:card.displays){known.add(display);next.append(display).append(',');}
+            next.append('/');
+            for(int display:card.readyDisplays){known.add(display);next.append(display).append(',');}
             next.append(';');
         }
         paused.retainAll(known);pausing.retainAll(known);resumeRequired.retainAll(known);
         String value=next.toString();if(!signature.equals(value)){signature=value;generation++;}
-        for(Card card:cards)if(card.primary&&eligible(card)&&needsResume(card))return request(card,true);
+        for(Card card:cards)if(card.primary&&resumable(card)&&needsResume(card))return resumeRequest(card);
         if(!settled&&!interactive)return null;
-        for(Card card:cards)if(isCardKeptActive(card.id)&&eligible(card)&&needsResume(card))return request(card,true);
+        for(Card card:cards)if(isCardKeptActive(card.id)&&resumable(card)&&needsResume(card))return resumeRequest(card);
         for(Card card:cards)if(!card.primary&&!isCardKeptActive(card.id)&&eligible(card)&&card.pauseReady&&needsPause(card))return request(card,false);
         return null;
     }
     Request resume(Card card){
         long token=++generation;
-        if(!eligible(card))return null;
-        if(!isCardKeptActive(card.id)&&!card.primary||needsResume(card))return new Request(token,card.id,true,card.displays);
+        if(!resumable(card))return null;
+        int[] targets=resumableDisplays(card);
+        if(!isCardKeptActive(card.id)&&!card.primary||anyInactive(targets))return new Request(token,card.id,true,targets);
         return null;
     }
     static final class Completion {
@@ -214,13 +304,29 @@ final class RailActivityPolicy {
     }
     boolean isPaused(int display){return paused.contains(display);}
     boolean hasInactive(){return !paused.isEmpty()||!pausing.isEmpty()||!resumeRequired.isEmpty();}
+    // A rejected pause may have rolled back to live. A confirmed rail pause must survive wake.
+    boolean needsScreenOffPause(int display){return !paused.contains(display)&&!pausing.contains(display);}
     boolean inactive(int display){return paused.contains(display)||pausing.contains(display)||resumeRequired.contains(display);}
     void invalidate(){generation++;}
+    void markResumeRequired(int display){
+        if(display>0){
+            pausing.remove(display);
+            if(resumeRequired.add(display))generation++;
+        }
+    }
     void resumed(int display){if(paused.remove(display)|pausing.remove(display)|resumeRequired.remove(display))generation++;}
     void forget(int display){if(paused.remove(display)|pausing.remove(display)|resumeRequired.remove(display))generation++;}
+    /** Clears stale/missing display state without invalidating a newer in-flight card selection. */
+    void forgetQuietly(int display){paused.remove(display);pausing.remove(display);resumeRequired.remove(display);}
     private boolean eligible(Card card){return card!=null&&card.ready&&card.displays.length>0;}
-    boolean needsResume(Card card){if(card==null)return false;for(int display:card.displays)if(inactive(display))return true;return false;}
+    private boolean resumable(Card card){return card!=null&&resumableDisplays(card).length>0;}
+    private int[] resumableDisplays(Card card){return card.ready?card.displays:card.readyDisplays;}
+    private boolean anyInactive(int[] displays){for(int display:displays)if(inactive(display))return true;return false;}
+    boolean needsResume(Card card){return card!=null&&anyInactive(resumableDisplays(card));}
     private boolean needsPause(Card card){for(int display:card.displays)if(!inactive(display))return true;return false;}
+    private Request resumeRequest(Card card){
+        return new Request(++generation,card.id,true,resumableDisplays(card));
+    }
     private Request request(Card card,boolean active){
         Request request=new Request(++generation,card.id,active,card.displays);
         if(!active)for(int display:request.displays)pausing.add(display);

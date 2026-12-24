@@ -18,6 +18,11 @@ final class WorkbenchDialog extends Dialog {
     private View anchor;
     private boolean centerAnchor;
     private HostModalSurface hostSurface;
+    private boolean previewPeeking;
+    private final java.util.List<View> peekDimmedViews=new java.util.ArrayList<>();
+    private final java.util.List<Float> peekOriginalAlphas=new java.util.ArrayList<>();
+    private final java.util.List<View> peekClearedBgViews=new java.util.ArrayList<>();
+    private final java.util.List<android.graphics.drawable.Drawable> peekOriginalBgs=new java.util.ArrayList<>();
     private android.content.DialogInterface.OnDismissListener dismissed;
     WorkbenchDialog(Activity activity,String title,String subtitle,int widthDp){
         super(activity,R.style.WorkbenchDialogTheme);this.activity=activity;preferredWidth=widthDp;requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -69,10 +74,68 @@ final class WorkbenchDialog extends Dialog {
         return false;
     }
     boolean inHost(){return hostSurface!=null;}
+    void setPreviewPeek(boolean active,View keepVisible){
+        if(previewPeeking==active)return;
+        previewPeeking=active;
+        if(hostSurface!=null)hostSurface.setPreviewPeek(active);
+        if(active){
+            peekDimmedViews.clear();
+            peekOriginalAlphas.clear();
+            peekClearedBgViews.clear();
+            peekOriginalBgs.clear();
+            applyPeekAlpha(panel,keepVisible,0f);
+        }else{
+            restorePeekAlpha();
+        }
+    }
+    private boolean applyPeekAlpha(View view,View target,float hiddenAlpha){
+        if(view==target)return true;
+        if(view instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)view;
+            boolean contains=false;
+            for(int i=0;i<group.getChildCount();i++){
+                if(containsView(group.getChildAt(i),target)){contains=true;break;}
+            }
+            if(contains){
+                android.graphics.drawable.Drawable bg=view.getBackground();
+                if(bg!=null){
+                    peekClearedBgViews.add(view);
+                    peekOriginalBgs.add(bg);
+                    view.setBackground(null);
+                }
+                for(int i=0;i<group.getChildCount();i++)applyPeekAlpha(group.getChildAt(i),target,hiddenAlpha);
+                return true;
+            }
+        }
+        peekDimmedViews.add(view);
+        peekOriginalAlphas.add(view.getAlpha());
+        view.setAlpha(hiddenAlpha);
+        return false;
+    }
+    private static boolean containsView(View root,View target){
+        if(root==target)return true;
+        if(!(root instanceof ViewGroup))return false;
+        ViewGroup group=(ViewGroup)root;
+        for(int i=0;i<group.getChildCount();i++)if(containsView(group.getChildAt(i),target))return true;
+        return false;
+    }
+    private void restorePeekAlpha(){
+        for(int i=0;i<peekClearedBgViews.size();i++){
+            peekClearedBgViews.get(i).setBackground(peekOriginalBgs.get(i));
+        }
+        peekClearedBgViews.clear();
+        peekOriginalBgs.clear();
+        for(int i=0;i<peekDimmedViews.size();i++){
+            peekDimmedViews.get(i).setAlpha(peekOriginalAlphas.get(i));
+        }
+        peekDimmedViews.clear();
+        peekOriginalAlphas.clear();
+    }
     @Override public boolean isShowing(){return inHost()?hostSurface.isShowing():super.isShowing();}
     @Override public void setOnDismissListener(android.content.DialogInterface.OnDismissListener listener){dismissed=listener;super.setOnDismissListener(listener);}
     @Override public void show(){if(inHost()){hostSurface.show();fit();}else{fitWindow();super.show();}}
     @Override public void dismiss(){
+        if(previewPeeking)setPreviewPeek(false,null);
         if(!inHost()){super.dismiss();return;}
         if(!isShowing())return;hostSurface.dismiss();if(dismissed!=null)dismissed.onDismiss(this);
     }

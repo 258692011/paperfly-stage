@@ -17,11 +17,17 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /** Standalone shell helper only. All live state is confined to its looper. */
 @android.annotation.TargetApi(33)
 @SuppressLint({"PrivateApi", "BlockedPrivateApi"})
 final class DesktopGestureMonitor extends Binder implements DisplayManager.DisplayListener, IBinder.DeathRecipient {
+    enum HotReturnResult {
+        HANDLED,
+        FALLBACK_UNMOVED,
+        FALLBACK_MOVED
+    }
     private static final String TASKS = "android.app.ITaskStackListener";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean queued = new AtomicBoolean();
@@ -53,12 +59,15 @@ final class DesktopGestureMonitor extends Binder implements DisplayManager.Displ
     private volatile boolean started, closed;
     private boolean launching;
     private final Consumer<DesktopGestureMonitor> ownerDied;
+    private final Function<CornerEntryPolicy.Target, HotReturnResult> hotReturn;
     private int displayState = Display.STATE_UNKNOWN;
     private final DisplayMetrics metrics = new DisplayMetrics();
 
     DesktopGestureMonitor(Context context, IBinder owner, DesktopGestures enabled,
-                          Consumer<DesktopGestureMonitor> ownerDied) throws Exception {
+                          Consumer<DesktopGestureMonitor> ownerDied,
+                          Function<CornerEntryPolicy.Target, HotReturnResult> hotReturn) throws Exception {
         this.ownerDied = ownerDied;
+        this.hotReturn = hotReturn;
         this.owner = owner;
         this.enabled = enabled;
         displays = context.getSystemService(DisplayManager.class);
@@ -262,6 +271,23 @@ final class DesktopGestureMonitor extends Binder implements DisplayManager.Displ
                 Display display = displays.getDisplay(0);
                 if (expected.equals(foreground(display)) && display.getRotation() == expectedRotation
                         && (observer == null || observer.current() == window) && !closed) {
+                    HotReturnResult outcome = hotReturn != null
+                            ? hotReturn.apply(expected)
+                            : HotReturnResult.FALLBACK_UNMOVED;
+                    if (outcome == HotReturnResult.HANDLED) return;
+                    Display currentDisplay = displays.getDisplay(0);
+                    if (outcome == HotReturnResult.FALLBACK_MOVED) {
+                        if (closed || currentDisplay == null
+                                || currentDisplay.getState() != Display.STATE_ON
+                                || (boolean) isLocked.invoke(wm)) {
+                            return;
+                        }
+                    } else if (!expected.equals(foreground(currentDisplay))
+                            || currentDisplay.getRotation() != expectedRotation
+                            || (observer != null && observer.current() != window)
+                            || closed) {
+                        return;
+                    }
                     WorkbenchService.runWithTimeout(2, "/system/bin/am", "start", "--user", "0",
                             "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
                             "--ez", MainActivity.EXTRA_DESKTOP_GESTURE, "true",

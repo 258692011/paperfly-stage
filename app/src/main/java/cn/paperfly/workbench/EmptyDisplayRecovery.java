@@ -8,11 +8,66 @@ package cn.paperfly.workbench;
 final class EmptyDisplayRecovery {
     static final long[] POST_RESIZE_CHECK_DELAYS_MS = {450L, 1100L};
     static final long FOCUS_RECOVERY_COOLDOWN_MS = 2000L;
+    static final long FRAME_RECOVERY_COOLDOWN_MS = 2500L;
 
     private EmptyDisplayRecovery() {}
 
     static boolean canRecoverInPlace(boolean active, boolean usableSurface, boolean restorePending) {
         return active && usableSurface && !restorePending;
+    }
+
+    enum ReleaseStatus {
+        RELEASED,
+        ALREADY_REMOVED,
+        OCCUPIED,
+        INSET_CLEAR_FAILED,
+        UNVERIFIED
+    }
+
+    interface ReleaseBackend {
+        boolean ownsDisplay();
+        /** Returns true only when the display is confirmed to hold zero root tasks. */
+        boolean isDisplayEmpty() throws Exception;
+        /** Clears any tracked synthetic status bar inset without touching external tasks. */
+        boolean clearInset();
+        /** Releases only the VirtualDisplay/area/surface; never removes tasks or force-stops apps. */
+        void releaseDisplayOnly();
+    }
+
+    /**
+     * Non-destructive release for an owned display believed to be empty. Re-verifies emptiness
+     * immediately before releasing so a reappearing task or external/background app work is
+     * never terminated or force-stopped.
+     */
+    static ReleaseStatus releaseIfEmpty(ReleaseBackend backend) {
+        if (backend == null) return ReleaseStatus.UNVERIFIED;
+        if (!backend.ownsDisplay()) return ReleaseStatus.ALREADY_REMOVED;
+        boolean empty;
+        try {
+            empty = backend.isDisplayEmpty();
+        } catch (Exception | LinkageError error) {
+            return ReleaseStatus.UNVERIFIED;
+        }
+        if (!empty) return ReleaseStatus.OCCUPIED;
+        if (!backend.clearInset()) return ReleaseStatus.INSET_CLEAR_FAILED;
+        backend.releaseDisplayOnly();
+        return ReleaseStatus.RELEASED;
+    }
+
+    /**
+     * Async empty-display recovery must not steal focus back to an old display after the user
+     * switched to another card while relaunch was in flight.
+     */
+    static boolean shouldRestoreFocus(
+            int restoreFocusDisplay,
+            int currentFocusedDisplay,
+            long expectedFocusGeneration,
+            long currentFocusGeneration) {
+        if (restoreFocusDisplay < 0) return false;
+        if (expectedFocusGeneration >= 0L && currentFocusGeneration != expectedFocusGeneration) {
+            return false;
+        }
+        return currentFocusedDisplay < 0 || currentFocusedDisplay == restoreFocusDisplay;
     }
 
     static final class State {
@@ -21,6 +76,8 @@ final class EmptyDisplayRecovery {
         private long lastRecoveryAtMs;
         private boolean hasRecovered;
         private boolean recoveryInFlight;
+        private long lastFrameRecoveryAtMs;
+        private boolean hasFrameRecovered;
 
         int onResizeCompleted(boolean changed) {
             if (!changed) return -1;
@@ -49,6 +106,14 @@ final class EmptyDisplayRecovery {
             recoveryInFlight = true;
             lastRecoveryAtMs = nowMs;
             hasRecovered = true;
+            return true;
+        }
+
+        boolean tryBeginFrameRecovery(long nowMs) {
+            if (recoveryInFlight) return false;
+            if (hasFrameRecovered && nowMs - lastFrameRecoveryAtMs < FRAME_RECOVERY_COOLDOWN_MS) return false;
+            lastFrameRecoveryAtMs = nowMs;
+            hasFrameRecovered = true;
             return true;
         }
 

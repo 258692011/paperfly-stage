@@ -6,6 +6,73 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class RailActivityPolicyTest {
+    @Test public void rolledBackPauseMustSleepButAlreadyPausedOrFailedWakeMustNot(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        RailActivityPolicy.Card side=card("side",false,true,20);
+        RailActivityPolicy.Request pause=policy.sync(cards(side),true);
+        assertFalse(policy.needsScreenOffPause(20));
+        policy.finish(pause,false);
+        assertTrue(policy.inactive(20));
+        assertTrue(policy.needsScreenOffPause(20));
+        complete(policy,policy.resume(side));
+        complete(policy,policy.sync(cards(side),true));
+        assertFalse(policy.needsScreenOffPause(20));
+        policy.finish(policy.resume(side),false);
+        assertFalse(policy.needsScreenOffPause(20));
+    }
+
+    @Test public void screenOffWakeFailureMarksPrimaryForAutomaticAndTapResume(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        RailActivityPolicy.Card main=card("main",true,true,10);
+        assertFalse(policy.needsResume(main));
+        policy.markResumeRequired(10);
+        assertTrue(policy.needsResume(main));
+        assertTrue(policy.inactive(10));
+        assertFalse(policy.isPaused(10));
+        assertTrue("失败唤醒的主卡再次息屏时仍需纳入息屏周期",policy.needsScreenOffPause(10));
+        RailActivityPolicy.Request recovery=policy.sync(cards(main),false);
+        assertNotNull("主卡需要立即自动恢复，不等待动画静止",recovery);
+        assertTrue(recovery.active());
+        assertArrayEquals(new int[]{10},recovery.displays());
+        assertTrue(policy.finish(recovery,true).current());
+        assertFalse(policy.needsResume(main));
+        policy.markResumeRequired(10);
+        policy.resumed(10);
+        assertFalse(policy.needsResume(main));
+    }
+
+    @Test public void splitCardWithFailedSiblingStillResumesSurvivingReadyMemberWithoutAutoPausing(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        policy.setKeepActive(false);
+        RailActivityPolicy.Card side=card("split",false,true,20,21);
+        complete(policy,policy.sync(cards(card("main",true,true,10),side),true));
+        // Resume fails because sibling 21 is empty; 21 is forgotten and marked unready while 20 stays ready.
+        RailActivityPolicy.Request failed=policy.resume(side);
+        assertTrue(policy.finish(failed,false).current());
+        policy.forget(21);
+
+        RailActivityPolicy.Card partialPrimary=new RailActivityPolicy.Card(
+                "split",true,false,false,new int[]{20,21},new int[]{20});
+        assertTrue(policy.needsResume(partialPrimary));
+        RailActivityPolicy.Request syncResume=policy.sync(cards(partialPrimary),false);
+        assertNotNull("存活且就绪的成员必须能独立恢复，不能被失败的同卡成员永久锁死",syncResume);
+        assertTrue(syncResume.active());
+        assertArrayEquals(new int[]{20},syncResume.displays());
+        assertTrue(policy.finish(syncResume,true).current());
+        assertFalse(policy.needsResume(partialPrimary));
+
+        // Half-ready side card must never be auto-paused, yet explicit resume targets only ready sibling.
+        policy.markResumeRequired(20);
+        RailActivityPolicy.Card partialSide=new RailActivityPolicy.Card(
+                "split",false,false,false,new int[]{20,21},new int[]{20});
+        RailActivityPolicy.Request tapResume=policy.resume(partialSide);
+        assertNotNull(tapResume);
+        assertTrue(tapResume.active());
+        assertArrayEquals(new int[]{20},tapResume.displays());
+        assertTrue(policy.finish(tapResume,true).current());
+        assertNull("半就绪侧卡不能触发自动暂停",policy.sync(cards(card("main",true,true,10),partialSide),true));
+    }
+
     private static RailActivityPolicy.Card card(String id,boolean primary,boolean ready,int... displays){
         return card(id,primary,ready,ready,displays);
     }
@@ -473,5 +540,102 @@ public class RailActivityPolicyTest {
         policy.clearCardOverrides();
         assertEquals(RailActivityPolicy.CardOverride.DEFAULT,policy.cardOverride("c2"));
         assertFalse(policy.hasCardPinnedActive("c2"));
+    }
+
+    @Test public void wakeGateClearsImmediatelyOnVerifiedPostWakeFrame(){
+        RailActivityPolicy.WakeGate gate=new RailActivityPolicy.WakeGate();
+        int ticket=gate.begin(1000L,5);
+        assertTrue(gate.pending());
+        assertFalse(gate.tryComplete(999L,5,true));
+        assertFalse(gate.tryComplete(1000L,6,false));
+        assertTrue(gate.tryComplete(1000L,6,true));
+        assertFalse(gate.pending());
+        assertFalse(gate.onSoftGrace(ticket));
+        assertFalse(gate.shouldRecover(ticket,6));
+    }
+
+    @Test public void wakeGateSoftGraceRequiresActualPostWakeFrameAndEscalatesStall(){
+        RailActivityPolicy.WakeGate gate=new RailActivityPolicy.WakeGate();
+        int ticket=gate.begin(1000L,5);
+        // Zero-timestamp frame that never arrived (frames still 5) must NOT clear on soft grace.
+        assertTrue(gate.onSoftGrace(ticket));
+        assertFalse(gate.tryComplete(0L,5,true));
+        assertTrue(gate.pending());
+        // Escalates once each: recovery -> stall cover -> tap retry.
+        assertTrue(gate.shouldRecover(ticket,5));
+        assertFalse(gate.shouldRecover(ticket,5));
+        assertTrue(gate.shouldShowStallCover(ticket,5));
+        assertTrue(gate.stallCovered());
+        assertFalse(gate.shouldShowStallCover(ticket,5));
+        assertTrue(gate.shouldOfferRetry(ticket,5));
+        assertTrue(gate.retryOffered());
+        assertFalse(gate.shouldOfferRetry(ticket,5));
+        // Once a frame finally arrives (even zero-timestamp after soft grace), gate completes cleanly.
+        assertTrue(gate.tryComplete(0L,6,true));
+        assertFalse(gate.pending());
+        assertFalse(gate.retryOffered());
+    }
+
+    @Test public void wakeGateSoftGraceClearsZeroTimestampFrameWhenFrameCountIncreased(){
+        RailActivityPolicy.WakeGate gate=new RailActivityPolicy.WakeGate();
+        int ticket=gate.begin(1000L,5);
+        assertFalse(gate.tryComplete(0L,6,true));
+        assertTrue(gate.onSoftGrace(ticket));
+        assertTrue(gate.tryComplete(0L,6,true));
+        assertFalse(gate.pending());
+    }
+
+    @Test public void wakeGateStaleTicketCannotAffectNewWakeOrReset(){
+        RailActivityPolicy.WakeGate gate=new RailActivityPolicy.WakeGate();
+        int first=gate.begin(1000L,5);
+        int second=gate.begin(2000L,6);
+        assertFalse(gate.onSoftGrace(first));
+        assertFalse(gate.shouldRecover(first,6));
+        assertFalse(gate.shouldShowStallCover(first,6));
+        assertFalse(gate.shouldOfferRetry(first,6));
+        gate.reset();
+        assertFalse(gate.pending());
+        assertFalse(gate.onSoftGrace(second));
+        assertFalse(gate.shouldRecover(second,6));
+    }
+
+    @Test public void wakeGateStaticFallbackReleasesHealthyUnchangedStaticTexture(){
+        RailActivityPolicy.WakeGate gate=new RailActivityPolicy.WakeGate();
+        int ticket=gate.begin(1000L,5);
+        assertTrue(gate.onSoftGrace(ticket));
+        assertFalse(gate.tryComplete(0L,5,true));
+        assertFalse(gate.completeStaticFallback(ticket,false));
+        assertTrue(gate.completeStaticFallback(ticket,true));
+        assertFalse(gate.pending());
+        assertFalse(gate.shouldRecover(ticket,5));
+        assertFalse(gate.shouldShowStallCover(ticket,5));
+    }
+
+    @Test public void wakeGateExposesSoftExpiredForPostPauseReprobe(){
+        RailActivityPolicy.WakeGate gate=new RailActivityPolicy.WakeGate();
+        int ticket=gate.begin(1000L,5);
+        assertFalse(gate.softExpired());
+        assertTrue(gate.onSoftGrace(ticket));
+        assertTrue(gate.softExpired());
+        gate.reset();
+        assertFalse(gate.softExpired());
+    }
+
+    @Test public void forgetQuietlyPreservesNewerInFlightSelectionGeneration(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        policy.setKeepActive(false);
+        RailActivityPolicy.Card main=card("main",true,true,10);
+        RailActivityPolicy.Card first=card("first",false,true,20);
+        RailActivityPolicy.Card second=card("second",false,true,30);
+        complete(policy,policy.sync(cards(main,first,second),true));
+        complete(policy,policy.sync(cards(main,first,second),true));
+
+        RailActivityPolicy.Request staleA=policy.resume(first);
+        RailActivityPolicy.Request newerB=policy.resume(second);
+        assertFalse(policy.finish(staleA,false).current());
+        policy.forgetQuietly(20);
+        assertFalse(policy.inactive(20));
+        assertTrue("过期清理不能破坏更新中的 B 选择代次",policy.finish(newerB,true).current());
+        assertFalse(policy.isPaused(30));
     }
 }

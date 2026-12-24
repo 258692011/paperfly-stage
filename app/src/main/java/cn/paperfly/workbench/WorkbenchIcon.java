@@ -12,7 +12,7 @@ final class WorkbenchIcon extends Drawable {
     enum Kind { BACK, MORE, CLOSE, FULLSCREEN, DOCK_APPS, APPS, COLLECTION, APPEARANCE, SPLIT, SPLIT_HORIZONTAL, MEMORY,
         REMOVE, EXIT, PLUS, CHECK, NEXT, SAVE, RENAME, SHORTCUT, TRASH, IMAGE, MENU, SWITCH_MODE, MULTITASK, LAYOUT_GRID,
         FOLDER, SEARCH, SORT, CHEVRON_DOWN, LIVE, DOCK, KEYBOARD, RESIZE, SCREEN_ON, SIDEBAR, PHYSICAL_SCREEN,
-        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE }
+        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT }
     private static final float[] EXPAND_ARROWS = {
         13.5f,10.5f,17,7,  13.5f,7,17,7,  17,7,17,10.5f,
         10.5f,13.5f,7,17,  7,13.5f,7,17,  7,17,10.5f,17
@@ -102,6 +102,12 @@ final class WorkbenchIcon extends Drawable {
             case RAIL_HIDE:
                 canvas.drawRoundRect(3.5f,4.5f,20.5f,19.5f,2.6f,2.6f,paint);
                 canvas.drawRoundRect(6.5f,7.5f,17.5f,16.5f,1.4f,1.4f,paint);
+                break;
+            case RAIL_TILTED:
+                line(canvas,5.5f,4.5f,18.5f,7.2f,18.5f,16.8f,5.5f,19.5f,5.5f,4.5f);
+                break;
+            case RAIL_FLAT:
+                canvas.drawRoundRect(5.2f,4.5f,18.8f,19.5f,2.4f,2.4f,paint);
                 break;
             case COLLECTION: canvas.drawRoundRect(3.5f,7.5f,16.5f,20,2.5f,2.5f,paint);line(canvas,7.5f,4,19.5f,4,20.5f,5,20.5f,16.5f);break;
             case FOLDER: line(canvas,4,7,9.5f,7,11.5f,9,20,9,20,18.5f,4,18.5f,4,7);break;

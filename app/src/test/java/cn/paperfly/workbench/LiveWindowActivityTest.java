@@ -14,11 +14,15 @@ public class LiveWindowActivityTest {
     private static final class Window implements LiveWindowActivity.Window {
         final int display,user;
         final Set<Object> tokens=new LinkedHashSet<>();
+        LiveWindowActivity.Task remembered;
         boolean active;
         Window(int display,int user){this(display,user,true);}
         Window(int display,int user,boolean active){this.display=display;this.user=user;this.active=active;}
         @Override public int displayId(){return display;}
         @Override public int userId(){return user;}
+        @Override public boolean matchesRememberedTask(LiveWindowActivity.Task task) {
+            return remembered != null && remembered.id == task.id && remembered.token.equals(task.token);
+        }
         @Override public boolean isActive(){return active;}
         @Override public void setActive(boolean value){active=value;}
         @Override public Set<Object> inputTokens(){return tokens;}
@@ -175,6 +179,106 @@ public class LiveWindowActivityTest {
         assertFalse(call.active);assertEquals(Set.of(1,2,3),new LinkedHashSet<>(call.ids()));
         assertEquals(Set.of(firstInput,secondInput),call.tokens);
         assertFalse(first.active);assertFalse(second.active);assertTrue(untouched.active);
+    }
+
+    @Test public void watchersAreIdleWhenAnOpenFailedOrOnlyPausedPeersRemain() {
+        Window paused = new Window(10, 0, false);
+        Window active = new Window(11, 0);
+        assertFalse(LiveWindowActivity.hasActiveWindow(List.of()));
+        assertFalse(LiveWindowActivity.hasActiveWindow(List.of(paused)));
+        assertTrue(LiveWindowActivity.hasActiveWindow(List.of(paused, active)));
+        active.setActive(false);
+        assertFalse(LiveWindowActivity.hasActiveWindow(List.of(paused, active)));
+        paused.setActive(true);
+        assertTrue(LiveWindowActivity.hasActiveWindow(List.of(paused, active)));
+    }
+
+    @Test public void resumeUsesOneFreshSnapshotForAllHealthyDisplays() {
+        List<Window> windows = new ArrayList<>();
+        LiveWindowActivity.Task[] roots = new LiveWindowActivity.Task[4];
+        for (int i = 0; i < roots.length; i++) {
+            Window window = new Window(10 + i, i, false);
+            window.remembered = roots[i] = task(i + 1, 10 + i, i, i == 2);
+            windows.add(window);
+        }
+        Fake fake = new Fake(roots);
+        LiveWindowActivity.Result result = LiveWindowActivity.resume(windows, new int[]{10, 11, 12, 13},
+                fake, () -> fail("healthy displays must skip displacement queries"));
+        assertTrue(result.detail, result.success);
+        assertEquals(1, fake.snapshots);
+        assertEquals(List.of(1, 2, 3, 4), fake.calls.get(0).ids());
+        assertEquals(Set.of(roots[2].token), fake.calls.get(0).tokens);
+        assertTrue(windows.stream().allMatch(Window::isActive));
+    }
+
+    @Test public void missingOrChangedRootsRequireFreshSnapshotAfterReclaim() {
+        Window window = new Window(10, 0, false);
+        LiveWindowActivity.Task original = window.remembered = task(1, 10, 0, true);
+        LiveWindowActivity.Task replacement = task(3, 10, 0, true);
+        for (LiveWindowActivity.Task suspect : List.of(task(1, 11, 0), task(1, 10, 0),
+                new LiveWindowActivity.Task(1, 10, 128, original.token, true),
+                new LiveWindowActivity.Task(2, 10, 0, original.token, true),
+                new LiveWindowActivity.Task(1, 10, 0, null, true))) {
+            window.setActive(false);
+            window.tokens.clear();
+            Fake fake = new Fake(suspect);
+            LiveWindowActivity.Result result = LiveWindowActivity.resume(List.of(window), new int[]{10},
+                    fake, () -> fake.tasks.set(0, replacement));
+            assertTrue(result.detail, result.success);
+            assertEquals(2, fake.snapshots);
+            assertEquals(List.of(3), fake.calls.get(0).ids());
+            assertEquals(Set.of(replacement.token), window.tokens);
+        }
+    }
+
+    @Test public void failedRecheckDoesNotUseStaleRootsOrPartiallyRestore() {
+        Window first = new Window(10, 0, false), second = new Window(11, 0, false);
+        Fake fake = new Fake(first.remembered = task(1, 10, 0, true));
+        LiveWindowActivity.Result result = LiveWindowActivity.resume(List.of(first, second),
+                new int[]{10, 11}, fake, () -> fake.snapshotFailure = true);
+        assertFalse(result.success);
+        assertEquals(2, fake.snapshots);
+        assertTrue(fake.calls.isEmpty());
+        assertTrue(first.tokens.isEmpty());
+        assertFalse(first.active || second.active);
+    }
+
+    @Test public void unavailableFirstSnapshotFallsBackAndRevalidatesOwnership() {
+        Window window = new Window(10, 0, false);
+        Fake fake = new Fake(task(1, 10, 128, true));
+        fake.snapshotFailure = true;
+        LiveWindowActivity.Result result = LiveWindowActivity.resume(List.of(window), new int[]{10},
+                fake, () -> fake.snapshotFailure = false);
+        assertFalse(result.success);
+        assertEquals(2, fake.snapshots);
+        assertTrue(fake.calls.isEmpty());
+        assertTrue(window.tokens.isEmpty());
+        assertFalse(window.active);
+    }
+
+    @Test public void ambiguousDisplayRechecksAndRetainsAllOwnedRoots() {
+        Window window = new Window(10, 0, false);
+        LiveWindowActivity.Task first = window.remembered = task(1, 10, 0, true);
+        Fake fake = new Fake(first, task(2, 10, 0));
+        LiveWindowActivity.Result result = LiveWindowActivity.resume(List.of(window), new int[]{10},
+                fake, () -> fake.tasks.set(1, task(3, 10, 0)));
+        assertTrue(result.detail, result.success);
+        assertEquals(2, fake.snapshots);
+        assertEquals(List.of(1, 3), fake.calls.get(0).ids());
+        assertEquals(Set.of(first.token), fake.calls.get(0).tokens);
+    }
+
+    @Test public void resumeFailureKeepsOriginalRollbackAndDoesNotRetryDisplacement() {
+        Window window = new Window(10, 0, false);
+        Fake fake = new Fake(window.remembered = task(1, 10, 0, true));
+        fake.failures = 1;
+        LiveWindowActivity.Result result = LiveWindowActivity.resume(List.of(window), new int[]{10},
+                fake, () -> fail("do not reclaim after partial apply"));
+        assertFalse(result.success);
+        assertEquals(1, fake.snapshots);
+        assertEquals(2, fake.calls.size());
+        assertTrue(window.active);
+        assertEquals(fake.calls.get(0).tokens, fake.calls.get(1).tokens);
     }
 
     @Test public void mixedCurrentStatesStillChangeAsOneGroup(){
@@ -372,5 +476,128 @@ public class LiveWindowActivityTest {
         },()->operations[0]++);
         assertTrue(result.detail,result.success);assertEquals(1,operations[0]);assertEquals(0,factories[0]);
         assertArrayEquals(new int[0],result.resumedDisplays());
+    }
+
+    @Test public void resumeReportsAllEmptyDisplaysWithoutMutatingSurvivingWindows(){
+        Window alive=new Window(10,0,false),dead1=new Window(11,0,false),dead2=new Window(12,0,false);
+        Fake fake=new Fake(task(1,10,0));
+        LiveWindowActivity.Result result=LiveWindowActivity.resume(
+                List.of(alive,dead1,dead2),new int[]{10,11,12},fake,()->{});
+        assertFalse(result.success);
+        assertTrue(fake.calls.isEmpty());
+        assertArrayEquals(new int[]{11,12},result.emptyDisplays());
+        assertArrayEquals(new int[]{11,12},result.missingDisplays());
+        assertFalse(alive.active||dead1.active||dead2.active);
+    }
+
+    @Test public void backgroundRestoreSkipsEmptyDisplaysAndStillUnhidesSurvivingTasks(){
+        Window alive=new Window(10,0,false),dead=new Window(11,0,false);
+        LiveWindowActivity.Task focused=task(1,10,0,true);
+        Fake fake=new Fake(focused);
+        LiveWindowActivity.Result result=LiveWindowActivity.restoreForBackground(List.of(alive,dead),fake);
+        assertTrue(result.detail,result.success);
+        assertEquals(1,fake.calls.size());
+        assertTrue(fake.calls.get(0).active);
+        assertEquals(List.of(1),fake.calls.get(0).ids());
+        assertFalse(alive.active);
+        assertFalse(dead.active);
+
+        Fake allEmpty=new Fake();
+        LiveWindowActivity.Result emptyResult=LiveWindowActivity.restoreForBackground(List.of(dead),allEmpty);
+        assertTrue(emptyResult.detail,emptyResult.success);
+        assertTrue(allEmpty.calls.isEmpty());
+    }
+
+    @Test public void runResumedPropagatesEmptyDisplaysWhenPausedTaskDisappeared(){
+        Window dead=new Window(10,0,false);
+        Fake fake=new Fake();
+        int[] operations={0};
+        LiveWindowActivity.Result result=LiveWindowActivity.runResumed(List.of(dead),new int[]{10},()->fake,
+                ()->operations[0]++);
+        assertFalse(result.success);
+        assertEquals(0,operations[0]);
+        assertArrayEquals(new int[]{10},result.emptyDisplays());
+        assertArrayEquals(new int[]{10},result.missingDisplays());
+    }
+
+    @Test public void legacyEmptyDisplayParserMatchesOnlyExactPrefixForRequestedDisplay(){
+        assertArrayEquals(new int[]{11}, LiveWindowActivity.parseLegacyEmptyDisplays(
+                LiveWindowActivity.EMPTY_DISPLAY_PREFIX + "11", new int[]{10, 11}));
+        assertArrayEquals(new int[0], LiveWindowActivity.parseLegacyEmptyDisplays(
+                LiveWindowActivity.EMPTY_DISPLAY_PREFIX + "99", new int[]{10, 11}));
+        assertArrayEquals(new int[0], LiveWindowActivity.parseLegacyEmptyDisplays(
+                "窗口状态事务不可用：DeadObjectException", new int[]{10, 11}));
+        assertArrayEquals(new int[0], LiveWindowActivity.parseLegacyEmptyDisplays(
+                LiveWindowActivity.EMPTY_DISPLAY_PREFIX + "0", new int[]{0, 10}));
+        assertArrayEquals(new int[0], LiveWindowActivity.parseLegacyEmptyDisplays(
+                LiveWindowActivity.EMPTY_DISPLAY_PREFIX + "abc", new int[]{10}));
+        assertArrayEquals(new int[0], LiveWindowActivity.parseLegacyEmptyDisplays(null, new int[]{10}));
+    }
+
+    @Test public void resumeReportsMissingDisplaysWhenRootGoneOrActivityFinished(){
+        Window alive=new Window(10,0,false),gone=new Window(11,0,false),emptyTask=new Window(12,0,false);
+        LiveWindowActivity.Task liveTask=task(1,10,0,false);
+        LiveWindowActivity.Task finishedTask=new LiveWindowActivity.Task(2,12,0,new Object(),false,false);
+        Fake fake=new Fake(liveTask,finishedTask);
+        LiveWindowActivity.Result result=LiveWindowActivity.resume(
+                List.of(alive,gone,emptyTask),new int[]{10,11,12},fake,()->{});
+        assertFalse(result.success);
+        assertFalse(result.stateChanged);
+        assertArrayEquals(new int[]{11},result.emptyDisplays());
+        assertArrayEquals(new int[]{11,12},result.missingDisplays());
+        assertTrue(fake.calls.isEmpty());
+    }
+
+    @Test public void resumeNoOpMarksStateChangedFalseWhileActualChangeMarksTrue(){
+        Window window=new Window(10,0,false);
+        Fake fake=new Fake(task(1,10,0,false));
+        LiveWindowActivity.Result resumed=change(List.of(window),new int[]{10},true,fake);
+        assertTrue(resumed.success);
+        assertTrue(resumed.stateChanged);
+        assertArrayEquals(new int[]{10},resumed.changedDisplays());
+        LiveWindowActivity.Result noOp=change(List.of(window),new int[]{10},true,fake);
+        assertTrue(noOp.success);
+        assertFalse(noOp.stateChanged);
+        assertArrayEquals(new int[0],noOp.changedDisplays());
+    }
+
+    @Test public void mixedResumeBatchReportsOnlyDisplaysThatActuallyTransitioned(){
+        Window alreadyActive=new Window(10,0,true);
+        Window paused=new Window(11,0,false);
+        Fake fake=new Fake(task(1,10,0,false),task(2,11,0,false));
+        LiveWindowActivity.Result result=change(List.of(alreadyActive,paused),new int[]{10,11},true,fake);
+        assertTrue(result.success);
+        assertTrue(result.stateChanged);
+        assertArrayEquals(new int[]{11},result.changedDisplays());
+    }
+
+    @Test public void resolveEmptyDisplaysNeverFallsBackToLegacyPrefixWhenStructuredFieldsExist(){
+        String detail=LiveWindowActivity.EMPTY_DISPLAY_PREFIX+"12";
+        // Stale task only (no topActivity): missingDisplays=[12], emptyDisplays omitted or empty -> NOT empty.
+        assertArrayEquals(new int[0],LiveWindowActivity.resolveEmptyDisplays(
+                null,new int[]{12},detail,new int[]{10,12}));
+        assertArrayEquals(new int[0],LiveWindowActivity.resolveEmptyDisplays(
+                new int[0],new int[]{12},detail,new int[]{10,12}));
+        // Truly empty display only.
+        assertArrayEquals(new int[]{11},LiveWindowActivity.resolveEmptyDisplays(
+                new int[]{11},new int[]{11},LiveWindowActivity.EMPTY_DISPLAY_PREFIX+"11",new int[]{10,11}));
+        // Mixed batch: display 11 truly empty, display 12 stale task only.
+        assertArrayEquals(new int[]{11},LiveWindowActivity.resolveEmptyDisplays(
+                new int[]{11},new int[]{11,12},LiveWindowActivity.EMPTY_DISPLAY_PREFIX+"11",new int[]{10,11,12}));
+        // Legacy helper: neither structured field present -> parse exact prefix.
+        assertArrayEquals(new int[]{12},LiveWindowActivity.resolveEmptyDisplays(
+                null,null,detail,new int[]{10,12}));
+    }
+
+    @Test public void failedResumeThatCompensatesToActivePreservesChangedDisplays(){
+        Window alreadyActive=new Window(10,0,true);
+        Window paused=new Window(11,0,false);
+        Fake fake=new Fake(task(1,10,0,false),task(2,11,0,false));
+        fake.failures=1;
+        LiveWindowActivity.Result result=change(List.of(alreadyActive,paused),new int[]{10,11},true,fake);
+        assertFalse(result.success);
+        assertTrue(result.stateChanged);
+        assertArrayEquals(new int[]{11},result.changedDisplays());
+        assertTrue(paused.active);
     }
 }

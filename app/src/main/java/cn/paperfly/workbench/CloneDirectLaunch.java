@@ -11,22 +11,56 @@ import android.os.Process;
 import java.lang.reflect.Method;
 import java.util.function.BooleanSupplier;
 
-/** ZUI otherwise replaces even an explicit --user launch with its user picker on the owner profile. */
+/**
+ * Routes cold launches through IActivityTaskManager.startActivityAsUser on OEM ROMs (Lenovo ZUI
+ * and vivo/iQOO OriginOS) that otherwise intercept explicit --user am starts with a dual-app
+ * resolver dialog on the owner profile.
+ */
 @SuppressLint({"PrivateApi", "BlockedPrivateApi"})
-final class LenovoCloneLaunch {
-    private LenovoCloneLaunch() {}
-
-    // Only call after the engine has validated the requested user and public entry.
-    static boolean shouldRoute(String manufacturer, int owner, int target, BooleanSupplier hasClone) {
-        return "lenovo".equalsIgnoreCase(manufacturer) && target >= 0 && owner >= 0
-                && (target != owner || hasClone.getAsBoolean());
+final class CloneDirectLaunch {
+    enum Target {
+        NONE,
+        LENOVO_ZUI,
+        VIVO_ORIGINOS
     }
 
-    // The flag is a separate ZUI Intent field. Neither am start -f nor Intent.toUri carries it.
-    static void markUserSelected(Object intent) throws ReflectiveOperationException {
+    private CloneDirectLaunch() {}
+
+    // Only call after the engine has validated the requested user and public entry.
+    static Target routeFor(String manufacturer, String brand, int owner, int target, BooleanSupplier hasClone) {
+        if (target < 0 || owner < 0) return Target.NONE;
+        Target oem = oemTarget(manufacturer, brand);
+        if (oem == Target.NONE) return Target.NONE;
+        return (target != owner || hasClone.getAsBoolean()) ? oem : Target.NONE;
+    }
+
+    private static Target oemTarget(String manufacturer, String brand) {
+        if ("lenovo".equalsIgnoreCase(manufacturer)) return Target.LENOVO_ZUI;
+        if ("vivo".equalsIgnoreCase(manufacturer) || "iqoo".equalsIgnoreCase(manufacturer)
+                || "vivo".equalsIgnoreCase(brand) || "iqoo".equalsIgnoreCase(brand)) {
+            return Target.VIVO_ORIGINOS;
+        }
+        return Target.NONE;
+    }
+
+    // Marks the Intent so the OEM's clone interceptor treats the user choice as already resolved.
+    // Neither am start -f nor Intent.toUri carries these hidden OEM Intent fields.
+    static void markUserSelected(Target route, Object intent, int user) throws ReflectiveOperationException {
         Class<?> type = intent.getClass();
-        int flag = type.getField("ZUI_FLAG_NO_NEED_CHECK_CLONE").getInt(null);
-        type.getMethod("addZuiFlags", int.class).invoke(intent, flag);
+        if (route == Target.LENOVO_ZUI) {
+            int flag = type.getField("ZUI_FLAG_NO_NEED_CHECK_CLONE").getInt(null);
+            type.getMethod("addZuiFlags", int.class).invoke(intent, flag);
+            return;
+        }
+        if (route == Target.VIVO_ORIGINOS) {
+            type.getMethod("setTargetUserId", int.class).invoke(intent, user);
+            Object applied = type.getMethod("getTargetUserId").invoke(intent);
+            if (!(applied instanceof Integer) || (Integer) applied != user) {
+                throw new NoSuchMethodException("Intent.setTargetUserId did not persist userId=" + user);
+            }
+            return;
+        }
+        throw new IllegalArgumentException("Unsupported direct clone launch route: " + route);
     }
 
     static String callingPackage(int uid, String contextPackage) {
@@ -52,11 +86,11 @@ final class LenovoCloneLaunch {
         throw new IllegalStateException("系统未接受应用启动请求 (" + status + ")");
     }
 
-    static int submit(Object manager, String contextPackage, ComponentName launcher,
+    static int submit(Target route, Object manager, String contextPackage, ComponentName launcher,
             int user, int display, boolean additional) throws ReflectiveOperationException {
         Intent intent = Intent.makeMainActivity(launcher).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (additional) intent.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
-        markUserSelected(intent);
+        markUserSelected(route, intent, user);
         ActivityOptions options = ActivityOptions.makeBasic().setLaunchDisplayId(display);
         ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class)
                 .invoke(options, LiveLaunchPolicy.WINDOWING_MODE_FULLSCREEN);

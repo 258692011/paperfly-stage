@@ -16,6 +16,7 @@ public class LiveWindowActivityApiTest {
         assertSynchronizedInstanceMethod(type.getDeclaredMethod("reconcileStage",boolean.class));
         assertSynchronizedInstanceMethod(type.getDeclaredMethod("rebind",String.class,Class.forName("android.view.Surface")));
         assertSynchronizedInstanceMethod(type.getDeclaredMethod("remove",int.class));
+        assertSynchronizedInstanceMethod(type.getDeclaredMethod("releaseEmpty",int.class));
     }
 
     private static void assertSynchronizedInstanceMethod(java.lang.reflect.Method method){

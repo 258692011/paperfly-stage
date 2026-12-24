@@ -34,6 +34,17 @@ final class StageRefreshRatePolicy {
             videoClient = isVideoClient(packageName);
         }
 
+        // Updated with the rendered pose. Hidden surfaces may still send buffers.
+        private boolean contentVisible;
+        void setVisibility(boolean mainOrTile, boolean preview) {
+            boolean visible = mainOrTile || (preview && !videoClient);
+            if (visible != contentVisible) {
+                contentVisible = visible;
+                reset();
+            }
+        }
+        boolean visible() { return contentVisible; }
+
         void reset() {
             generation = -1;
         }

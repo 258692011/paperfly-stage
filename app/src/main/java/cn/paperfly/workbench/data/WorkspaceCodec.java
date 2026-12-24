@@ -5,6 +5,8 @@ import cn.paperfly.workbench.model.AppTarget;
 import cn.paperfly.workbench.model.DockEntry;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
 import cn.paperfly.workbench.model.MenuPreferences;
+import cn.paperfly.workbench.model.MenuSlotAction;
+import cn.paperfly.workbench.model.MenuSlots;
 import cn.paperfly.workbench.model.DesktopGestures;
 import cn.paperfly.workbench.model.ParallelLayoutPreferences;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
@@ -35,7 +37,8 @@ public final class WorkspaceCodec {
     private static final int GLOBAL_PINCH_SCOPE = 29;
     private static final int PARALLEL_DOCK_POSITION = 30;
     private static final int PARALLEL_LAYOUTS = 31;
-    public static final int SCHEMA_VERSION = PARALLEL_LAYOUTS;
+    private static final int CUSTOMIZATION_PREVIEW = 32;
+    public static final int SCHEMA_VERSION = 33;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -63,6 +66,16 @@ public final class WorkspaceCodec {
             if (layouts != root.has("parallelLayouts"))
                 throw new IllegalArgumentException("Unexpected parallel layout format");
             int definitionVersion = layoutPreview ? PARALLEL_LAYOUTS : version;
+            int menuVersion = version;
+            // Two independent previews wrote 32. The menu build used the 31 style format,
+            // the rail build used the 31 menu format. Use one format for ALL definitions,
+            // so mixed, partial and unrecognizable files cannot be silently rewritten.
+            if (version == CUSTOMIZATION_PREVIEW) {
+                if (root.getJSONObject("menuPreferences").has("menuSlots"))
+                    definitionVersion = PARALLEL_LAYOUTS;
+                else
+                    menuVersion = PARALLEL_LAYOUTS;
+            }
             List<WorkspaceDefinition> saved = new ArrayList<>();
             JSONArray items = root.getJSONArray("saved");
             for (int i = 0; i < items.length(); i++) saved.add(readDefinition(items.getJSONObject(i),definitionVersion));
@@ -71,7 +84,7 @@ public final class WorkspaceCodec {
             Object autoImport = version >= 12 ? root.get("autoImportRecentApps") : false;
             if (!(autoImport instanceof Boolean)) throw new IllegalArgumentException("Invalid automatic import setting");
             MenuPreferences menuPreferences = version >= 14
-                    ? readMenuPreferences(root.getJSONObject("menuPreferences"), version) : MenuPreferences.DEFAULT;
+                    ? readMenuPreferences(root.getJSONObject("menuPreferences"), menuVersion) : MenuPreferences.DEFAULT;
             if (version < 17) menuPreferences = menuPreferences.withRailKeepActive(false);
             ReloadAppPolicy reloadAppPolicy = version >= 18
                     ? ReloadAppPolicy.valueOf(requiredString(root, "reloadAppPolicy")) : ReloadAppPolicy.DEFAULT;
@@ -237,6 +250,9 @@ public final class WorkspaceCodec {
         boolean hasPinnedMenus = version >= PARALLEL_LAYOUTS || pinnedPreview;
         if (hasPinnedMenus != value.has("parallelMenusPinned"))
             throw new IllegalArgumentException("Unexpected parallel menu format");
+        boolean hasMenuSlots = version >= CUSTOMIZATION_PREVIEW;
+        if (hasMenuSlots != value.has("menuSlots"))
+            throw new IllegalArgumentException("Unexpected menu slots format");
         return new MenuPreferences(
                 requiredBoolean(value, "railKeepActive"),
                 requiredBoolean(value, "workspaceFullscreen"),
@@ -247,7 +263,26 @@ public final class WorkspaceCodec {
                 version >= 21 && requiredBoolean(value, "powerOverlay"),
                 readDockPosition(value, version),
                 hasPinnedMenus ? requiredBoolean(value, "parallelMenusPinned")
-                        : MenuPreferences.DEFAULT.parallelMenusPinned);
+                        : MenuPreferences.DEFAULT.parallelMenusPinned,
+                hasMenuSlots ? readMenuSlots(value.getJSONObject("menuSlots")) : MenuSlots.DEFAULT);
+    }
+
+    private MenuSlots readMenuSlots(JSONObject value) throws JSONException {
+        return new MenuSlots(
+                MenuSlotAction.valueOf(requiredString(value, "stageHeroLeft")),
+                MenuSlotAction.valueOf(requiredString(value, "stageHeroRight")),
+                MenuSlotAction.valueOf(requiredString(value, "parallelHeroLeft")),
+                MenuSlotAction.valueOf(requiredString(value, "parallelHeroRight")),
+                MenuSlotAction.valueOf(requiredString(value, "phoneSideAction")));
+    }
+
+    private JSONObject writeMenuSlots(MenuSlots slots) throws JSONException {
+        return new JSONObject()
+                .put("stageHeroLeft", slots.stageHeroLeft.name())
+                .put("stageHeroRight", slots.stageHeroRight.name())
+                .put("parallelHeroLeft", slots.parallelHeroLeft.name())
+                .put("parallelHeroRight", slots.parallelHeroRight.name())
+                .put("phoneSideAction", slots.phoneSideAction.name());
     }
 
     private boolean hasDockPosition(JSONObject menu) {
@@ -273,6 +308,7 @@ public final class WorkspaceCodec {
                 .put("screenOnMode", preferences.screenOnMode.name())
                 .put("powerOverlay", preferences.powerOverlay)
                 .put("parallelMenusPinned", preferences.parallelMenusPinned)
+                .put("menuSlots", writeMenuSlots(preferences.slots))
                 .put("parallelDockRight", preferences.dockPosition.right())
                 .put("parallelDockHeightPermille", preferences.dockPosition.heightPermille());
     }
@@ -281,6 +317,12 @@ public final class WorkspaceCodec {
         Object item = value.get(key);
         if (!(item instanceof Boolean)) throw new IllegalArgumentException("Expected boolean");
         return (Boolean) item;
+    }
+
+    private int requiredInt(JSONObject value, String key) throws JSONException {
+        Object item = value.get(key);
+        if (!(item instanceof Integer)) throw new IllegalArgumentException("Expected integer");
+        return (Integer) item;
     }
 
     private Map<String, WorkspaceLibrary.PortraitChoice> readPortraitChoices(JSONObject value) throws JSONException {
@@ -337,20 +379,52 @@ public final class WorkspaceCodec {
 
     private WorkspaceDefinition readDefinition(JSONObject value,int version) throws JSONException {
         JSONObject style = value.getJSONObject("style");
-        int cardMode=version>=9?style.getInt("cardMode"):version>=2&&style.getBoolean("compactCards")?WorkspaceStyle.CARDS_COMPACT:WorkspaceStyle.CARDS_DEFAULT;
+        int cardMode=version>=9?requiredInt(style,"cardMode"):version>=2&&style.getBoolean("compactCards")?WorkspaceStyle.CARDS_COMPACT:WorkspaceStyle.CARDS_DEFAULT;
         boolean topRailInPhonePortrait=version>=16?requiredBoolean(style,"topRailInPhonePortrait"):true;
         boolean railHidden=version>=20?requiredBoolean(style,"railHidden"):false;
         boolean topRail=version>=23?requiredBoolean(style,"topRail"):false;
         boolean bottomRail=version>=24?requiredBoolean(style,"bottomRail"):false;
         boolean bottomRailInPhonePortrait=version>=24?requiredBoolean(style,"bottomRailInPhonePortrait"):false;
+        int portraitRailDp = style.getInt("portraitRailDp");
+        int landscapeRailDp = style.getInt("landscapeRailDp");
+        float maxRailFraction = (float) style.getDouble("maxRailFraction");
+        int customPortraitRailDp = portraitRailDp;
+        int customLandscapeRailDp = landscapeRailDp;
+        int customPortraitHorizontalRailDp = WorkspaceStyle.DEFAULT_HORIZONTAL_RAIL_DP;
+        int customLandscapeHorizontalRailDp = WorkspaceStyle.DEFAULT_HORIZONTAL_RAIL_DP;
+        if (version >= CUSTOMIZATION_PREVIEW) {
+            customPortraitRailDp = requiredInt(style, "customPortraitRailDp");
+            customLandscapeRailDp = requiredInt(style, "customLandscapeRailDp");
+            customPortraitHorizontalRailDp = requiredInt(style, "customPortraitHorizontalRailDp");
+            customLandscapeHorizontalRailDp = requiredInt(style, "customLandscapeHorizontalRailDp");
+        } else {
+            if (cardMode == WorkspaceStyle.CARDS_CUSTOM)
+                throw new IllegalArgumentException("Invalid legacy card mode");
+            if (style.has("customPortraitRailDp") || style.has("customLandscapeRailDp")
+                    || style.has("customPortraitHorizontalRailDp") || style.has("customLandscapeHorizontalRailDp"))
+                throw new IllegalArgumentException("Unexpected custom rail dimensions");
+            if (!Float.isFinite(maxRailFraction) || maxRailFraction < .1f || maxRailFraction > .4f)
+                throw new IllegalArgumentException("Invalid rail dimensions");
+            boolean legacyCustomSlider = maxRailFraction >= .35f - .001f
+                    && (landscapeRailDp != WorkspaceStyle.DEFAULT_LANDSCAPE_RAIL_DP
+                    || portraitRailDp != WorkspaceStyle.DEFAULT_PORTRAIT_RAIL_DP);
+            if (legacyCustomSlider) {
+                if (cardMode == WorkspaceStyle.CARDS_DEFAULT) cardMode = WorkspaceStyle.CARDS_CUSTOM;
+                portraitRailDp = WorkspaceStyle.DEFAULT_PORTRAIT_RAIL_DP;
+                landscapeRailDp = WorkspaceStyle.DEFAULT_LANDSCAPE_RAIL_DP;
+                maxRailFraction = WorkspaceStyle.DEFAULT_MAX_RAIL_FRACTION;
+            }
+        }
         WorkspaceStyle preferences = new WorkspaceStyle(style.getInt("backgroundStart"), style.getInt("backgroundMiddle"),
-                style.getInt("backgroundEnd"), style.getInt("portraitRailDp"), style.getInt("landscapeRailDp"),
-                (float) style.getDouble("maxRailFraction"),version>=2&&style.getBoolean("railRight"),cardMode,
+                style.getInt("backgroundEnd"), portraitRailDp, landscapeRailDp,
+                maxRailFraction,version>=2&&style.getBoolean("railRight"),cardMode,
                 version>=2?(float)style.getDouble("primaryScale"):1f,version>=2?style.getString("backgroundUri"):"",
                 version>=3?(float)style.getDouble("aspectRatio"):0,version>=4&&style.getBoolean("wallpaperBackground"),
                 WorkspaceStyle.RailEdge.fromFlags(topRailInPhonePortrait,bottomRailInPhonePortrait),railHidden,
                 WorkspaceStyle.RailEdge.fromFlags(topRail,bottomRail),
-                version >= UNIFIED_PREFERENCES && requiredBoolean(style, "flatRail"));
+                version >= UNIFIED_PREFERENCES && requiredBoolean(style, "flatRail"),
+                customPortraitRailDp, customLandscapeRailDp,
+                customPortraitHorizontalRailDp, customLandscapeHorizontalRailDp);
         List<WorkspaceCard> cards = new ArrayList<>();
         JSONArray items = value.getJSONArray("cards");
         for (int i = 0; i < items.length(); i++) {
@@ -449,7 +523,11 @@ public final class WorkspaceCodec {
                 .put("wallpaperBackground",style.wallpaperBackground).put("topRailInPhonePortrait",style.topRailInPhonePortrait)
                 .put("flatRail",style.flatRail).put("railHidden",style.railHidden).put("topRail",style.topRail)
                 .put("bottomRail",style.railEdge==WorkspaceStyle.RailEdge.BOTTOM)
-                .put("bottomRailInPhonePortrait",style.phonePortraitEdge==WorkspaceStyle.RailEdge.BOTTOM);
+                .put("bottomRailInPhonePortrait",style.phonePortraitEdge==WorkspaceStyle.RailEdge.BOTTOM)
+                .put("customPortraitRailDp",style.customPortraitRailDp)
+                .put("customLandscapeRailDp",style.customLandscapeRailDp)
+                .put("customPortraitHorizontalRailDp",style.customPortraitHorizontalRailDp)
+                .put("customLandscapeHorizontalRailDp",style.customLandscapeHorizontalRailDp);
         JSONArray cards = new JSONArray();
         for (WorkspaceCard card : definition.cards) {
             JSONArray apps = new JSONArray();

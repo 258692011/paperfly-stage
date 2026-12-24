@@ -20,7 +20,8 @@ final class LiveTaskVisibility implements LiveWindowActivity.Backend {
     @Override public List<LiveWindowActivity.Task> snapshot()throws Exception{
         List<LiveWindowActivity.Task> result=new ArrayList<>();
         for (LiveTaskCompat.Root root : tasks.roots(true)) {
-            result.add(new LiveWindowActivity.Task(root.id, root.displayId, root.userId, root.token, root.focused));
+            result.add(new LiveWindowActivity.Task(
+                    root.id, root.displayId, root.userId, root.token, root.focused, root.topActivity != null));
         }
         return result;
     }

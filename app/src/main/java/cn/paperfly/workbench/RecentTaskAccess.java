@@ -172,14 +172,29 @@ final class RecentTaskAccess {
     boolean restoreMovedTask(ComponentName component, int taskId, Object token, int display,
                              LiveCanvasArea area, boolean remainHidden, int targetUser,
                              long[] revealAtNanos) throws Exception {
+        return restoreMovedTask(component, taskId, token, display, area, remainHidden, targetUser, revealAtNanos, false);
+    }
+    boolean restoreMovedTask(ComponentName component, int taskId, Object token, int display,
+                             LiveCanvasArea area, boolean remainHidden, int targetUser,
+                             long[] revealAtNanos, boolean hotPhysicalReturn) throws Exception {
+        return restoreMovedTask(component, taskId, token, display, area, remainHidden, targetUser,
+                revealAtNanos, hotPhysicalReturn, false);
+    }
+    boolean restoreMovedTask(ComponentName component, int taskId, Object token, int display,
+                             LiveCanvasArea area, boolean remainHidden, int targetUser,
+                             long[] revealAtNanos, boolean hotPhysicalReturn,
+                             boolean requireFocusedForeground) throws Exception {
         boolean requireToken = PlatformCapabilities.requiresStackToken(Build.VERSION.SDK_INT);
         if (taskId < 0 || (requireToken && token == null)) return false;
         LiveTaskCompat tasks = LiveTaskCompat.connect();
         LiveTaskCompat.Root source = standalone(tasks, component, taskId, targetUser);
         if (source == null || (requireToken && !token.equals(source.token)) || !tasks.rootsOnDisplay(display).isEmpty())
             return false;
-        restoreOnDisplay(tasks, component, source, display, area, true, remainHidden, targetUser, revealAtNanos);
-        return true;
+        if (requireFocusedForeground && (source.displayId != 0 || !source.visible || !source.focused)) {
+            return false;
+        }
+        return restoreOnDisplay(tasks, component, source, display, area, true, remainHidden, targetUser,
+                revealAtNanos, hotPhysicalReturn, requireFocusedForeground) >= 0;
     }
 
     /**
@@ -256,6 +271,15 @@ final class RecentTaskAccess {
                                  int display, LiveCanvasArea area, boolean requireEmpty, boolean remainHidden,
                                  int targetUser, long[] revealAtNanos)
             throws Exception {
+        return restoreOnDisplay(tasks, component, source, display, area, requireEmpty, remainHidden, targetUser,
+                revealAtNanos, false, false);
+    }
+
+    private int restoreOnDisplay(LiveTaskCompat tasks, ComponentName component, LiveTaskCompat.Root source,
+                                 int display, LiveCanvasArea area, boolean requireEmpty, boolean remainHidden,
+                                 int targetUser, long[] revealAtNanos, boolean hotPhysicalReturn,
+                                 boolean requireFocusedForeground)
+            throws Exception {
         // Keep the stopped task invisible through intermediate display configurations.
         // Only the final target configuration should be delivered when it becomes visible.
         checkUser();
@@ -263,6 +287,9 @@ final class RecentTaskAccess {
         if (!PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)) {
             LiveTaskCompat.Root fresh = standalone(tasks, component, id, targetUser);
             if (fresh == null) throw new IllegalStateException("接续前后台任务已变化");
+            if (requireFocusedForeground && (fresh.displayId != 0 || !fresh.visible || !fresh.focused)) {
+                return -1;
+            }
             if (requireEmpty && !tasks.rootsOnDisplay(display).isEmpty()) {
                 throw new IllegalStateException("接续前目标显示器已包含任务");
             }
@@ -279,10 +306,58 @@ final class RecentTaskAccess {
         boolean resetMagicWindowMode = LiveLaunchPolicy.isVendorMagicWindowMode(
                 source.windowingMode(), sourceModeName);
         LiveTaskTransaction transactions = new LiveTaskTransaction();
-        boolean moveThroughDisplay=area==null||requireEmpty||LiveCanvasPolicy.lenovoY700Gen4OnApi36(
-                Build.MANUFACTURER,Build.DEVICE,Build.VERSION.SDK_INT);
+        boolean lenovoY700 = LiveCanvasPolicy.lenovoY700Gen4OnApi36(
+                Build.MANUFACTURER, Build.DEVICE, Build.VERSION.SDK_INT);
+        boolean moveThroughDisplay=area==null||requireEmpty||lenovoY700;
         boolean transitionReveal = area == null && LiveCanvasPolicy.needsTaskRevealTransition(
                 Build.MANUFACTURER, Build.DEVICE, Build.VERSION.SDK_INT);
+        // When returning an already-visible physical handoff task directly to an active ordinary
+        // VirtualDisplay, avoid forcing setHidden(true) which pushes the app through onStop->onStart
+        // and triggers hot-start splash ads or feed reloads.
+        if (hotPhysicalReturn && source.visible && !remainHidden && area == null && !lenovoY700) {
+            checkUser();
+            LiveTaskCompat.Root fresh = standalone(tasks, component, id, targetUser);
+            if (fresh == null || !token.equals(fresh.token))
+                throw new IllegalStateException("接续前后台任务已变化");
+            if (requireFocusedForeground && (fresh.displayId != 0 || !fresh.visible || !fresh.focused)) {
+                return -1;
+            }
+            if (fresh.visible) {
+                if (requireEmpty && !tasks.rootsOnDisplay(display).isEmpty())
+                    throw new IllegalStateException("接续前目标显示器已包含任务");
+                if (!transitionReveal && revealAtNanos != null && revealAtNanos.length > 0) {
+                    revealAtNanos[0] = System.nanoTime();
+                }
+                tasks.moveRootToDisplay(fresh, display);
+                if (transitionReveal) {
+                    if (!awaitTaskArrival(tasks, display, id, targetUser, token, component)) {
+                        throw new IllegalStateException("移动后无法核实后台任务");
+                    }
+                }
+                if (resetMagicWindowMode) {
+                    try {
+                        Object resetTx = transactions.create();
+                        transactions.setWindowingModeIfSupported(
+                                resetTx, token, LiveLaunchPolicy.WINDOWING_MODE_UNDEFINED);
+                        transactions.apply(resetTx);
+                        android.util.Log.i("WorkbenchLive", "RESET_MAGIC_WINDOW task=" + id
+                                + " from=" + sourceModeName + " display=" + display);
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                        android.util.Log.w("WorkbenchLive", "Unable to reset magic-window mode for task=" + id,
+                                unavailable);
+                    }
+                }
+                if (transitionReveal) {
+                    if (revealAtNanos != null && revealAtNanos.length > 0) {
+                        revealAtNanos[0] = System.nanoTime();
+                    }
+                    transactions.show(token, true);
+                }
+                android.util.Log.i("WorkbenchLive", "RESTORE_HOT task=" + id + " display=" + display);
+                return id;
+            }
+        }
+        if (requireFocusedForeground) return -1;
         TaskRestore.run(new TaskRestore.Backend(){
             private boolean moved;
 
