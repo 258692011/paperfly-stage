@@ -53,11 +53,12 @@ public class CornerEntryPolicyTest {
         assertEquals(DesktopGestures.CORNER, DesktopGestures.ALL_GLOBAL_CORNER.inApps());
         assertEquals(DesktopGestures.PINCH, DesktopGestures.ALL_GLOBAL_PINCH.inApps());
         assertNull(app(DesktopGestures.GLOBAL_PINCH, "cn.paperfly.workbench"));
+        assertNull(app(DesktopGestures.GLOBAL_PINCH, "cn.paperfly.workbench.v2"));
     }
 
     @Test public void ignoresNonOwnerInvisibleOrAmbiguousTasksAndSystemPrompts() {
         DesktopGestures mode = DesktopGestures.ALL_GLOBAL_CORNER;
-        for (String pkg : new String[] {null, "", "android", "cn.paperfly.workbench", "com.android.systemui",
+        for (String pkg : new String[] {null, "", "android", "cn.paperfly.workbench", "cn.paperfly.workbench.v2", "com.android.systemui",
                 "com.google.android.permissioncontroller", "com.android.packageinstaller",
                 "com.android.credentialmanager"}) assertNull(app(mode, pkg));
         assertNull(CornerEntryPolicy.target(mode, -1, 0, 0, true, 1, 1, "app"));

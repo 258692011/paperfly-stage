@@ -15,6 +15,20 @@ final class AppListOrder {
         Mode(String label) { this.label = label; }
     }
 
+    /** Keep visible choices in place when only their pinyin search keys arrive. */
+    static List<AppCatalog.Entry> refreshIndex(List<AppCatalog.Entry> shown, List<AppCatalog.Entry> indexed) {
+        if (shown.size() != indexed.size()) return null;
+        Map<String, AppCatalog.Entry> byKey = new HashMap<>();
+        for (AppCatalog.Entry entry : indexed) byKey.put(entry.key, entry);
+        List<AppCatalog.Entry> updated = new ArrayList<>(shown.size());
+        for (AppCatalog.Entry entry : shown) {
+            AppCatalog.Entry next = byKey.remove(entry.key);
+            if (next == null) return null;
+            updated.add(next);
+        }
+        return updated;
+    }
+
     static List<AppCatalog.Entry> sorted(List<AppCatalog.Entry> entries, Mode mode,
                                          List<String> recent, Map<String, Long> installed) {
         Comparator<AppCatalog.Entry> byName = Comparator

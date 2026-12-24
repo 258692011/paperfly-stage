@@ -32,6 +32,13 @@ final class SplitDivider extends FrameLayout {
     private int active=-1;
     private final int[] origin=new int[2];
     private final int slop;
+    private int linkedBoundary=-1;
+
+    void setLinkedBoundary(int boundary){
+        if(linkedBoundary==boundary)return;
+        linkedBoundary=boundary;
+        for(Handle h:handles){h.describe();h.invalidate();}
+    }
 
     SplitDivider(Context context,Actions actions){
         super(context);this.actions=actions;slop=ViewConfiguration.get(context).getScaledTouchSlop();setWillNotDraw(false);setClipChildren(false);setClipToPadding(false);
@@ -71,8 +78,7 @@ final class SplitDivider extends FrameLayout {
                 handle.lastActive=isActive;handle.lastHorizontal=horizontal;handleChanged=true;
             }
             if(handle.getContentDescription()==null){
-                handle.setContentDescription("第 "+(i+1)+" 和第 "+(i+2)+" 个应用的分隔条：拖动调比例，轻点管理窗口");
-                handle.setTooltipText("拖动调比例 · 轻点管理窗口");
+                handle.describe();
             }
             if(handleChanged){handle.invalidate();anyChanged=true;}
         }
@@ -99,8 +105,13 @@ final class SplitDivider extends FrameLayout {
         boolean lastActive;
         boolean lastHorizontal;
         Handle(Context context,int index){super(context);this.index=index;setFocusable(true);setOnClickListener(v->{if(card!=null&&index+1<card.apps.size())actions.edit(card,index,horizontal,this);});}
+        void describe(){
+            String hint=index==linkedBoundary?"同步滑动已开启，轻点管理":"拖动调比例，轻点管理窗口";
+            setContentDescription("第 "+(index+1)+" 和第 "+(index+2)+" 个应用的分隔条，"+hint);
+            setTooltipText(hint);
+        }
         @Override protected void onDraw(Canvas canvas){
-            paint.setColor(index==active?WorkbenchUi.ACCENT:0xddffffff);float x=getWidth()/2f,y=getHeight()/2f;
+            paint.setColor(index==linkedBoundary?StageScrollLink.HIGHLIGHT:index==active?WorkbenchUi.ACCENT:0xddffffff);float x=getWidth()/2f,y=getHeight()/2f;
             canvas.drawRoundRect(x-dp(horizontal?2:22),y-dp(horizontal?22:2),x+dp(horizontal?2:22),y+dp(horizontal?22:2),dp(2),dp(2),paint);
         }
         @Override public boolean performClick(){super.performClick();return true;}

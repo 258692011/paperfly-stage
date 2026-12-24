@@ -31,10 +31,6 @@ final class RailLazyLoadPolicy {
         return autoLoad ? "正在打开 · 轻点优先加载" : "点按打开";
     }
 
-    static int clearPendingSelection(int pendingSelection, int failedWindowId) {
-        return pendingSelection == failedWindowId ? -1 : pendingSelection;
-    }
-
     static boolean describesDeferred(boolean visible, boolean side, boolean openedOrLoading, boolean available) {
         return visible && side && !openedOrLoading && available;
     }

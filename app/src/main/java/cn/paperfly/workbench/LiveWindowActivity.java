@@ -12,7 +12,7 @@ final class LiveWindowActivity {
     interface Window {
         int displayId();
         int userId();
-        boolean matchesRememberedTask(Task task);
+        default boolean matchesRememberedTask(Task task) { return false; }
         boolean isActive();
         void setActive(boolean active);
         Set<Object> inputTokens();
@@ -63,14 +63,18 @@ final class LiveWindowActivity {
         final boolean success;
         final String detail;
         final boolean stateChanged;
+        final int emptyDisplay;
         private final int[] resumed;
         private final int[] empty;
         private final int[] missing;
         private final int[] changed;
-        Result(boolean success,String detail){this(success,detail,new int[0],new int[0],new int[0],new int[0],success);}
-        Result(boolean success,String detail,int[] resumed){this(success,detail,resumed,new int[0],new int[0],new int[0],success);}
+        Result(boolean success,String detail){this(success,detail,new int[0],new int[0],new int[0],new int[0],success,-1);}
+        Result(boolean success,String detail,int[] resumed){this(success,detail,resumed,new int[0],new int[0],new int[0],success,-1);}
         Result(boolean success,String detail,int[] resumed,int[] empty,int[] missing,int[] changed,boolean stateChanged){
-            this.success=success;this.detail=detail;this.stateChanged=stateChanged;
+            this(success,detail,resumed,empty,missing,changed,stateChanged,-1);
+        }
+        Result(boolean success,String detail,int[] resumed,int[] empty,int[] missing,int[] changed,boolean stateChanged,int emptyDisplay){
+            this.success=success;this.detail=detail;this.stateChanged=stateChanged;this.emptyDisplay=emptyDisplay;
             this.resumed=resumed==null?new int[0]:resumed.clone();
             this.empty=empty==null?new int[0]:empty.clone();
             this.missing=missing==null?new int[0]:missing.clone();
@@ -103,7 +107,7 @@ final class LiveWindowActivity {
             Result changed;
             try{changed=setActive(windows,resumed,true,backendFactory.create());}
             catch(Exception|LinkageError error){return new Result(false,"窗口状态事务不可用："+describe(error));}
-            if(!changed.success)return new Result(false,changed.detail,new int[0],changed.emptyDisplays(),changed.missingDisplays(),new int[0],false);
+            if(!changed.success)return new Result(false,changed.detail,new int[0],changed.emptyDisplays(),changed.missingDisplays(),new int[0],false,changed.emptyDisplay);
         }
         try{operation.run();}
         catch(Exception error){return new Result(false,describe(error),resumed);}
@@ -272,7 +276,9 @@ final class LiveWindowActivity {
                 if(emptyList!=null)for(int i=0;i<empty.length;i++)empty[i]=emptyList.get(i);
                 int[] missing=new int[missingList.size()];
                 for(int i=0;i<missing.length;i++)missing[i]=missingList.get(i);
-                return new Result(false,EMPTY_DISPLAY_PREFIX+missing[0],new int[0],empty,missing,new int[0],false);
+                int singleEmpty=active&&requested.size()==1&&empty.length==1&&snapshot!=null&&!snapshot.isEmpty()
+                        ?empty[0]:-1;
+                return new Result(false,EMPTY_DISPLAY_PREFIX+missing[0],new int[0],empty,missing,new int[0],false,singleEmpty);
             }
             List<Window> surviving=new ArrayList<>();
             for(Window window:selectedWindows)if(populated.contains(window.displayId()))surviving.add(window);

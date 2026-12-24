@@ -15,7 +15,7 @@ import java.util.UUID;
 /** Loaded from the installed APK by an authorized ADB shell or Root manager. */
 @SuppressLint({"PrivateApi", "BlockedPrivateApi"})
 public final class StandaloneServer {
-    private static final String APP = "cn.paperfly.workbench";
+    private static final String APP = BuildConfig.APPLICATION_ID;
     private static final String ROOT_TAG = "WorkbenchRoot";
     private static final long ROOT_ATTACH_LIMIT_MS = 35000;
     public static void main(String[] args) {
@@ -31,7 +31,7 @@ public final class StandaloneServer {
             try { android.system.Os.setsid(); }
             catch(android.system.ErrnoException alreadyLeader) { System.out.println("Session detach: "+alreadyLeader.errno); }
             android.os.Process.class.getMethod("setArgV0", String.class)
-                    .invoke(null, root ? "paperfly_workbench_root" : "paperfly_workbench_server");
+                    .invoke(null, root ? "paperfly_workbench_v2_root" : "paperfly_workbench_v2_server");
             Looper.prepareMainLooper();
             Context context = PrivilegedServiceContext.create(true);
             if (!root) ServerValidation.attach(context);

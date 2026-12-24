@@ -1,0 +1,287 @@
+package cn.paperfly.workbench;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public final class SpatialCanvasSessionTest {
+    private final SpatialCanvasSession s = new SpatialCanvasSession();
+
+    @Test public void mapNeedsBothAProjectedViewportAndRoomInsideItsPadding() {
+        assertEquals(0f, s.mapScale(180, 120), 0f);
+        s.viewport(1400, 1000);
+        s.project(false);
+        assertEquals(.1f, s.mapScale(140, 120), .0001f);
+        assertEquals(0f, s.mapScale(0, 120), 0f);
+        assertEquals(0f, s.mapScale(180, -2), 0f);
+        s.mapBottom = s.mapTop;
+        assertEquals(0f, s.mapScale(180, 120), 0f);
+    }
+    private void settle() {
+        int frames = 0;
+        while (s.step(.016)) assertTrue(++frames < 120);
+        s.project(false);
+    }
+
+    @Test public void temporaryZoomPreservesManualViewAndNeverRestoresClosedTiles() {
+        s.viewport(1500, 900);
+        s.put("a", "a", 1600, 900);
+        s.put("b", "b", 1600, 900);
+        s.fly(260, 50, .82f, false);
+        s.rememberView(false);
+        s.align("b", true);
+        settle();
+        assertTrue(s.canRestore());
+        s.rememberView(true);
+        s.remove("b");
+        s.viewport(900, 1500);
+        assertFalse(s.restoreView(true));
+        settle();
+        assertEquals("a", s.focusedId());
+        assertEquals(260, s.centerX(), .01);
+        assertEquals(50, s.centerY(), .01);
+        assertEquals(.82, s.zoom(), .001);
+        assertEquals(1, s.size());
+        assertFalse(s.canRestore());
+        s.rememberView(false);
+        s.reset();
+        assertFalse(s.canRestore());
+    }
+
+    @Test public void temporaryZoomRecomputesAutomaticFitOnRotationAndHandlesMissingFocus() {
+        s.viewport(1500, 900);
+        s.put("a", "a", 1600, 900);
+        s.put("b", "b", 900, 1600);
+        s.align("a", false);
+        s.rememberView(false);
+        s.align("b", false);
+        s.viewport(900, 1500);
+        assertFalse(s.restoreView(false));
+        s.project(false);
+        assertTrue(s.get("a").hit(450, 750));
+        assertEquals(819, s.get("a").right - s.get("a").left, .1);
+        s.rememberView(false);
+        s.remove("a");
+        assertTrue(s.restoreView(false));
+        assertNull(s.get("a"));
+        assertEquals("b", s.focusedId());
+    }
+
+    @Test public void panAndPinchPreserveTheWorldPointEvenWhenClamped() {
+        s.viewport(1280, 800);
+        float x = s.worldX(226), y = s.worldY(626);
+        s.gesture(226, 626, 178, 300, 25);
+        assertEquals(SpatialCanvasSession.MAX_ZOOM, s.zoom(), .001);
+        assertEquals(x, s.worldX(178), .001);
+        assertEquals(y, s.worldY(300), .001);
+        s.gesture(178, 300, 400, 500, .0001f);
+        assertEquals(SpatialCanvasSession.MIN_ZOOM, s.zoom(), .001);
+        assertEquals(x, s.worldX(400), .001);
+        assertEquals(y, s.worldY(500), .001);
+        s.gesture(0, 0, 1, 1, Float.NaN);
+        assertTrue(Float.isFinite(s.centerX()));
+    }
+
+    @Test public void prepareNearEdgeButSleepAfterSettlingAndDebounceBirdsEye() {
+        s.viewport(1000, 1000);
+        s.put("a", "a", 1000, 900);
+        s.put("b", "b", 1000, 900);
+        assertTrue(s.project(false));
+        assertFalse(s.project(false));
+        assertTrue(s.isVisible("a"));
+        assertFalse(s.active("b"));
+        assertTrue(s.project(true));
+        assertTrue(s.active("b"));
+        assertFalse(s.isVisible("b"));
+        assertTrue(s.project(false));
+        assertFalse(s.active("b"));
+        s.fly(0, 0, .4f, false);
+        s.project(false);
+        assertTrue(s.isVisible("b"));
+        assertFalse(s.active("a"));
+        assertFalse(s.active("b"));
+        s.fly(0, 0, .5f, false);
+        s.project(true);
+        assertTrue(s.preview());
+        s.fly(0, 0, .6f, false);
+        s.project(true);
+        assertFalse(s.preview());
+        assertTrue(s.active("a"));
+    }
+
+    @Test public void dragAndResizeAreCameraRelativeAndKeepAspectAndOrigin() {
+        s.viewport(1000, 2000);
+        SpatialCanvasSession.Tile a = s.put("a", "a", 810, 1080);
+        s.fly(0, 0, 1.25f, false);
+        s.project(false);
+        float left = a.left, top = a.top;
+        s.drag(a, -203, 402, false);
+        s.drag(a, 70, 80, true);
+        s.project(false);
+        assertEquals(left - 203, a.left, .001);
+        assertEquals(top + 402, a.top, .001);
+        assertEquals(.75, a.width / a.height, .0001);
+        s.drag(a, -9999, -9999, true);
+        assertTrue(a.width > 0 && a.height > 0);
+        assertSame(a, s.put("a", "new", 300, 400));
+        assertEquals("new", a.title);
+    }
+
+    @Test public void dozensOfAppsReorderRecenterAndRecoverAfterRotation() {
+        s.viewport(1800, 1000);
+        for (int i = 0; i < 42; i++) s.put("a" + i, "", 2400, 1080);
+        s.fitBoard();
+        settle();
+        assertTrue(s.preview());
+        for (int i = 0; i < s.size(); i++) {
+            assertTrue(s.at(i).visible);
+            assertFalse(s.at(i).active);
+        }
+        s.align("a37", true);
+        settle();
+        assertEquals("a37", s.at(41).id);
+        assertTrue(s.active("a37"));
+        assertFalse(s.active("a0"));
+        s.viewport(1000, 1800);
+        s.project(false);
+        assertTrue(s.get("a37").hit(500, 900));
+        assertTrue(s.get("a37").left >= 0 && s.get("a37").right <= 1000);
+        s.remove("a37");
+        assertNotEquals("a37", s.focusedId());
+        assertEquals(41, s.size());
+        for (int i = 0; i < s.size(); i++) assertEquals(i, s.at(i).z);
+        s.reset();
+        s.put("new", "new", 400, 600);
+        s.project(false);
+        assertTrue(s.active("new"));
+    }
+
+    @Test public void birdViewFitsAcrossRotationAndManualPanIsPreserved() {
+        s.viewport(1800, 1000);
+        for (int i = 0; i < 5; i++) s.put("w" + i, "", 1600, 900);
+        s.fitBoard();
+        settle();
+        s.viewport(1000, 1800);
+        s.project(false);
+        for (int i = 0; i < s.size(); i++) {
+            SpatialCanvasSession.Tile tile = s.at(i);
+            assertTrue(tile.left >= 0 && tile.right <= 1000 && tile.top >= 0 && tile.bottom <= 1800);
+            assertFalse(tile.active);
+        }
+        s.gesture(280, 430, 500, 630, 1.1f);
+        float x = s.centerX(), y = s.centerY(), zoom = s.zoom();
+        s.viewport(1800, 1000);
+        assertEquals(x, s.centerX(), .001);
+        assertEquals(y, s.centerY(), .001);
+        assertEquals(zoom, s.zoom(), .001);
+    }
+
+    @Test public void birdViewCanIncludeDistantClusters() {
+        s.viewport(1000, 1000);
+        s.put("here", "", 1000, 1000);
+        s.put("distant", "", 1000, 1000);
+        s.place("distant", 55000, -130000);
+        s.fitBoard();
+        settle();
+        assertTrue(s.preview());
+        assertTrue(s.isVisible("here") && s.isVisible("distant"));
+        assertFalse(s.active("here") || s.active("distant"));
+    }
+
+    @Test public void mapDragInsideViewportPreservesHandleAndStaysLinearPastEdge() {
+        s.viewport(1400, 1000);
+        for (int i = 0; i < 4; i++) s.put("w" + i, "", 1600, 900);
+        s.fly(-200, 100, 1f, false);
+        s.project(false);
+        float scale = s.mapScale(200, 120);
+        assertTrue(scale > 0f);
+        float originX = 1100f - scale * (s.mapLeft + s.mapRight) * .5f;
+        float originY = 100f - scale * (s.mapTop + s.mapBottom) * .5f;
+
+        // Grab inside the viewport rectangle, slightly off its center.
+        float startX = originX + (s.centerX() + 180f) * scale;
+        float startY = originY + (s.centerY() - 90f) * scale;
+        assertTrue(s.beginMapDrag(startX, startY, originX, originY, scale));
+
+        // Drag far beyond the minimap bounds while live projection expands mapRight/mapBottom.
+        assertTrue(s.dragMap(startX + 400f, startY - 250f));
+        s.project(true);
+        assertEquals(-200f + 400f / scale, s.centerX(), .01f);
+        assertEquals(100f - 250f / scale, s.centerY(), .01f);
+        assertEquals(1f, s.zoom(), .0001f);
+
+        // Continue dragging further without runaway feedback from updated map bounds.
+        assertTrue(s.dragMap(startX + 600f, startY - 250f));
+        s.project(true);
+        assertEquals(-200f + 600f / scale, s.centerX(), .01f);
+
+        // Returning to the starting pointer coordinate returns to the exact starting camera.
+        assertTrue(s.dragMap(startX, startY));
+        assertEquals(-200f, s.centerX(), .01f);
+        assertEquals(100f, s.centerY(), .01f);
+
+        s.endMapDrag();
+        assertFalse(s.dragMap(startX + 50f, startY));
+    }
+
+    @Test public void mapDragOutsideViewportPansSmoothlyWithoutJumpAndGuardsInvalidState() {
+        s.viewport(1400, 1000);
+        for (int i = 0; i < 5; i++) s.put("w" + i, "", 1600, 900);
+        s.fly(-940, 0, .9f, false);
+        s.project(false);
+        float scale = s.mapScale(200, 120);
+        float originX = 1100f - scale * (s.mapLeft + s.mapRight) * .5f;
+        float originY = 100f - scale * (s.mapTop + s.mapBottom) * .5f;
+
+        // Invalid scales or non-finite inputs never arm a drag.
+        assertFalse(s.beginMapDrag(1100, 100, originX, originY, 0f));
+        assertFalse(s.beginMapDrag(1100, 100, originX, originY, Float.NaN));
+        assertFalse(s.dragMap(1120, 100));
+
+        // Starting outside the current viewport frame pans strictly along the drag vector without jumping.
+        float startX = originX + 940f * scale;
+        float startY = originY + 940f * scale;
+        assertTrue(s.beginMapDrag(startX, startY, originX, originY, scale));
+        assertTrue(s.dragMap(startX - 30f, startY + 15f));
+        assertEquals(-940f - 30f / scale, s.centerX(), .01f);
+        assertEquals(0f + 15f / scale, s.centerY(), .01f);
+        assertEquals(.9f, s.zoom(), .0001f);
+        assertFalse(s.dragMap(Float.NaN, startY));
+
+        // Viewport size changes (e.g. rotation) and reset invalidate any active minimap drag or tap.
+        s.viewport(1000, 1400);
+        assertFalse(s.dragMap(startX + 40f, startY));
+        assertFalse(s.tapMap(startX, startY));
+        assertTrue(s.beginMapDrag(startX, startY, originX, originY, scale));
+        s.reset();
+        assertFalse(s.dragMap(startX + 40f, startY));
+        assertFalse(s.tapMap(startX, startY));
+    }
+
+    @Test public void mapTapSpringsToFrozenProjectionAndRejectsStaleTouchAfterResize() {
+        s.viewport(1400, 1000);
+        for (int i = 0; i < 4; i++) s.put("w" + i, "", 1600, 900);
+        s.fly(-300, -100, .8f, false);
+        s.project(false);
+        float scale = s.mapScale(200, 120);
+        float originX = 1100f - scale * (s.mapLeft + s.mapRight) * .5f;
+        float originY = 100f - scale * (s.mapTop + s.mapBottom) * .5f;
+
+        // Normal tap: DOWN freezes projection, UP springs smoothly to tapped world coordinate.
+        float tapX = originX + 520f * scale;
+        float tapY = originY + 310f * scale;
+        assertTrue(s.beginMapDrag(tapX, tapY, originX, originY, scale));
+        assertTrue(s.tapMap(tapX, tapY));
+        s.endMapDrag();
+        settle();
+        assertEquals(520f, s.centerX(), .1f);
+        assertEquals(310f, s.centerY(), .1f);
+        assertEquals(.8f, s.zoom(), .0001f);
+
+        // Stale tap across orientation/size change: DOWN -> viewport resize -> UP must not jump.
+        assertTrue(s.beginMapDrag(tapX - 80f, tapY - 40f, originX, originY, scale));
+        s.viewport(1000, 1400);
+        assertFalse(s.tapMap(tapX - 80f, tapY - 40f));
+        assertEquals(520f, s.centerX(), .1f);
+        assertEquals(310f, s.centerY(), .1f);
+    }
+}

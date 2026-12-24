@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "cn.paperfly.workbench.harmony",
+    "vendor": "paperfly",
+    "versionCode": 2,
+    "versionName": "0.2.0",
+    "icon": "$media:workbench_icon",
+    "label": "$string:app_name"
+  }
+}

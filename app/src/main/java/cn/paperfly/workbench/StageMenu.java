@@ -17,6 +17,7 @@ import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import cn.paperfly.workbench.model.MenuSlots;
+import cn.paperfly.workbench.model.WorkspaceMode;
 import cn.paperfly.workbench.model.WorkspaceStyle;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,7 +25,8 @@ import java.util.List;
 /** Visual Control Center menu with live in-place layout/ratio controls and explicit state clarity. */
 final class StageMenu {
     interface Actions {
-        void multitask();
+        void switchMode();
+        void scenes();
         void freeform();
         void railActivity();
         boolean parallelMenusPinned();
@@ -53,15 +55,23 @@ final class StageMenu {
         default int customRailMaxDp(boolean horizontal) {
             return horizontal ? WorkspaceStyle.MAX_CUSTOM_HORIZONTAL_RAIL_DP : WorkspaceStyle.MAX_CUSTOM_SIDE_RAIL_DP;
         }
+        default void openOnPhysicalDisplay() {}
         void pairAxis();
+        default void hyperArrange() {}
+        default void spatialSettings() {}
+        default void desktopSettings() {}
+        default void openCanvasOverview() {}
+        default void openCanvasLayout() {}
         void focusWorkbench();
         void replaceTile();
         default void moreSettings() {}
         void dock();
+        int transferShelfCount();
+        void transferShelf();
         void keepScreenOn();
         void powerOverlay();
         void shortcuts();
-        void openOnPhysicalDisplay();
+        default void externalDisplay() {}
         void back();
         void fullscreen();
         void combinations();
@@ -77,6 +87,45 @@ final class StageMenu {
     private static final Object POWER_CHIP_TAG = new Object();
     private static final Object POWER_VALUE_TAG = new Object();
     private static StageMenuPresentation.DirectTab lastDirectTab = StageMenuPresentation.DirectTab.RAIL;
+
+    static final class SliderDragController {
+        enum ProgressAction { IGNORE, UPDATE_LABEL_ONLY, PREVIEW, COMMIT }
+
+        private boolean dragging;
+        private boolean cancelled;
+
+        boolean isDragging() { return dragging; }
+
+        void onTouchDown() { cancelled = false; }
+
+        void onTouchCancel() { cancelled = true; }
+
+        void onStartTracking() {
+            cancelled = false;
+            dragging = true;
+        }
+
+        boolean cancelActiveDrag() {
+            if (!dragging) return false;
+            dragging = false;
+            cancelled = true;
+            return true;
+        }
+
+        ProgressAction onProgressChanged(boolean syncing, boolean fromUser) {
+            if (syncing) return ProgressAction.IGNORE;
+            if (fromUser && cancelled) return ProgressAction.IGNORE;
+            if (!fromUser) return ProgressAction.UPDATE_LABEL_ONLY;
+            return dragging ? ProgressAction.PREVIEW : ProgressAction.COMMIT;
+        }
+
+        boolean onStopTracking() {
+            boolean shouldCommit = dragging && !cancelled;
+            dragging = false;
+            cancelled = false;
+            return shouldCommit;
+        }
+    }
 
     private static final class TabButton {
         final StageMenuPresentation.DirectTab tab;
@@ -143,10 +192,8 @@ final class StageMenu {
         boolean dragPortrait;
         int dragCustomMin = WorkspaceStyle.MIN_CUSTOM_SIDE_RAIL_DP;
         int dragCustomMax = WorkspaceStyle.MAX_CUSTOM_SIDE_RAIL_DP;
-        boolean draggingCustom;
-        boolean draggingScale;
-        boolean customDragCancelled;
-        boolean scaleDragCancelled;
+        final SliderDragController customDrag = new SliderDragController();
+        final SliderDragController scaleDrag = new SliderDragController();
         boolean syncingSliders;
 
         DirectStyleBinding(WorkbenchDialog dialog, Actions actions,
@@ -185,23 +232,15 @@ final class StageMenu {
         }
 
         void cancelActiveSliderPreview(Context c) {
-            boolean hadDrag = draggingCustom || draggingScale;
-            if (!hadDrag) return;
-            if (draggingCustom) {
-                draggingCustom = false;
-                customDragCancelled = true;
-                customDrawer.setBackground(WorkbenchUi.field(c, 11));
-            }
-            if (draggingScale) {
-                draggingScale = false;
-                scaleDragCancelled = true;
-                scaleDrawer.setBackground(WorkbenchUi.field(c, 11));
-            }
+            boolean cancelledCustom = customDrag.cancelActiveDrag();
+            boolean cancelledScale = scaleDrag.cancelActiveDrag();
+            if (!cancelledCustom && !cancelledScale) return;
+            if (cancelledCustom) customDrawer.setBackground(WorkbenchUi.field(c, 11));
+            if (cancelledScale) scaleDrawer.setBackground(WorkbenchUi.field(c, 11));
             dialog.setPreviewPeek(false, null);
             actions.cancelStylePreview();
         }
 
-        // Only the slider is visible during a drag. Refresh the hidden summaries at commit/cancel.
         private static String railLabel(int dp) { return dp + " dp"; }
         private static String scaleLabel(int percent) { return percent + "%"; }
 
@@ -226,10 +265,10 @@ final class StageMenu {
             boolean tiltEnabled = !hidden && card != StageMenuPresentation.CardStyleOption.ICONS;
             boolean customVisible = !hidden && card == StageMenuPresentation.CardStyleOption.CUSTOM;
 
-            if (draggingCustom && (horiz != dragHorizontal || portrait != dragPortrait || !customVisible)) {
+            if (customDrag.isDragging() && (horiz != dragHorizontal || portrait != dragPortrait || !customVisible)) {
                 cancelActiveSliderPreview(c);
                 style = actions.currentStyle();
-            } else if (draggingScale && fullscreen) {
+            } else if (scaleDrag.isDragging() && fullscreen) {
                 cancelActiveSliderPreview(c);
                 style = actions.currentStyle();
             }
@@ -266,7 +305,7 @@ final class StageMenu {
                 customDrawer.setVisibility(nextCustomVis);
                 layoutHeightChanged = true;
             }
-            if (customVisible && !draggingCustom) {
+            if (customVisible && !customDrag.isDragging()) {
                 boolean adjustable = customMax > customMin;
                 customTitle.setText(horiz ? "主窗 / 顶底栏分隔" : "主窗 / 侧栏分隔");
                 customValue.setText(railText);
@@ -309,7 +348,7 @@ final class StageMenu {
             scaleDrawer.setAlpha(fullscreen ? .42f : 1f);
             scaleSlider.setEnabled(!fullscreen);
             scaleReset.setEnabled(!fullscreen);
-            if (!draggingScale) {
+            if (!scaleDrag.isDragging()) {
                 scaleValue.setText(scaleText);
                 scaleReset.setVisibility(!fullscreen && scalePct != 100 ? View.VISIBLE : View.GONE);
                 syncingSliders = true;
@@ -408,29 +447,37 @@ final class StageMenu {
     static WorkbenchDialog create(Activity activity, View anchor, String app, String memory,
                                   String powerSummary, int powerColor, boolean fullscreen,
                                   boolean multiMember, boolean railActive,
-                                  boolean cardCommands, boolean parallelMode, boolean showPairAxis,
+                                  boolean cardCommands, WorkspaceMode mode, boolean showPairAxis,
                                   ScreenOnMode screenOnMode, boolean powerOverlay, WorkspaceStyle style,
                                   boolean supportsTopRail, Actions actions) {
+        WorkspaceMode resolved = mode == null ? WorkspaceMode.DEFAULT : mode;
+        WorkspaceModeSpec modeSpec = WorkspaceModeSpec.of(resolved);
         boolean hasApp = app != null;
+        boolean nonStage = resolved != WorkspaceMode.STAGE;
+        boolean parallelMode = resolved == WorkspaceMode.PARALLEL;
         StageMenuPresentation presentation = new StageMenuPresentation(
                 hasApp, multiMember, fullscreen, railActive, android.os.Build.VERSION.SDK_INT, cardCommands,
-                parallelMode, showPairAxis, screenOnMode, powerOverlay, actions.parallelMenusPinned(), style, supportsTopRail,
+                resolved, showPairAxis, screenOnMode, powerOverlay, actions.parallelMenusPinned(), style, supportsTopRail,
                 actions.menuSlots(), actions.isDockVisible());
-        String surfaceTitle = parallelMode ? "多任务" : "工作台";
+        String surfaceTitle = nonStage ? modeSpec.shortLabel : "工作台";
         WorkbenchDialog d = new WorkbenchDialog(activity, surfaceTitle, null, 480).anchoredTo(anchor).menuSurface();
 
         headerRow(d, hasApp ? app : surfaceTitle, hasApp, memory, powerSummary, powerColor, actions::back, actions::memory);
-        modeStrip(d, presentation.modeRow(), parallelMode, actions::multitask);
+        modeStrip(d, presentation.modeRow(), resolved, actions::switchMode);
         Runnable heroFullscreenSync = heroCards(d, presentation.heroRows(), parallelMode, hasApp, actions);
 
         if (presentation.showsStageDirectControls()) {
             stageDirectControls(d, style == null ? WorkspaceStyle.DEFAULT : style, supportsTopRail, hasApp, fullscreen, actions, heroFullscreenSync);
         } else if (!presentation.modeActionRows().isEmpty()) {
-            modeActionsBlock(d, "多任务操作", presentation.modeActionRows(), actions);
+            modeActionsBlock(d, modeSpec.label + "操作", presentation.modeActionRows(), actions);
         }
 
         quickActionGrid(d, presentation.quickActionRows(), actions);
 
+        d.row(WorkbenchIcon.Kind.LAYOUT_GRID, "场景预设", "游戏挂机、追剧和我的场景", true, false, actions::scenes);
+        int shelfCount = actions.transferShelfCount();
+        d.row(WorkbenchIcon.Kind.CLIPBOARD, shelfCount == 0 ? "跨窗暂存架" : "跨窗暂存架 · " + shelfCount,
+                null, true, false, actions::transferShelf);
         hairline(d, 10);
         if (hasApp) {
             Button close = d.action("关闭当前窗口", false, () -> d.runAfterDismiss(actions::remove));
@@ -577,7 +624,7 @@ final class StageMenu {
         hairline(d, 0);
     }
 
-    private static void modeStrip(WorkbenchDialog d, StageMenuPresentation.Row row, boolean parallelMode, Runnable switchMode) {
+    private static void modeStrip(WorkbenchDialog d, StageMenuPresentation.Row row, WorkspaceMode mode, Runnable switchMode) {
         Context c = d.getContext();
         LinearLayout strip = new LinearLayout(c);
         strip.setGravity(Gravity.CENTER_VERTICAL);
@@ -588,7 +635,7 @@ final class StageMenu {
 
         FrameLayout iconBox = new FrameLayout(c);
         iconBox.setBackground(WorkbenchUi.shape(c, 0x1cffffff, 10));
-        iconBox.addView(WorkbenchUi.icon(c, parallelMode ? WorkbenchIcon.Kind.MULTITASK : WorkbenchIcon.Kind.APPS, WorkbenchUi.ACCENT),
+        iconBox.addView(WorkbenchUi.icon(c, StageModePanel.iconFor(mode), WorkbenchUi.ACCENT),
                 new FrameLayout.LayoutParams(WorkbenchUi.dp(c, 18), WorkbenchUi.dp(c, 18), Gravity.CENTER));
         strip.addView(iconBox, new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 34), WorkbenchUi.dp(c, 34)));
 
@@ -672,7 +719,6 @@ final class StageMenu {
             boolean canLongPress = row.slotIndex >= 0;
 
             if (row.command == StageMenuPresentation.Command.DOCK_VISIBLE) {
-                // Always attach click listener so exiting fullscreen in the same menu re-enables tapping immediately.
                 card.setOnClickListener(v -> {
                     if (!parallelMode && actions.isFullscreen()) {
                         views.bind(c, iconKind,
@@ -720,7 +766,6 @@ final class StageMenu {
                     return true;
                 });
             }
-            // Bind visual & clickable/longClickable states after attaching listeners so disabled cards stay non-clickable.
             views.bind(c, iconKind, row, canLongPress);
 
             if (row.command == StageMenuPresentation.Command.DOCK_VISIBLE) {
@@ -728,7 +773,7 @@ final class StageMenu {
                 fullscreenSyncs.add(() -> views.bind(c, iconKind,
                         StageMenuPresentation.dockVisibleRow(actions.isDockVisible(), actions.isFullscreen(), parallelMode)
                                 .withSlotIndex(slotIndex), canLongPress));
-            } else if (row.command == StageMenuPresentation.Command.WORKSPACE_FULLSCREEN) {
+            } else if (row.command == StageMenuPresentation.Command.WORKSPACE_FULLSCREEN && canLongPress) {
                 int slotIndex = row.slotIndex;
                 fullscreenSyncs.add(() -> views.bind(c, iconKind,
                         StageMenuPresentation.fullscreenRow(actions.isFullscreen(), hasApp, parallelMode)
@@ -767,7 +812,6 @@ final class StageMenu {
         tabBar.addView(primaryTab.container, rightTabLp);
         box.addView(tabBar, new LinearLayout.LayoutParams(-1, -2));
 
-        // === Tab 1: Rail controls ===
         LinearLayout railPane = WorkbenchUi.column(c);
         LinearLayout.LayoutParams paneLp = new LinearLayout.LayoutParams(-1, -2);
         paneLp.topMargin = WorkbenchUi.dp(c, 10);
@@ -828,7 +872,6 @@ final class StageMenu {
         railPane.addView(tiltRow, tiltRowLp);
         box.addView(railPane, paneLp);
 
-        // === Tab 2: Primary window controls ===
         LinearLayout primaryPane = WorkbenchUi.column(c);
         LinearLayout.LayoutParams primaryPaneLp = new LinearLayout.LayoutParams(-1, -2);
         primaryPaneLp.topMargin = WorkbenchUi.dp(c, 10);
@@ -913,15 +956,14 @@ final class StageMenu {
         });
         customSlider.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) binding.customDragCancelled = false;
-            else if (action == MotionEvent.ACTION_CANCEL) binding.customDragCancelled = true;
+            if (action == MotionEvent.ACTION_DOWN) binding.customDrag.onTouchDown();
+            else if (action == MotionEvent.ACTION_CANCEL) binding.customDrag.onTouchCancel();
             return false;
         });
         customSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onStartTrackingTouch(SeekBar seekBar) {
-                binding.customDragCancelled = false;
-                binding.draggingCustom = true;
+                binding.customDrag.onStartTracking();
                 binding.dragHorizontal = binding.horizontalRail;
                 binding.dragPortrait = binding.portraitScene;
                 binding.dragCustomMin = binding.customMin;
@@ -932,35 +974,31 @@ final class StageMenu {
 
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                if (binding.syncingSliders) return;
-                boolean horiz = binding.draggingCustom ? binding.dragHorizontal : binding.horizontalRail;
-                boolean portrait = binding.draggingCustom ? binding.dragPortrait : binding.portraitScene;
-                int min = binding.draggingCustom ? binding.dragCustomMin : binding.customMin;
-                int max = binding.draggingCustom ? binding.dragCustomMax : binding.customMax;
+                SliderDragController.ProgressAction effect =
+                        binding.customDrag.onProgressChanged(binding.syncingSliders, fromUser);
+                if (effect == SliderDragController.ProgressAction.IGNORE) return;
+                boolean horiz = binding.customDrag.isDragging() ? binding.dragHorizontal : binding.horizontalRail;
+                boolean portrait = binding.customDrag.isDragging() ? binding.dragPortrait : binding.portraitScene;
+                int min = binding.customDrag.isDragging() ? binding.dragCustomMin : binding.customMin;
+                int max = binding.customDrag.isDragging() ? binding.dragCustomMax : binding.customMax;
                 int dp = min + progress;
                 customValue.setText(DirectStyleBinding.railLabel(dp));
                 int defaultDp = DirectStyleBinding.effectiveDefaultCustomDp(horiz, portrait, min, max);
                 customReset.setVisibility(max > min && dp != defaultDp ? View.VISIBLE : View.GONE);
-                if (fromUser) {
-                    if (binding.draggingCustom) {
-                        actions.previewCustomRailDimension(horiz, portrait, dp);
-                    } else {
-                        // Keyboard or accessibility adjustments do not emit start/stop tracking callbacks.
-                        actions.commitCustomRailDimension(horiz, portrait, dp);
-                        binding.sync(c, actions.currentStyle(), actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen());
-                    }
+                if (effect == SliderDragController.ProgressAction.PREVIEW) {
+                    actions.previewCustomRailDimension(horiz, portrait, dp);
+                } else if (effect == SliderDragController.ProgressAction.COMMIT) {
+                    actions.commitCustomRailDimension(horiz, portrait, dp);
+                    binding.sync(c, actions.currentStyle(), actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen());
                 }
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {
-                boolean wasDragging = binding.draggingCustom;
-                boolean cancelled = binding.customDragCancelled;
-                binding.draggingCustom = false;
-                binding.customDragCancelled = false;
+                boolean shouldCommit = binding.customDrag.onStopTracking();
                 customDrawer.setBackground(WorkbenchUi.field(c, 11));
                 d.setPreviewPeek(false, customDrawer);
-                if (!wasDragging || cancelled) {
+                if (!shouldCommit) {
                     actions.cancelStylePreview();
                 } else {
                     int dp = binding.dragCustomMin + seekBar.getProgress();
@@ -1021,44 +1059,40 @@ final class StageMenu {
         });
         scaleSlider.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) binding.scaleDragCancelled = false;
-            else if (action == MotionEvent.ACTION_CANCEL) binding.scaleDragCancelled = true;
+            if (action == MotionEvent.ACTION_DOWN) binding.scaleDrag.onTouchDown();
+            else if (action == MotionEvent.ACTION_CANCEL) binding.scaleDrag.onTouchCancel();
             return false;
         });
         scaleSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onStartTrackingTouch(SeekBar seekBar) {
-                binding.scaleDragCancelled = false;
-                binding.draggingScale = true;
+                binding.scaleDrag.onStartTracking();
                 scaleDrawer.setBackground(WorkbenchUi.glass(c, 12));
                 d.setPreviewPeek(true, scaleDrawer);
             }
 
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                if (binding.syncingSliders) return;
+                SliderDragController.ProgressAction effect =
+                        binding.scaleDrag.onProgressChanged(binding.syncingSliders, fromUser);
+                if (effect == SliderDragController.ProgressAction.IGNORE) return;
                 int pct = 60 + progress;
                 scaleValue.setText(DirectStyleBinding.scaleLabel(pct));
                 scaleReset.setVisibility(pct != 100 ? View.VISIBLE : View.GONE);
-                if (fromUser) {
-                    if (binding.draggingScale) {
-                        actions.previewPrimaryScale(pct / 100f);
-                    } else {
-                        actions.commitPrimaryScale(pct / 100f);
-                        binding.sync(c, actions.currentStyle(), actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen());
-                    }
+                if (effect == SliderDragController.ProgressAction.PREVIEW) {
+                    actions.previewPrimaryScale(pct / 100f);
+                } else if (effect == SliderDragController.ProgressAction.COMMIT) {
+                    actions.commitPrimaryScale(pct / 100f);
+                    binding.sync(c, actions.currentStyle(), actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen());
                 }
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {
-                boolean wasDragging = binding.draggingScale;
-                boolean cancelled = binding.scaleDragCancelled;
-                binding.draggingScale = false;
-                binding.scaleDragCancelled = false;
+                boolean shouldCommit = binding.scaleDrag.onStopTracking();
                 scaleDrawer.setBackground(WorkbenchUi.field(c, 11));
                 d.setPreviewPeek(false, scaleDrawer);
-                if (!wasDragging || cancelled) {
+                if (!shouldCommit) {
                     actions.cancelStylePreview();
                 } else {
                     int pct = 60 + seekBar.getProgress();
@@ -1295,8 +1329,13 @@ final class StageMenu {
             case LAYOUT: return WorkbenchIcon.Kind.APPS;
             case SPLIT_CARD: return WorkbenchIcon.Kind.SPLIT;
             case NEW_WINDOW: return WorkbenchIcon.Kind.PLUS;
-            case PARALLEL_PAIR_AXIS: return WorkbenchIcon.Kind.LAYOUT_GRID;
-            case FOCUS_WORKBENCH: return WorkbenchIcon.Kind.FULLSCREEN;
+            case PARALLEL_PAIR_AXIS:
+            case OPEN_CANVAS_LAYOUT: return WorkbenchIcon.Kind.LAYOUT_GRID;
+            case SPATIAL_SETTINGS: return WorkbenchIcon.Kind.SPATIAL_CANVAS;
+            case DESKTOP_SETTINGS: return WorkbenchIcon.Kind.PC_DESKTOP;
+            case HYPER_ARRANGE: return WorkbenchIcon.Kind.FREEFORM_WINDOWS;
+            case OPEN_CANVAS_OVERVIEW: return WorkbenchIcon.Kind.OPEN_CANVAS;
+            case FOCUS_WORKBENCH: return WorkbenchIcon.Kind.SIDEBAR;
             case REPLACE_TILE: return WorkbenchIcon.Kind.SWITCH_MODE;
             case OPEN_ON_PHYSICAL: return WorkbenchIcon.Kind.PHYSICAL_SCREEN;
             case WORKSPACE_FULLSCREEN: return WorkbenchIcon.Kind.FULLSCREEN;
@@ -1310,6 +1349,7 @@ final class StageMenu {
             case KEEP_SCREEN_ON: return WorkbenchIcon.Kind.SCREEN_ON;
             case POWER_OVERLAY: return WorkbenchIcon.Kind.LIVE;
             case SHORTCUTS: return WorkbenchIcon.Kind.KEYBOARD;
+            case EXTERNAL_DISPLAY: return WorkbenchIcon.Kind.DISPLAY;
             case CUSTOMIZE_MENU: return WorkbenchIcon.Kind.RENAME;
             default: return WorkbenchIcon.Kind.APPS;
         }
@@ -1321,6 +1361,11 @@ final class StageMenu {
             case SPLIT_CARD: return actions::split;
             case NEW_WINDOW: return actions::newWindow;
             case PARALLEL_PAIR_AXIS: return actions::pairAxis;
+            case SPATIAL_SETTINGS: return actions::spatialSettings;
+            case DESKTOP_SETTINGS: return actions::desktopSettings;
+            case HYPER_ARRANGE: return actions::hyperArrange;
+            case OPEN_CANVAS_OVERVIEW: return actions::openCanvasOverview;
+            case OPEN_CANVAS_LAYOUT: return actions::openCanvasLayout;
             case FOCUS_WORKBENCH: return actions::focusWorkbench;
             case REPLACE_TILE: return actions::replaceTile;
             case OPEN_ON_PHYSICAL: return actions::openOnPhysicalDisplay;
@@ -1335,6 +1380,7 @@ final class StageMenu {
             case KEEP_SCREEN_ON: return actions::keepScreenOn;
             case POWER_OVERLAY: return actions::powerOverlay;
             case SHORTCUTS: return actions::shortcuts;
+            case EXTERNAL_DISPLAY: return actions::externalDisplay;
             case CUSTOMIZE_MENU: return actions::customizeMenu;
             default: return () -> {};
         }

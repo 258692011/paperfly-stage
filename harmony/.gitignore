@@ -1,0 +1,9 @@
+/.hvigor/
+/.preview/
+/oh_modules/
+/entry/.preview/
+/entry/oh_modules/
+/.sign/
+*.p12
+*.p7b
+*.cer

@@ -33,6 +33,7 @@ final class ParallelWindowControls extends FrameLayout {
     }
 
     private final Actions actions;
+    private final ParallelSession session;
     private final Paint focusPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pickScrim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pickBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -52,9 +53,10 @@ final class ParallelWindowControls extends FrameLayout {
     private Consumer<String> onPickSlot;
     private Runnable onCancelPick;
 
-    ParallelWindowControls(Context context, Actions actions) {
+    ParallelWindowControls(Context context, ParallelSession session, Actions actions) {
         super(context);
         this.actions = actions;
+        this.session = session;
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setWillNotDraw(false);
         float density = getResources().getDisplayMetrics().density;
@@ -89,6 +91,7 @@ final class ParallelWindowControls extends FrameLayout {
             target.setOnClickListener(v -> {
                 if (!picking || slot >= cardIds.size()) return;
                 String chosen = cardIds.get(slot);
+                if (session.pinned(chosen)) return;
                 Consumer<String> callback = onPickSlot;
                 cancelSlotPick(false);
                 if (callback != null) callback.accept(chosen);
@@ -207,18 +210,15 @@ final class ParallelWindowControls extends FrameLayout {
             if (!hasTile) continue;
             StageLayout.Bounds tile = layout.tile(index);
             String name = index < names.size() ? names.get(index) : "该格位";
+            boolean pinned = (showBar || showPick) && session.pinned(cardIds.get(index));
             if (showBar) {
+                bar.describe(name, pinned, session.enlarged());
                 float bx = tile.left + (tile.width() - barW) / 2f;
                 float by = topMargin + (topCutout == null ? tile.top :
                         ParallelControlsPresentation.menuTop(tile.top, bx, barW,
                                 topCutout.left, topCutout.right, topCutout.bottom));
                 if (Math.abs(bar.getTranslationX() - bx) > 0.25f) { bar.setTranslationX(bx); rootChanged = true; }
                 if (Math.abs(bar.getTranslationY() - by) > 0.25f) { bar.setTranslationY(by); rootChanged = true; }
-                if (!name.equals(bar.describedName)) {
-                    bar.describedName = name;
-                    bar.setContentDescription("操作或拖动 " + name);
-                    bar.setTooltipText("轻点操作 · 拖动交换位置");
-                }
             }
             if (showPick) {
                 LayoutParams lp = (LayoutParams) target.getLayoutParams();
@@ -231,7 +231,9 @@ final class ParallelWindowControls extends FrameLayout {
                 }
                 if (Math.abs(target.getTranslationX() - tile.left) > 0.25f) { target.setTranslationX(tile.left); rootChanged = true; }
                 if (Math.abs(target.getTranslationY() - tile.top) > 0.25f) { target.setTranslationY(tile.top); rootChanged = true; }
-                String replaceLabel = "替换 " + name;
+                target.setEnabled(!pinned);
+                slotBadges[index].setAlpha(pinned ? .62f : 1f);
+                String replaceLabel = (pinned ? "已固定 " : "替换 ") + name;
                 if (!replaceLabel.contentEquals(slotBadges[index].getText())) {
                     slotBadges[index].setText(replaceLabel);
                     target.setContentDescription(replaceLabel);
@@ -280,9 +282,20 @@ final class ParallelWindowControls extends FrameLayout {
         private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final int pinnedHalfWidth = dp(22);
         private final int pinnedHeight = dp(20);
-        private String describedName;
         private float downX, downY;
-        private boolean pressed, activeDrag;
+        private final WorkbenchIcon pin = new WorkbenchIcon(WorkbenchIcon.Kind.PIN, WorkbenchUi.ON_ACCENT);
+        private boolean pressed, activeDrag, pinned, enlarged;
+        private String describedName;
+
+        void describe(String name, boolean fixed, boolean zoomed) {
+            if (pinned == fixed && enlarged == zoomed && name.equals(describedName)) return;
+            if (pinned != fixed) invalidate();
+            pinned = fixed;
+            enlarged = zoomed;
+            describedName = name;
+            setContentDescription((enlarged ? "操作已放大的 " : pinned ? "操作已固定的 " : "操作或拖动 ") + name);
+            setTooltipText(enlarged ? "轻点操作" : pinned ? "已固定 · 轻点操作" : "轻点操作 · 拖动交换位置");
+        }
 
         GrabberBar(Context context, int slot) {
             super(context);
@@ -294,6 +307,7 @@ final class ParallelWindowControls extends FrameLayout {
             capsuleRim.setStyle(Paint.Style.STROKE);
             capsuleRim.setStrokeWidth(.8f * getResources().getDisplayMetrics().density);
             dotPaint.setStyle(Paint.Style.FILL);
+            pin.setBounds(dp(21), dp(2), dp(35), dp(16));
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -301,6 +315,12 @@ final class ParallelWindowControls extends FrameLayout {
             boolean isFocused = slot == focused;
             float cx = getWidth() / 2f;
             float cy = 9f * d;
+            if (pinned) {
+                capsuleBg.setColor(pressed ? 0xffbcc7ce : WorkbenchUi.ACCENT);
+                canvas.drawRoundRect(cx - 16*d, cy - 8*d, cx + 16*d, cy + 8*d, 8*d, 8*d, capsuleBg);
+                pin.draw(canvas);
+                return;
+            }
             float halfW = (pressed ? 14.5f : 13f) * d;
             float halfH = (pressed ? 5.8f : 5.2f) * d;
             capsuleBg.setColor(pressed ? 0x8014171c : isFocused ? 0x5214171c : 0x3614171c);
@@ -340,6 +360,7 @@ final class ParallelWindowControls extends FrameLayout {
             if (action == MotionEvent.ACTION_MOVE) {
                 float rx = event.getRawX(), ry = event.getRawY();
                 if (!activeDrag && Math.hypot(rx - downX, ry - downY) > touchSlop) {
+                    if (pinned || session.enlarged()) { pressed = false; invalidate(); return true; }
                     activeDrag = true;
                     dragging = true;
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
@@ -351,6 +372,7 @@ final class ParallelWindowControls extends FrameLayout {
             }
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 boolean wasDrag = activeDrag;
+                boolean tap = pressed && action == MotionEvent.ACTION_UP;
                 pressed = false;
                 activeDrag = false;
                 dragging = false;
@@ -358,7 +380,7 @@ final class ParallelWindowControls extends FrameLayout {
                 if (wasDrag) {
                     actions.dragEnd(event.getRawX(), event.getRawY(), action == MotionEvent.ACTION_UP);
                     layoutControls();
-                } else if (action == MotionEvent.ACTION_UP) {
+                } else if (tap) {
                     performClick();
                 }
                 invalidate();

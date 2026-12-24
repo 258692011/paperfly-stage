@@ -40,7 +40,7 @@ final class RecentTaskAccess {
     private boolean eligible(ActivityManager.RecentTaskInfo task,int userId)throws Exception{
         return number(task,"userId")==userId&&number(task,"displayId")==0&&task.numActivities>0&&task.baseActivity!=null
                 &&task.baseIntent!=null&&!task.baseIntent.hasCategory(Intent.CATEGORY_HOME)
-                &&!task.baseActivity.getPackageName().equals("cn.paperfly.workbench")
+                &&!TaskTerminationPolicy.isProtectedWorkbenchPackage(task.baseActivity.getPackageName())
                 &&!task.baseActivity.getPackageName().equals("com.android.systemui");
     }
     Bundle applications(){
@@ -77,7 +77,7 @@ final class RecentTaskAccess {
                     continue;
                 }
                 String pkg = task.packageName;
-                if ("cn.paperfly.workbench".equals(pkg) || "com.android.systemui".equals(pkg)) continue;
+                if (TaskTerminationPolicy.isProtectedWorkbenchPackage(pkg) || "com.android.systemui".equals(pkg)) continue;
                 keys.add(DraftReloadFilter.appKey(task.userId, pkg));
             }
             result.putBoolean("success", true);

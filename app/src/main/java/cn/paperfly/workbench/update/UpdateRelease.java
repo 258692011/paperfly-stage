@@ -6,7 +6,7 @@ import java.util.Locale;
 
 /** Validated release metadata; no credentials, Android objects or workspace configuration. */
 public final class UpdateRelease {
-    public static final String APP_ID="open-workbench", CHANNEL="stable";
+    public static final String APP_ID="open-workbench-v2", CHANNEL="stable";
     public static final long MAX_APK_BYTES=128L*1024*1024;
     private static final long APK_VERSION_CODE_ONLY = 0;
     public final long versionCode,size;
@@ -18,7 +18,7 @@ public final class UpdateRelease {
     public static UpdateRelease parse(String body,URI origin,long current)throws Exception{
         JSONObject value=new JSONObject(body);
         require(integer(value,"schemaVersion")==1,"更新清单版本不支持");
-        require(APP_ID.equals(value.getString("appId"))&&CHANNEL.equals(value.getString("channel")),"更新清单不属于纸飞工作台");
+        require(APP_ID.equals(value.getString("appId"))&&CHANNEL.equals(value.getString("channel")),"更新清单不属于纸飞工作台 2.0");
         long code=integer(value,"versionCode");
         require(code>current&&code<=Integer.MAX_VALUE,"更新版本必须高于当前版本");
         String version=value.getString("version");require(!version.trim().isEmpty()&&version.length()<=64,"更新版本名称无效");

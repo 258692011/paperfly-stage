@@ -17,13 +17,15 @@ final class ParallelDividerMenu {
 
     private ParallelDividerMenu() {}
 
-    static WorkbenchDialog create(Activity activity, View anchor, ParallelDividerPlan plan, Actions actions) {
+    static WorkbenchDialog create(Activity activity, View anchor, ParallelDividerPlan plan, boolean canSwap, Actions actions) {
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "分屏操作", null, 272)
                 .anchoredCenter(anchor)
                 .menuSurface();
-        dialog.row(WorkbenchIcon.Kind.SWITCH_MODE, plan.swap.label, plan.swap.detail,
-                false, false, () -> actions.swap(plan.swap));
-        dialog.divider();
+        if (canSwap) {
+            dialog.row(WorkbenchIcon.Kind.SWITCH_MODE, plan.swap.label, plan.swap.detail,
+                    false, false, () -> actions.swap(plan.swap));
+            dialog.divider();
+        }
         for (ParallelDividerPlan.LayoutSwitch option : plan.layoutSwitches) {
             WorkbenchIcon.Kind icon = option.targetPreset == Preset.FOUR_GRID
                     ? WorkbenchIcon.Kind.LAYOUT_GRID

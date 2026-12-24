@@ -4,12 +4,12 @@
     <string name="activation_sui_method">激活方式：Sui</string>
     <string name="activation_sui_ready">Sui 已准备就绪。</string>
     <string name="activation_sui_connect">使用 Sui 激活</string>
-    <string name="activation_sui_permission_denied">请在 Sui 的授权管理中允许纸飞工作台，再返回此页。</string>
+    <string name="activation_sui_permission_denied">请在 Sui 的授权管理中允许纸飞工作台2.0，再返回此页。</string>
     <string name="activation_shizuku_title">Shizuku 激活</string>
     <string name="activation_shizuku_method">激活方式：Shizuku</string>
     <string name="activation_shizuku_not_running">请在 Shizuku 或兼容管理器（如 Stellar）中启动服务，再返回此页。</string>
-    <string name="activation_shizuku_needs_permission">请在授权弹窗中允许纸飞工作台连接。</string>
-    <string name="activation_shizuku_permission_denied">授权未通过。请在 Shizuku 或兼容管理器的授权管理中允许纸飞工作台，再返回此页。</string>
+    <string name="activation_shizuku_needs_permission">请在授权弹窗中允许纸飞工作台2.0连接。</string>
+    <string name="activation_shizuku_permission_denied">授权未通过。请在 Shizuku 或兼容管理器的授权管理中允许纸飞工作台2.0，再返回此页。</string>
     <string name="activation_shizuku_unsupported">当前服务不受支持。请检查管理器的版本和启动方式，或使用无线调试连接。</string>
     <string name="activation_shizuku_unsupported_root_sdk">Android 13 及以下不支持以 Root 启动的 Shizuku 服务，请在管理器中改用无线调试或电脑 ADB 启动。</string>
     <string name="activation_shizuku_ready">Shizuku 已准备就绪。</string>

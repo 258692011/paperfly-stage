@@ -5,6 +5,42 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CardSessionTest {
+    @Test public void replaceFocusedMemberKeepsCardGeometryAndSavedRecipe(){
+        AppTarget a=new AppTarget("a/.Main"),b=new AppTarget("b/.Main"),c=new AppTarget("c/.Main");
+        AppTarget clone=new AppTarget("a/.Main",999);
+        WorkspaceCard group=new WorkspaceCard("group",Arrays.asList(a,b,c),b.id)
+                .withSplit(Arrays.asList(.2f,.5f,.3f),2).withFreeform(true)
+                .withPlacement(b.id,new WindowPlacement(.1f,.3f,.45f,.6f));
+        WorkspaceDefinition saved=new WorkspaceDefinition("saved","test",Collections.singletonList(group),WorkspaceStyle.DEFAULT);
+        WorkspaceDraft draft=new WorkspaceDraft(saved);
+        CardSession s=new CardSession();s.bind(draft);s.add(1,a);s.add(2,b);s.add(3,c);
+        assertTrue(s.replaceWindow(2,4,clone));
+        WorkspaceCard replaced=s.card(4);
+        assertNull(s.card(2));assertEquals(4,s.primary());assertEquals(1,s.size());
+        assertSame(replaced,s.card(1));assertSame(replaced,s.card(3));
+        assertEquals("group",replaced.id);assertEquals(Arrays.asList(a,clone,c),replaced.apps);
+        assertEquals(group.weights,replaced.weights);assertEquals(2,replaced.axis);assertTrue(replaced.freeform);
+        assertSame(group.placements.get(b.id),replaced.placements.get(clone.id));
+        assertFalse(replaced.placements.containsKey(b.id));assertFalse(replaced.paneWeights.containsKey(b.id));
+        assertEquals(Arrays.asList(a,b,c),saved.cards.get(0).apps);
+        assertEquals(b.id,saved.cards.get(0).focusedWindowId);
+    }
+    @Test public void replaceRejectsStaleTargetsAndExistingPackagesIncludingMissingMembers(){
+        WorkspaceDraft d=draft();WorkspaceDefinition before=d.snapshot();
+        CardSession s=new CardSession();s.bind(d);s.add(1,"a/.Main");s.add(2,"b/.Main");
+        AppTarget next=new AppTarget("new/.Main");
+        assertFalse(s.replaceWindow(3,4,next));
+        assertFalse(s.replaceWindow(2,1,next));
+        assertFalse(s.replaceWindow(2,4,new AppTarget("a/.AnotherEntry")));
+        assertFalse(s.replaceWindow(2,4,new AppTarget("b/.Main")));
+        assertFalse(s.replaceWindow(2,4,new AppTarget("missing/.Main")));
+        assertSame(before,d.snapshot());
+        assertTrue(s.replaceWindow(2,4,next));
+        assertEquals(1,s.primary());assertEquals(1,s.slotOf(4));assertEquals("b",s.card(4).id);
+        assertFalse(s.replaceWindow(2,5,new AppTarget("other/.Main")));
+        assertSame(before.cards.get(3),d.snapshot().cards.get(3));
+    }
+
     @Test public void sameFocusKeepsDraftAndSwapReusesCardUntilFocusActuallyChanges(){
         WorkspaceDraft d=draft();CardSession s=new CardSession();s.bind(d);
         s.add(1,"a/.Main");s.add(2,"b/.Main");s.add(3,"c/.Main");
@@ -124,6 +160,35 @@ public class CardSessionTest {
         }
     }
 
+    @Test public void oneStepReleasesOnlyAnUnchangedSingleAfterPromotion(){
+        WorkspaceDraft d=draft();
+        CardSession s=new CardSession();s.bind(d);
+        s.add(1,"a/.Main");s.add(2,"b/.Main");s.add(3,"c/.Main");s.add(4,"missing/.Main");
+        OneStepReplacement request=new OneStepReplacement(1,s.card(1),4);
+        assertFalse(request.canRelease(s,2));
+        assertEquals(1,s.primary());
+        s.select(4);
+        assertTrue(request.canRelease(s,2));
+        assertFalse(request.canRelease(s,3));
+        s.select(2);
+        assertFalse(request.canRelease(s,2));
+        s.remove(4);
+        assertFalse(request.canRelease(s,2));
+    }
+
+    @Test public void oneStepNeverBreaksThePreviousSplitEvenWhenItsFocusedMemberChanges(){
+        WorkspaceDraft d=draft();
+        CardSession s=new CardSession();s.bind(d);
+        s.add(1,"a/.Main");s.add(2,"b/.Main");s.add(3,"c/.Main");s.add(4,"missing/.Main");
+        s.mergeIntoPrimary(2);s.splitOptions(.7f,2);s.select(2);
+        WorkspaceCard group=s.card(2);
+        OneStepReplacement request=new OneStepReplacement(2,group,4);
+        s.select(4);
+        assertFalse(request.canRelease(s,1));
+        assertSame(group,s.card(1));
+        assertSame(group,s.card(2));
+        assertEquals(.7f,s.card(2).firstWeight,.0001);
+    }
     @Test public void orderCardsFrontPersistsParallelOrderWhileKeepingHiddenAndUnavailableCards(){
         WorkspaceDraft d=draft();CardSession s=new CardSession();s.bind(d);
         s.add(1,"a/.Main");s.add(2,"b/.Main");s.add(3,"c/.Main");

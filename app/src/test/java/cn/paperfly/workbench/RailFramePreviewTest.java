@@ -39,4 +39,12 @@ public class RailFramePreviewTest {
         assertFalse(RailFramePreview.hasReadablePixels(100, 0, (x, y) -> 0xFFFFFFFF));
         assertFalse(RailFramePreview.hasReadablePixels(100, 100, null));
     }
+
+    @Test public void ribbonRejectsClearedBuffersButKeepsDarkAndRgbxFrames() {
+        assertFalse(RailFramePreview.hasRibbonContent(300, 512, (x, y) -> 0));
+        assertFalse(RailFramePreview.hasRibbonContent(300, 512, (x, y) -> 0xff000000));
+        assertTrue(RailFramePreview.hasRibbonContent(300, 512, (x, y) -> 0xff010101));
+        assertTrue(RailFramePreview.hasRibbonContent(300, 512, (x, y) -> y < 60 ? 0x00001234 : 0));
+        assertTrue(RailFramePreview.hasReadablePixels(300, 512, (x, y) -> 0xff000000));
+    }
 }

@@ -257,6 +257,9 @@ final class StageLayout {
     }
 
     private int dp(float value) { return Math.round(value * density); }
+    int viewportWidth() { return width; }
+    int viewportHeight() { return height; }
+
     private boolean portrait() { return height > width; }
     boolean railHidden() { return style.railHidden; }
     boolean topRail() { return edge == WorkspaceStyle.RailEdge.TOP; }

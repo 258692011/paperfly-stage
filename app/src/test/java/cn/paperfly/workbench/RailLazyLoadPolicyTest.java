@@ -48,12 +48,6 @@ public class RailLazyLoadPolicyTest {
         assertEquals("应用暂不可用 · 配置已保留", RailLazyLoadPolicy.waitingStatus(false, true));
     }
 
-    @Test public void failedOpenReleasesOnlyItsPendingSelection(){
-        assertEquals(-1,RailLazyLoadPolicy.clearPendingSelection(7,7));
-        assertEquals(9,RailLazyLoadPolicy.clearPendingSelection(9,7));
-        assertEquals(-1,RailLazyLoadPolicy.clearPendingSelection(-1,7));
-    }
-
     @Test public void deferredAccessibilityAppliesOnlyToVisibleUnopenedAvailableSideCards(){
         assertTrue(RailLazyLoadPolicy.describesDeferred(true, true, false, true));
         assertFalse(RailLazyLoadPolicy.describesDeferred(false, true, false, true));

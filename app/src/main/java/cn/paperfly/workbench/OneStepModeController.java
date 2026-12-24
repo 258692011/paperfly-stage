@@ -1,0 +1,806 @@
+package cn.paperfly.workbench;
+
+import android.animation.ValueAnimator;
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.Rect;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.Switch;
+import android.widget.TextView;
+import cn.paperfly.workbench.model.WorkspaceMode;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
+
+/**
+ * Orchestrates nostalgic Smartisan-craft OneStep mode (WorkspaceMode.ONE_STEP):
+ * - Machined charcoal aluminum top rail with recessed AppCatalog-backed app strip & transfer shelf keycap.
+ * - 0dp pure-square live Main Window + 3..5 (3..4 on phone) aspect-locked live side mini-windows.
+ * - Zero bottom Dock clutter, zero bright white overlay frames, pooled micro identity badges (no close X).
+ * - Classic corner diagonal pull + high-contrast collapsed side-edge grab handle + tactile settings panel.
+ */
+final class OneStepModeController implements StageModeController {
+    private static final int MAX_STRIP_APPS = 32;
+
+    static final class RunningApp {
+        final String component;
+        final String packageName;
+        final String label;
+        final int userId;
+        final boolean primary;
+        final boolean live;
+        final Drawable icon;
+
+        RunningApp(String component, String packageName, String label, int userId,
+                boolean primary, boolean live, Drawable icon) {
+            this.component = component;
+            this.packageName = packageName;
+            this.label = label;
+            this.userId = userId;
+            this.primary = primary;
+            this.live = live;
+            this.icon = icon;
+        }
+    }
+
+    interface Host {
+        Activity activity();
+        FrameLayout scene();
+        boolean sideLeft();
+        boolean fullscreen();
+        boolean isRailActive();
+        int openCardCount();
+        int transferShelfCount();
+        List<RunningApp> runningApps();
+        List<String> priorityComponents();
+        void onLaunchApp(String component, int userId, int maxSideSlots);
+        void onAddApp();
+        void onToggleSide();
+        void onToggleRailActive();
+        void onOpenShelf();
+        void onSwitchMode(View anchor);
+        void onOpenMenu(View anchor);
+        void onBackHome();
+        void onLayoutChanged(boolean resizeCanvas);
+        void onOpenProgressChanged(boolean animate);
+        void onChromeInteraction();
+        void onNotice(String message);
+        void onShowDialog(WorkbenchDialog dialog);
+        void syncGestureExclusions();
+    }
+
+    private final Host host;
+    private final Activity activity;
+    private final AppCatalog catalog;
+    private final OneStepHeaderView headerView;
+    private final OneStepEmptySlotsView emptySlotsView;
+    private final OneStepEmptySlotsView edgeHandleOverlay;
+    private final OneStepSideBadgesView sideBadgesView;
+    private final OneStepCornerGesture cornerGesture;
+    private final DecelerateInterpolator openInterpolator = new DecelerateInterpolator(2.0f);
+    private final int[] sceneLoc = new int[2];
+
+    private final AppCatalog.Observer catalogObserver = new AppCatalog.Observer() {
+        @Override public void directoryChanged(AppCatalog.Snapshot snapshot) {
+            if (active) rebuildHeaderApps();
+        }
+        @Override public void iconChanged(String key) {
+            if (!active || key == null) return;
+            AppCatalog.Entry entry = entryByKey.get(key);
+            if (entry == null) return;
+            AppCatalog.IconLookup lookup = catalog.lookupIcon(entry.key, entry.component,
+                    activity.getResources(), false);
+            if (lookup.state == AppCatalog.IconState.READY && lookup.drawable != null) {
+                headerView.updateAppIcon(entry.key, lookup.drawable);
+            }
+        }
+        @Override public void installDatesChanged() {}
+    };
+
+    private final Map<String, AppCatalog.Entry> entryByKey = new HashMap<>();
+
+    private boolean active;
+    private boolean observingCatalog;
+    private int emptySlotDown = -1;
+    private boolean edgeHandleDown;
+    private boolean edgeHandleDragging;
+    private float edgeHandleStartProgress;
+    private float edgeHandleDragOriginX;
+    private boolean tapCancelled;
+    private float downX, downY;
+    private final int touchSlop;
+    private boolean chromeInteractive = true;
+    private int preferredSideSlots = OneStepLayout.DEFAULT_SIDE_SLOTS;
+    private float openProgress = 1f;
+    private ValueAnimator openAnimator;
+    private OneStepLayout cachedLayout;
+
+    OneStepModeController(Host host) {
+        this.host = host;
+        this.activity = host.activity();
+        this.catalog = AppCatalog.get(activity);
+        this.touchSlop = android.view.ViewConfiguration.get(activity).getScaledTouchSlop();
+
+        this.emptySlotsView = new OneStepEmptySlotsView(activity, false);
+        this.emptySlotsView.setVisibility(View.GONE);
+        this.edgeHandleOverlay = new OneStepEmptySlotsView(activity, true);
+        this.edgeHandleOverlay.setVisibility(View.GONE);
+        this.sideBadgesView = new OneStepSideBadgesView(activity);
+        this.sideBadgesView.setVisibility(View.GONE);
+
+        this.headerView = new OneStepHeaderView(activity, new OneStepHeaderView.Listener() {
+            @Override public void onAppClick(OneStepHeaderView.LaunchApp app) {
+                if (app == null || app.component == null) return;
+                host.onLaunchApp(app.component, app.userId, sideSlotCount());
+                host.onChromeInteraction();
+            }
+
+            @Override public void onAddApp() {
+                host.onAddApp();
+                host.onChromeInteraction();
+            }
+
+            @Override public void onSwitchMode(View anchor) {
+                host.onSwitchMode(anchor);
+                host.onChromeInteraction();
+            }
+
+            @Override public void onToggleSide() {
+                host.onToggleSide();
+                host.onChromeInteraction();
+            }
+
+            @Override public void onOpenSettings(View anchor) {
+                showOneStepSettings(anchor);
+                host.onChromeInteraction();
+            }
+
+            @Override public void onOpenMenu(View anchor) {
+                host.onOpenMenu(anchor);
+                host.onChromeInteraction();
+            }
+
+            @Override public void onOpenShelf(View anchor) {
+                host.onOpenShelf();
+                host.onChromeInteraction();
+            }
+
+            @Override public void onToggleExpand() {
+                animateOpenProgress(openProgress >= 0.5f ? 0f : 1f);
+                host.onChromeInteraction();
+            }
+        });
+        this.headerView.setVisibility(View.GONE);
+
+        this.cornerGesture = new OneStepCornerGesture(host.scene(), new OneStepCornerGesture.Listener() {
+            @Override public float currentOpenProgress() { return openProgress; }
+            @Override public boolean currentRailRight() { return !host.sideLeft(); }
+            @Override public void onCornerGestureBegin(boolean cornerRight, boolean opening) {
+                cancelOpenAnimator();
+                host.onChromeInteraction();
+            }
+            @Override public void onCornerGestureProgress(float progress) {
+                setOpenProgressImmediate(progress, false);
+            }
+            @Override public void onCornerGestureEnd(boolean commitOpen) {
+                animateOpenProgress(commitOpen ? 1f : 0f);
+                host.onChromeInteraction();
+            }
+        });
+
+        FrameLayout scene = host.scene();
+        scene.addView(emptySlotsView, new FrameLayout.LayoutParams(-1, -1));
+        emptySlotsView.setTranslationZ(dp(2));
+        scene.addView(sideBadgesView, new FrameLayout.LayoutParams(-1, -1));
+        sideBadgesView.setTranslationZ(dp(46));
+        scene.addView(edgeHandleOverlay, new FrameLayout.LayoutParams(-1, -1));
+        edgeHandleOverlay.setTranslationZ(dp(48));
+        scene.addView(headerView, new FrameLayout.LayoutParams(-2, -2));
+        headerView.setTranslationZ(dp(58));
+    }
+
+    @Override public WorkspaceMode mode() {
+        return WorkspaceMode.ONE_STEP;
+    }
+
+    @Override public void onEnter() {
+        active = true;
+        cancelOpenAnimator();
+        openProgress = 1f;
+        emptySlotsView.setVisibility(View.VISIBLE);
+        sideBadgesView.setVisibility(View.VISIBLE);
+        edgeHandleOverlay.setVisibility(View.VISIBLE);
+        headerView.setVisibility(View.VISIBLE);
+        attachCatalogObserver();
+        applyChromeLayout();
+        syncWindows();
+        host.syncGestureExclusions();
+    }
+
+    @Override public void onExit() {
+        active = false;
+        detachCatalogObserver();
+        cancelOpenAnimator();
+        cornerGesture.cancel();
+        emptySlotDown = -1;
+        edgeHandleDown = false;
+        edgeHandleDragging = false;
+        emptySlotsView.setVisibility(View.GONE);
+        sideBadgesView.hideAll();
+        sideBadgesView.setVisibility(View.GONE);
+        edgeHandleOverlay.setVisibility(View.GONE);
+        headerView.setVisibility(View.GONE);
+        cachedLayout = null;
+        host.syncGestureExclusions();
+    }
+
+    void onResume() {
+        if (active) {
+            attachCatalogObserver();
+            syncWindows();
+        }
+    }
+
+    void onPause() {
+        cornerGesture.cancel();
+        emptySlotDown = -1;
+        edgeHandleDown = false;
+        edgeHandleDragging = false;
+        detachCatalogObserver();
+    }
+
+    void invalidateCatalog() {
+        if (active) rebuildHeaderApps();
+    }
+
+    void release() {
+        active = false;
+        detachCatalogObserver();
+        cancelOpenAnimator();
+        cornerGesture.cancel();
+        sideBadgesView.hideAll();
+    }
+
+    private void attachCatalogObserver() {
+        if (observingCatalog) return;
+        observingCatalog = true;
+        catalog.observe(catalogObserver);
+    }
+
+    private void detachCatalogObserver() {
+        if (!observingCatalog) return;
+        observingCatalog = false;
+        catalog.removeObserver(catalogObserver);
+    }
+
+    boolean isOpen() {
+        return active && openProgress > 0.25f;
+    }
+
+    float openProgress() {
+        return openProgress;
+    }
+
+    int sideSlotCount() {
+        return layout().sideSlotCount();
+    }
+
+    OneStepSideBadgesView sideBadgesView() {
+        return sideBadgesView;
+    }
+
+    boolean hitsChrome(float sceneX, float sceneY) {
+        if (!active) return false;
+        if (headerView.hitsChrome(sceneX, sceneY)) return true;
+        if (openProgress < 0.25f) {
+            StageLayout.Bounds hb = layout().edgeHandleBounds();
+            return sceneX >= hb.left && sceneX <= hb.right && sceneY >= hb.top && sceneY <= hb.bottom;
+        }
+        return false;
+    }
+
+    boolean dispatchTouchEvent(MotionEvent event, Predicate<MotionEvent> downstream) {
+        if (!active) return downstream.test(event);
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            emptySlotDown = emptySlotAt(event);
+            edgeHandleDown = emptySlotDown < 0 && hitsEdgeHandle(event);
+            edgeHandleDragging = false;
+            tapCancelled = false;
+            downX = event.getRawX();
+            downY = event.getRawY();
+            if (edgeHandleDown) {
+                cancelOpenAnimator();
+                edgeHandleStartProgress = openProgress;
+            }
+        }
+        if (edgeHandleDown) {
+            float dx = event.getRawX() - downX;
+            float dy = event.getRawY() - downY;
+            if (action == MotionEvent.ACTION_POINTER_DOWN) tapCancelled = true;
+            float inward = host.sideLeft() ? dx : -dx;
+            if (action == MotionEvent.ACTION_MOVE) {
+                if (!edgeHandleDragging && inward > touchSlop) {
+                    edgeHandleDragging = true;
+                    edgeHandleDragOriginX = event.getRawX();
+                }
+                if (edgeHandleDragging) {
+                    float span = Math.max(dp(120), layout().sideColumnBounds().width());
+                    float deltaInward = host.sideLeft()
+                            ? (event.getRawX() - edgeHandleDragOriginX)
+                            : (edgeHandleDragOriginX - event.getRawX());
+                    setOpenProgressImmediate(
+                            Math.max(0f, Math.min(1f, edgeHandleStartProgress + deltaInward / span)), false);
+                }
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                boolean wasDragging = edgeHandleDragging;
+                edgeHandleDown = false;
+                edgeHandleDragging = false;
+                if (action == MotionEvent.ACTION_UP && !tapCancelled) {
+                    boolean tap = !wasDragging && dx * dx + dy * dy <= touchSlop * touchSlop;
+                    boolean draggedOpen = wasDragging && openProgress >= 0.25f;
+                    animateOpenProgress(tap || draggedOpen ? 1f : 0f);
+                    host.onChromeInteraction();
+                } else {
+                    animateOpenProgress(openProgress >= 0.35f ? 1f : 0f);
+                }
+            }
+            return true;
+        }
+        if (emptySlotDown >= 0) {
+            float dx = event.getRawX() - downX;
+            float dy = event.getRawY() - downY;
+            if (action == MotionEvent.ACTION_POINTER_DOWN || dx * dx + dy * dy > touchSlop * touchSlop) {
+                tapCancelled = true;
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                int slot = emptySlotDown;
+                emptySlotDown = -1;
+                if (!tapCancelled && action == MotionEvent.ACTION_UP && slot == emptySlotAt(event)) host.onAddApp();
+            }
+            return true;
+        }
+        return cornerGesture.dispatch(event, chromeInteractive, downstream);
+    }
+
+    private boolean hitsEdgeHandle(MotionEvent event) {
+        if (openProgress >= 0.25f || !chromeInteractive) return false;
+        host.scene().getLocationOnScreen(sceneLoc);
+        float sx = event.getRawX() - sceneLoc[0];
+        float sy = event.getRawY() - sceneLoc[1];
+        StageLayout.Bounds hb = layout().edgeHandleBounds();
+        return hb.width() > 0f && sx >= hb.left && sx <= hb.right && sy >= hb.top && sy <= hb.bottom;
+    }
+
+    private int emptySlotAt(MotionEvent event) {
+        OneStepLayout l = layout();
+        int maxSlots = l.sideSlotCount();
+        int filled = Math.max(0, host.openCardCount() - 1);
+        if (filled >= maxSlots || openProgress <= 0.85f || !chromeInteractive) return -1;
+        host.scene().getLocationOnScreen(sceneLoc);
+        float sx = event.getRawX() - sceneLoc[0];
+        float sy = event.getRawY() - sceneLoc[1];
+        if (headerView.hitsChrome(sx, sy)) return -1;
+        for (int i = filled; i < maxSlots; i++) {
+            StageLayout.Bounds b = l.sideSlotBounds(i, openProgress);
+            if (sx >= b.left && sx <= b.right && sy >= b.top && sy <= b.bottom) return i;
+        }
+        return -1;
+    }
+
+    OneStepLayout layout() {
+        FrameLayout scene = host.scene();
+        int w = Math.max(0, scene.getWidth());
+        int h = Math.max(0, scene.getHeight());
+        float density = activity.getResources().getDisplayMetrics().density;
+        boolean fullscreen = host.fullscreen();
+        boolean sideLeft = host.sideLeft();
+        if (cachedLayout == null || !cachedLayout.matches(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f)) {
+            cachedLayout = new OneStepLayout(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f);
+        }
+        return cachedLayout;
+    }
+
+    OneStepLayout canvasLayout(int width, int height, float density, boolean fullscreen) {
+        return new OneStepLayout(width, height, density, fullscreen, host.sideLeft(), preferredSideSlots, 0f);
+    }
+
+    StageLayout.Bounds presentedPrimaryBounds() {
+        return layout().primaryBounds(openProgress);
+    }
+
+    StageLayout.Bounds presentedSideBounds(int sideIndex) {
+        return layout().sideSlotBounds(sideIndex, openProgress);
+    }
+
+    List<Rect> gestureExclusionRects() {
+        if (!active) return Collections.emptyList();
+        boolean collapsed = openProgress < 0.25f;
+        OneStepLayout l = layout();
+        List<StageLayout.Bounds> raw = l.gestureExclusionBounds(collapsed);
+        if (raw.isEmpty()) return Collections.emptyList();
+        FrameLayout scene = host.scene();
+        scene.getLocationOnScreen(sceneLoc);
+        List<Rect> rects = new ArrayList<>(raw.size());
+        for (StageLayout.Bounds b : raw) {
+            rects.add(new Rect(
+                    sceneLoc[0] + Math.round(b.left),
+                    sceneLoc[1] + Math.round(b.top),
+                    sceneLoc[0] + Math.round(b.right),
+                    sceneLoc[1] + Math.round(b.bottom)));
+        }
+        return rects;
+    }
+
+    void applyChromeLayout() {
+        if (!active || host.scene().getWidth() <= 0 || host.scene().getHeight() <= 0) return;
+        OneStepLayout l = layout();
+        headerView.applyLayout(l);
+        headerView.applyOpenProgress(l, openProgress);
+        headerView.setShelfCount(host.transferShelfCount());
+        int filledSide = Math.max(0, host.openCardCount() - 1);
+        emptySlotsView.update(l, filledSide, openProgress);
+        edgeHandleOverlay.update(l, filledSide, openProgress);
+        host.syncGestureExclusions();
+    }
+
+    @Override public void syncWindows() {
+        if (!active) return;
+        headerView.setShelfCount(host.transferShelfCount());
+        rebuildHeaderApps();
+        if (host.scene().getWidth() > 0 && host.scene().getHeight() > 0) {
+            int filledSide = Math.max(0, host.openCardCount() - 1);
+            OneStepLayout l = layout();
+            emptySlotsView.update(l, filledSide, openProgress);
+            edgeHandleOverlay.update(l, filledSide, openProgress);
+        }
+    }
+
+    void syncShelfCount() {
+        if (active) headerView.setShelfCount(host.transferShelfCount());
+    }
+
+    @Override public void setChromeInteractive(boolean interactive) {
+        chromeInteractive = interactive;
+        headerView.setChromeInteractive(interactive);
+    }
+
+    @Override public View menuAnchor() {
+        return active ? headerView.menuAnchor() : null;
+    }
+
+    private void rebuildHeaderApps() {
+        List<OneStepHeaderView.LaunchApp> items = new ArrayList<>();
+        Set<String> seenIdentity = new HashSet<>();
+        entryByKey.clear();
+
+        // 1. Running windows first (Primary, then Side live/paused).
+        List<RunningApp> running = host.runningApps();
+        if (running != null) {
+            for (RunningApp r : running) {
+                if (r == null || r.component == null || r.packageName == null) continue;
+                String identity = r.userId + ":" + r.packageName;
+                if (!seenIdentity.add(identity)) continue;
+                String key = r.userId + ":" + r.component;
+                OneStepHeaderView.RunState state = r.primary
+                        ? OneStepHeaderView.RunState.PRIMARY
+                        : (r.live ? OneStepHeaderView.RunState.SIDE_LIVE : OneStepHeaderView.RunState.SIDE_PAUSED);
+                Drawable icon = r.icon;
+                if (icon == null) {
+                    AppCatalog.IconLookup lookup = catalog.lookupIcon(key, r.component,
+                            activity.getResources(), true);
+                    if (lookup.state == AppCatalog.IconState.READY) icon = lookup.drawable;
+                }
+                items.add(new OneStepHeaderView.LaunchApp(key, r.component, r.packageName, r.label,
+                        r.userId, state, icon));
+            }
+        }
+
+        // Index AppCatalog entries by component & key for fast lookup.
+        AppCatalog.Snapshot snap = catalog.current();
+        Map<String, AppCatalog.Entry> byComponent = new HashMap<>();
+        List<AppCatalog.Entry> allEntries = snap == null ? Collections.emptyList() : snap.entries;
+        for (AppCatalog.Entry e : allEntries) {
+            entryByKey.put(e.key, e);
+            if (e.userId == 0 && !byComponent.containsKey(e.component)) {
+                byComponent.put(e.component, e);
+            }
+        }
+
+        // 2. Pinned Dock & Recent apps in priority order.
+        List<String> priority = host.priorityComponents();
+        if (priority != null) {
+            Set<String> ordered = new LinkedHashSet<>(priority);
+            for (String comp : ordered) {
+                if (items.size() >= MAX_STRIP_APPS) break;
+                AppCatalog.Entry entry = byComponent.get(comp);
+                if (entry == null) continue;
+                String identity = entry.userId + ":" + entry.packageName;
+                if (!seenIdentity.add(identity)) continue;
+                items.add(toLaunchApp(entry));
+            }
+        }
+
+        // 3. Remaining catalog apps up to MAX_STRIP_APPS.
+        for (AppCatalog.Entry entry : allEntries) {
+            if (items.size() >= MAX_STRIP_APPS) break;
+            String identity = entry.userId + ":" + entry.packageName;
+            if (!seenIdentity.add(identity)) continue;
+            items.add(toLaunchApp(entry));
+        }
+
+        headerView.bindApps(items);
+    }
+
+    private OneStepHeaderView.LaunchApp toLaunchApp(AppCatalog.Entry entry) {
+        AppCatalog.IconLookup lookup = catalog.lookupIcon(entry.key, entry.component,
+                activity.getResources(), true);
+        Drawable icon = lookup.state == AppCatalog.IconState.READY ? lookup.drawable : null;
+        return new OneStepHeaderView.LaunchApp(entry.key, entry.component, entry.packageName,
+                entry.name, entry.userId, OneStepHeaderView.RunState.IDLE, icon);
+    }
+
+    /** Tactile Smartisan-craft settings popover (replaces the old 8-row list & arrow bug). */
+    private void showOneStepSettings(View anchor) {
+        OneStepLayout currentLayout = layout();
+        int activeCount = currentLayout.sideSlotCount();
+        int maxSlots = currentLayout.maxSideSlots();
+        String subtitle = layoutSubtitle(activeCount);
+        WorkbenchDialog d = new WorkbenchDialog(activity, "一步精工布局", subtitle, 336).menuSurface();
+        if (anchor != null) d.anchoredTo(anchor);
+        Context c = d.getContext();
+
+        // Compact header inside menuSurface
+        LinearLayout topBar = new LinearLayout(c);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(dp(4), 0, dp(2), dp(10));
+        LinearLayout titles = WorkbenchUi.column(c);
+        TextView title = WorkbenchUi.text(c, "一步精工布局", 15, OneStepCraftUi.INK);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titles.addView(title);
+        TextView sub = WorkbenchUi.text(c, subtitle, 11, OneStepCraftUi.MUTED);
+        sub.setPadding(0, dp(2), 0, 0);
+        titles.addView(sub);
+        topBar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
+        View closeBtn = WorkbenchUi.iconButton(c, WorkbenchIcon.Kind.CLOSE, "关闭一步设置");
+        closeBtn.setBackground(OneStepCraftUi.subtleKeycap(c, 16));
+        closeBtn.setPadding(dp(7), dp(7), dp(7), dp(7));
+        closeBtn.setOnClickListener(v -> d.dismiss());
+        topBar.addView(closeBtn, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        d.body.addView(topBar);
+
+        // 1. Side slot count (aspect-locked ratio groove)
+        d.body.addView(craftLabel(c, "侧窗数量（自动等比联动）"));
+        LinearLayout slotGroove = createGroove(c);
+        List<TextView> slotCaps = new ArrayList<>();
+        for (int count = OneStepLayout.MIN_SIDE_SLOTS; count <= maxSlots; count++) {
+            final int target = count;
+            TextView cap = createSegmentCap(c, count + " 窗 · " + OneStepLayout.ratioSummary(count),
+                    target == activeCount);
+            cap.setOnClickListener(v -> {
+                if (preferredSideSlots != target || sideSlotCount() != target) {
+                    preferredSideSlots = target;
+                    cachedLayout = null;
+                    applyChromeLayout();
+                    host.onLayoutChanged(true);
+                    sub.setText(layoutSubtitle(target));
+                    for (int i = 0; i < slotCaps.size(); i++) {
+                        styleSegmentCap(c, slotCaps.get(i), OneStepLayout.MIN_SIDE_SLOTS + i == target);
+                    }
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+            if (slotGroove.getChildCount() > 0) lp.setMarginStart(dp(4));
+            slotGroove.addView(cap, lp);
+            slotCaps.add(cap);
+        }
+        d.body.addView(slotGroove);
+
+        // 2. Side position (Left / Right)
+        d.body.addView(craftLabel(c, "侧栏与拐角锚点方位"));
+        LinearLayout sideGroove = createGroove(c);
+        LinearLayout leftCap = createIconSegmentCap(c, WorkbenchIcon.Kind.RAIL_LEFT, "左侧 · 左上角", host.sideLeft());
+        LinearLayout rightCap = createIconSegmentCap(c, WorkbenchIcon.Kind.RAIL_RIGHT, "右侧 · 右上角", !host.sideLeft());
+        leftCap.setOnClickListener(v -> {
+            if (!host.sideLeft()) {
+                host.onToggleSide();
+                styleIconSegmentCap(c, leftCap, WorkbenchIcon.Kind.RAIL_LEFT, true);
+                styleIconSegmentCap(c, rightCap, WorkbenchIcon.Kind.RAIL_RIGHT, false);
+                sub.setText(layoutSubtitle(sideSlotCount()));
+            }
+        });
+        rightCap.setOnClickListener(v -> {
+            if (host.sideLeft()) {
+                host.onToggleSide();
+                styleIconSegmentCap(c, leftCap, WorkbenchIcon.Kind.RAIL_LEFT, false);
+                styleIconSegmentCap(c, rightCap, WorkbenchIcon.Kind.RAIL_RIGHT, true);
+                sub.setText(layoutSubtitle(sideSlotCount()));
+            }
+        });
+        sideGroove.addView(leftCap, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        rightLp.setMarginStart(dp(4));
+        sideGroove.addView(rightCap, rightLp);
+        d.body.addView(sideGroove);
+
+        // 3. Multi-live window toggle (defaults to global power-saving preference; user opts in explicitly)
+        LinearLayout liveCard = new LinearLayout(c);
+        liveCard.setGravity(Gravity.CENTER_VERTICAL);
+        liveCard.setPadding(dp(10), dp(9), dp(10), dp(9));
+        liveCard.setBackground(WorkbenchUi.groupCard(c, 10));
+        LinearLayout liveTexts = WorkbenchUi.column(c);
+        TextView liveTitle = WorkbenchUi.text(c, "多活窗实时运行", 13, OneStepCraftUi.INK);
+        liveTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        liveTexts.addView(liveTitle);
+        TextView liveDetail = WorkbenchUi.text(c,
+                host.isRailActive() ? "侧窗持续动态刷新（功耗略增）" : "已省电暂停 · 点按侧窗瞬间恢复",
+                10, OneStepCraftUi.MUTED);
+        liveDetail.setPadding(0, dp(2), 0, 0);
+        liveTexts.addView(liveDetail);
+        liveCard.addView(liveTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        Switch liveSwitch = new Switch(c);
+        liveSwitch.setShowText(false);
+        liveSwitch.setContentDescription("多活窗实时运行");
+        liveSwitch.setChecked(host.isRailActive());
+        WorkbenchUi.styleSwitch(liveSwitch);
+        liveCard.addView(liveSwitch);
+        Runnable toggleLive = () -> {
+            host.onToggleRailActive();
+            boolean nowActive = host.isRailActive();
+            liveSwitch.setChecked(nowActive);
+            liveDetail.setText(nowActive ? "侧窗持续动态刷新（功耗略增）" : "已省电暂停 · 点按侧窗瞬间恢复");
+        };
+        liveCard.setOnClickListener(v -> toggleLive.run());
+        liveSwitch.setOnClickListener(v -> toggleLive.run());
+        LinearLayout.LayoutParams liveLp = new LinearLayout.LayoutParams(-1, -2);
+        liveLp.topMargin = dp(10);
+        d.body.addView(liveCard, liveLp);
+
+        // 4. Footer 3 tactile keycaps
+        LinearLayout foot = new LinearLayout(c);
+        foot.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(-1, -2);
+        footLp.topMargin = dp(10);
+        foot.addView(footerKeycap(c, "切换模式", () -> d.runAfterDismiss(() -> host.onSwitchMode(anchor))),
+                new LinearLayout.LayoutParams(0, dp(36), 1f));
+        LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        midLp.setMarginStart(dp(6));
+        foot.addView(footerKeycap(c, "工作台主菜单", () -> d.runAfterDismiss(() -> host.onOpenMenu(anchor))), midLp);
+        LinearLayout.LayoutParams endLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        endLp.setMarginStart(dp(6));
+        foot.addView(footerKeycap(c, "返回首页", () -> d.runAfterDismiss(host::onBackHome)), endLp);
+        d.body.addView(foot, footLp);
+
+        host.onShowDialog(d);
+    }
+
+    private String layoutSubtitle(int slots) {
+        return (host.sideLeft() ? "左侧" : "右侧") + " · " + slots + " 侧窗 ("
+                + OneStepLayout.ratioSummary(slots) + ")";
+    }
+
+    private TextView craftLabel(Context c, String text) {
+        TextView t = WorkbenchUi.text(c, text, 11, OneStepCraftUi.MUTED);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setPadding(dp(2), dp(8), 0, dp(5));
+        return t;
+    }
+
+    private LinearLayout createGroove(Context c) {
+        LinearLayout groove = new LinearLayout(c);
+        groove.setOrientation(LinearLayout.HORIZONTAL);
+        groove.setBackground(OneStepCraftUi.recessedTrack(c, 9));
+        groove.setPadding(dp(3), dp(3), dp(3), dp(3));
+        return groove;
+    }
+
+    private TextView createSegmentCap(Context c, String label, boolean selected) {
+        TextView cap = WorkbenchUi.text(c, label, 11, selected ? OneStepCraftUi.ON_SILVER : OneStepCraftUi.MUTED);
+        cap.setGravity(Gravity.CENTER);
+        cap.setSingleLine(true);
+        cap.setFocusable(true);
+        styleSegmentCap(c, cap, selected);
+        return cap;
+    }
+
+    private void styleSegmentCap(Context c, TextView cap, boolean selected) {
+        cap.setSelected(selected);
+        cap.setTextColor(selected ? OneStepCraftUi.ON_SILVER : OneStepCraftUi.MUTED);
+        cap.setTypeface(Typeface.create(selected ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+        cap.setBackground(selected ? OneStepCraftUi.silverKeycap(c, 6.5f) : WorkbenchUi.touch(c, 0, 6.5f));
+    }
+
+    private LinearLayout createIconSegmentCap(Context c, WorkbenchIcon.Kind kind, String label, boolean selected) {
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER);
+        box.setFocusable(true);
+        ImageView iv = WorkbenchUi.icon(c, kind, selected ? OneStepCraftUi.ON_SILVER : OneStepCraftUi.MUTED);
+        box.addView(iv, new LinearLayout.LayoutParams(dp(14), dp(14)));
+        TextView tv = WorkbenchUi.text(c, label, 11, selected ? OneStepCraftUi.ON_SILVER : OneStepCraftUi.MUTED);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+        tlp.setMarginStart(dp(5));
+        box.addView(tv, tlp);
+        styleIconSegmentCap(c, box, kind, selected);
+        return box;
+    }
+
+    private void styleIconSegmentCap(Context c, LinearLayout box, WorkbenchIcon.Kind kind, boolean selected) {
+        box.setSelected(selected);
+        box.setBackground(selected ? OneStepCraftUi.silverKeycap(c, 6.5f) : WorkbenchUi.touch(c, 0, 6.5f));
+        ImageView iv = (ImageView) box.getChildAt(0);
+        TextView tv = (TextView) box.getChildAt(1);
+        iv.setImageDrawable(new WorkbenchIcon(kind, selected ? OneStepCraftUi.ON_SILVER : OneStepCraftUi.MUTED));
+        tv.setTextColor(selected ? OneStepCraftUi.ON_SILVER : OneStepCraftUi.MUTED);
+        tv.setTypeface(Typeface.create(selected ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+    }
+
+    private TextView footerKeycap(Context c, String label, Runnable action) {
+        TextView btn = WorkbenchUi.text(c, label, 11, OneStepCraftUi.INK);
+        btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        btn.setGravity(Gravity.CENTER);
+        btn.setSingleLine(true);
+        btn.setFocusable(true);
+        btn.setBackground(OneStepCraftUi.keycap(c, 8));
+        btn.setOnClickListener(v -> action.run());
+        return btn;
+    }
+
+    private void cancelOpenAnimator() {
+        if (openAnimator != null) {
+            openAnimator.cancel();
+            openAnimator = null;
+        }
+    }
+
+    private void setOpenProgressImmediate(float progress, boolean animatePrimary) {
+        float clamped = Math.max(0f, Math.min(1f, progress));
+        if (Float.compare(openProgress, clamped) == 0) return;
+        boolean wasCollapsed = openProgress < 0.25f;
+        openProgress = clamped;
+        boolean nowCollapsed = openProgress < 0.25f;
+        if (active) {
+            OneStepLayout l = layout();
+            headerView.applyOpenProgress(l, openProgress);
+            int filledSide = Math.max(0, host.openCardCount() - 1);
+            emptySlotsView.update(l, filledSide, openProgress);
+            edgeHandleOverlay.update(l, filledSide, openProgress);
+            if (wasCollapsed != nowCollapsed) host.syncGestureExclusions();
+            host.onOpenProgressChanged(animatePrimary);
+        }
+    }
+
+    private void animateOpenProgress(float target) {
+        float clampedTarget = Math.max(0f, Math.min(1f, target));
+        cancelOpenAnimator();
+        float start = openProgress;
+        if (Math.abs(clampedTarget - start) < 0.005f) {
+            setOpenProgressImmediate(clampedTarget, false);
+            return;
+        }
+        openAnimator = ValueAnimator.ofFloat(start, clampedTarget);
+        openAnimator.setDuration(Math.max(130L, Math.round(230f * Math.abs(clampedTarget - start))));
+        openAnimator.setInterpolator(openInterpolator);
+        openAnimator.addUpdateListener(anim -> setOpenProgressImmediate((Float) anim.getAnimatedValue(), false));
+        openAnimator.start();
+    }
+
+    private int dp(float value) {
+        return WorkbenchUi.dp(activity, value);
+    }
+}

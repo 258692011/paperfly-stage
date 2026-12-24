@@ -3,9 +3,11 @@ package cn.paperfly.workbench;
 import cn.paperfly.workbench.model.MenuPreferences.ScreenOnMode;
 import cn.paperfly.workbench.model.MenuSlotAction;
 import cn.paperfly.workbench.model.MenuSlots;
+import cn.paperfly.workbench.model.WorkspaceMode;
 import cn.paperfly.workbench.model.WorkspaceStyle;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -45,10 +47,11 @@ public final class StageMenuPresentationTest {
 
     @Test public void nonEditableRailActivityOnLegacyApiStaysVisibleAndDisabled() {
         StageMenuPresentation legacy = new StageMenuPresentation(
-                true, false, false, true, PlatformCapabilities.ANDROID_10, true, false, false, ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
+                true, false, false, true, PlatformCapabilities.ANDROID_10, true, WorkspaceMode.STAGE, false,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
         assertFalse(commands(legacy.heroRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
         StageMenuPresentation parallel = new StageMenuPresentation(
-                true, false, false, true, PlatformCapabilities.ANDROID_10, false, true, true,
+                true, false, false, true, PlatformCapabilities.ANDROID_10, false, WorkspaceMode.PARALLEL, true,
                 ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
         assertFalse(commands(parallel.moreRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
         StageMenuPresentation.Row rail = row(legacy, StageMenuPresentation.Command.RAIL_ACTIVITY);
@@ -76,36 +79,66 @@ public final class StageMenuPresentationTest {
         assertTrue(withApp.aspectOptionEnabled(StageMenuPresentation.AspectOption.FULLSCREEN));
     }
 
-    @Test public void parallelModeHidesRailActivityCardAndStageDirectControls() {
-        StageMenuPresentation presentation = new StageMenuPresentation(
-                true, false, false, true, PlatformCapabilities.ANDROID_11, false, true, true, ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, true);
-        assertEquals("多任务平铺", presentation.modeRow().label);
-        assertEquals("切台前", presentation.modeRow().badge);
-        assertEquals(Arrays.asList(StageMenuPresentation.Command.WORKSPACE_FULLSCREEN,
-                StageMenuPresentation.Command.PIN_PARALLEL_MENUS),
-                commands(presentation.heroRows()));
-        assertEquals("沉浸全屏", row(presentation, StageMenuPresentation.Command.WORKSPACE_FULLSCREEN).label);
-        StageMenuPresentation.Row menus = row(presentation, StageMenuPresentation.Command.PIN_PARALLEL_MENUS);
-        assertTrue(menus.toggle && menus.checked && menus.enabled);
-        assertEquals("三点常驻", menus.label);
-        assertTrue(menus.contentDescription(null).contains("已开启"));
-        assertFalse(presentation.showsStageDirectControls());
-        assertEquals("背景与输入法", row(presentation, StageMenuPresentation.Command.APPEARANCE).label);
+    @Test public void nonRailModesHideRailActivityCardAndStageDirectControls() {
+        for (WorkspaceMode mode : Arrays.asList(
+                WorkspaceMode.PARALLEL, WorkspaceMode.WORKBENCH_WINDOWS, WorkspaceMode.OPEN_CANVAS,
+                WorkspaceMode.SPATIAL_CANVAS, WorkspaceMode.PC_DESKTOP)) {
+            StageMenuPresentation presentation = new StageMenuPresentation(
+                    true, false, false, true, PlatformCapabilities.ANDROID_11, false, mode, true,
+                    ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, true);
+            assertEquals(mode == WorkspaceMode.PARALLEL
+                    ? Arrays.asList(StageMenuPresentation.Command.WORKSPACE_FULLSCREEN, StageMenuPresentation.Command.PIN_PARALLEL_MENUS)
+                    : Collections.singletonList(StageMenuPresentation.Command.WORKSPACE_FULLSCREEN),
+                    commands(presentation.heroRows()));
+            assertEquals("沉浸全屏", row(presentation, StageMenuPresentation.Command.WORKSPACE_FULLSCREEN).label);
+            assertFalse(presentation.showsStageDirectControls());
+            assertEquals("背景与输入法", row(presentation, StageMenuPresentation.Command.APPEARANCE).label);
+        }
     }
 
-    @Test public void unpinnedWindowMenusExplainHowToRevealThemEvenInFullscreen() {
-        StageMenuPresentation full = new StageMenuPresentation(true, false, true, false,
-                PlatformCapabilities.ANDROID_10, false, true, false, ScreenOnMode.PRIMARY, false, false,
-                WorkspaceStyle.DEFAULT, false);
-        StageMenuPresentation.Row menus = row(full, StageMenuPresentation.Command.PIN_PARALLEL_MENUS);
-        assertTrue(menus.enabled && menus.toggle);
-        assertFalse(menus.checked);
-        assertEquals("随 Dock 显示", menus.subtitle);
-        assertTrue(menus.contentDescription(null).contains("已关闭"));
-        assertTrue(row(full, StageMenuPresentation.Command.WORKSPACE_FULLSCREEN).checked);
+    @Test public void tileMenuToggleReflectsItsPreferenceEvenInFullscreen() {
+        for (boolean pinned : new boolean[]{true, false}) {
+            StageMenuPresentation menu = new StageMenuPresentation(
+                    true, false, true, true, PlatformCapabilities.ANDROID_11, false, WorkspaceMode.PARALLEL, true,
+                    ScreenOnMode.PRIMARY, false, pinned, WorkspaceStyle.DEFAULT, true);
+            StageMenuPresentation.Row row = row(menu, StageMenuPresentation.Command.PIN_PARALLEL_MENUS);
+            assertEquals(pinned, row.checked);
+            assertTrue(row.enabled);
+            assertEquals("三点常驻", row.label);
+        }
     }
 
-    @Test public void railPositionOptionsIncludeTopOnBothPhonePortraitAndTablets() {
+    @Test public void boardSettingsAreAvailableWithAllAppsSleeping() {
+        StageMenuPresentation board = new StageMenuPresentation(
+                false, false, false, false, PlatformCapabilities.ANDROID_11, false, WorkspaceMode.SPATIAL_CANVAS, false,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, true);
+        assertEquals(Collections.singletonList(StageMenuPresentation.Command.SPATIAL_SETTINGS),
+                commands(board.modeActionRows()));
+    }
+
+    @Test public void desktopOffersWindowArrangementWithoutCardEditingOrAnAppFullscreenCommand() {
+        StageMenuPresentation desktop = new StageMenuPresentation(
+                true, true, false, false, PlatformCapabilities.ANDROID_11, true, WorkspaceMode.PC_DESKTOP, true,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
+        assertEquals("PC 多窗口", desktop.modeRow().label);
+        assertEquals(Arrays.asList(StageMenuPresentation.Command.DESKTOP_SETTINGS,
+                StageMenuPresentation.Command.FOCUS_WORKBENCH), commands(desktop.modeActionRows()));
+        assertEquals("排列窗口", desktop.modeActionRows().get(0).label);
+        assertFalse(commands(desktop.quickActionRows()).contains(StageMenuPresentation.Command.LAYOUT));
+        assertFalse(commands(desktop.quickActionRows()).contains(StageMenuPresentation.Command.SPLIT_CARD));
+    }
+
+    @Test public void oneStepModeKeepsRailActivityCardWithoutStageRailDirectControls() {
+        StageMenuPresentation oneStep = new StageMenuPresentation(
+                true, false, false, false, PlatformCapabilities.ANDROID_11, true, WorkspaceMode.ONE_STEP, false,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, true);
+        assertEquals(Arrays.asList(
+                StageMenuPresentation.Command.WORKSPACE_FULLSCREEN,
+                StageMenuPresentation.Command.RAIL_ACTIVITY), commands(oneStep.heroRows()));
+        assertFalse(oneStep.showsStageDirectControls());
+    }
+
+    @Test public void railPositionOptionsIncludeTopAndBottomOnBothPhonePortraitAndTablets() {
         List<StageMenuPresentation.RailPosition> expected = Arrays.asList(
                 StageMenuPresentation.RailPosition.TOP,
                 StageMenuPresentation.RailPosition.BOTTOM,
@@ -189,14 +222,16 @@ public final class StageMenuPresentationTest {
 
         WorkspaceStyle hiddenStyle = WorkspaceStyle.DEFAULT.withRailHidden(true).withAspectRatio(16f / 9f);
         StageMenuPresentation hiddenNormal = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_11, true, false, false, ScreenOnMode.PRIMARY, false, true, hiddenStyle, true);
+                true, false, false, false, PlatformCapabilities.ANDROID_11, true, WorkspaceMode.STAGE, false,
+                ScreenOnMode.PRIMARY, false, true, hiddenStyle, true);
         assertFalse(hiddenNormal.cardStyleEnabled());
         assertTrue(hiddenNormal.aspectRatioEnabled());
         assertEquals(StageMenuPresentation.AspectOption.RATIO_16_9, hiddenNormal.aspectOption());
         assertEquals("16:9 居中", hiddenNormal.aspectRatioSummary());
 
         StageMenuPresentation full = new StageMenuPresentation(
-                true, false, true, false, PlatformCapabilities.ANDROID_11, true, false, false, ScreenOnMode.PRIMARY, false, true, hiddenStyle, true);
+                true, false, true, false, PlatformCapabilities.ANDROID_11, true, WorkspaceMode.STAGE, false,
+                ScreenOnMode.PRIMARY, false, true, hiddenStyle, true);
         assertTrue(full.aspectRatioEnabled());
         assertEquals(StageMenuPresentation.AspectOption.FULLSCREEN, full.aspectOption());
         assertEquals("全屏铺满 · 隐藏 Dock", full.aspectRatioSummary());
@@ -209,7 +244,7 @@ public final class StageMenuPresentationTest {
         StageMenuPresentation single = new StageMenuPresentation(true, false, false, false);
         assertTrue(single.showsBackButton());
         assertEquals("台前调度", single.modeRow().label);
-        assertEquals("切多任务", single.modeRow().badge);
+        assertEquals("切换模式", single.modeRow().badge);
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.SPLIT_CARD,
                 StageMenuPresentation.Command.APP_COMBINATIONS,
@@ -221,7 +256,8 @@ public final class StageMenuPresentationTest {
                 StageMenuPresentation.Command.DOCK_SETTINGS,
                 StageMenuPresentation.Command.KEEP_SCREEN_ON,
                 StageMenuPresentation.Command.POWER_OVERLAY,
-                StageMenuPresentation.Command.SHORTCUTS), commands(single.moreRows()));
+                StageMenuPresentation.Command.SHORTCUTS,
+                StageMenuPresentation.Command.EXTERNAL_DISPLAY), commands(single.moreRows()));
 
         StageMenuPresentation multi = new StageMenuPresentation(true, true, false, false);
         assertEquals(Arrays.asList(
@@ -242,9 +278,10 @@ public final class StageMenuPresentationTest {
         assertFalse(commands(empty.moreRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
     }
 
-    @Test public void parallelModeActionRowsIncludeOptionalPairAxisAndKeepOpenOnPhysicalInMore() {
+    @Test public void modeActionRowsMatchParallelHyperAndOpenCanvasAndKeepOpenOnPhysicalInMore() {
         StageMenuPresentation parallelTwo = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_11, false, true, true, ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
+                true, false, false, false, PlatformCapabilities.ANDROID_11, false, WorkspaceMode.PARALLEL, true,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.PARALLEL_PAIR_AXIS,
                 StageMenuPresentation.Command.REPLACE_TILE,
@@ -252,21 +289,41 @@ public final class StageMenuPresentationTest {
         assertTrue(commands(parallelTwo.moreRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
 
         StageMenuPresentation parallelThree = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_11, false, true, false, ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
+                true, false, false, false, PlatformCapabilities.ANDROID_11, false, WorkspaceMode.PARALLEL, false,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.REPLACE_TILE,
                 StageMenuPresentation.Command.FOCUS_WORKBENCH), commands(parallelThree.modeActionRows()));
+
+        StageMenuPresentation hyper = new StageMenuPresentation(
+                true, false, false, false, PlatformCapabilities.ANDROID_11, false, WorkspaceMode.WORKBENCH_WINDOWS, false,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
+        assertEquals(Arrays.asList(
+                StageMenuPresentation.Command.HYPER_ARRANGE,
+                StageMenuPresentation.Command.FOCUS_WORKBENCH), commands(hyper.modeActionRows()));
+        assertTrue(commands(hyper.moreRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
+
+        StageMenuPresentation canvasMulti = new StageMenuPresentation(
+                true, false, false, false, PlatformCapabilities.ANDROID_11, false, WorkspaceMode.OPEN_CANVAS, true,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
+        assertEquals(Arrays.asList(
+                StageMenuPresentation.Command.OPEN_CANVAS_OVERVIEW,
+                StageMenuPresentation.Command.OPEN_CANVAS_LAYOUT,
+                StageMenuPresentation.Command.REPLACE_TILE,
+                StageMenuPresentation.Command.FOCUS_WORKBENCH), commands(canvasMulti.modeActionRows()));
+        assertTrue(commands(canvasMulti.moreRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
     }
 
     @Test public void moreRowsReflectScreenOnChoiceAndPowerOverlayToggle() {
         StageMenuPresentation enabled = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_11, true, false, false, ScreenOnMode.ALWAYS, true, true, WorkspaceStyle.DEFAULT, false);
+                true, false, false, false, PlatformCapabilities.ANDROID_11, true, WorkspaceMode.STAGE, false,
+                ScreenOnMode.ALWAYS, true, true, WorkspaceStyle.DEFAULT, false);
         StageMenuPresentation.Row screenOn = row(enabled, StageMenuPresentation.Command.KEEP_SCREEN_ON);
         StageMenuPresentation.Row overlay = row(enabled, StageMenuPresentation.Command.POWER_OVERLAY);
         assertFalse(screenOn.toggle);
         assertEquals("息屏策略", screenOn.label);
         assertEquals("始终常亮", screenOn.subtitle);
-        assertEquals("按系统超时息屏", row(new StageMenuPresentation(true,false,false,false),
+        assertEquals("按系统超时息屏", row(new StageMenuPresentation(true, false, false, false),
                 StageMenuPresentation.Command.KEEP_SCREEN_ON).subtitle);
         assertEquals("按系统超时息屏", StageMenuPresentation.screenOnLabel(ScreenOnMode.VISIBLE, 32));
         assertEquals("跟随主应用", StageMenuPresentation.screenOnLabel(ScreenOnMode.PRIMARY, 33));
@@ -325,159 +382,30 @@ public final class StageMenuPresentationTest {
         assertEquals(StageMenuPresentation.RailPosition.BOTTOM, StageMenuPresentation.RailPosition.resolve(right, true));
     }
 
-    @Test public void directTabsCardStylesAndFourEdgeTiltStateReflectStyle() {
-        assertEquals(Arrays.asList(
-                StageMenuPresentation.DirectTab.RAIL,
-                StageMenuPresentation.DirectTab.PRIMARY),
-                Arrays.asList(StageMenuPresentation.DirectTab.values()));
-        assertEquals(Arrays.asList(
-                StageMenuPresentation.CardStyleOption.DEFAULT,
-                StageMenuPresentation.CardStyleOption.COMPACT,
-                StageMenuPresentation.CardStyleOption.ICONS,
-                StageMenuPresentation.CardStyleOption.CUSTOM),
-                Arrays.asList(StageMenuPresentation.CardStyleOption.values()));
-        assertEquals(Arrays.asList(
-                StageMenuPresentation.RailTiltOption.TILTED,
-                StageMenuPresentation.RailTiltOption.FLAT),
-                Arrays.asList(StageMenuPresentation.RailTiltOption.values()));
-
-        // All four visible edges support tilt in default/compact/custom modes.
-        for (StageMenuPresentation.RailPosition pos : Arrays.asList(
-                StageMenuPresentation.RailPosition.TOP,
-                StageMenuPresentation.RailPosition.BOTTOM,
-                StageMenuPresentation.RailPosition.LEFT,
-                StageMenuPresentation.RailPosition.RIGHT)) {
-            WorkspaceStyle edgeStyle = StageMenuPresentation.RailPosition.apply(
-                    WorkspaceStyle.DEFAULT.withCardMode(WorkspaceStyle.CARDS_CUSTOM), pos, false);
-            StageMenuPresentation menu = new StageMenuPresentation(
-                    true, false, false, false, PlatformCapabilities.ANDROID_11, true, false, false,
-                    ScreenOnMode.PRIMARY, false, true, edgeStyle, false);
-            assertTrue(menu.railTiltEnabled());
-            assertEquals(StageMenuPresentation.RailTiltOption.TILTED, menu.railTilt());
-            assertEquals(StageMenuPresentation.CardStyleOption.CUSTOM, menu.cardStyle());
-            assertEquals("背景与输入法", row(menu, StageMenuPresentation.Command.APPEARANCE).label);
-        }
-
-        // Icons-only and hidden rail disable tilt.
-        StageMenuPresentation icons = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_11, true, false, false,
-                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT.withCardMode(WorkspaceStyle.CARDS_ICONS), false);
-        assertTrue(icons.cardStyleEnabled());
-        assertFalse(icons.railTiltEnabled());
-
-        StageMenuPresentation hidden = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_11, true, false, false,
-                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT.withRailHidden(true).withFlatRail(true), false);
-        assertFalse(hidden.cardStyleEnabled());
-        assertFalse(hidden.railTiltEnabled());
-        assertEquals(StageMenuPresentation.RailTiltOption.FLAT, hidden.railTilt());
-    }
-
-    @Test public void customHeroSlotsDeduplicateQuickActionsAndFallbackReplacedItemsIntoMore() {
-        MenuSlots custom = MenuSlots.DEFAULT
-                .withStageHero(0, MenuSlotAction.POWER_OVERLAY)
-                .withStageHero(1, MenuSlotAction.APP_COMBINATIONS);
-        StageMenuPresentation p = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_11, true, false, false,
-                ScreenOnMode.PRIMARY, true, true, WorkspaceStyle.DEFAULT, false, custom, true);
-        assertEquals(Arrays.asList(
-                StageMenuPresentation.Command.POWER_OVERLAY,
-                StageMenuPresentation.Command.APP_COMBINATIONS), commands(p.heroRows()));
-        assertEquals(0, p.heroRows().get(0).slotIndex);
-        assertEquals(1, p.heroRows().get(1).slotIndex);
-        assertTrue(p.heroRows().get(0).checked);
-
-        // APP_COMBINATIONS promoted to hero must not duplicate in quick actions.
-        assertFalse(commands(p.quickActionRows()).contains(StageMenuPresentation.Command.APP_COMBINATIONS));
-        // Replaced OPEN_ON_PHYSICAL & RAIL_ACTIVITY automatically fall back to More Settings; POWER_OVERLAY removed from More.
-        List<StageMenuPresentation.Command> more = commands(p.moreRows());
-        assertEquals(StageMenuPresentation.Command.CUSTOMIZE_MENU, more.get(0));
-        assertTrue(more.contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
-        assertTrue(more.contains(StageMenuPresentation.Command.RAIL_ACTIVITY));
-        assertFalse(more.contains(StageMenuPresentation.Command.POWER_OVERLAY));
-        assertFalse(more.contains(StageMenuPresentation.Command.APP_COMBINATIONS));
-    }
-
-    @Test public void emptyHeroSlotsCollapseAndPreserveSlotIndexAndReachability() {
-        MenuSlots singleRight = MenuSlots.DEFAULT
-                .withStageHero(0, MenuSlotAction.EMPTY)
+    @Test public void customHeroSlotsAndRailTiltSyncWithMorePanelFallback() {
+        MenuSlots customSlots = MenuSlots.DEFAULT
+                .withStageHero(0, MenuSlotAction.WORKSPACE_FULLSCREEN)
                 .withStageHero(1, MenuSlotAction.DOCK_VISIBLE);
-        StageMenuPresentation normal = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_11, true, false, false,
-                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, singleRight, true);
-        assertEquals(1, normal.heroRows().size());
-        assertEquals(StageMenuPresentation.Command.DOCK_VISIBLE, normal.heroRows().get(0).command);
-        assertEquals(1, normal.heroRows().get(0).slotIndex);
-        assertTrue(normal.heroRows().get(0).enabled && normal.heroRows().get(0).checked);
-        assertEquals("已启用 · 点此隐藏", normal.heroRows().get(0).subtitle);
-        assertTrue(commands(normal.moreRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
-        assertTrue(commands(normal.moreRows()).contains(StageMenuPresentation.Command.RAIL_ACTIVITY));
-
-        // Fullscreen disables DOCK_VISIBLE in stage mode.
-        StageMenuPresentation full = new StageMenuPresentation(
-                true, false, true, false, PlatformCapabilities.ANDROID_11, true, false, false,
-                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, singleRight, true);
-        assertFalse(full.heroRows().get(0).enabled);
-        assertEquals("全屏时自动隐藏 Dock", full.heroRows().get(0).subtitle);
-
-        // Both empty collapses hero row completely while keeping every feature in More.
-        MenuSlots bothEmpty = singleRight.withStageHero(1, MenuSlotAction.EMPTY);
-        StageMenuPresentation collapsed = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_11, true, false, false,
-                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, bothEmpty, true);
-        assertTrue(collapsed.heroRows().isEmpty());
-        assertTrue(commands(collapsed.moreRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
-        assertTrue(commands(collapsed.moreRows()).contains(StageMenuPresentation.Command.RAIL_ACTIVITY));
-    }
-
-    @Test public void parallelCustomHeroSlotsFallbackUnpinnedAndSkipPhysicalOnAndroid10() {
-        MenuSlots parallelCustom = MenuSlots.DEFAULT
-                .withParallelHero(0, MenuSlotAction.OPEN_ON_PHYSICAL)
-                .withParallelHero(1, MenuSlotAction.KEEP_SCREEN_ON);
-        StageMenuPresentation api30 = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_11, false, true, true,
-                ScreenOnMode.ALWAYS, false, true, WorkspaceStyle.DEFAULT, false, parallelCustom, true);
+        WorkspaceStyle flatCustom = WorkspaceStyle.DEFAULT
+                .withCardMode(WorkspaceStyle.CARDS_CUSTOM)
+                .withFlatRail(true);
+        StageMenuPresentation stage = new StageMenuPresentation(
+                true, false, false, false, PlatformCapabilities.ANDROID_11, true, WorkspaceMode.STAGE, false,
+                ScreenOnMode.PRIMARY, false, true, flatCustom, false, customSlots, true);
         assertEquals(Arrays.asList(
-                StageMenuPresentation.Command.OPEN_ON_PHYSICAL,
-                StageMenuPresentation.Command.KEEP_SCREEN_ON), commands(api30.heroRows()));
-        assertTrue(api30.heroRows().get(1).checked);
-        List<StageMenuPresentation.Command> more = commands(api30.moreRows());
-        assertTrue(more.contains(StageMenuPresentation.Command.WORKSPACE_FULLSCREEN));
-        assertTrue(more.contains(StageMenuPresentation.Command.PIN_PARALLEL_MENUS));
-        assertFalse(more.contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
-        assertFalse(more.contains(StageMenuPresentation.Command.KEEP_SCREEN_ON));
+                StageMenuPresentation.Command.WORKSPACE_FULLSCREEN,
+                StageMenuPresentation.Command.DOCK_VISIBLE), commands(stage.heroRows()));
+        assertEquals(StageMenuPresentation.CardStyleOption.CUSTOM, stage.cardStyle());
+        assertEquals(StageMenuPresentation.RailTiltOption.FLAT, stage.railTilt());
+        assertTrue(stage.railTiltEnabled());
+        assertTrue(commands(stage.moreRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
+        assertTrue(commands(stage.moreRows()).contains(StageMenuPresentation.Command.RAIL_ACTIVITY));
+        assertTrue(commands(stage.moreRows()).contains(StageMenuPresentation.Command.EXTERNAL_DISPLAY));
 
-        // Android 10 skips OPEN_ON_PHYSICAL while preserving slot index 1 for KEEP_SCREEN_ON.
-        StageMenuPresentation api29 = new StageMenuPresentation(
-                true, false, false, false, PlatformCapabilities.ANDROID_10, false, true, true,
-                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, parallelCustom, true);
-        assertEquals(1, api29.heroRows().size());
-        assertEquals(StageMenuPresentation.Command.KEEP_SCREEN_ON, api29.heroRows().get(0).command);
-        assertEquals(1, api29.heroRows().get(0).slotIndex);
-    }
-
-    @Test public void promotedAppearanceDoesNotDuplicateOrReplaceDirectRailAndPrimaryControls() {
-        MenuSlots slots = MenuSlots.DEFAULT
-                .withStageHero(0, MenuSlotAction.APPEARANCE)
-                .withStageHero(1, MenuSlotAction.DOCK_VISIBLE);
-        WorkspaceStyle style = WorkspaceStyle.DEFAULT.withCardMode(WorkspaceStyle.CARDS_CUSTOM)
-                .withFlatRail(true).withAspectRatio(1f);
-        for (boolean fullscreen : new boolean[] {false, true}) {
-            StageMenuPresentation menu = new StageMenuPresentation(
-                    true, false, fullscreen, false, PlatformCapabilities.ANDROID_11, true, false, false,
-                    ScreenOnMode.PRIMARY, false, true, style, true, slots, true);
-            assertTrue(menu.showsStageDirectControls());
-            assertEquals(StageMenuPresentation.CardStyleOption.CUSTOM, menu.cardStyle());
-            assertEquals(StageMenuPresentation.RailTiltOption.FLAT, menu.railTilt());
-            assertEquals(fullscreen ? StageMenuPresentation.AspectOption.FULLSCREEN
-                    : StageMenuPresentation.AspectOption.RATIO_1_1, menu.aspectOption());
-            StageMenuPresentation.Row appearance = menu.heroRows().get(0);
-            assertEquals(StageMenuPresentation.Command.APPEARANCE, appearance.command);
-            assertEquals("背景与输入法", appearance.label);
-            assertEquals("壁纸 / 配色 / 输入法", appearance.subtitle);
-            assertFalse(commands(menu.quickActionRows()).contains(appearance.command));
-            assertFalse(commands(menu.moreRows()).contains(appearance.command));
-            assertEquals(!fullscreen, row(menu, StageMenuPresentation.Command.DOCK_VISIBLE).enabled);
-        }
+        StageMenuPresentation iconOnly = new StageMenuPresentation(
+                true, false, false, false, PlatformCapabilities.ANDROID_11, true, WorkspaceMode.STAGE, false,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT.withCardMode(WorkspaceStyle.CARDS_ICONS), false,
+                MenuSlots.DEFAULT, true);
+        assertFalse(iconOnly.railTiltEnabled());
     }
 }

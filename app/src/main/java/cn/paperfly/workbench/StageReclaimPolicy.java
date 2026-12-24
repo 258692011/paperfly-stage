@@ -90,4 +90,10 @@ final class StageReclaimPolicy {
     static boolean shouldWakeReconciledDisplay(boolean active, boolean surfaceAttached, boolean restorePending) {
         return active && surfaceAttached && !restorePending;
     }
+
+    // A task moved back while hidden can hold the entire WAKE transition open for five seconds.
+    static boolean needsRevealBeforePause(String manufacturer, String device, int sdk, boolean pending) {
+        return pending && sdk == 35 && "marble".equalsIgnoreCase(device)
+                && "Xiaomi".equalsIgnoreCase(manufacturer);
+    }
 }

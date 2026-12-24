@@ -219,6 +219,21 @@ public final class StageRefreshRatePolicyTest {
         assertEquals(0f, policy.targetRefreshRate(5000L, false), 0f);
     }
 
+    @Test public void pinchAfterStationaryHoldRestartsBoostAndExistingTimerSeesLaterMoves() {
+        StageRefreshRatePolicy policy = new StageRefreshRatePolicy();
+        policy.setMaxRefreshRate(144f);
+        policy.onInteraction(1000L);
+        long pinch = 3100L;
+        assertEquals(0f, policy.targetRefreshRate(pinch, false), 0f);
+        policy.onInteraction(pinch);
+        assertEquals(144f, policy.targetRefreshRate(pinch, false), 0f);
+        long scheduled = pinch + policy.nextRelaxDelayMs(pinch, false);
+        policy.onInteraction(pinch + 250L);
+        assertEquals(144f, policy.targetRefreshRate(scheduled, false), 0f);
+        assertEquals(250L, policy.nextRelaxDelayMs(scheduled, false));
+        assertEquals(0f, policy.targetRefreshRate(scheduled + 250L, false), 0f);
+    }
+
     @Test public void standardVideoRelaxesWhileHighFpsContentKeepsHighRefresh() {
         StageRefreshRatePolicy policy = new StageRefreshRatePolicy();
         policy.setMaxRefreshRate(120f);

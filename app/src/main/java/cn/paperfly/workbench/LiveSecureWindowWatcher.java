@@ -533,6 +533,7 @@ final class LiveSecureWindowWatcher {
         private static volatile BridgeReflection cached;
 
         final Field displayIdField;
+        final Field windowTokenField;
         final Field inputConfigField;
         final Field layoutParamsFlagsField;
         final Field layoutParamsTypeField;
@@ -548,6 +549,7 @@ final class LiveSecureWindowWatcher {
         private BridgeReflection() throws ReflectiveOperationException {
             Class<?> handleClass = InputWindowHandle.class;
             displayIdField = requiredField(handleClass, "displayId");
+            windowTokenField = optionalField(handleClass, "windowToken");
             inputConfigField = requiredField(handleClass, "inputConfig");
             layoutParamsFlagsField = requiredField(handleClass, "layoutParamsFlags");
             layoutParamsTypeField = requiredField(handleClass, "layoutParamsType");
@@ -599,6 +601,64 @@ final class LiveSecureWindowWatcher {
             } catch (Exception | LinkageError unavailable) {
                 return fallback;
             }
+        }
+    }
+
+    /** No new persistent observer. A null result disallows sampling. Empty means manual/image-only. */
+    static int[] sliceBounds(int displayId) {
+        if (displayId <= 0) return null;
+        if (Build.VERSION.SDK_INT < 34) return EMPTY_INTS;
+        try {
+            return SliceReader.read(displayId);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return EMPTY_INTS;
+        }
+    }
+
+    private static final class SliceReader extends WindowInfosListener {
+        private static SliceReader pendingDetach;
+
+        @Override public void onWindowInfosChanged(InputWindowHandle[] handles, DisplayInfo[] displays) {}
+
+        static synchronized int[] read(int displayId) throws ReflectiveOperationException {
+            BridgeReflection f = BridgeReflection.get();
+            if (f.frameField == null || f.registerMethod.getReturnType() == void.class) return EMPTY_INTS;
+            if (pendingDetach != null) {
+                f.unregisterMethod.invoke(pendingDetach);
+                pendingDetach = null;
+            }
+            SliceReader reader = new SliceReader();
+            Object initial;
+            try {
+                initial = f.registerMethod.invoke(reader);
+            } finally {
+                pendingDetach = reader;
+                f.unregisterMethod.invoke(reader);
+                pendingDetach = null;
+            }
+            InputWindowHandle[] handles = Bridge.extractInitialHandles(initial);
+            if (handles == null) return EMPTY_INTS;
+            Field name = BridgeReflection.optionalField(InputWindowHandle.class, "name");
+            int[] packed = new int[Math.min(32, handles.length) * 5];
+            int used = 0;
+            for (InputWindowHandle h : handles) {
+                if (h == null || f.displayIdField.getInt(h) != displayId) continue;
+                int input = f.inputConfigField.getInt(h);
+                if ((input & f.notVisibleFlag) != 0 || f.alphaField != null && f.alphaField.getFloat(h) <= 0) continue;
+                if ((f.layoutParamsFlagsField.getInt(h) & SecureWindowPolicy.FLAG_SECURE) != 0
+                        || (input & f.sensitiveForPrivacyFlag) != 0) return null;
+                if (used == packed.length || !(f.frameField.get(h) instanceof Rect r) || r.isEmpty()) continue;
+                // The name never leaves the service. Only return coarse geometry in this owned display.
+                String layer = name == null ? "" : String.valueOf(name.get(h));
+                boolean video = layer.contains("SurfaceView") || layer.contains("VideoView");
+                if (!video && !SecureWindowPolicy.isProtectedAppWindowType(f.layoutParamsTypeField.getInt(h))) continue;
+                packed[used++] = video ? 1 : 0;
+                packed[used++] = r.left;
+                packed[used++] = r.top;
+                packed[used++] = r.right;
+                packed[used++] = r.bottom;
+            }
+            return Arrays.copyOf(packed, used);
         }
     }
 

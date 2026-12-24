@@ -42,11 +42,16 @@ interface IWorkbenchService {
     Bundle openLiveWindowOnPhysicalDisplay(int displayId, IBinder session) = 34;
     Bundle liveStageWindows(IBinder session) = 35;
     SurfaceControl mirrorLiveDisplay(int displayId, float cornerRadiusPx, IBinder session) = 36;
-    boolean configureDesktopGestures(boolean three, boolean edge, IBinder owner) = 37;
-    boolean setDesktopEntryGestures(boolean three, boolean corner, boolean pinch, IBinder owner) = 38;
-    // ID 39 was used by NAS 1.4.11-1.4.13. Keep it reserved.
-    boolean setGlobalCornerGesture(boolean three, boolean pinch, IBinder owner) = 40;
-    boolean setGlobalPinchGesture(boolean three, boolean corner, boolean globalCorner, IBinder owner) = 41;
-    Bundle releaseEmptyLiveWindow(int displayId, IBinder session) = 42;
+    Bundle dispatchLiveShare(int displayId, String packageName, int userId, String action, String mimeType, String text, in String[] uris, IBinder session) = 37;
+    Bundle dispatchLiveShareTarget(int displayId, String packageName, String activityClass, int userId, String action, String mimeType, String text, in String[] uris, IBinder session) = 38;
+    Bundle recoverPausedLiveWindow(int displayId, String windowId, IBinder session) = 39;
+    oneway void liveLinkedTouch(int displayId, int peerDisplayId, int touchSlop, in MotionEvent event, IBinder session) = 40;
+    int[] liveSliceBounds(int displayId, String windowId, IBinder session) = 41;
+    boolean returnLiveWindow(int displayId, String windowId, IBinder session) = 42;
+    Bundle releaseEmptyLiveWindow(int displayId, IBinder session) = 43;
+    boolean configureDesktopGestures(boolean three, boolean edge, IBinder owner) = 44;
+    boolean setDesktopEntryGestures(boolean three, boolean corner, boolean pinch, IBinder owner) = 45;
+    boolean setGlobalCornerGesture(boolean three, boolean pinch, IBinder owner) = 46;
+    boolean setGlobalPinchGesture(boolean three, boolean corner, boolean globalCorner, IBinder owner) = 47;
     void destroy() = 16777114;
 }

@@ -1,0 +1,769 @@
+package cn.paperfly.workbench;
+
+import android.app.Activity;
+import android.graphics.Rect;
+import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.Display;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import cn.paperfly.workbench.external.CompanionDeckView;
+import cn.paperfly.workbench.external.ExternalDisplayMonitor;
+import cn.paperfly.workbench.external.ExternalDisplayPolicy;
+import cn.paperfly.workbench.external.ExternalDisplayPreferences;
+import cn.paperfly.workbench.external.ExternalInputRelay;
+import cn.paperfly.workbench.external.ExternalStagePresentation;
+import cn.paperfly.workbench.external.TrackpadEngine;
+import cn.paperfly.workbench.model.WorkspaceMode;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Coordinates external monitor discovery, full-bleed Presentation mounting across all 7 workspace
+ * modes, companion input deck lifecycle, privacy curtain, per-app scaling, and clean hot-unplug
+ * fallback back to the phone screen without restarting live app tasks.
+ */
+final class StageExternalPresenter {
+    interface Host {
+        boolean isAlive();
+        boolean isForeground();
+        Set<Integer> ownedLiveDisplayIds();
+        WorkspaceMode currentWorkspaceMode();
+        String activeAppName();
+        String activeAppPackage();
+        void switchWorkspaceMode(WorkspaceMode mode);
+        void onStageMetricsChanged(boolean externalActive);
+        void onAppScaleChanged(String packageName);
+        boolean dispatchExternalTouch(MotionEvent event);
+        boolean dispatchExternalGenericMotion(MotionEvent event);
+        boolean dispatchExternalKey(KeyEvent event);
+        void focusCurrent();
+        int activeTargetDisplayId();
+        boolean forwardKeyEventToDisplay(int displayId, KeyEvent event);
+        void cancelStageTouches();
+        void onBackApp();
+        void onCycleWindow(boolean reverse);
+        void onToggleFullscreen();
+        void onOpenMenu();
+        void onPickApp();
+        void onOpenCombinations();
+        void onOpenAppearance();
+        void showDialog(WorkbenchDialog dialog, boolean preferLocalPhone);
+        void syncTouchLayer();
+        void syncRefreshRate();
+        void notice(String message);
+    }
+
+    private final Activity activity;
+    private final FrameLayout localRoot;
+    private final InsetBackdropHost backdropHost;
+    private final Host host;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExternalDisplayPreferences prefs;
+    private ExternalDisplayMonitor monitor;
+    private ExternalInputRelay inputRelay;
+    private ExternalStagePresentation presentation;
+    private CompanionDeckView companionDeck;
+    private View promptBanner;
+    private WorkbenchDialog settingsDialog;
+
+    private ExternalDisplayPolicy.DisplayInfo connectedDisplay;
+    private ExternalDisplayPolicy.Mode mode = ExternalDisplayPolicy.Mode.MIRROR;
+    private int stageWidth, stageHeight, densityDpi, windowWidth, windowHeight;
+    private int lastSignalWidth, lastSignalHeight, lastNativeDensityDpi, lastRecommendedModeId;
+    private float lastRefreshRate;
+    private int promptedDisplayId = -1;
+    private boolean resumeOnStart;
+    private boolean privacyCurtainEnabled;
+    private WorkspaceMode phoneModeBeforeExternal;
+    private float savedWindowBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+
+    StageExternalPresenter(Activity activity, FrameLayout localRoot, InsetBackdropHost backdropHost, Host host) {
+        this.activity = activity;
+        this.localRoot = localRoot;
+        this.backdropHost = backdropHost;
+        this.host = host;
+        this.prefs = new ExternalDisplayPreferences(activity);
+        this.monitor = new ExternalDisplayMonitor(activity, host::ownedLiveDisplayIds, this::onDisplaysChanged);
+    }
+
+    void start() {
+        if (monitor != null) monitor.start();
+    }
+
+    void onResume() {
+        if (monitor != null) monitor.refresh();
+        if (resumeOnStart) {
+            resumeOnStart = false;
+            if (connectedDisplay != null && mode == ExternalDisplayPolicy.Mode.EXTENDED) {
+                ExternalDisplayPolicy.DisplayInfo target = connectedDisplay;
+                main.post(() -> {
+                    if (host.isForeground() && connectedDisplay != null && connectedDisplay.displayId == target.displayId) {
+                        enterExtendedMode(connectedDisplay, false);
+                    } else if (phoneModeBeforeExternal != null && !isActive()) {
+                        finishDisconnectedSession(true);
+                    }
+                });
+            } else if (phoneModeBeforeExternal != null && !isActive()) {
+                finishDisconnectedSession(true);
+            }
+        }
+    }
+
+    /** Preserves the user's phone WorkspaceMode when persisting MenuPreferences during an external session. */
+    WorkspaceMode persistedWorkspaceMode(WorkspaceMode current) {
+        return phoneModeBeforeExternal != null ? phoneModeBeforeExternal : current;
+    }
+
+    private void finishDisconnectedSession(boolean notify) {
+        resumeOnStart = false;
+        privacyCurtainEnabled = false;
+        mode = ExternalDisplayPolicy.Mode.MIRROR;
+        prefs.setPreferredMode(ExternalDisplayPolicy.Mode.MIRROR);
+        WorkspaceMode restoreMode = phoneModeBeforeExternal;
+        phoneModeBeforeExternal = null;
+        if (restoreMode != null && host.isAlive() && restoreMode != host.currentWorkspaceMode()) {
+            host.switchWorkspaceMode(restoreMode);
+        }
+        host.syncTouchLayer();
+        host.syncRefreshRate();
+        if (host.isAlive()) main.post(() -> host.onStageMetricsChanged(false));
+        if (notify) host.notice("外接显示器已断开，已切回本机屏幕");
+    }
+
+    void onStop(boolean preserveForResume) {
+        if (preserveForResume && isActive()) {
+            resumeOnStart = true;
+            exitExtendedMode(false, false);
+        }
+    }
+
+    void close() {
+        dismissPromptBanner();
+        if (settingsDialog != null && settingsDialog.isShowing()) {
+            try { settingsDialog.dismiss(); } catch (RuntimeException ignored) {}
+        }
+        settingsDialog = null;
+        if (monitor != null) {
+            monitor.close();
+            monitor = null;
+        }
+        if (inputRelay != null) {
+            inputRelay.close();
+            inputRelay = null;
+        }
+        if (presentation != null || companionDeck != null) {
+            exitExtendedMode(false, false);
+        }
+    }
+
+    boolean isActive() {
+        return presentation != null && stageWidth > 0 && stageHeight > 0 && densityDpi > 0;
+    }
+
+    float stageDensity() {
+        return isActive() ? densityDpi / 160f : activity.getResources().getDisplayMetrics().density;
+    }
+
+    int stageDensityDpi() {
+        return isActive() ? densityDpi : activity.getResources().getDisplayMetrics().densityDpi;
+    }
+
+    int stageWidth() {
+        return stageWidth;
+    }
+
+    int stageHeight() {
+        return stageHeight;
+    }
+
+    Rect stageBounds() {
+        if (isActive()) return new Rect(0, 0, stageWidth, stageHeight);
+        return WindowCompat.currentWindowBounds(activity);
+    }
+
+    Rect stageMaxBounds() {
+        if (isActive()) return new Rect(0, 0, stageWidth, stageHeight);
+        return WindowCompat.maximumWindowBounds(activity);
+    }
+
+    float effectiveRefreshRate(float fallbackRate) {
+        if (!isActive()) return fallbackRate;
+        return ExternalDisplayPolicy.effectiveRefreshRate(connectedDisplay, fallbackRate);
+    }
+
+    ExternalDisplayPolicy.AppScalePreset appScalePreset(String packageName) {
+        return prefs.appScalePreset(packageName);
+    }
+
+    CanvasSize applyCanvasOverrides(CanvasSize size, String packageName) {
+        if (!isActive() || size == null) return size;
+        CanvasSize adjusted = size;
+        ExternalDisplayPolicy.AppScalePreset preset = prefs.appScalePreset(packageName);
+        if (preset != ExternalDisplayPolicy.AppScalePreset.AUTO) {
+            int scaledDpi = ExternalDisplayPolicy.applyAppScaleDpi(adjusted.density, preset);
+            if (scaledDpi != adjusted.density) {
+                CanvasSize rescaled = CanvasSize.nativeDisplay(adjusted.width, adjusted.height, scaledDpi);
+                adjusted = adjusted.portraitCompatibility ? rescaled.asPortraitCompatibility() : rescaled;
+            }
+        }
+        if (!prefs.capFourKCanvas()) return adjusted;
+        int maxEdge = ExternalDisplayPolicy.canvasMaxEdge(stageWidth, stageHeight, true);
+        int longest = Math.max(adjusted.width, adjusted.height);
+        if (longest <= maxEdge) return adjusted;
+        float ratio = maxEdge / (float) longest;
+        int w = Math.max(320, ((int) (adjusted.width * ratio / 2)) * 2);
+        int h = Math.max(320, ((int) (adjusted.height * ratio / 2)) * 2);
+        int dpi = Math.max(100, Math.min(640, Math.round(adjusted.density * ratio)));
+        CanvasSize capped = CanvasSize.nativeDisplay(w, h, dpi);
+        return adjusted.portraitCompatibility ? capped.asPortraitCompatibility() : capped;
+    }
+
+    boolean handleBack() {
+        if (companionDeck != null && companionDeck.isBlackout()) {
+            companionDeck.setBlackout(false);
+            return true;
+        }
+        if (companionDeck != null && companionDeck.isLocalImeFocused()) {
+            companionDeck.clearLocalImeFocus();
+            return true;
+        }
+        return false;
+    }
+
+    void updateActiveApp(String appName, String packageName) {
+        if (inputRelay != null) inputRelay.cancelPendingEnter();
+        if (companionDeck != null) {
+            companionDeck.updateActiveApp(appName, prefs.appScalePreset(packageName));
+        }
+    }
+
+    void updateWorkspaceMode(WorkspaceMode workspaceMode) {
+        if (companionDeck != null) {
+            companionDeck.updateWorkspaceMode(workspaceMode);
+        }
+    }
+
+    void togglePrivacyCurtain() {
+        if (presentation == null) return;
+        privacyCurtainEnabled = !privacyCurtainEnabled;
+        presentation.setPrivacyCurtain(privacyCurtainEnabled);
+        if (companionDeck != null) companionDeck.updatePrivacyCurtain(privacyCurtainEnabled);
+        host.notice(privacyCurtainEnabled ? "已开启外屏隐私遮屏" : "已恢复外屏画面");
+    }
+
+    void showPanel(boolean preferLocalPhone) {
+        if (monitor != null) monitor.refresh();
+        String appName = host.activeAppName();
+        String pkg = host.activeAppPackage();
+        boolean privacyOn = presentation != null && presentation.isPrivacyCurtainEnabled();
+        WorkbenchDialog dialog = ExternalDisplayPanel.create(
+                activity, connectedDisplay, mode, prefs, appName, prefs.appScalePreset(pkg), privacyOn,
+                new ExternalDisplayPanel.Actions() {
+                    @Override public void onSelectMode(ExternalDisplayPolicy.Mode selectedMode) {
+                        prefs.setPreferredMode(selectedMode);
+                        if (selectedMode == ExternalDisplayPolicy.Mode.EXTENDED) {
+                            if (connectedDisplay == null) {
+                                host.notice("未检测到独立的外接显示器");
+                                return;
+                            }
+                            enterExtendedMode(connectedDisplay, true);
+                        } else {
+                            exitExtendedMode(true, true);
+                        }
+                    }
+
+                    @Override public void onSelectDefaultWorkspaceMode(WorkspaceMode selectedWorkspaceMode) {
+                        prefs.setExternalWorkspaceMode(selectedWorkspaceMode);
+                        if (isActive() && selectedWorkspaceMode != null) {
+                            host.switchWorkspaceMode(selectedWorkspaceMode);
+                        }
+                        host.notice(selectedWorkspaceMode == null
+                                ? "外屏默认模式：跟随本机"
+                                : "已更新外屏默认模式");
+                    }
+
+                    @Override public void onSelectScale(ExternalDisplayPolicy.DisplayScale scale) {
+                        prefs.setDisplayScale(scale);
+                        if (isActive() && connectedDisplay != null) {
+                            applyMetrics(connectedDisplay);
+                            host.notice("外屏缩放已调整为 " + scale.label);
+                        }
+                    }
+
+                    @Override public void onSelectActiveAppScale(ExternalDisplayPolicy.AppScalePreset preset) {
+                        applyActiveAppScale(preset);
+                    }
+
+                    @Override public void onSelectAspectMode(ExternalDisplayPolicy.AspectMode aspectMode) {
+                        prefs.setAspectMode(aspectMode);
+                        if (isActive() && connectedDisplay != null) {
+                            applyMetrics(connectedDisplay);
+                            host.notice("外屏比例校正：" + aspectMode.label);
+                        }
+                    }
+
+                    @Override public void onSelectSensitivity(float sensitivity) {
+                        prefs.setTouchpadSensitivity(sensitivity);
+                        if (companionDeck != null && connectedDisplay != null) {
+                            companionDeck.updateDisplayInfo(stageDisplayInfo(connectedDisplay, stageWidth, stageHeight),
+                                    sensitivity, prefs.naturalScroll());
+                        }
+                    }
+
+                    @Override public void onTogglePrivacyCurtain() {
+                        togglePrivacyCurtain();
+                    }
+
+                    @Override public void onToggleCapFourK(boolean enabled) {
+                        prefs.setCapFourKCanvas(enabled);
+                        if (isActive()) host.onStageMetricsChanged(true);
+                    }
+
+                    @Override public void onToggleNaturalScroll(boolean enabled) {
+                        prefs.setNaturalScroll(enabled);
+                        if (companionDeck != null && connectedDisplay != null) {
+                            companionDeck.updateDisplayInfo(stageDisplayInfo(connectedDisplay, stageWidth, stageHeight),
+                                    prefs.touchpadSensitivity(), enabled);
+                        }
+                    }
+
+                    @Override public void onTogglePromptOnConnect(boolean enabled) {
+                        prefs.setPromptOnConnect(enabled);
+                    }
+                });
+        settingsDialog = dialog;
+        host.showDialog(dialog, preferLocalPhone);
+    }
+
+    private void applyActiveAppScale(ExternalDisplayPolicy.AppScalePreset preset) {
+        String pkg = host.activeAppPackage();
+        if (pkg == null || pkg.isEmpty()) {
+            host.notice("请先打开应用后再调整独立缩放");
+            return;
+        }
+        prefs.setAppScalePreset(pkg, preset);
+        updateActiveApp(host.activeAppName(), pkg);
+        host.onAppScaleChanged(pkg);
+        host.notice("已调整当前应用外屏缩放：" + preset.label);
+    }
+
+    private void onDisplaysChanged(List<ExternalDisplayPolicy.DisplayInfo> displays) {
+        if (!host.isAlive()) return;
+        int preferredId = connectedDisplay == null ? -1 : connectedDisplay.displayId;
+        ExternalDisplayPolicy.DisplayInfo next = ExternalDisplayPolicy.choosePreferredDisplay(displays, preferredId);
+        ExternalDisplayPolicy.DisplayInfo previous = connectedDisplay;
+        connectedDisplay = next;
+        if (next == null) {
+            dismissPromptBanner();
+            if (settingsDialog != null && settingsDialog.isShowing()) settingsDialog.dismiss();
+            promptedDisplayId = -1;
+            if (isActive()) {
+                resumeOnStart = false;
+                exitExtendedMode(true, true);
+                host.notice("外接显示器已断开，已切回本机屏幕");
+            } else if (resumeOnStart || phoneModeBeforeExternal != null) {
+                finishDisconnectedSession(host.isForeground());
+            }
+            return;
+        }
+        if (isActive()) {
+            boolean changedDisplay = previous != null && previous.displayId != next.displayId;
+            boolean changedMetrics = next.width != windowWidth
+                    || next.height != windowHeight
+                    || next.signalWidth != lastSignalWidth
+                    || next.signalHeight != lastSignalHeight
+                    || next.nativeDensityDpi != lastNativeDensityDpi
+                    || next.recommendedModeId != lastRecommendedModeId
+                    || Math.abs(next.refreshRate - lastRefreshRate) >= 0.5f;
+            if (changedDisplay) {
+                exitExtendedMode(false, false);
+                enterExtendedMode(next, false);
+            } else if (changedMetrics) {
+                applyMetrics(next);
+            } else if (companionDeck != null) {
+                companionDeck.updateDisplayInfo(stageDisplayInfo(next, stageWidth, stageHeight),
+                        prefs.touchpadSensitivity(), prefs.naturalScroll());
+            }
+            return;
+        }
+        if (host.isForeground() && prefs.promptOnConnect() && promptedDisplayId != next.displayId) {
+            promptedDisplayId = next.displayId;
+            showConnectPrompt(next);
+        }
+    }
+
+    private void showConnectPrompt(ExternalDisplayPolicy.DisplayInfo info) {
+        dismissPromptBanner();
+        if (localRoot == null || isActive()) return;
+        LinearLayout banner = new LinearLayout(activity);
+        banner.setOrientation(LinearLayout.HORIZONTAL);
+        banner.setGravity(Gravity.CENTER_VERTICAL);
+        banner.setPadding(WorkbenchUi.dp(activity, 14), WorkbenchUi.dp(activity, 10),
+                WorkbenchUi.dp(activity, 10), WorkbenchUi.dp(activity, 10));
+        banner.setBackground(WorkbenchUi.glass(activity, 20));
+        banner.setElevation(WorkbenchUi.dp(activity, 28));
+        banner.setTranslationZ(WorkbenchUi.dp(activity, 90));
+
+        LinearLayout textCol = WorkbenchUi.column(activity);
+        TextView title = WorkbenchUi.text(activity, "检测到外接显示器", 13, WorkbenchUi.INK);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        TextView detail = WorkbenchUi.text(activity, info.summary(), 11, WorkbenchUi.MUTED);
+        textCol.addView(title);
+        textCol.addView(detail);
+        banner.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView extendBtn = WorkbenchUi.text(activity, "扩展大屏", 12, WorkbenchUi.ON_ACCENT);
+        extendBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        extendBtn.setPadding(WorkbenchUi.dp(activity, 12), WorkbenchUi.dp(activity, 7),
+                WorkbenchUi.dp(activity, 12), WorkbenchUi.dp(activity, 7));
+        extendBtn.setBackground(WorkbenchUi.touchBorder(activity, WorkbenchUi.ACCENT, 0x66ffffff, 16));
+        extendBtn.setOnClickListener(v -> {
+            dismissPromptBanner();
+            enterExtendedMode(info, true);
+        });
+        LinearLayout.LayoutParams extendLp = new LinearLayout.LayoutParams(-2, -2);
+        extendLp.leftMargin = WorkbenchUi.dp(activity, 10);
+        banner.addView(extendBtn, extendLp);
+
+        TextView mirrorBtn = WorkbenchUi.text(activity, "保持镜像", 12, WorkbenchUi.INK);
+        mirrorBtn.setPadding(WorkbenchUi.dp(activity, 10), WorkbenchUi.dp(activity, 7),
+                WorkbenchUi.dp(activity, 10), WorkbenchUi.dp(activity, 7));
+        mirrorBtn.setBackground(WorkbenchUi.touchBorder(activity, WorkbenchUi.TILE, WorkbenchUi.LINE, 16));
+        mirrorBtn.setOnClickListener(v -> {
+            dismissPromptBanner();
+            mode = ExternalDisplayPolicy.Mode.MIRROR;
+            prefs.setPreferredMode(ExternalDisplayPolicy.Mode.MIRROR);
+        });
+        LinearLayout.LayoutParams mirrorLp = new LinearLayout.LayoutParams(-2, -2);
+        mirrorLp.leftMargin = WorkbenchUi.dp(activity, 6);
+        banner.addView(mirrorBtn, mirrorLp);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                Math.min(WorkbenchUi.dp(activity, 420),
+                        Math.max(WorkbenchUi.dp(activity, 280), localRoot.getWidth() - WorkbenchUi.dp(activity, 32))),
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        WindowInsets rootInsets = localRoot.getRootWindowInsets();
+        int topSafe = rootInsets == null ? WorkbenchUi.dp(activity, 36)
+                : WindowCompat.systemBarsAndCutoutInsetsIgnoringVisibility(rootInsets).top;
+        lp.topMargin = topSafe + WorkbenchUi.dp(activity, 12);
+        promptBanner = banner;
+        localRoot.addView(banner, lp);
+        main.postDelayed(() -> { if (promptBanner == banner) dismissPromptBanner(); }, 12000L);
+    }
+
+    private void dismissPromptBanner() {
+        if (promptBanner != null && localRoot != null) {
+            localRoot.removeView(promptBanner);
+        }
+        promptBanner = null;
+    }
+
+    void enterExtendedMode(ExternalDisplayPolicy.DisplayInfo info, boolean notify) {
+        if (!host.isAlive() || info == null || monitor == null) return;
+        Display targetDisplay = monitor.findDisplay(info.displayId);
+        if (targetDisplay == null) {
+            host.notice("外接显示器已不可用");
+            return;
+        }
+        dismissPromptBanner();
+        host.cancelStageTouches();
+        if (presentation != null) exitExtendedMode(false, false);
+
+        if (phoneModeBeforeExternal == null) {
+            phoneModeBeforeExternal = host.currentWorkspaceMode();
+        }
+        mode = ExternalDisplayPolicy.Mode.EXTENDED;
+        prefs.setPreferredMode(ExternalDisplayPolicy.Mode.EXTENDED);
+        windowWidth = info.width;
+        windowHeight = info.height;
+        lastSignalWidth = info.signalWidth;
+        lastSignalHeight = info.signalHeight;
+        lastNativeDensityDpi = info.nativeDensityDpi;
+        lastRecommendedModeId = info.recommendedModeId;
+        lastRefreshRate = info.refreshRate;
+        ExternalDisplayPolicy.ViewportSpec viewport = ExternalDisplayPolicy.computeViewport(
+                info.width, info.height, info.signalWidth, info.signalHeight, prefs.aspectMode());
+        stageWidth = viewport.stageWidth;
+        stageHeight = viewport.stageHeight;
+        densityDpi = ExternalDisplayPolicy.effectiveDensityDpi(
+                stageWidth, stageHeight, info.nativeDensityDpi, prefs.displayScale());
+        float extDensity = densityDpi / 160f;
+        float extRefresh = ExternalDisplayPolicy.effectiveRefreshRate(info, 0f);
+
+        backdropHost.setExternalDisplay(true);
+
+        ExternalStagePresentation extPres = new ExternalStagePresentation(
+                activity, targetDisplay, extDensity, info.recommendedModeId, extRefresh,
+                new ExternalStagePresentation.HostCallbacks() {
+                    @Override public boolean dispatchExternalTouch(MotionEvent event) {
+                        return host.dispatchExternalTouch(event);
+                    }
+
+                    @Override public boolean dispatchExternalGenericMotion(MotionEvent event) {
+                        return host.dispatchExternalGenericMotion(event);
+                    }
+
+                    @Override public boolean dispatchExternalKey(KeyEvent event) {
+                        return host.dispatchExternalKey(event);
+                    }
+
+                    @Override public void onPresentationSizeChanged(int width, int height) {
+                        if (presentation == null || !host.isAlive()) return;
+                        if (width != windowWidth || height != windowHeight) {
+                            windowWidth = width;
+                            windowHeight = height;
+                            if (connectedDisplay != null) {
+                                ExternalDisplayPolicy.DisplayInfo updated = new ExternalDisplayPolicy.DisplayInfo(
+                                        connectedDisplay.displayId, connectedDisplay.name,
+                                        width, height, connectedDisplay.signalWidth, connectedDisplay.signalHeight,
+                                        connectedDisplay.nativeDensityDpi, connectedDisplay.refreshRate,
+                                        connectedDisplay.activeModeId, connectedDisplay.recommendedModeId,
+                                        connectedDisplay.supportedModes);
+                                applyMetrics(updated);
+                                return;
+                            }
+                        }
+                        main.post(() -> host.onStageMetricsChanged(true));
+                    }
+
+                    @Override public void onPresentationClosed() {
+                        if (host.isAlive() && presentation != null) {
+                            main.post(() -> exitExtendedMode(true, true));
+                        }
+                    }
+                });
+        try {
+            extPres.applyViewport(viewport);
+            extPres.setPrivacyCurtain(privacyCurtainEnabled);
+            extPres.attachStageView(backdropHost);
+            extPres.show();
+            presentation = extPres;
+        } catch (RuntimeException failure) {
+            Log.w("WorkbenchExternal", "Failed to open external presentation", failure);
+            backdropHost.setExternalDisplay(false);
+            mountBackdropLocally();
+            stageWidth = stageHeight = densityDpi = windowWidth = windowHeight = 0;
+            mode = ExternalDisplayPolicy.Mode.MIRROR;
+            privacyCurtainEnabled = false;
+            WorkspaceMode restoreMode = phoneModeBeforeExternal;
+            phoneModeBeforeExternal = null;
+            if (restoreMode != null && host.isAlive() && restoreMode != host.currentWorkspaceMode()) {
+                host.switchWorkspaceMode(restoreMode);
+            }
+            host.notice("无法在外接显示器打开扩展工作台，已保留系统镜像");
+            return;
+        }
+
+        ensureInputRelay();
+        CompanionDeckView deck = createCompanionDeck();
+        deck.updateDisplayInfo(stageDisplayInfo(info, stageWidth, stageHeight),
+                prefs.touchpadSensitivity(), prefs.naturalScroll());
+        deck.updateDisplayScale(prefs.displayScale());
+        deck.updateActiveApp(host.activeAppName(), prefs.appScalePreset(host.activeAppPackage()));
+        deck.updatePrivacyCurtain(privacyCurtainEnabled);
+        companionDeck = deck;
+        localRoot.addView(deck, new FrameLayout.LayoutParams(-1, -1));
+
+        WorkspaceMode desiredMode = prefs.externalWorkspaceMode();
+        if (desiredMode != null && desiredMode != host.currentWorkspaceMode()) {
+            host.switchWorkspaceMode(desiredMode);
+        }
+        deck.updateWorkspaceMode(host.currentWorkspaceMode());
+        host.syncTouchLayer();
+        host.syncRefreshRate();
+        main.post(() -> host.onStageMetricsChanged(true));
+        if (notify) host.notice("已切换至外接扩展大屏 · " + info.summary());
+    }
+
+    private void applyMetrics(ExternalDisplayPolicy.DisplayInfo info) {
+        if (!isActive() || info == null) return;
+        windowWidth = info.width;
+        windowHeight = info.height;
+        lastSignalWidth = info.signalWidth;
+        lastSignalHeight = info.signalHeight;
+        lastNativeDensityDpi = info.nativeDensityDpi;
+        lastRecommendedModeId = info.recommendedModeId;
+        lastRefreshRate = info.refreshRate;
+        ExternalDisplayPolicy.ViewportSpec viewport = ExternalDisplayPolicy.computeViewport(
+                info.width, info.height, info.signalWidth, info.signalHeight, prefs.aspectMode());
+        stageWidth = viewport.stageWidth;
+        stageHeight = viewport.stageHeight;
+        densityDpi = ExternalDisplayPolicy.effectiveDensityDpi(
+                stageWidth, stageHeight, info.nativeDensityDpi, prefs.displayScale());
+        if (presentation != null) {
+            presentation.applyViewport(viewport);
+            presentation.updateCursorScale(densityDpi / 160f);
+            presentation.updateDisplayMode(info.recommendedModeId,
+                    ExternalDisplayPolicy.effectiveRefreshRate(info, 0f));
+        }
+        if (companionDeck != null) {
+            companionDeck.updateDisplayInfo(stageDisplayInfo(info, stageWidth, stageHeight),
+                    prefs.touchpadSensitivity(), prefs.naturalScroll());
+            companionDeck.updateDisplayScale(prefs.displayScale());
+        }
+        host.syncRefreshRate();
+        host.onStageMetricsChanged(true);
+    }
+
+    void exitExtendedMode(boolean persistMirror, boolean relayoutNow) {
+        if (persistMirror) {
+            mode = ExternalDisplayPolicy.Mode.MIRROR;
+            privacyCurtainEnabled = false;
+            resumeOnStart = false;
+            prefs.setPreferredMode(ExternalDisplayPolicy.Mode.MIRROR);
+        }
+        applyLocalImeEditing(false);
+        applyBlackoutBrightness(false);
+        if (companionDeck != null) {
+            companionDeck.releaseSession();
+            if (localRoot != null) localRoot.removeView(companionDeck);
+            companionDeck = null;
+        }
+        ExternalStagePresentation pres = presentation;
+        presentation = null;
+        stageWidth = stageHeight = densityDpi = windowWidth = windowHeight = 0;
+        if (pres != null) {
+            pres.closeExplicitly();
+        }
+        backdropHost.setExternalDisplay(false);
+        mountBackdropLocally();
+
+        WorkspaceMode restoreMode = persistMirror ? phoneModeBeforeExternal : null;
+        if (persistMirror) phoneModeBeforeExternal = null;
+        if (restoreMode != null && host.isAlive() && restoreMode != host.currentWorkspaceMode()) {
+            host.switchWorkspaceMode(restoreMode);
+        }
+
+        host.syncTouchLayer();
+        host.syncRefreshRate();
+        if (relayoutNow && host.isAlive()) {
+            main.post(() -> host.onStageMetricsChanged(false));
+        }
+    }
+
+    private void mountBackdropLocally() {
+        if (backdropHost == null || localRoot == null) return;
+        if (backdropHost.getParent() instanceof ViewGroup) {
+            ((ViewGroup) backdropHost.getParent()).removeView(backdropHost);
+        }
+        localRoot.addView(backdropHost, 0, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private static ExternalDisplayPolicy.DisplayInfo stageDisplayInfo(
+            ExternalDisplayPolicy.DisplayInfo info, int stageW, int stageH) {
+        return new ExternalDisplayPolicy.DisplayInfo(info.displayId, info.name, stageW, stageH,
+                info.signalWidth, info.signalHeight, info.nativeDensityDpi, info.refreshRate,
+                info.activeModeId, info.recommendedModeId, info.supportedModes);
+    }
+
+    private void ensureInputRelay() {
+        if (inputRelay != null) return;
+        inputRelay = new ExternalInputRelay(activity, new ExternalInputRelay.KeySender() {
+            @Override public void focusTarget() { host.focusCurrent(); }
+            @Override public int currentTargetDisplayId() { return host.activeTargetDisplayId(); }
+            @Override public boolean sendKeyEvent(int targetDisplayId, KeyEvent event) {
+                return host.forwardKeyEventToDisplay(targetDisplayId, event);
+            }
+        });
+    }
+
+    private CompanionDeckView createCompanionDeck() {
+        return new CompanionDeckView(activity, new CompanionDeckView.Actions() {
+            @Override public void onCursorMove(float x, float y, boolean dragging) {
+                if (presentation != null) presentation.updateCursor(x, y, dragging);
+            }
+            @Override public void onPrimaryClick(float x, float y) {
+                if (presentation != null) presentation.dispatchSyntheticClick(x, y);
+            }
+            @Override public void onPrimaryDragStart(float x, float y) {
+                if (presentation != null) presentation.dispatchSyntheticDragStart(x, y);
+            }
+            @Override public void onPrimaryDragMove(float x, float y) {
+                if (presentation != null) presentation.dispatchSyntheticDragMove(x, y);
+            }
+            @Override public void onPrimaryDragEnd(float x, float y, boolean cancel) {
+                if (presentation != null) presentation.dispatchSyntheticDragEnd(x, y, cancel);
+            }
+            @Override public void onSecondaryClick(float x, float y) {
+                if (presentation != null) presentation.dispatchSyntheticSecondaryClick(x, y);
+            }
+            @Override public void onScroll(float x, float y, float hScroll, float vScroll) {
+                if (presentation != null) presentation.dispatchSyntheticScroll(x, y, hScroll, vScroll);
+            }
+            @Override public void onThreeFingerSwipe(TrackpadEngine.SwipeDirection direction) {
+                switch (direction) {
+                    case LEFT: host.onCycleWindow(false); break;
+                    case RIGHT: host.onCycleWindow(true); break;
+                    case UP: host.onToggleFullscreen(); break;
+                    case DOWN: host.onOpenMenu(); break;
+                }
+            }
+            @Override public void onRelayText(String text, boolean appendEnter) {
+                ensureInputRelay();
+                inputRelay.relayText(text, appendEnter);
+            }
+            @Override public void onVirtualKey(int keyCode, int metaState) {
+                ensureInputRelay();
+                inputRelay.sendVirtualKey(keyCode, metaState);
+            }
+            @Override public void onBackApp() { host.onBackApp(); }
+            @Override public void onCycleWindow(boolean reverse) { host.onCycleWindow(reverse); }
+            @Override public void onToggleFullscreen() { host.onToggleFullscreen(); }
+            @Override public void onSelectWorkspaceMode(WorkspaceMode targetMode) {
+                host.switchWorkspaceMode(targetMode);
+                if (companionDeck != null) companionDeck.updateWorkspaceMode(host.currentWorkspaceMode());
+            }
+            @Override public void onOpenMenu() { host.onOpenMenu(); }
+            @Override public void onPickApp() { host.onPickApp(); }
+            @Override public void onOpenCombinations() { host.onOpenCombinations(); }
+            @Override public void onOpenAppearance() { host.onOpenAppearance(); }
+            @Override public void onOpenExternalSettings() { showPanel(true); }
+            @Override public void onChangeScale(ExternalDisplayPolicy.DisplayScale scale) {
+                prefs.setDisplayScale(scale);
+                if (connectedDisplay != null) {
+                    applyMetrics(connectedDisplay);
+                    host.notice("外屏缩放：" + scale.label);
+                }
+            }
+            @Override public void onChangeActiveAppScale(ExternalDisplayPolicy.AppScalePreset preset) {
+                applyActiveAppScale(preset);
+            }
+            @Override public void onTogglePrivacyCurtain() { togglePrivacyCurtain(); }
+            @Override public void onSwitchToMirror() {
+                exitExtendedMode(true, true);
+                host.notice("已切回本机直控 / 镜像模式");
+            }
+            @Override public void onLocalImeEditingChanged(boolean editing) { applyLocalImeEditing(editing); }
+            @Override public void onBlackoutChanged(boolean blackout) { applyBlackoutBrightness(blackout); }
+        });
+    }
+
+    private void applyLocalImeEditing(boolean editing) {
+        if (activity.getWindow() == null) return;
+        if (editing) activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+        else activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+    }
+
+    private void applyBlackoutBrightness(boolean blackout) {
+        if (activity.getWindow() == null) return;
+        WindowManager.LayoutParams attrs = activity.getWindow().getAttributes();
+        if (blackout) {
+            savedWindowBrightness = attrs.screenBrightness;
+            attrs.screenBrightness = 0.01f;
+        } else {
+            attrs.screenBrightness = savedWindowBrightness;
+        }
+        activity.getWindow().setAttributes(attrs);
+    }
+}

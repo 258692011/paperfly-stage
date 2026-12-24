@@ -1,0 +1,188 @@
+# 纸飞工作台 2.0：Agent 开发交接手册
+
+> 2026-12-24 **2.0 公开开发基线 `dev-2.0` 已就绪（`2.0.2 / 137 / schema 31`）**。应用包名 `cn.paperfly.workbench.v2`，集成多任务工作台模式（台前调度、澎湃多分屏、全景虚拟屏、一步模式、PC 多窗口、外接显示扩展等），并已完整同步 1.x 至 V1.4.19 的稳定性、直通镜像、输入法兼容、应用栏 3D/自定义尺寸、控制中心直调、桌面/全局角落手势、全屏切窗防闪空与跨平台 USB 激活修复。敏感/本机配置已全部抽离到 `.local/` 与 `.env.deploy.local`（`.gitignore` 忽略），仓库内置公开卫生检查（`scripts/public_hygiene.py`，由 `scripts/check-architecture.py` 自动触发）。合入 `dev-2.0` 通过检查后自动快进推送至 GitHub `origin/dev-2.0`（不打包发布），便于多设备直接接力。历史 1.x/2.0 实机验证记录已归档至开发者本机，不进入公开仓库。
+
+供没有参与此前对话的 Agent 接手开发、排查回归和交付使用。版本与设备状态以本轮实际读取为准，开始新任务时必须重新核实。
+
+## 1. 接手顺序与事实来源
+
+1. 先读根目录 [AGENTS.md](../AGENTS.md)，再读本文、[architecture.md](architecture.md) 与 `docs/rules/` 下相关专题规则。
+2. 查看 `git status --short --branch`、[app/build.gradle](../app/build.gradle)、相关源码与测试，确认当前工作基于最新的 `dev-2.0`。
+3. 把用户要求定位到具体模块；实现、实机验证、安装和发布分别按当轮任务范围执行。纯文档任务不需要操作设备或更新中心。
+4. 需要操作设备时，先核对本机 `.local/devices.md`（若存在）及 `adb devices -l` 确认设备身份并保存**本轮新快照**，再修改或安装。
+
+本文是入口和操作说明；`AGENTS.md` 维护项目约束，`architecture.md` 维护设计，源码描述实际实现。用户的新指示优先；发现文档与实现不符时应核实并同步更新，不能机械沿用旧记录。
+
+### Git 分支与同步约定
+
+- `businiaoyo/paperfly-stage` 为统一 GitHub 远端（`origin`）：1.x 稳定线沿用 `main` / `dev`；2.0 开发集成线使用 `dev-2.0`。
+- 具体开发任务在独立分支和独立 Worktree 中进行（从 `dev-2.0` 切出），验收并通过自动检查与跨模型审阅后再合入 `dev-2.0`。
+- 合入 `dev-2.0` 成功后，由 Agent 自动执行快进推送 `git push origin dev-2.0`（不打包、不打 tag、不创建 Release，禁止 `--force`），便于多设备接力开发。
+- 提交和推送前必须通过 `python3 scripts/check-architecture.py`（自动包含 `scripts/public_hygiene.py` 防泄露检查），确保不将构建产物、设备序列号、内网 IP、本机路径、设备现场或发布凭据纳入 Git。
+
+## 2. 产品含义与已经确定的交互
+
+这是单 APK 的 Android 工作台。主卡片和可滚动侧栏通过各应用独立的 VirtualDisplay 和 TextureView 承载真实应用画面。无线和 USB 激活使用本机 shell 辅助服务。Android 14+ 主用户可选用已有 Root 管理器的授权直接启动 UID 0 辅助服务；Shizuku 13+ 主用户也可通过 UserService 连接实时窗口服务。
+
+| 用户用语 / 操作 | 已确定的含义与行为 |
+| --- | --- |
+| 应用组合 | 保存一次工作台使用的应用名单和顺序，供下次一键打开；新建时只选择和保存，不启动应用、不改当前工作台。 |
+| 分屏卡片 | 同一张卡片内摆放多个真实应用；每对相邻成员可独立拖动调节，画面在拖动中即时跟随。保留组内布局、焦点和稳定 ID。不要把“保存组合”实现成自动合并分屏。 |
+| 布局方式 | 单成员始终 `effectiveFreeform=false`，普通平铺且无布局入口；多成员只提供分屏/自由两种模式。四向半屏移除，网格/层叠仅在自由模式；原始 freeform、placements、比例/方向和 saved 保留。自由移动/缩放只动目标，取消/结束连续重定向。 |
+| 启动 App / 从桌面重新进入 | 已激活、配置载入成功后直接进入工作台。未激活时进入管理与激活首页；读取失败保留原文件并显示错误。 |
+| 左上角返回 / 菜单退出 | 返回管理首页并停留；不会转发为当前应用的 Back，也不会因状态刷新自动跳回工作台。 |
+| 系统返回手势 | 返回当前应用；有工作台弹窗时先关闭弹窗。不要把它和左上角按钮重新绑定到同一动作。 |
+| 添加应用 | 点一个立即关闭选择面板，再加入并直接成为主应用启动（原主卡片交换退到侧栏）；已加入的应用则切换到它。**组合编辑继续多选**。 |
+| 首次进入与最近应用 | 空草稿默认打开空白工作台，并显示手动应用选择器。首页「帮助与设置」开启「自动添加后台应用」后，空草稿从正常入口进入时可导入最近最多 5 个应用。非空草稿按原名单、顺序和分屏恢复，首页仍支持手动「从最近应用开始」。 |
+| 主次交换 | 整张卡片共同切换，用现有画布做 View 变换；不能因此 resize 或重新启动任务。 |
+| 侧栏横滑与拖入分屏 | 向主区域方向直接拖动，越过侧栏进入主区域后松手即合并，不等长按；横纵跟手、逐渐回正，松手/取消连续。未进入投放区时仍按原距离阈值移出整张侧卡片，移出后其他窗口持续显示。 |
+| 分屏成员关闭 | 轻点相邻分隔条，在应用图标/名称旁点“关闭”；拖动仍调比例。Dock 长按/右键也可操作单个窗口。应用内容上不放常驻叉号。其余成员按比例补满，最后一个关闭后接续侧栏；关闭是交还后台。 |
+| 整个工作台全屏 | 收起顶部操作入口、系统栏和 Dock，只保留侧栏以及左下角菜单；平铺主卡在侧栏以外铺满顶、底和侧边，不套用主窗比例、宽高比或等比居中。主卡按满屏几何适配画布，退出恢复普通画布及 Dock 显示/自动隐藏偏好。 |
+
+视觉方向已经过多次用户纠正：主内容尽量占满可用空间；不要恢复厚重深色标题栏、侧卡片整行名称或多余留白。侧卡片图标放在左下角，按四个可见预览安排侧栏。倾斜是共享透视中心的 Y 轴投影，竖边保持竖直；不要退回逐卡片平面旋转。样式和触控始终服从同一几何规则。
+
+## 3. 修改入口速查
+
+主源码目录为 `app/src/main/java/cn/paperfly/workbench/`，测试目录为 `app/src/test/java/cn/paperfly/workbench/`；Binder 接口位于 `app/src/main/aidl/cn/paperfly/workbench/IWorkbenchService.aidl`。下面的类名用于直接搜索，不要求先读完整个 Activity。
+
+| 要修改的内容 | 首先查看 | 边界 |
+| --- | --- | --- |
+| 启动、返回首页、快捷方式入口 | `MainActivity`、`EntryRoute`、`WorkspaceShortcuts`、Manifest | 自动进入每次启动只消费一次；显式回首页和保存组合快捷方式优先。 |
+| 管理首页外观 | `HomeScreen`、`HomeAppAssets`、`HomeWorkspacePreview`、`res/values/home.xml` | 图标异步读取；首页布局示意不是实时窗口。 |
+| 添加与选择应用 | `AppPanel`、`PickerBackdrop`、`ApplicationSetEditor` | 单选添加与多选编辑是两种模式；关闭不重建有效 Surface。 |
+| 保存组合、缺失应用、迁移 | `model/`、`data/WorkspacePersistence`、`WorkspaceRepository`、`WorkspaceCodec` | 配置唯一读写入口在 data；模型不依赖 Android。 |
+| 卡片交换、组内焦点、合并拆分 | `CardSession`、`WorkspaceDraft`、`SplitCardPanel` | 当前真实多应用路径使用 CardSession；StageSlots 保留旧算法测试。 |
+| 相邻分屏比例与实时拖动 | `SplitWeights`、`PaneLayout`、`SplitDivider`、`StageActivity.splitPreview` | 份额按窗口 ID 保存；MOVE 只更新临时几何，松手提交并异步调整画布，不盖加载层。 |
+| 单成员呈现与多成员布局方式 | `WorkspaceCard.effectiveFreeform`、`StageMenu`、`WindowArrangementPanel`、`StageActivity.dragWindow` | 单成员普通平铺且无布局入口；多成员仅分屏/自由，网格/层叠只在自由模式。不得清空原始布局或 saved；自由手势只动目标并连续收尾。 |
+| 侧卡直接拖入分屏 | `RailGesture`、`StageActivity.handleRailTouch/beginRailDrag`、`StageMotion` | 向主区直接接管；跟手偏移与布局运动连续交接，合入 liveReflow，异步回调不清零；复用原 Surface/display。 |
+| 分屏单窗口关闭 | `SplitDivider`、`SplitWindowMenu`、`StageActivity.splitWindowActions/remove`、`CardSession.remove` | 分隔条轻点传递边界与锚点，菜单只列相邻成员；关闭绑定目标窗口，复用后台交还，常态不覆盖内容。 |
+| Dock 样式、固定/最近项、自动隐藏 | `StageDock`、`DockModel`、`DockCatalog`、`DockAutoHide`、`DockPreferencesPanel` | StageDock 自测内容宽度、复用图标 View；添加按钮不随图标滚动。总览已按用户要求整体移除。 |
+| 侧栏、主窗、比例、倾斜、点击区 | `StageLayout`、`PaneLayout`、`StageCardPose`、`StageMotion`、`RailAppBadge` | dp/比例定义几何；动画连续转向；多应用卡片保持平面。 |
+| 工作台全屏、恢复原布局 | `StagePresentation`、`StageLayout`、`StageMenu`、`StageActivity.canvasLayout` | 唯一 immersive 模式；保留侧栏和菜单，主卡按满屏几何适配画布，侧卡不变；不重启任务或替换有效 TextureView/Surface。 |
+| 应用画布和厂商兼容 | `CanvasSize`、`CanvasCommitQueue`、`WindowCanvasPolicy`、`StageActivity.resizeCanvas/resizeSurface` | 同卡片共用像素比例，扩大不抬密度；收到对应新帧才提交几何。 |
+| 稳定缓冲区与系统绘制同步 | `LiveCanvasArea`、`LiveCanvasSync`、`LiveWindowEngine` | 只操作自有显示器根区域；BLAST 等新画面，固定缓冲区；IME 在物理屏显示，输入仍送焦点应用。 |
+| 打开、接续、加载节奏 | `RecentEntry`、`RecentTaskAccess`、`TaskRestore`、`WindowLoadQueue`、`StageLoadingView` | 任务和首帧状态分开；串行启动，退出/移除时撤销待办。 |
+| 实时窗口、输入、服务权限 | `LiveWindowEngine`、`WorkbenchService`、`IWorkbenchService.aidl`、`BridgeAccess` | owner UID、会话 token、显示器归属检查必须保留；反射只在适配层。 |
+| 退出或移除时闪出应用 | `LiveTaskHandoff`、`TaskHandoff`、`LiveWindowEngine.close/remove` | 临时隐藏 → 交还物理屏后台 → 恢复可见 → 释放空显示器。 |
+| 返回手势与焦点 | `StageBackGesture`、`EdgeBackGesture`、`GestureWindowCallback`、`backLiveWindow` | 等服务返回结果后按当前界面重新确认焦点。 |
+| 菜单与弹窗 | `WorkbenchDialog`、`HostModalSurface`、`WorkbenchUi`、`WorkbenchIcon`、`StageMenu` | Stage 非文本菜单使用宿主内面板；命名框保留输入法所需的独立 Dialog。 |
+| 背景与系统栏 | `InsetBackdropHost`、`WorkspaceBackground`、`WallpaperBackdrop`、`WorkspaceStylePanel` | 背景覆盖系统栏，内容避让安全区；不把主题逻辑放进 shell 服务。 |
+| 内存与功耗采样 | `MemorySampler`、`PssParser`、`PowerMonitorPolicy` | 低频异步；PSS 包含应用本身，不是工作台额外开销。 |
+| 本机激活 | `activation/`、`ActivationHost`、`Activation`、`StandaloneServer`、`ShizukuWorkbenchService`、`BridgeState` | 无线使用本机回环和私有不备份密钥。Root 执行固定 APK 启动脚本，Shizuku 只绑定 UserService。桥接层按来源互斥发布，主动切换等待旧 Binder 死亡。 |
+| 软件更新 | `SoftwareUpdateActivity`、`update/`、`scripts/publish-update.mjs` | App UID 检查/下载/校验；系统安装器安装；管理凭据只在开发机。 |
+
+`StageActivity` 仍较大，负责 View、生命周期和交互编排。新功能应沿已有类的职责扩展，或抽出窄接口的独立类；不要继续把配置存储、网络更新、菜单外观和厂商接口都堆进去。
+
+## 4. 渲染、显示与任务交还
+
+1. **绑定**：每个实时窗口绑定自有 VirtualDisplay 与宿主 TextureView；Android 13+ 静止平铺主卡支持经 `IWindowManager.mirrorDisplay` 在零缓冲 `SurfaceView` 中直通合成，动画/拖拽/弹窗无缝回退 `TextureView`。
+2. **开窗与接续**：通过 `WindowLoadQueue` 串行加载，接续任务先核验用户、包名与根任务身份；`RailLazyLoadPolicy` 在非活跃侧栏下按需懒加载。
+3. **显示**：等待打开结果与首帧；复用任务缓冲 180 ms，冷启动缓冲 900 ms，占位层一次淡出 200 ms。首帧不代表广告或网络加载已经结束。
+4. **交还**：关闭/换会话只处理自己拥有的显示器与对应用户任务；释放前将任务交还后台，不能拉起桌面或把旧宿主强行置顶。
+
+持久化、显示器操作与 PSS 采样分别排队；动画/输入路径不能同步读写磁盘。迟到回调必须检查会话、生命周期或代次，不能恢复已经退出的窗口。宿主保持可聚焦并带 `FLAG_ALT_FOCUSABLE_IM`，不要恢复 `FLAG_NOT_FOCUSABLE`，否则可能出现物理屏失焦和 ANR。
+
+## 5. 典型问题：从哪里查，哪些旧方案不要重用
+
+| 症状 | 首查与已知结论 |
+| --- | --- |
+| 左滑移除后主窗闪一下 | 不仅查任务前置，还要查布局复算是否无条件给所有窗口盖“正在调整窗口”；应只调整画布真正变化的成员。 |
+| 全屏切换后应用重载、播放状态丢失 | 普通与全屏画布基准须与实际 scene 对齐；仅主卡按满屏几何适配，侧卡画布、显示器与有效 Surface 保持不变。 |
+| Home 后又闪出工作台中的应用 | 直接释放有任务的显示器会把应用交还到前台；需要 `TaskHandoff` 两阶段隐藏及后台排序，不要用强拉宿主掩盖。 |
+| 打开菜单整屏闪烁 | 独立 Dialog 会触发部分机型壁纸/模糊合成变化；使用已有 `HostModalSurface`，弹层期间静止主卡可保留直通镜像。 |
+| 弹窗关闭后静态侧窗黑屏 | 先查 Surface 是否失效、绑定和窗口尺寸，不要每次关闭就重建所有 TextureView。 |
+| 重新进入应用总像冷启动 | 区分 task/process 复用、Activity 重建和应用自行刷新；不能只凭看到开屏就断言进程重启。 |
+| 荣耀微信缩小后空白或退出 | 厂商平行视界残留原屏坐标；`WindowCanvasPolicy` 为该应用保留原生画布再做 View 缩放，不对所有应用一概放大。 |
+| 已配对仍报证书不认识或自动激活超时 | 核对实际无线连接端口与 NSD 公告（TXT 型号/API、认证 GUID）；配对与重连问题不能直接清密钥重配。 |
+| 倾斜像旋转照片、图标偏移 | 以实际投影四角比对，保留共享透视中心和矩阵映射；不要退回独立平面转角。 |
+| 状态栏与背景割裂 | 背景覆盖整屏、内部 scene 单独避让 Insets；不要只给内容区加背景遮罩。 |
+
+读历史设计文档（如 [roadmap.md](roadmap.md)）时注意时效，当前边界以 [architecture.md](architecture.md) 和源码为准。
+
+## 6. 构建和自动检查
+
+现有配置：JDK 17、Gradle Wrapper 8.5、Android Gradle Plugin 8.2.2、compile/target SDK 34、min SDK 29。窗口与配置使用 Java；`:wireless-adb` 指向 `third_party/libadb-android-bc`，许可证需保留。不要为做小改动顺手升级工具链或改签名。
+
+在项目根目录执行（确保本机已配置 JDK 17 的 `JAVA_HOME` 与 Android SDK 的 `ANDROID_HOME`）：
+
+```sh
+python3 scripts/check-architecture.py
+./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+```
+
+修改无线协议或该依赖模块时，另跑 `./gradlew :wireless-adb:testDebugUnitTest`；修改脚本时另跑 `python3 -m unittest discover -s scripts -p 'test_*.py'`。不能用单元测试代替跨应用焦点、首帧或厂商窗口行为的实机检查。
+
+| 产物 | 位置 |
+| --- | --- |
+| Debug APK | `app/build/outputs/apk/debug/app-debug.apk` |
+| App 单元测试 XML | `app/build/test-results/testDebugUnitTest/` |
+| Lint 报告 | `app/build/reports/lint-results-debug.xml` / `.html` |
+| 架构健康图 | `.runtime/architecture-health.html` |
+| 本轮日志、截图和设备快照 | `.runtime/<任务名-日期>/` |
+| 交付 APK 与可分享的验证摘要 | `dist/` |
+
+`.local/`、`.runtime/`、`dist/`、构建产物、密钥和本地环境配置均在 `.gitignore` 中，不应假定另一台机器已经拥有这些文件。截图与转储可能含用户数据，文档只记录脱敏后的结论，不将原始现场上传到公开仓库或更新中心。
+
+## 7. 实机操作与现场保全
+
+设备适配坑点与规范见 [docs/rules/devices.md](rules/devices.md)；本机设备序列号清单维护在 `.local/devices.md`（不进 Git）。所有 ADB 命令必须显式指定 `-s "$device_serial"`，不要依赖“只有一台设备”。更新 APK 前先退出工作台到管理首页完成任务交还，再走安装流程。
+
+下面是**已安装可调试包**的只读快照模板（先确认设备身份；2.0 包名为 `cn.paperfly.workbench.v2`）：
+
+```sh
+device_serial="<DEVICE_SERIAL>"
+pkg="cn.paperfly.workbench.v2"
+adb -s "$device_serial" get-state
+adb -s "$device_serial" shell getprop ro.product.model
+mkdir -p .runtime
+evidence_dir="$(mktemp -d "$PWD/.runtime/agent-$(date +%Y%m%d-%H%M%S)-XXXXXX")"
+adb -s "$device_serial" shell run-as "$pkg" cat files/workspaces.json > "$evidence_dir/workspaces-before.json"
+adb -s "$device_serial" shell run-as "$pkg" cat shared_prefs/workspace.xml > "$evidence_dir/prefs-before.xml"
+adb -s "$device_serial" shell dumpsys activity activities > "$evidence_dir/activities-before.txt"
+adb -s "$device_serial" shell dumpsys window > "$evidence_dir/window-before.txt"
+adb -s "$device_serial" shell dumpsys package "$pkg" > "$evidence_dir/package-before.txt"
+adb -s "$device_serial" shell settings get system user_rotation > "$evidence_dir/user-rotation-before.txt"
+adb -s "$device_serial" shell settings get system accelerometer_rotation > "$evidence_dir/auto-rotation-before.txt"
+screenshot_device="/sdcard/$(basename "$evidence_dir").png"
+adb -s "$device_serial" shell screencap -p "$screenshot_device"
+adb -s "$device_serial" pull "$screenshot_device" "$evidence_dir/before.png"
+adb -s "$device_serial" shell rm -f "$screenshot_device"
+```
+
+同时核对画面中的当前主窗、应用顺序、普通/全屏模式。每次点击用新读取的 UI/截图定位；对物理屏输入可显式使用 `input -d 0`，不能复用历史坐标盲点。若 `exec-out screencap` 异常则改用 `shell screencap -p` 后 pull；`logcat` 不可读时如实记录并改用任务/窗口转储和 `/data/local/tmp/paperfly-workbench-server.log`。
+
+优先用 App 内“已配对，直接激活”恢复服务；USB 激活仅作备用。不要清除 App 数据、卸载重装、杀第三方进程或删除配对密钥来绕过问题；不得操作账号或接受第三方首次协议。临时测试应用优先在 App 内加入/移除并保留原卡片稳定 ID；结束后恢复旋转设置并清理本轮临时文件。
+
+## 8. 按改动选择实机回归
+
+| 改动范围 | 至少验证 |
+| --- | --- |
+| UI、布局、菜单、背景 | 横/竖屏 × 普通/整个工作台全屏；侧栏末尾加号；弹窗打开/关闭/旋转；主次交换，真实画面继续刷新。 |
+| 卡片移除与释放 | 添加一个临时侧应用再移出；其他显示器、任务、画布保持；无全窗口加载遮罩；Home 后桌面保持前台。 |
+| 入口与后台接续 | 未激活入口；激活后直进；左上角返回后停留；Home 后点击桌面图标直进；区分同会话交换与退出重入。 |
+| 返回和输入 | 当前成员返回完成；弹窗先关闭；应用根页退出后只恢复原显示器；物理屏仍有正确焦点。不要操作账号数据。 |
+| 配置与存储 | 退出重入、仅本 App 进程重启、旧版本迁移；稳定 ID/顺序/分屏保留；已保存组合隔离；损坏/未来版本保护和失败重试。 |
+| 激活 | 已配对重新激活；实际端口与发现一致；连接结束后 Binder 独立存活。 |
+| 软件更新 | 旧版查到新清单 → 下载校验 → 系统安装 → 新版本/签名/哈希核对 → 无线激活 → 配置不变；新版再检查无重复升级。 |
+
+## 9. 软件更新与发布
+
+- **公开渠道**：通过 GitHub Releases 发布，详情见 [github-update.md](github-update.md)。
+- **私有/内网更新中心**：纸飞工作台 2.0 使用 `open-workbench-v2 / stable`，构建参数 `-PworkbenchUpdateOrigin=<UPDATE_CENTER_URL>`，详情与发布命令见 [software-update-publishing.md](software-update-publishing.md)。
+
+管理凭据与内网地址仅保存在本机 `.env.deploy.local`（`.gitignore` 忽略），禁止读取后打印令牌或提交到仓库。跨电脑覆盖安装时需使用同一签名密钥，不能换机生成另一把 debug key 直接覆盖旧安装。
+
+## 10. 已知边界与持续推进项
+
+已知边界包括部分系统邮件/受保护视频画面、厂商特殊画布及系统分屏容器任务不能保证接续；应用广告、自行刷新、必要方向配置变化和低内存回收仍可触发重载。不要承诺“所有应用永不重载”或以单台设备结果推导全部机型兼容。
+
+## 11. 每轮交付应留下什么
+
+交付与验证说明须保持**公开脱敏**（不含真实设备序列号、内网 IP、本机路径或原始截图），至少包含：
+
+- 日期、代码/安装版本、脱敏设备型号与系统。
+- 复现条件、原因、最终改动及涉及的模块边界。
+- 自动检查结果、拟真测试结果、实机通过项与失败/未测项，区分已实现、模型测试覆盖和实机验证。
+- 原主窗、应用顺序、卡片 ID、保存组合、旋转和临时文件的恢复结果。
+
+行为变化同步更新 `architecture.md`、`README.md` 和本文；新的长期约束写入 `AGENTS.md`。

@@ -1,15 +1,19 @@
 package cn.paperfly.workbench.data;
 
 import cn.paperfly.workbench.model.AppDisplayProfile;
+import cn.paperfly.workbench.model.ScenePreset;
+import cn.paperfly.workbench.model.SceneLibrary;
+import cn.paperfly.workbench.model.CropRegion;
 import cn.paperfly.workbench.model.AppTarget;
 import cn.paperfly.workbench.model.DockEntry;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
 import cn.paperfly.workbench.model.MenuPreferences;
 import cn.paperfly.workbench.model.MenuSlotAction;
 import cn.paperfly.workbench.model.MenuSlots;
-import cn.paperfly.workbench.model.DesktopGestures;
 import cn.paperfly.workbench.model.ParallelLayoutPreferences;
+import cn.paperfly.workbench.model.DesktopGestures;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
+import cn.paperfly.workbench.model.WorkspaceMode;
 import cn.paperfly.workbench.model.WorkspaceOptions;
 import cn.paperfly.workbench.model.WindowPlacement;
 import java.util.Map;
@@ -33,12 +37,9 @@ import java.util.function.Supplier;
 /** Versioned local format. New fields require a schema migration, not silent fallback. */
 public final class WorkspaceCodec {
     private static final int UNIFIED_PREFERENCES = 27;
-    private static final int GLOBAL_CORNER_SCOPE = 28;
-    private static final int GLOBAL_PINCH_SCOPE = 29;
-    private static final int PARALLEL_DOCK_POSITION = 30;
-    private static final int PARALLEL_LAYOUTS = 31;
-    private static final int CUSTOMIZATION_PREVIEW = 32;
-    public static final int SCHEMA_VERSION = 33;
+    private static final int PARALLEL_LAYOUTS = 30;
+    private static final int CUSTOMIZATION_AND_GLOBAL_GESTURES = 31;
+    public static final int SCHEMA_VERSION = CUSTOMIZATION_AND_GLOBAL_GESTURES;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -59,64 +60,159 @@ public final class WorkspaceCodec {
                 migrateDevelopmentFields(root, version);
                 version = UNIFIED_PREFERENCES;
             }
-            // Layouts, dual buttons and pinned menus forked from 27, independently
-            // of the global-gesture releases. Only the layout preview wrote visible IDs.
-            boolean layoutPreview = version == 28 && root.has("parallelLayouts");
-            boolean layouts = version >= PARALLEL_LAYOUTS || layoutPreview;
-            if (layouts != root.has("parallelLayouts"))
-                throw new IllegalArgumentException("Unexpected parallel layout format");
-            int definitionVersion = layoutPreview ? PARALLEL_LAYOUTS : version;
-            int menuVersion = version;
-            // Two independent previews wrote 32. The menu build used the 31 style format,
-            // the rail build used the 31 menu format. Use one format for ALL definitions,
-            // so mixed, partial and unrecognizable files cannot be silently rewritten.
-            if (version == CUSTOMIZATION_PREVIEW) {
-                if (root.getJSONObject("menuPreferences").has("menuSlots"))
-                    definitionVersion = PARALLEL_LAYOUTS;
-                else
-                    menuVersion = PARALLEL_LAYOUTS;
+            JSONObject currentJson = root.getJSONObject("current");
+            if (version == 22) {
+                boolean hasImeCompat = root.has("imeWidthCompat");
+                boolean hasWorkspaceMode = root.getJSONObject("menuPreferences").has("workspaceMode");
+                if (!hasImeCompat && !hasWorkspaceMode) {
+                    throw new IllegalArgumentException("Unrecognized schema 22");
+                }
             }
+            boolean requireTopRail = version >= 24;
+            if (version == 23) {
+                boolean hasTopRail = currentJson.getJSONObject("style").has("topRail");
+                boolean hasWorkspaceMode = root.getJSONObject("menuPreferences").has("workspaceMode");
+                if (!hasTopRail && !hasWorkspaceMode) {
+                    throw new IllegalArgumentException("Unrecognized schema 23");
+                }
+                requireTopRail = hasTopRail;
+            }
+            SchemaFormat format = SchemaFormat.resolve(root, version);
+            if (format.hasScenes != root.has("scenes"))
+                throw new IllegalArgumentException("Unexpected scenes format");
+            if (format.hasParallelLayouts != root.has("parallelLayouts"))
+                throw new IllegalArgumentException("Unexpected parallel layouts");
             List<WorkspaceDefinition> saved = new ArrayList<>();
             JSONArray items = root.getJSONArray("saved");
-            for (int i = 0; i < items.length(); i++) saved.add(readDefinition(items.getJSONObject(i),definitionVersion));
+            for (int i = 0; i < items.length(); i++) saved.add(readDefinition(items.getJSONObject(i), version, requireTopRail, format));
             Map<String, WorkspaceLibrary.PortraitChoice> choices = version >= 11
                     ? readPortraitChoices(root.getJSONObject("portraitChoices")) : Collections.emptyMap();
             Object autoImport = version >= 12 ? root.get("autoImportRecentApps") : false;
             if (!(autoImport instanceof Boolean)) throw new IllegalArgumentException("Invalid automatic import setting");
             MenuPreferences menuPreferences = version >= 14
-                    ? readMenuPreferences(root.getJSONObject("menuPreferences"), menuVersion) : MenuPreferences.DEFAULT;
+                    ? readMenuPreferences(root.getJSONObject("menuPreferences"), version, format) : MenuPreferences.DEFAULT;
             if (version < 17) menuPreferences = menuPreferences.withRailKeepActive(false);
             ReloadAppPolicy reloadAppPolicy = version >= 18
                     ? ReloadAppPolicy.valueOf(requiredString(root, "reloadAppPolicy")) : ReloadAppPolicy.DEFAULT;
-            Map<String, ImeWidthCompatChoice> imeWidthCompat = version >= 22
-                    ? readImeWidthCompat(root.getJSONObject("imeWidthCompat")) : Collections.emptyMap();
-            ParallelLayoutPreferences parallelLayouts = layouts
+            Map<String, ImeWidthCompatChoice> imeWidthCompat;
+            if (version >= 23) {
+                imeWidthCompat = readImeWidthCompat(root.getJSONObject("imeWidthCompat"));
+            } else if (version == 22 && root.has("imeWidthCompat")) {
+                imeWidthCompat = readImeWidthCompat(root.getJSONObject("imeWidthCompat"));
+            } else {
+                imeWidthCompat = Collections.emptyMap();
+            }
+            ParallelLayoutPreferences parallelLayouts = format.hasParallelLayouts
                     ? readParallelLayouts(root.getJSONObject("parallelLayouts"))
-                    : ParallelLayoutPreferences.fromLegacyPresets(legacyParallelPresets == null ? null : legacyParallelPresets.get());
-            if (layoutPreview && hasDockPosition(root.getJSONObject("menuPreferences")))
-                throw new IllegalArgumentException("Conflicting preview fields");
+                    : ParallelLayoutPreferences.fromLegacyPresets(legacyParallelPresets.get());
             if (version >= 15) {
                 Map<String, AppDisplayProfile> profiles = readDisplayProfiles(root.getJSONObject("displayProfiles"));
-                return new WorkspaceLibrary(readDefinition(root.getJSONObject("current"), definitionVersion), saved, choices,
+                WorkspaceDefinition current = readDefinition(currentJson, version, requireTopRail, format);
+                return new WorkspaceLibrary(current, saved, choices,
                         (Boolean) autoImport, menuPreferences, profiles, reloadAppPolicy, imeWidthCompat,
-                        readGestures(root, version), parallelLayouts);
+                        readGestures(root, version, format),
+                        format.hasScenes ? readScenes(root.getJSONObject("scenes"), current) : SceneLibrary.EMPTY, parallelLayouts);
             }
-            return new WorkspaceLibrary(readDefinition(root.getJSONObject("current"),version), saved, choices,
+            return new WorkspaceLibrary(readDefinition(currentJson, version, requireTopRail, format), saved, choices,
                     (Boolean) autoImport, menuPreferences).withParallelLayouts(parallelLayouts);
         } catch (JSONException | IllegalArgumentException error) {
             throw new IOException("工作台配置无法读取，原文件已保留", error);
         }
     }
 
-    private DesktopGestures readGestures(JSONObject root, int version) throws JSONException {
+    private static final class SchemaFormat {
+        final boolean requireWorkspaceMode;
+        final boolean hasScenes;
+        final boolean hasParallelLayouts;
+        final boolean hasParallelVisibleCards;
+        final boolean hasDockPosition;
+        final boolean hasParallelMenusPinned;
+        final boolean hasMenuSlots;
+        final boolean hasCustomRailDimensions;
+        final boolean allowGlobalCorner;
+        final boolean allowGlobalPinch;
+
+        private SchemaFormat(boolean requireWorkspaceMode, boolean hasScenes,
+                             boolean hasParallelLayouts, boolean hasParallelVisibleCards,
+                             boolean hasDockPosition, boolean hasParallelMenusPinned,
+                             boolean hasMenuSlots, boolean hasCustomRailDimensions,
+                             boolean allowGlobalCorner, boolean allowGlobalPinch) {
+            this.requireWorkspaceMode = requireWorkspaceMode;
+            this.hasScenes = hasScenes;
+            this.hasParallelLayouts = hasParallelLayouts;
+            this.hasParallelVisibleCards = hasParallelVisibleCards;
+            this.hasDockPosition = hasDockPosition;
+            this.hasParallelMenusPinned = hasParallelMenusPinned;
+            this.hasMenuSlots = hasMenuSlots;
+            this.hasCustomRailDimensions = hasCustomRailDimensions;
+            this.allowGlobalCorner = allowGlobalCorner;
+            this.allowGlobalPinch = allowGlobalPinch;
+        }
+
+        static SchemaFormat resolve(JSONObject root, int version) throws JSONException {
+            if (version < 28) {
+                return new SchemaFormat(false, false, false, false, false, false, false, false, false, false);
+            }
+            if (version >= CUSTOMIZATION_AND_GLOBAL_GESTURES) {
+                return new SchemaFormat(true, true, true, true, true, true, true, true, true, true);
+            }
+            JSONObject menu = root.getJSONObject("menuPreferences");
+            boolean hasWorkspaceMode = menu.has("workspaceMode");
+            boolean hasScenesField = root.has("scenes");
+            boolean hasLayoutsField = root.has("parallelLayouts");
+            boolean hasDockField = hasDockPosition(menu);
+            boolean hasPinnedField = menu.has("parallelMenusPinned");
+            if (hasWorkspaceMode || hasScenesField) {
+                if (!hasWorkspaceMode) throw new IllegalArgumentException("Missing workspaceMode");
+                if (version == 28) {
+                    if (hasScenesField) throw new IllegalArgumentException("Unexpected scenes");
+                    return new SchemaFormat(true, false, false, false, false, false, false, false, false, false);
+                }
+                if (version == 29) {
+                    if (!hasScenesField) throw new IllegalArgumentException("Missing scenes");
+                    return new SchemaFormat(true, true, false, false, false, false, false, false, false, false);
+                }
+                if (!hasScenesField) throw new IllegalArgumentException("Missing scenes");
+                return new SchemaFormat(true, true, true, true, true, true, false, false, false, false);
+            }
+            // Historical 1.x schemas 28-30 lacked 2.0's workspaceMode and scenes.
+            if (version == 28) {
+                if (hasPinnedField) throw new IllegalArgumentException("Unexpected parallel menu format");
+                if (hasLayoutsField && hasDockField) throw new IllegalArgumentException("Conflicting preview fields");
+                if (hasLayoutsField) {
+                    return new SchemaFormat(false, false, true, true, false, false, false, false, false, false);
+                }
+                if (hasDockField) {
+                    return new SchemaFormat(false, false, false, false, true, false, false, false, false, false);
+                }
+                return new SchemaFormat(false, false, false, false, false, false, false, false, true, false);
+            }
+            if (version == 29) {
+                if (hasLayoutsField) throw new IllegalArgumentException("Unexpected parallel layouts");
+                if (hasDockField != hasPinnedField) throw new IllegalArgumentException("Unexpected parallel menu format");
+                if (hasDockField) {
+                    return new SchemaFormat(false, false, false, false, true, true, false, false, false, false);
+                }
+                return new SchemaFormat(false, false, false, false, false, false, false, false, true, true);
+            }
+            // Historical 1.x schema 30 (PARALLEL_DOCK_POSITION): dock position without parallelLayouts or pinned menus.
+            if (hasLayoutsField) throw new IllegalArgumentException("Unexpected parallel layouts");
+            if (hasPinnedField) throw new IllegalArgumentException("Unexpected parallel menu format");
+            if (!hasDockField) throw new IllegalArgumentException("Missing Dock position");
+            return new SchemaFormat(false, false, false, false, true, false, false, false, true, true);
+        }
+    }
+
+    private static boolean hasDockPosition(JSONObject menu) {
+        return menu.has("parallelDockRight") || menu.has("parallelDockHeightPermille");
+    }
+
+    private DesktopGestures readGestures(JSONObject root, int version, SchemaFormat format) throws JSONException {
         if (version < UNIFIED_PREFERENCES) return DesktopGestures.OFF;
         DesktopGestures mode = DesktopGestures.valueOf(requiredString(root, "desktopGestures"));
-        if ((version == 28 || version == 29)
-                && (root.has("parallelLayouts") || hasDockPosition(root.getJSONObject("menuPreferences"))))
-            version = UNIFIED_PREFERENCES;
         // A file predating a gesture's global option cannot confer consent for that scope.
-        if ((version < GLOBAL_CORNER_SCOPE && mode.cornerScope == DesktopGestures.Scope.GLOBAL)
-                || (version < GLOBAL_PINCH_SCOPE && mode.pinchScope == DesktopGestures.Scope.GLOBAL))
+        if ((!format.allowGlobalCorner && mode.cornerScope == DesktopGestures.Scope.GLOBAL)
+                || (!format.allowGlobalPinch && mode.pinchScope == DesktopGestures.Scope.GLOBAL))
             throw new IllegalArgumentException("Invalid legacy gesture scope");
         return mode;
     }
@@ -184,6 +280,7 @@ public final class WorkspaceCodec {
                 imeCompat.put(entry.getKey(), entry.getValue().name());
             }
             return new JSONObject().put("schemaVersion", SCHEMA_VERSION)
+                    .put("scenes", writeScenes(library.scenes))
                     .put("current", writeDefinition(library.current)).put("saved", saved)
                     .put("portraitChoices", choices)
                     .put("displayProfiles", profiles)
@@ -243,28 +340,43 @@ public final class WorkspaceCodec {
         return new JSONObject().put("presets", presetsObj).put("fractions", fractionsObj);
     }
 
-    private MenuPreferences readMenuPreferences(JSONObject value, int version) throws JSONException {
+    private MenuPreferences readMenuPreferences(JSONObject value, int version, SchemaFormat format) throws JSONException {
         if (version >= UNIFIED_PREFERENCES && value.has("keepScreenOn"))
             throw new IllegalArgumentException("Conflicting screen modes");
-        boolean pinnedPreview = version == 29 && hasDockPosition(value);
-        boolean hasPinnedMenus = version >= PARALLEL_LAYOUTS || pinnedPreview;
-        if (hasPinnedMenus != value.has("parallelMenusPinned"))
-            throw new IllegalArgumentException("Unexpected parallel menu format");
-        boolean hasMenuSlots = version >= CUSTOMIZATION_PREVIEW;
-        if (hasMenuSlots != value.has("menuSlots"))
+        boolean parallelMode = requiredBoolean(value, "parallelMode");
+        WorkspaceMode workspaceMode;
+        if (format.requireWorkspaceMode || (version >= 22 && version < 28 && value.has("workspaceMode"))) {
+            workspaceMode = WorkspaceMode.valueOf(requiredString(value, "workspaceMode"));
+            if ((workspaceMode == WorkspaceMode.PARALLEL) != parallelMode) {
+                throw new IllegalArgumentException("Inconsistent workspaceMode and parallelMode");
+            }
+        } else {
+            workspaceMode = WorkspaceMode.fromParallelFlag(parallelMode);
+        }
+        if (format.hasDockPosition != hasDockPosition(value)) {
+            throw new IllegalArgumentException("Unexpected parallel Dock position");
+        }
+        if (format.hasParallelMenusPinned != value.has("parallelMenusPinned")) {
+            throw new IllegalArgumentException("Unexpected parallel menu preferences");
+        }
+        MenuPreferences.DockPosition dockPosition = MenuPreferences.DockPosition.DEFAULT;
+        if (format.hasDockPosition) {
+            Object height = value.get("parallelDockHeightPermille");
+            if (!(height instanceof Integer)) throw new IllegalArgumentException("Expected integer Dock height");
+            dockPosition = new MenuPreferences.DockPosition(requiredBoolean(value, "parallelDockRight"), (Integer) height);
+        }
+        if (format.hasMenuSlots != value.has("menuSlots"))
             throw new IllegalArgumentException("Unexpected menu slots format");
         return new MenuPreferences(
                 requiredBoolean(value, "railKeepActive"),
                 requiredBoolean(value, "workspaceFullscreen"),
-                requiredBoolean(value, "parallelMode"),
+                workspaceMode,
                 requiredBoolean(value, "touchGesturesEnabled"),
                 version >= UNIFIED_PREFERENCES ? MenuPreferences.ScreenOnMode.valueOf(requiredString(value, "screenOnMode"))
                         : legacyScreenMode(value, version),
-                version >= 21 && requiredBoolean(value, "powerOverlay"),
-                readDockPosition(value, version),
-                hasPinnedMenus ? requiredBoolean(value, "parallelMenusPinned")
-                        : MenuPreferences.DEFAULT.parallelMenusPinned,
-                hasMenuSlots ? readMenuSlots(value.getJSONObject("menuSlots")) : MenuSlots.DEFAULT);
+                version >= 21 && requiredBoolean(value, "powerOverlay"), dockPosition,
+                format.hasParallelMenusPinned ? requiredBoolean(value, "parallelMenusPinned") : MenuPreferences.DEFAULT.parallelMenusPinned,
+                format.hasMenuSlots ? readMenuSlots(value.getJSONObject("menuSlots")) : MenuSlots.DEFAULT);
     }
 
     private MenuSlots readMenuSlots(JSONObject value) throws JSONException {
@@ -285,24 +397,11 @@ public final class WorkspaceCodec {
                 .put("phoneSideAction", slots.phoneSideAction.name());
     }
 
-    private boolean hasDockPosition(JSONObject menu) {
-        return menu.has("parallelDockRight") || menu.has("parallelDockHeightPermille");
-    }
-
-    private MenuPreferences.DockPosition readDockPosition(JSONObject menu, int version) throws JSONException {
-        if (version < PARALLEL_DOCK_POSITION) {
-            if (!hasDockPosition(menu)) return MenuPreferences.DockPosition.DEFAULT;
-            if (version != 28 && version != 29) throw new IllegalArgumentException("Unexpected legacy Dock position");
-        }
-        Object height = menu.get("parallelDockHeightPermille");
-        if (!(height instanceof Integer)) throw new IllegalArgumentException("Expected integer Dock height");
-        return new MenuPreferences.DockPosition(requiredBoolean(menu, "parallelDockRight"), (Integer) height);
-    }
-
     private JSONObject writeMenuPreferences(MenuPreferences preferences) throws JSONException {
         return new JSONObject()
                 .put("railKeepActive", preferences.railKeepActive)
                 .put("workspaceFullscreen", preferences.workspaceFullscreen)
+                .put("workspaceMode", preferences.workspaceMode.name())
                 .put("parallelMode", preferences.parallelMode)
                 .put("touchGesturesEnabled", preferences.touchGesturesEnabled)
                 .put("screenOnMode", preferences.screenOnMode.name())
@@ -377,12 +476,19 @@ public final class WorkspaceCodec {
         } catch (JSONException error) { throw new IOException("旧工作台列表无法读取，原数据已保留", error); }
     }
 
-    private WorkspaceDefinition readDefinition(JSONObject value,int version) throws JSONException {
+    private WorkspaceDefinition readDefinition(JSONObject value, int version, boolean requireTopRail, SchemaFormat format) throws JSONException {
         JSONObject style = value.getJSONObject("style");
         int cardMode=version>=9?requiredInt(style,"cardMode"):version>=2&&style.getBoolean("compactCards")?WorkspaceStyle.CARDS_COMPACT:WorkspaceStyle.CARDS_DEFAULT;
         boolean topRailInPhonePortrait=version>=16?requiredBoolean(style,"topRailInPhonePortrait"):true;
         boolean railHidden=version>=20?requiredBoolean(style,"railHidden"):false;
-        boolean topRail=version>=23?requiredBoolean(style,"topRail"):false;
+        boolean topRail;
+        if (requireTopRail) {
+            topRail = requiredBoolean(style, "topRail");
+        } else if (version == 23 && style.has("topRail")) {
+            throw new IllegalArgumentException("Inconsistent topRail format");
+        } else {
+            topRail = false;
+        }
         boolean bottomRail=version>=24?requiredBoolean(style,"bottomRail"):false;
         boolean bottomRailInPhonePortrait=version>=24?requiredBoolean(style,"bottomRailInPhonePortrait"):false;
         int portraitRailDp = style.getInt("portraitRailDp");
@@ -392,7 +498,7 @@ public final class WorkspaceCodec {
         int customLandscapeRailDp = landscapeRailDp;
         int customPortraitHorizontalRailDp = WorkspaceStyle.DEFAULT_HORIZONTAL_RAIL_DP;
         int customLandscapeHorizontalRailDp = WorkspaceStyle.DEFAULT_HORIZONTAL_RAIL_DP;
-        if (version >= CUSTOMIZATION_PREVIEW) {
+        if (format.hasCustomRailDimensions) {
             customPortraitRailDp = requiredInt(style, "customPortraitRailDp");
             customLandscapeRailDp = requiredInt(style, "customLandscapeRailDp");
             customPortraitHorizontalRailDp = requiredInt(style, "customPortraitHorizontalRailDp");
@@ -425,6 +531,88 @@ public final class WorkspaceCodec {
                 version >= UNIFIED_PREFERENCES && requiredBoolean(style, "flatRail"),
                 customPortraitRailDp, customLandscapeRailDp,
                 customPortraitHorizontalRailDp, customLandscapeHorizontalRailDp);
+        List<WorkspaceCard> cards = readCards(value, version);
+        WorkspaceOptions options=WorkspaceOptions.DEFAULT;
+        if(version>=7) options=readOptions(value.getJSONObject("options"),version,format);
+        return new WorkspaceDefinition(value.getString("id"),value.getString("name"),cards,preferences,options);
+    }
+
+    private List<String> strings(JSONArray values)throws JSONException {List<String> result=new ArrayList<>();for(int i=0;i<values.length();i++){if(!(values.get(i) instanceof String))throw new IllegalArgumentException("Expected string");result.add(values.getString(i));}return result;}
+
+    private WorkspaceOptions readOptions(JSONObject options, int version, SchemaFormat format) throws JSONException {
+        List<String> recent = strings(options.getJSONArray("recentApps"));
+        List<String> minimized = strings(options.getJSONArray("minimizedWindows"));
+        LinkedHashSet<String> minimizedIds = new LinkedHashSet<>(minimized);
+        if (minimizedIds.size() != minimized.size()) throw new IllegalArgumentException("Duplicate minimized window");
+        boolean visible = options.getBoolean("dockVisible"), autoHide = options.getBoolean("dockAutoHide");
+        if (version < 10) return new WorkspaceOptions(strings(options.getJSONArray("pinnedApps")), recent, minimizedIds, visible, autoHide);
+
+        List<DockEntry> entries = new ArrayList<>();
+        JSONArray items = options.getJSONArray("dockEntries");
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            switch (requiredString(item, "kind")) {
+                case "app":
+                    entries.add(DockEntry.app(requiredString(item, "component")));
+                    break;
+                case "folder":
+                    entries.add(DockEntry.folder(requiredString(item, "id"), requiredString(item, "name"),
+                            strings(item.getJSONArray("members"))));
+                    break;
+                default:
+                    throw new IllegalArgumentException("Invalid Dock entry kind");
+            }
+        }
+        if (!format.hasParallelVisibleCards && options.has("parallelVisibleCards"))
+            throw new IllegalArgumentException("Unexpected parallel card list");
+        List<String> parallelVisible = format.hasParallelVisibleCards
+                ? strings(options.getJSONArray("parallelVisibleCards")) : Collections.emptyList();
+        return WorkspaceOptions.fromDockEntries(entries, recent, minimizedIds, visible, autoHide, parallelVisible);
+    }
+
+    private String requiredString(JSONObject value, String key) throws JSONException {
+        Object item = value.get(key);
+        if (!(item instanceof String)) throw new IllegalArgumentException("Expected string");
+        return (String) item;
+    }
+
+    private JSONObject writeOptions(WorkspaceOptions options) throws JSONException {
+        JSONArray entries = new JSONArray();
+        for (DockEntry entry : options.dockEntries) {
+            if (entry.isFolder()) {
+                entries.put(new JSONObject().put("kind", "folder").put("id", entry.id).put("name", entry.name)
+                        .put("members", new JSONArray(entry.members)));
+            } else {
+                entries.put(new JSONObject().put("kind", "app").put("component", entry.component));
+            }
+        }
+        return new JSONObject().put("dockEntries", entries).put("recentApps", new JSONArray(options.recentApps))
+                .put("parallelVisibleCards", new JSONArray(options.parallelVisibleCards))
+                .put("minimizedWindows", new JSONArray(options.minimizedWindows))
+                .put("dockVisible", options.dockVisible).put("dockAutoHide", options.dockAutoHide);
+    }
+
+    private JSONObject writeDefinition(WorkspaceDefinition definition) throws JSONException {
+        WorkspaceStyle style = definition.style;
+        JSONObject preferences = new JSONObject().put("backgroundStart", style.backgroundStart)
+                .put("backgroundMiddle", style.backgroundMiddle).put("backgroundEnd", style.backgroundEnd)
+                .put("portraitRailDp", style.portraitRailDp).put("landscapeRailDp", style.landscapeRailDp)
+                .put("maxRailFraction", (double) style.maxRailFraction).put("railRight",style.railRight)
+                .put("cardMode",style.cardMode).put("primaryScale",(double)style.primaryScale).put("backgroundUri",style.backgroundUri).put("aspectRatio",(double)style.aspectRatio)
+                .put("wallpaperBackground",style.wallpaperBackground).put("topRailInPhonePortrait",style.topRailInPhonePortrait)
+                .put("flatRail",style.flatRail).put("railHidden",style.railHidden).put("topRail",style.topRail)
+                .put("bottomRail",style.railEdge==WorkspaceStyle.RailEdge.BOTTOM)
+                .put("bottomRailInPhonePortrait",style.phonePortraitEdge==WorkspaceStyle.RailEdge.BOTTOM)
+                .put("customPortraitRailDp",style.customPortraitRailDp)
+                .put("customLandscapeRailDp",style.customLandscapeRailDp)
+                .put("customPortraitHorizontalRailDp",style.customPortraitHorizontalRailDp)
+                .put("customLandscapeHorizontalRailDp",style.customLandscapeHorizontalRailDp);
+        JSONArray cards = writeCards(definition.cards);
+        return new JSONObject().put("id", definition.id).put("name", definition.name).put("cards", cards)
+                .put("style", preferences).put("options", writeOptions(definition.options));
+    }
+
+    private List<WorkspaceCard> readCards(JSONObject value, int version) throws JSONException {
         List<WorkspaceCard> cards = new ArrayList<>();
         JSONArray items = value.getJSONArray("cards");
         for (int i = 0; i < items.length(); i++) {
@@ -452,84 +640,12 @@ public final class WorkspaceCodec {
             cards.add(new WorkspaceCard(item.getString("id"), apps, version>=6?item.getString("focusedWindowId"):new AppTarget(item.getString("focusedComponent")).id,
                     weights,version>=2?item.getInt("axis"):0,version>=5&&item.getBoolean("freeform"),placements));
         }
-        WorkspaceOptions options=WorkspaceOptions.DEFAULT;
-        if(version>=7) options=readOptions(value.getJSONObject("options"),version);
-        return new WorkspaceDefinition(value.getString("id"),value.getString("name"),cards,preferences,options);
+        return cards;
     }
 
-    private List<String> strings(JSONArray values)throws JSONException {List<String> result=new ArrayList<>();for(int i=0;i<values.length();i++){if(!(values.get(i) instanceof String))throw new IllegalArgumentException("Expected string");result.add(values.getString(i));}return result;}
-
-    private WorkspaceOptions readOptions(JSONObject options, int version) throws JSONException {
-        List<String> recent = strings(options.getJSONArray("recentApps"));
-        List<String> minimized = strings(options.getJSONArray("minimizedWindows"));
-        LinkedHashSet<String> minimizedIds = new LinkedHashSet<>(minimized);
-        if (minimizedIds.size() != minimized.size()) throw new IllegalArgumentException("Duplicate minimized window");
-        boolean visible = options.getBoolean("dockVisible"), autoHide = options.getBoolean("dockAutoHide");
-        if (version < 10) return new WorkspaceOptions(strings(options.getJSONArray("pinnedApps")), recent, minimizedIds, visible, autoHide);
-
-        List<DockEntry> entries = new ArrayList<>();
-        JSONArray items = options.getJSONArray("dockEntries");
-        for (int i = 0; i < items.length(); i++) {
-            JSONObject item = items.getJSONObject(i);
-            switch (requiredString(item, "kind")) {
-                case "app":
-                    entries.add(DockEntry.app(requiredString(item, "component")));
-                    break;
-                case "folder":
-                    entries.add(DockEntry.folder(requiredString(item, "id"), requiredString(item, "name"),
-                            strings(item.getJSONArray("members"))));
-                    break;
-                default:
-                    throw new IllegalArgumentException("Invalid Dock entry kind");
-            }
-        }
-        if (version < PARALLEL_LAYOUTS && options.has("parallelVisibleCards"))
-            throw new IllegalArgumentException("Unexpected parallel card list");
-        List<String> parallelVisible = version >= PARALLEL_LAYOUTS
-                ? strings(options.getJSONArray("parallelVisibleCards"))
-                : Collections.emptyList();
-        return WorkspaceOptions.fromDockEntries(entries, recent, minimizedIds, visible, autoHide, parallelVisible);
-    }
-
-    private String requiredString(JSONObject value, String key) throws JSONException {
-        Object item = value.get(key);
-        if (!(item instanceof String)) throw new IllegalArgumentException("Expected string");
-        return (String) item;
-    }
-
-    private JSONObject writeOptions(WorkspaceOptions options) throws JSONException {
-        JSONArray entries = new JSONArray();
-        for (DockEntry entry : options.dockEntries) {
-            if (entry.isFolder()) {
-                entries.put(new JSONObject().put("kind", "folder").put("id", entry.id).put("name", entry.name)
-                        .put("members", new JSONArray(entry.members)));
-            } else {
-                entries.put(new JSONObject().put("kind", "app").put("component", entry.component));
-            }
-        }
-        return new JSONObject().put("dockEntries", entries).put("recentApps", new JSONArray(options.recentApps))
-                .put("minimizedWindows", new JSONArray(options.minimizedWindows))
-                .put("parallelVisibleCards", new JSONArray(options.parallelVisibleCards))
-                .put("dockVisible", options.dockVisible).put("dockAutoHide", options.dockAutoHide);
-    }
-
-    private JSONObject writeDefinition(WorkspaceDefinition definition) throws JSONException {
-        WorkspaceStyle style = definition.style;
-        JSONObject preferences = new JSONObject().put("backgroundStart", style.backgroundStart)
-                .put("backgroundMiddle", style.backgroundMiddle).put("backgroundEnd", style.backgroundEnd)
-                .put("portraitRailDp", style.portraitRailDp).put("landscapeRailDp", style.landscapeRailDp)
-                .put("maxRailFraction", (double) style.maxRailFraction).put("railRight",style.railRight)
-                .put("cardMode",style.cardMode).put("primaryScale",(double)style.primaryScale).put("backgroundUri",style.backgroundUri).put("aspectRatio",(double)style.aspectRatio)
-                .put("wallpaperBackground",style.wallpaperBackground).put("topRailInPhonePortrait",style.topRailInPhonePortrait)
-                .put("flatRail",style.flatRail).put("railHidden",style.railHidden).put("topRail",style.topRail)
-                .put("bottomRail",style.railEdge==WorkspaceStyle.RailEdge.BOTTOM)
-                .put("bottomRailInPhonePortrait",style.phonePortraitEdge==WorkspaceStyle.RailEdge.BOTTOM)
-                .put("customPortraitRailDp",style.customPortraitRailDp)
-                .put("customLandscapeRailDp",style.customLandscapeRailDp)
-                .put("customPortraitHorizontalRailDp",style.customPortraitHorizontalRailDp)
-                .put("customLandscapeHorizontalRailDp",style.customLandscapeHorizontalRailDp);
+    private JSONArray writeCards(List<WorkspaceCard> members) throws JSONException {
         JSONArray cards = new JSONArray();
-        for (WorkspaceCard card : definition.cards) {
+        for (WorkspaceCard card : members) {
             JSONArray apps = new JSONArray();
             for (AppTarget app : card.apps) {
                 JSONObject target = new JSONObject().put("id",app.id).put("component",app.component);
@@ -543,7 +659,71 @@ public final class WorkspaceCodec {
             JSONObject weights=new JSONObject();for(Map.Entry<String,Float> entry:card.paneWeights.entrySet())weights.put(entry.getKey(),(double)entry.getValue());
             cards.put(new JSONObject().put("id", card.id).put("apps", apps).put("focusedWindowId", card.focusedWindowId).put("paneWeights",weights).put("axis",card.axis).put("freeform",card.freeform).put("placements",positions));
         }
-        return new JSONObject().put("id", definition.id).put("name", definition.name).put("cards", cards)
-                .put("style", preferences).put("options", writeOptions(definition.options));
+        return cards;
+    }
+
+    private SceneLibrary readScenes(JSONObject value, WorkspaceDefinition current) throws JSONException {
+        List<ScenePreset> saved = new ArrayList<>();
+        JSONArray list = value.getJSONArray("saved");
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject item = list.getJSONObject(i);
+            saved.add(readScene(item, readCards(item, SCHEMA_VERSION)));
+        }
+        ScenePreset active = null;
+        if (value.get("active") != JSONObject.NULL) {
+            JSONObject item = value.getJSONObject("active");
+            List<WorkspaceCard> cards = new ArrayList<>();
+            for (String id : strings(item.getJSONArray("cardIds"))) {
+                WorkspaceCard match = null;
+                for (WorkspaceCard c : current.cards) if (id.equals(c.id)) match = c;
+                if (match == null) throw new IllegalArgumentException("Missing scene card");
+                cards.add(match);
+            }
+            active = readScene(item, cards);
+        }
+        JSONObject regions = value.getJSONObject("crops");
+        Map<String,CropRegion> crops = new LinkedHashMap<>();
+        for (java.util.Iterator<String> keys = regions.keys(); keys.hasNext();) {
+            String key = keys.next();
+            JSONArray box = regions.getJSONArray(key);
+            if (box.length() != 4) throw new IllegalArgumentException("Invalid crop");
+            for (int i = 0; i < 4; i++)
+                if (!(box.get(i) instanceof Number)) throw new IllegalArgumentException("Invalid crop coordinate");
+            crops.put(key, new CropRegion((float) box.getDouble(0), (float) box.getDouble(1),
+                    (float) box.getDouble(2), (float) box.getDouble(3)));
+        }
+        return new SceneLibrary(saved, active, crops);
+    }
+
+    private ScenePreset readScene(JSONObject item, List<WorkspaceCard> cards) throws JSONException {
+        if (!(item.get("slots") instanceof Integer) || !(item.get("percent") instanceof Integer))
+            throw new IllegalArgumentException("Invalid scene proportions");
+        return new ScenePreset(requiredString(item, "id"), requiredString(item, "name"),
+                ScenePreset.Kind.valueOf(requiredString(item, "kind")), item.getInt("slots"),
+                item.getInt("percent"), cards);
+    }
+
+    private JSONObject writeScene(ScenePreset scene) throws JSONException {
+        return new JSONObject().put("id", scene.id).put("name", scene.name).put("kind", scene.kind.name())
+                .put("slots", scene.slots).put("percent", scene.percent);
+    }
+
+    private JSONObject writeScenes(SceneLibrary scenes) throws JSONException {
+        JSONArray list = new JSONArray();
+        for (ScenePreset scene : scenes.saved)
+            list.put(writeScene(scene).put("cards", writeCards(scene.cards)));
+        Object active = JSONObject.NULL;
+        if (scenes.active != null) {
+            JSONArray ids = new JSONArray();
+            for (WorkspaceCard card : scenes.active.cards) ids.put(card.id);
+            active = writeScene(scenes.active).put("cardIds", ids);
+        }
+        JSONObject crops = new JSONObject();
+        for (Map.Entry<String,CropRegion> entry : scenes.crops.entrySet()) {
+            CropRegion r = entry.getValue();
+            crops.put(entry.getKey(), new JSONArray().put((double) r.left).put((double) r.top)
+                    .put((double) r.right).put((double) r.bottom));
+        }
+        return new JSONObject().put("saved", list).put("active", active).put("crops", crops);
     }
 }

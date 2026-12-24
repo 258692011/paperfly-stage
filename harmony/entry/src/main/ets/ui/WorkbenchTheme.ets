@@ -1,0 +1,9 @@
+export const BACKDROP: string = '#0B1320';
+export const PANEL: string = '#101A28';
+export const SURFACE: string = '#162334';
+export const BORDER: string = '#293C4E';
+export const TEXT: string = '#F1F6FA';
+export const MUTED: string = '#A9BBCC';
+export const ACCENT: string = '#9DD9EA';
+export const ACCENT_INK: string = '#092735';
+export const ERROR: string = '#FFD0C3';

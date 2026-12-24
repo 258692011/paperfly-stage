@@ -11,8 +11,9 @@ import android.graphics.drawable.Drawable;
 final class WorkbenchIcon extends Drawable {
     enum Kind { BACK, MORE, CLOSE, FULLSCREEN, DOCK_APPS, APPS, COLLECTION, APPEARANCE, SPLIT, SPLIT_HORIZONTAL, MEMORY,
         REMOVE, EXIT, PLUS, CHECK, NEXT, SAVE, RENAME, SHORTCUT, TRASH, IMAGE, MENU, SWITCH_MODE, MULTITASK, LAYOUT_GRID,
+        FREEFORM_WINDOWS, OPEN_CANVAS, ONE_STEP, SPATIAL_CANVAS, PC_DESKTOP, CLIPBOARD, CROP_CAPTURE, SHARE, PIN, PASTE, SWAP_SIDE, COLLAPSE,
         FOLDER, SEARCH, SORT, CHEVRON_DOWN, LIVE, DOCK, KEYBOARD, RESIZE, SCREEN_ON, SIDEBAR, PHYSICAL_SCREEN,
-        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT }
+        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND }
     private static final float[] EXPAND_ARROWS = {
         13.5f,10.5f,17,7,  13.5f,7,17,7,  17,7,17,10.5f,
         10.5f,13.5f,7,17,  7,13.5f,7,17,  7,17,10.5f,17
@@ -40,6 +41,83 @@ final class WorkbenchIcon extends Drawable {
                 canvas.drawLine(3.5f,11.8f,20.5f,11.8f,paint);
                 canvas.drawLine(9.5f,4.5f,9.5f,11.8f,paint);
                 canvas.drawLine(14.8f,4.5f,14.8f,11.8f,paint);
+                break;
+            case FREEFORM_WINDOWS:
+                canvas.drawRoundRect(2.5f,4.5f,8.2f,19.5f,1.8f,1.8f,paint);
+                canvas.drawRoundRect(10.0f,4.5f,16.8f,19.5f,1.8f,1.8f,paint);
+                line(canvas,21.5f,5.2f,18.6f,5.2f,18.6f,18.8f,21.5f,18.8f);
+                break;
+            case OPEN_CANVAS:
+                canvas.drawRoundRect(6.5f,4.5f,17.5f,19.5f,2.4f,2.4f,paint);
+                line(canvas,3.2f,6.5f,4.5f,6.5f,4.5f,17.5f,3.2f,17.5f);
+                line(canvas,20.8f,6.5f,19.5f,6.5f,19.5f,17.5f,20.8f,17.5f);
+                break;
+            case PC_DESKTOP:
+                path.rewind();
+                path.moveTo(8,15);
+                path.lineTo(5,15);
+                path.quadTo(3,15,3,13);
+                path.lineTo(3,6);
+                path.quadTo(3,4,5,4);
+                path.lineTo(14,4);
+                path.quadTo(16,4,16,6);
+                path.lineTo(16,9);
+                canvas.drawPath(path,paint);
+                canvas.drawRoundRect(8,9,21,20,2,2,paint);
+                canvas.drawLine(8,12.5f,21,12.5f,paint);
+                break;
+            case SPATIAL_CANVAS:
+                canvas.drawCircle(5, 13, 2.5f, paint);
+                canvas.drawCircle(14, 5, 2.5f, paint);
+                canvas.drawCircle(18, 18, 3, paint);
+                line(canvas, 7, 11.3f, 12, 6.7f);
+                line(canvas, 14.8f, 7.4f, 17, 15);
+                line(canvas, 7.5f, 14, 15.2f, 17);
+                break;
+            case ONE_STEP:
+                canvas.drawRoundRect(3.5f,4.0f,20.5f,20.0f,2.5f,2.5f,paint);
+                canvas.drawLine(3.5f,9.0f,20.5f,9.0f,paint);
+                canvas.drawLine(9.0f,4.0f,9.0f,20.0f,paint);
+                line(canvas,12.2f,16.5f,17.2f,11.8f);
+                line(canvas,14.2f,11.8f,17.2f,11.8f,17.2f,14.8f);
+                break;
+            case CLIPBOARD:
+                canvas.drawRoundRect(5.5f,5.5f,18.5f,20.5f,2.2f,2.2f,paint);
+                canvas.drawRoundRect(9.0f,3.2f,15.0f,6.8f,1.4f,1.4f,paint);
+                canvas.drawLine(8.8f,11.5f,15.2f,11.5f,paint);
+                canvas.drawLine(8.8f,15.2f,13.5f,15.2f,paint);
+                break;
+            case CROP_CAPTURE:
+                line(canvas,4.5f,8.5f,4.5f,4.5f,8.5f,4.5f);
+                line(canvas,15.5f,4.5f,19.5f,4.5f,19.5f,8.5f);
+                line(canvas,4.5f,15.5f,4.5f,19.5f,8.5f,19.5f);
+                line(canvas,15.5f,19.5f,19.5f,19.5f,19.5f,15.5f);
+                canvas.drawRect(8.5f,8.5f,15.5f,15.5f,paint);
+                break;
+            case SHARE:
+                line(canvas,12f,14.5f,12f,4.5f);
+                line(canvas,8.2f,8.2f,12f,4.5f,15.8f,8.2f);
+                line(canvas,5.5f,12.5f,5.5f,19.2f,18.5f,19.2f,18.5f,12.5f);
+                break;
+            case PIN:
+                line(canvas,14.5f,4.5f,19.5f,9.5f);
+                line(canvas,15.2f,5.2f,10.2f,10.2f,7.5f,10.2f,13.8f,16.5f,13.8f,13.8f,18.8f,8.8f);
+                canvas.drawLine(10.5f,13.5f,5.0f,19.0f,paint);
+                break;
+            case PASTE:
+                canvas.drawRoundRect(4.5f,4.5f,14.5f,16.5f,2f,2f,paint);
+                canvas.drawRoundRect(9.5f,8.5f,19.5f,20.0f,2f,2f,paint);
+                break;
+            case SWAP_SIDE:
+                canvas.drawRoundRect(3.5f,5.0f,8.5f,19.0f,1.8f,1.8f,paint);
+                canvas.drawRoundRect(15.5f,5.0f,20.5f,19.0f,1.8f,1.8f,paint);
+                line(canvas,10.2f,9.8f,13.8f,9.8f);
+                line(canvas,12.2f,8.0f,13.8f,9.8f,12.2f,11.6f);
+                line(canvas,13.8f,14.2f,10.2f,14.2f);
+                line(canvas,11.8f,12.4f,10.2f,14.2f,11.8f,16.0f);
+                break;
+            case COLLAPSE:
+                line(canvas,6.5f,14.5f,12f,9.0f,17.5f,14.5f);
                 break;
             case CLOSE: canvas.drawLine(6.5f,6.5f,17.5f,17.5f,paint);canvas.drawLine(17.5f,6.5f,6.5f,17.5f,paint);break;
             case FULLSCREEN: line(canvas,8.5f,4,4.5f,4,4.5f,8.5f);line(canvas,15.5f,4,19.5f,4,19.5f,8.5f);line(canvas,4.5f,15.5f,4.5f,19.5f,8.5f,19.5f);line(canvas,15.5f,19.5f,19.5f,19.5f,19.5f,15.5f);break;
@@ -131,6 +209,23 @@ final class WorkbenchIcon extends Drawable {
                 canvas.drawRoundRect(3,3,21,21,3,3,paint);
                 canvas.scale(.8f,.8f,12,12);
                 canvas.drawLines(EXPAND_ARROWS,paint);
+                break;
+            case DISPLAY:
+                canvas.drawRoundRect(3,4.5f,21,16.5f,2.2f,2.2f,paint);
+                canvas.drawLine(9,19.5f,15,19.5f,paint);
+                canvas.drawLine(12,16.5f,12,19.5f,paint);
+                break;
+            case SLIDERS:
+                canvas.drawLine(4f,7f,7.2f,7f,paint);canvas.drawLine(11.2f,7f,20f,7f,paint);
+                canvas.drawCircle(9.2f,7f,2f,paint);
+                canvas.drawLine(4f,12f,13f,12f,paint);canvas.drawLine(17f,12f,20f,12f,paint);
+                canvas.drawCircle(15f,12f,2f,paint);
+                canvas.drawLine(4f,17f,8.8f,17f,paint);canvas.drawLine(12.8f,17f,20f,17f,paint);
+                canvas.drawCircle(10.8f,17f,2f,paint);
+                break;
+            case CORNER_EXPAND:
+                canvas.drawLine(6.8f,17.2f,17.2f,6.8f,paint);
+                line(canvas,10.2f,6.8f,17.2f,6.8f,17.2f,13.8f);
                 break;
         }
         canvas.restoreToCount(save);

@@ -30,7 +30,7 @@ final class StageEngine {
 
     private int[] requestedBounds;
     private final java.util.Map<Integer, Rect> prepared = new java.util.HashMap<>();
-    private static final java.io.File JOURNAL = new java.io.File("/data/local/tmp/paperfly-workbench-stage.json");
+    private static final java.io.File JOURNAL = new java.io.File("/data/local/tmp/paperfly-workbench-v2-stage.json");
 
     Bundle switchTo(String[] targets, int index, int[] bounds, int hostTask, boolean stableSwitching) {
         Bundle result = new Bundle();
@@ -49,7 +49,7 @@ final class StageEngine {
             }
             List<Root> roots = roots(tasks, user);
             Root backdrop = byId(roots, hostTask);
-            if (backdrop == null || !backdrop.component.getPackageName().equals("cn.paperfly.workbench"))
+            if (backdrop == null || !backdrop.component.getPackageName().equals(BuildConfig.APPLICATION_ID))
                 throw new IllegalStateException("工作台页面已不在当前显示器，请重新进入。");
             if (stableSwitching) transitionScale.begin();
             Root previous = active >= 0 ? revalidate(roots, visited[active]) : null;
@@ -201,7 +201,7 @@ final class StageEngine {
             }
             Root backdrop = byId(roots, host);
             if (returnToHost && currentUser() == user && backdrop != null
-                    && backdrop.component.getPackageName().equals("cn.paperfly.workbench")) transaction.front(backdrop);
+                    && backdrop.component.getPackageName().equals(BuildConfig.APPLICATION_ID)) transaction.front(backdrop);
             transaction.apply();
             java.nio.file.Files.deleteIfExists(JOURNAL.toPath());
             selection = null; visited = null; active = -1; prepared.clear(); requestedBounds = null;
@@ -239,7 +239,7 @@ final class StageEngine {
             String invalid = WorkbenchService.validate(new String[]{target}, bounds);
             if (invalid != null) throw new IllegalArgumentException(invalid);
             ComponentName name = ComponentName.unflattenFromString(target);
-            if (name == null || name.getPackageName().equals("cn.paperfly.workbench")
+            if (name == null || TaskTerminationPolicy.isProtectedWorkbenchPackage(name.getPackageName())
                     || !packages.add(name.getPackageName()))
                 throw new IllegalArgumentException("每个应用只能选择一次。");
         }

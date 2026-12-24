@@ -12,6 +12,8 @@ import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceDefinition;
 import cn.paperfly.workbench.model.WorkspaceLibrary;
 import java.io.IOException;
+import cn.paperfly.workbench.model.SceneLibrary;
+import cn.paperfly.workbench.model.ScenePreset;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -82,6 +84,16 @@ public final class WorkspacePersistence {
             catch(IOException e){main.post(()->failed.accept(e.getMessage()));}});
     }
     public void library(Consumer<WorkspaceLibrary> done,Consumer<String> failed){submit(repository::load,done,failed);}
+    public void updateScenes(java.util.function.UnaryOperator<SceneLibrary> change,
+                             Consumer<WorkspaceLibrary> done, Consumer<String> failed) {
+        submit(() -> repository.updateScenes(change), done, failed);
+    }
+
+    public void applyScene(WorkspaceDefinition current, ScenePreset scene,
+                           Consumer<WorkspaceLibrary> done, Consumer<String> failed) {
+        submit(() -> repository.applyScene(current, scene), done, failed);
+    }
+
     public void setPortraitChoice(String packageName, WorkspaceLibrary.PortraitChoice choice,
                                   Consumer<WorkspaceLibrary> done, Consumer<String> failed) {
         submit(() -> repository.setPortraitChoice(packageName, choice), done, failed);

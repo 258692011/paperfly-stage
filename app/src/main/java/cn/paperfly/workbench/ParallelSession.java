@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Selects existing workspace cards for the session's tiled view. */
 final class ParallelSession {
@@ -26,6 +27,14 @@ final class ParallelSession {
 
     private List<String> available = Collections.emptyList();
     private final List<String> visible = new ArrayList<>(MAX_VISIBLE);
+    // Pins follow cards, never positions in an array that compacts on removal.
+    private final Set<String> pinned = new HashSet<>();
+    private String lastUnpinned;
+    // The underlying grid stays intact while the user inspects one card.
+    private List<String> presented = visible;
+    private List<String> visibleSnapshot;
+    private int returnFocus = -1;
+
     private List<String> restoreTargets;
 
     void beginRestore(List<String> savedVisibleCardIds) {
@@ -40,12 +49,14 @@ final class ParallelSession {
                 if (targets.size() == MAX_VISIBLE) break;
             }
         }
+        visibleSnapshot = null;
         restoreTargets = targets.isEmpty() ? null : targets;
     }
 
     void finishRestore() {
         if (restoreTargets == null) return;
         restoreTargets = null;
+        visibleSnapshot = null;
         if (visible.isEmpty() && !available.isEmpty()) {
             for (String cardId : available) {
                 visible.add(cardId);
@@ -58,9 +69,9 @@ final class ParallelSession {
         sync(orderedCardIds, null);
     }
 
-    // Register a replacement for loading without taking a vacant tile before it is ready.
-    void sync(List<String> orderedCardIds, String pendingReplacement) {
+    void sync(List<String> orderedCardIds, String pendingId) {
         if (available.equals(orderedCardIds)) return;
+        visibleSnapshot = null;
         List<String> previouslyAvailable = available;
         available = new ArrayList<>(orderedCardIds);
         if (restoreTargets != null) {
@@ -74,94 +85,179 @@ final class ParallelSession {
             return;
         }
         visible.retainAll(available);
+        pinned.retainAll(visible);
+        if (!visible.contains(lastUnpinned)) lastUnpinned = null;
         for (String cardId : available) {
             if (visible.size() == MAX_VISIBLE) break;
-            if (!cardId.equals(pendingReplacement) && !previouslyAvailable.contains(cardId) && !visible.contains(cardId)) visible.add(cardId);
+            if (!cardId.equals(pendingId) && !previouslyAvailable.contains(cardId) && !visible.contains(cardId)) visible.add(cardId);
         }
         if (visible.isEmpty() && !available.isEmpty()) visible.add(available.get(0));
+        if (visible.size() < 2) pinned.clear();
+        if (enlarged() && (!visible.contains(presented.get(0)) || visible.size() < 2)) restore();
+    }
+
+    boolean configureScene(List<String> all, List<String> chosen, boolean firstFixed) {
+        if (chosen.size() < 2 || chosen.size() > 3 || !all.containsAll(chosen)
+                || new HashSet<>(chosen).size() != chosen.size()) return false;
+        clear();
+        available = new ArrayList<>(all);
+        visible.addAll(chosen);
+        for (int i = 0; i < chosen.size(); i++) {
+            if ((i == 0) == firstFixed) pinned.add(chosen.get(i));
+            else lastUnpinned = chosen.get(i);
+        }
+        return true;
     }
 
     void clear() {
+        restoreTargets = null;
         available = Collections.emptyList();
         visible.clear();
-        restoreTargets = null;
+        visibleSnapshot = null;
+        pinned.clear();
+        lastUnpinned = null;
+        restore();
     }
 
     boolean matchesVisible(List<String> expected) {
-        return expected != null && visible.equals(expected);
+        return visible.equals(expected);
+    }
+
+    boolean canReorder(List<String> ordered) {
+        if (enlarged() || ordered == null || ordered.size() != visible.size() || visible.equals(ordered)) return false;
+        for (int i = 0; i < visible.size(); i++) {
+            String id = visible.get(i);
+            if (!ordered.contains(id) || (pinned(id) && !id.equals(ordered.get(i)))) return false;
+        }
+        return true;
+    }
+
+    boolean reorderVisible(List<String> ordered) {
+        if (!canReorder(ordered)) return false;
+        visible.clear();
+        visible.addAll(ordered);
+        visibleSnapshot = null;
+        return true;
     }
 
     int indexOf(String cardId) {
-        return visible.indexOf(cardId);
+        return presented.indexOf(cardId);
     }
 
     int size() {
-        return visible.size();
+        return presented.size();
+    }
+
+    boolean enlarged() { return presented != visible; }
+
+    boolean enlarge(String cardId, int focusedWindow) {
+        if (enlarged() || visible.size() < 2 || !visible.contains(cardId)) return false;
+        presented = Collections.singletonList(cardId);
+        returnFocus = focusedWindow;
+        return true;
+    }
+
+    int restore() {
+        int previous = returnFocus;
+        presented = visible;
+        returnFocus = -1;
+        return previous;
+    }
+
+    boolean pinned(String cardId) { return pinned.contains(cardId); }
+    boolean hasPins() { return !pinned.isEmpty(); }
+    boolean allPinned() { return hasPins() && pinned.size() == visible.size(); }
+
+    boolean setPinned(String cardId, boolean value) {
+        if (enlarged() || !visible.contains(cardId)) return false;
+        if (!value) return pinned.remove(cardId);
+        if (size() < 2) return false;
+        if (cardId.equals(lastUnpinned)) lastUnpinned = null;
+        return pinned.add(cardId);
+    }
+
+    void focused(String cardId) {
+        if (!enlarged() && visible.contains(cardId) && !pinned(cardId)) lastUnpinned = cardId;
+    }
+
+    /** Without an explicit choice, only rotate into a known unfixed destination. */
+    String rotationTarget() {
+        if (!hasPins() || enlarged()) return null;
+        if (lastUnpinned != null) return lastUnpinned;
+        if (visible.size() - pinned.size() == 1) {
+            for (String id : visible) if (!pinned(id)) return id;
+        }
+        return null;
     }
 
     boolean needsReplacementTarget(String cardId) {
-        return visible.size() == MAX_VISIBLE && !visible.contains(cardId);
+        return (hasPins() || visible.size() >= MAX_VISIBLE) && !visible.contains(cardId);
     }
 
     List<String> visibleCardIds() {
-        return Collections.unmodifiableList(new ArrayList<>(visible));
+        return enlarged() ? presented : gridCardIds();
+    }
+
+    List<String> gridCardIds() {
+        if (visibleSnapshot == null) visibleSnapshot = Collections.unmodifiableList(new ArrayList<>(visible));
+        return visibleSnapshot;
     }
 
     String replacementTarget(String preferredCardId) {
-        if (visible.contains(preferredCardId)) return preferredCardId;
-        return visible.isEmpty() ? null : visible.get(0);
+        if (presented.contains(preferredCardId)) return preferredCardId;
+        return presented.isEmpty() ? null : presented.get(0);
     }
 
-    boolean reveal(String cardId, String focusedCardId) {
-        if (!available.contains(cardId) || visible.contains(cardId)) return false;
-        if (visible.size() < MAX_VISIBLE) {
-            visible.add(cardId);
-        } else {
-            int focusedSlot = indexOf(focusedCardId);
-            if (focusedSlot < 0) return false;
-            visible.set(focusedSlot, cardId);
+    CardPlacement select(String source, String preferred) {
+        if (enlarged() && !presented.contains(source)) return null;
+        if (hasPins() && !visible.contains(source)) return replace(source, rotationTarget());
+        return CardPlacement.select(visible, MAX_VISIBLE, source, preferred, false);
+    }
+
+    CardPlacement replace(String source, String target) {
+        if (enlarged() || pinned(target) || pinned(source)) return null;
+        return CardPlacement.select(visible, MAX_VISIBLE, source, target, true);
+    }
+
+    boolean acceptsDrop(String source, String destination) {
+        if (destination == null || enlarged() || pinned(source) || pinned(destination)) return false;
+        if (isInsertionTarget(destination)) {
+            int slot = insertionSlot(destination);
+            return canInsertAt(slot) && CardPlacement.acceptsDrop(visible, MAX_VISIBLE, source, null);
         }
+        if (ADD_NEW.equals(destination)) return CardPlacement.acceptsDrop(visible, MAX_VISIBLE, source, null);
+        return CardPlacement.acceptsDrop(visible, MAX_VISIBLE, source, destination);
+    }
+
+    private boolean canInsertAt(int slot) {
+        if (slot < 0 || slot > size()) return false;
+        for (int i = slot; i < size(); i++) if (pinned(visible.get(i))) return false;
         return true;
     }
 
-    boolean drop(String cardId, String targetCardId) {
-        if (isInsertionTarget(targetCardId)) {
-            int slot = insertionSlot(targetCardId);
-            if (!available.contains(cardId) || visible.contains(cardId) || visible.size() >= MAX_VISIBLE
-                    || slot < 0 || slot > visible.size()) return false;
-            visible.add(slot, cardId);
-            return true;
+    CardPlacement planDrop(String source, String destination) {
+        if (!acceptsDrop(source, destination)) return null;
+        if (isInsertionTarget(destination)) {
+            return CardPlacement.insert(visible, MAX_VISIBLE, source, insertionSlot(destination));
         }
-        if (ADD_NEW.equals(targetCardId)) {
-            if (!available.contains(cardId)) return false;
-            if (visible.contains(cardId)) return true;
-            if (visible.size() >= MAX_VISIBLE) return false;
-            visible.add(cardId);
-            return true;
-        }
-        return place(cardId, targetCardId);
+        return ADD_NEW.equals(destination) ? CardPlacement.insert(visible, MAX_VISIBLE, source, size())
+                : replace(source, destination);
     }
 
-    void conceal(String cardId) {
-        visible.remove(cardId);
-    }
-
-    boolean place(String cardId, String targetCardId) {
-        int targetSlot = indexOf(targetCardId);
-        if (targetSlot < 0 || !available.contains(cardId)) return false;
-        int sourceSlot = indexOf(cardId);
-        if (sourceSlot == targetSlot) return false;
-        if (sourceSlot < 0) visible.set(targetSlot, cardId);
-        else Collections.swap(visible, sourceSlot, targetSlot);
+    boolean commit(CardPlacement placement) {
+        if (placement == null) return false;
+        // A pin or a temporary enlargement can happen while the incoming app opens.
+        if (placement.action() == CardPlacement.Action.FOCUS) return presented.contains(placement.source());
+        if (enlarged() || pinned(placement.source()) || pinned(placement.target())) return false;
+        if (placement.action() == CardPlacement.Action.INSERT_BEFORE
+                && !canInsertAt(visible.indexOf(placement.target()))) return false;
+        if (!placement.apply(available, visible, MAX_VISIBLE)) return false;
+        visibleSnapshot = null;
+        if (!visible.contains(lastUnpinned)) lastUnpinned = null;
         return true;
     }
 
-    boolean reorderVisible(List<String> orderedVisibleCardIds) {
-        if (orderedVisibleCardIds == null || orderedVisibleCardIds.size() != visible.size()) return false;
-        if (visible.equals(orderedVisibleCardIds)) return false;
-        if (!new HashSet<>(visible).equals(new HashSet<>(orderedVisibleCardIds))) return false;
-        visible.clear();
-        visible.addAll(orderedVisibleCardIds);
-        return true;
+    boolean place(String source, String target) {
+        return !java.util.Objects.equals(source, target) && commit(replace(source, target));
     }
 }

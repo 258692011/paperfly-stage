@@ -252,7 +252,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             if(StageActivity.resumeRetained(this)){
-                // A new intent can arrive after onStart. Do not skip the next home start.
+                // An intent delivered after onStart must not suppress the next visit to Home.
                 resumingRetained=!active;
                 routingStage=true;
                 renderEntry();
@@ -264,8 +264,7 @@ public final class MainActivity extends Activity {
         workspaceLoaded=false;StageActivity.closeForLaunch();renderEntry();reloadLibrary();if(controller!=null)controller.refresh();
     }
     @Override protected void onStart(){
-        super.onStart();
-        if(resumingRetained){resumingRetained=false;active=true;return;}
+        super.onStart();if(resumingRetained){resumingRetained=false;active=true;return;}
         rootActivation.observe(rootChanged);
         shizukuActivation.addListener(shizukuChanged);
         armAutoEntryFallback();active=true;launching=false;recentLoading=false;routingStage=gestureAwaitingFocus;workspaceLoaded=false;updateEnter();if(controller!=null)controller.refresh();reloadLibrary();
@@ -347,7 +346,7 @@ public final class MainActivity extends Activity {
     }
     private void openActivation(){startActivity(new Intent(this,WirelessActivationActivity.class));}
     private void helpPanel(){
-        WorkbenchDialog dialog=new WorkbenchDialog(this,"帮助与设置","纸飞工作台 · "+BuildConfig.VERSION_NAME,400);
+        WorkbenchDialog dialog=new WorkbenchDialog(this,"帮助与设置",getString(R.string.app_name)+" · "+BuildConfig.VERSION_NAME,400);
         if(workspaceLoaded){
             dialog.row(WorkbenchIcon.Kind.APPS,getString(R.string.home_reload_policy),
                     reloadPolicyLabel(library.reloadAppPolicy),true,false,this::reloadPolicyPanel);
@@ -356,6 +355,10 @@ public final class MainActivity extends Activity {
         }
         dialog.row(WorkbenchIcon.Kind.PLUS,getString(R.string.home_qs_tile_title),
                 QuickSettingsTilePolicy.subtitle(Build.VERSION.SDK_INT),true,false,()->{dialog.dismiss();requestAddQuickSettingsTile();});
+        boolean overlayReady=VirtualDisplayDragCatcher.canUseOverlayCatcher(this);
+        dialog.row(WorkbenchIcon.Kind.SPLIT,"跨窗拖放通信",
+                overlayReady?"已开启：支持应用内长按直拖与「分享 → 传到工作台窗口」":"授权悬浮窗可开启应用内长按直拖（分享中转已可用）",
+                true,false,()->{dialog.dismiss();openOverlayPermissionSettings();});
         String updateSource=UpdateClient.usesGitHub()?"从 GitHub 检查并安装新版本":"从 NAS 检查并安装新版本";
         dialog.row(WorkbenchIcon.Kind.NEXT,"软件更新",updateSource,true,false,()->{dialog.dismiss();startActivity(new Intent(this,SoftwareUpdateActivity.class));});
         dialog.row(WorkbenchIcon.Kind.CHECK,authorized?"连接状态":"激活工作台",authorized?"已连接，可查看激活设置":"在这台平板上完成，无需电脑",true,false,this::openActivation);
@@ -421,6 +424,15 @@ public final class MainActivity extends Activity {
             return;
         }
         showQuickSettingsManualGuide();
+    }
+    private void openOverlayPermissionSettings(){
+        try{
+            Intent intent=new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:"+getPackageName()));
+            startActivity(intent);
+        }catch(Exception error){
+            Toast.makeText(this,"请在系统设置 → 应用权限中开启「悬浮窗」权限",Toast.LENGTH_LONG).show();
+        }
     }
     private void showQuickSettingsManualGuide(){
         new AlertDialog.Builder(this).setTitle(R.string.home_qs_tile_title)

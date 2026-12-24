@@ -1,7 +1,6 @@
 package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.model.MenuPreferences.ScreenOnMode;
-
 import android.app.Activity;
 import android.view.View;
 import java.util.List;
@@ -19,6 +18,7 @@ final class StageMorePanel {
         default void combinations() {}
         default void appearance() {}
         void newWindow();
+        default void externalDisplay() {}
         void dock();
         void keepScreenOn();
         void powerOverlay();
@@ -64,6 +64,9 @@ final class StageMorePanel {
                     break;
                 case NEW_WINDOW:
                     dialog.row(WorkbenchIcon.Kind.PLUS, row.label, row.subtitle, false, false, actions::newWindow);
+                    break;
+                case EXTERNAL_DISPLAY:
+                    dialog.row(WorkbenchIcon.Kind.DISPLAY, row.label, row.subtitle, true, false, actions::externalDisplay);
                     break;
                 case DOCK_SETTINGS:
                     dialog.row(WorkbenchIcon.Kind.DOCK, row.label, row.subtitle, true, false, actions::dock);

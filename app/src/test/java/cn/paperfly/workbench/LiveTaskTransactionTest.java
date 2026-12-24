@@ -176,6 +176,62 @@ public final class LiveTaskTransactionTest {
         }
     }
 
+    public static final class ReclaimOrganizer {
+        public void applyTransaction(NoInsetsMethodTransaction tx) {
+            RECORDED_OPS.addAll(tx.ops);
+            if (applyFailure != null && tx.ops.contains("setHidden:rail:false")) throw applyFailure;
+        }
+    }
+
+    private LiveTaskTransaction reclaimTransactions(RecordingLogger logger) throws Exception {
+        return new LiveTaskTransaction(FakeToken.class, NoInsetsMethodTransaction.class,
+                ReclaimOrganizer.class, FakeBinder.class, FakeRect.class, FakeRect::new, logger);
+    }
+
+    @Test public void revealRequiresExactlyOneMatchingReclaimedRoot() {
+        FakeToken token = new FakeToken("rail");
+        LiveWindowActivity.Task task = new LiveWindowActivity.Task(70, 3, 0, token, false);
+        LiveWindowActivity.Task other = new LiveWindowActivity.Task(71, 3, 0, new FakeToken("other"), false);
+        assertTrue(LiveTaskVisibility.matchesReclaimedTask(new FakeToken("rail"), List.of(task)));
+        assertFalse(LiveTaskVisibility.matchesReclaimedTask(null, List.of(task)));
+        assertFalse(LiveTaskVisibility.matchesReclaimedTask(token, List.of()));
+        assertFalse(LiveTaskVisibility.matchesReclaimedTask(token, List.of(other)));
+        assertFalse(LiveTaskVisibility.matchesReclaimedTask(token, List.of(task, other)));
+    }
+
+    @Test public void reclaimedTaskIsRevealedThenPausedOnItsOriginalToken() throws Exception {
+        LiveTaskTransaction tx = reclaimTransactions(new RecordingLogger());
+        FakeToken token = new FakeToken("rail");
+        Object pause = tx.create();
+        tx.setHidden(pause, token, true);
+        tx.applyReclaimedPause(pause, token);
+        assertEquals(List.of("setHidden:rail:false", "setHidden:rail:true"), RECORDED_OPS);
+    }
+
+    @Test public void rejectedRevealDoesNotCancelThePreparedPause() throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        LiveTaskTransaction tx = reclaimTransactions(logger);
+        FakeToken token = new FakeToken("rail");
+        Object pause = tx.create();
+        tx.setHidden(pause, token, true);
+        applyFailure = new IllegalStateException("reveal failed");
+        tx.applyReclaimedPause(pause, token);
+        assertEquals(List.of("setHidden:rail:false", "setHidden:rail:true"), RECORDED_OPS);
+        assertEquals(1, logger.warns.size());
+    }
+
+    @Test public void failedPauseIsPropagatedForVisibilityRollback() throws Exception {
+        LiveTaskTransaction tx = new LiveTaskTransaction(FakeToken.class, NoInsetsMethodTransaction.class,
+                FakeOrganizerNoInsets.class, FakeBinder.class, FakeRect.class, FakeRect::new, new RecordingLogger());
+        FakeToken token = new FakeToken("rail");
+        Object pause = tx.create();
+        tx.setHidden(pause, token, true);
+        applyFailure = new IllegalStateException("binder failure");
+        ReflectiveOperationException failure = org.junit.Assert.assertThrows(
+                ReflectiveOperationException.class, () -> tx.applyReclaimedPause(pause, token));
+        assertEquals(applyFailure, failure.getCause());
+    }
+
     public static final class FakeOrganizerAddOnly {
         public FakeOrganizerAddOnly() {}
 

@@ -10,6 +10,9 @@ import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceDefinition;
 import cn.paperfly.workbench.model.WorkspaceLibrary;
 import java.io.IOException;
+import cn.paperfly.workbench.model.SceneLibrary;
+import cn.paperfly.workbench.model.ScenePreset;
+import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.List;
 import java.util.Set;
 
@@ -38,6 +41,28 @@ public final class WorkspaceRepository {
     public synchronized void saveCurrent(WorkspaceDefinition current) throws IOException {
         commit(load().withCurrent(current));
     }
+    public synchronized WorkspaceLibrary updateScenes(java.util.function.UnaryOperator<SceneLibrary> change)
+            throws IOException {
+        WorkspaceLibrary previous = load();
+        try { commit(previous.withScenes(change.apply(previous.scenes))); }
+        catch (IllegalArgumentException error) { throw new IOException("场景设置无效", error); }
+        return library;
+    }
+
+    public synchronized WorkspaceLibrary applyScene(WorkspaceDefinition current, ScenePreset scene) throws IOException {
+        WorkspaceLibrary previous = load();
+        try {
+            WorkspaceDefinition next = scene.applyTo(current);
+            ScenePreset active = new ScenePreset(scene.id, scene.name, scene.kind, scene.slots, scene.percent,
+                    next.cards.subList(0, scene.slots));
+            commit(previous.withCurrent(next).withScenes(previous.scenes.withActive(active))
+                    .withMenuPreferences(previous.menuPreferences.withWorkspaceMode(WorkspaceMode.PARALLEL)));
+        } catch (IllegalArgumentException error) {
+            throw new IOException("场景与现有分屏冲突，请为每个格位选择不同的完整卡片", error);
+        }
+        return library;
+    }
+
     public synchronized WorkspaceLibrary setPortraitChoice(String packageName, WorkspaceLibrary.PortraitChoice choice)
             throws IOException {
         WorkspaceLibrary current = load();
@@ -118,7 +143,7 @@ public final class WorkspaceRepository {
     public synchronized WorkspaceDefinition activate(String id) throws IOException {
         WorkspaceDefinition saved=find(id);
         WorkspaceDefinition current=saved.named(WorkspaceDefinition.CURRENT_ID,saved.name);
-        saveCurrent(current);return current;
+        commit(load().withCurrent(current).withScenes(load().scenes.withActive(null)));return current;
     }
     public synchronized void rename(String id,String name) throws IOException {
         if(name==null||name.trim().isEmpty())throw new IOException("请输入组合名称");

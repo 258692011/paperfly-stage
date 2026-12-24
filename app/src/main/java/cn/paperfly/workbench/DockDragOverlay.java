@@ -137,6 +137,15 @@ final class DockDragOverlay extends FrameLayout {
         return active;
     }
 
+    /** System drags already have a drag shadow. Only draw the same insertion target. */
+    void beginTargetOnly(float radiusDp) {
+        clearImmediate();
+        active = true;
+        cornerRadiusDp = radiusDp;
+        velocityTilt = 0f;
+        setVisibility(VISIBLE);
+    }
+
     void begin(Drawable icon, float anchorX, float anchorY, float sceneX, float sceneY, float radiusDp) {
         removeCallbacks(frameTicker);
         animatingFrame = false;
@@ -202,7 +211,9 @@ final class DockDragOverlay extends FrameLayout {
             targetAlpha = hasTarget ? 1f : 0f;
             float targetScale = hasTarget ? 0.96f : 1.08f;
             cardBg.setStroke(Math.max(1, (int) dp(1.4f)), hasTarget ? 0xb8ffffff : 0x58ffffff);
-            card.animate().scaleX(targetScale).scaleY(targetScale).setDuration(120).setInterpolator(decel).start();
+            if (card.getVisibility() == VISIBLE) {
+                card.animate().scaleX(targetScale).scaleY(targetScale).setDuration(120).setInterpolator(decel).start();
+            }
         } else if (hasTarget) {
             dropLabel = label;
         }

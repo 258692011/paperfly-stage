@@ -43,12 +43,16 @@ import android.widget.PopupWindow;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import cn.paperfly.workbench.model.AppTarget;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /** Searchable app library and editable selection in an independently focusable dialog. */
@@ -159,6 +163,8 @@ final class AppPanel extends Dialog {
     private boolean managing, compact, pinning, bounded, folder, observed;
     private String replacement;
     private boolean replacementAny;
+    private String windowToReplace;
+    private Set<String> occupiedApps;
     private boolean pointerHeld, listMoving, flinging, gridUsed, orderDirty;
     private int lastWidth, lastHeight, columns;
     private long shownAt;
@@ -206,6 +212,13 @@ final class AppPanel extends Dialog {
         return this;
     }
 
+    AppPanel replacingWindow(String name, AppTarget[] members) {
+        windowToReplace = name;
+        occupiedApps = new HashSet<>();
+        for (AppTarget app : members) occupiedApps.add(app.userId + ":" + app.packageName);
+        return this;
+    }
+
     private AppPanel bounded() {
         getContext().getTheme().applyStyle(R.style.BoundedAppPickerTheme, true);
         bounded = true;
@@ -250,6 +263,7 @@ final class AppPanel extends Dialog {
             selectedTab.setBackground(WorkbenchUi.touchBorder(activity,WorkbenchUi.GROUP,WorkbenchUi.LINE,17));
         }
         selectedTab.setOnClickListener(v -> tab(!managing));
+        if (windowToReplace != null) selectedTab.setVisibility(View.GONE);
         LinearLayout.LayoutParams selectedSpace = bounded
                 ? new LinearLayout.LayoutParams(-2, dp(34))
                 : new LinearLayout.LayoutParams(dp(90), dp(48));
@@ -650,9 +664,12 @@ final class AppPanel extends Dialog {
         scrim.setBackgroundColor(0x2e080a0e);
         scrim.setTranslationZ(dp(90));
         scrim.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        scrim.setAlpha(0f);
+        // A replacement comes directly from the dimmed window menu.
+        if (windowToReplace == null) scrim.setAlpha(0f);
         hostContent.addView(scrim, new ViewGroup.LayoutParams(-1, -1));
-        scrim.animate().alpha(1f).setDuration(150).setInterpolator(new DecelerateInterpolator()).start();
+        if (windowToReplace == null) {
+            scrim.animate().alpha(1f).setDuration(150).setInterpolator(new DecelerateInterpolator()).start();
+        }
         boundedDim = scrim;
     }
 
@@ -813,6 +830,9 @@ final class AppPanel extends Dialog {
     private void applyDirectoryUpdates() {
         if (!isShowing() || pointerHeld || listMoving) return;
         boolean changed = orderDirty || pendingDirectory != null;
+        boolean indexingCompleted = windowToReplace != null && order == AppListOrder.Mode.RECENT
+                && !orderDirty && directory != null && directory.indexing
+                && pendingDirectory != null && !pendingDirectory.indexing;
         if (pendingDirectory != null) {
             directory = pendingDirectory;
             pendingDirectory = null;
@@ -820,7 +840,10 @@ final class AppPanel extends Dialog {
         orderDirty = false;
         if (directory == null || !changed) return;
         if (order == AppListOrder.Mode.INSTALLED) catalog.loadInstallDates();
-        ordered = AppListOrder.sorted(directory.entries, order, recent, catalog.installDates());
+        List<AppCatalog.Entry> refreshed = indexingCompleted
+                ? AppListOrder.refreshIndex(ordered, directory.entries) : null;
+        ordered = refreshed != null ? refreshed
+                : AppListOrder.sorted(directory.entries, order, recent, catalog.installDates());
         filter(gridUsed);
         updateStatus();
     }
@@ -872,6 +895,7 @@ final class AppPanel extends Dialog {
         if (folder) title.setText(value ? "应用顺序" : "选择应用");
         else if (pinning) title.setText(value ? "固定应用顺序" : "固定应用");
         else if (choosing()) title.setText(value ? "组合顺序" : "选择组合应用");
+        else if (windowToReplace != null) title.setText(activity.getString(R.string.stage_hyper_picker_replace, windowToReplace));
         else title.setText(value ? "已加入应用" : "添加应用");
         searchRow.setVisibility(value ? View.GONE : View.VISIBLE);
         grid.setVisibility(value ? View.GONE : View.VISIBLE);
@@ -906,6 +930,7 @@ final class AppPanel extends Dialog {
         int position = 0;
         for (AppCatalog.Entry entry : ordered) {
             if (entry.userId != 0 && !host.supportsClones()) continue;
+            if (occupiedApps != null && occupiedApps.contains(entry.userId + ":" + entry.packageName)) continue;
             if (AppSearchIndex.matches(entry.searchKey, query)) {
                 if (entry.key.equals(anchor)) position = filtered.size();
                 filtered.add(entry);
@@ -971,7 +996,8 @@ final class AppPanel extends Dialog {
         else if (directory.entries.isEmpty()) {
             message = "未读取到应用 · 请检查「读取应用列表」权限后点此重试";
             retry = true;
-        } else message = "没有找到匹配的应用";
+        } else if (windowToReplace != null) message = "没有可替换的应用 · 已加入的应用不在列表中";
+        else message = "没有找到匹配的应用";
         empty.setText(message);
         empty.setOnClickListener(retry ? v -> catalog.retry() : null);
         empty.setClickable(retry);
@@ -1114,7 +1140,8 @@ final class AppPanel extends Dialog {
             }
             Item selected = selectedByKey.get(key);
             badge.setVisibility(selected == null ? View.GONE : View.VISIBLE);
-            String state = selected == null ? (pinning ? "固定应用" : choosing() ? "选择应用" : "添加应用")
+            String state = windowToReplace != null ? "替换应用"
+                    : selected == null ? (pinning ? "固定应用" : choosing() ? "选择应用" : "添加应用")
                     : pinning ? "已固定" : choosing() ? "已选择" : "已加入";
             setContentDescription(entry.name + "，" + state);
             bindIcon();
@@ -1151,7 +1178,7 @@ final class AppPanel extends Dialog {
                 refresh();
             } else {
                 dismiss();
-                if (selected == null) host.add(component,userId);
+                if (windowToReplace != null || selected == null) host.add(component,userId);
                 else host.select(selected.id);
             }
         }

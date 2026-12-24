@@ -159,6 +159,102 @@ public class StagePresentationTest {
         assertEquals(14, StagePresentation.cardCornerRadiusDp(false, false, false, true));
         assertEquals(10, StagePresentation.cardCornerRadiusDp(true, false, false, false));
         assertEquals(4, StagePresentation.cardCornerRadiusDp(true, false, false, true));
+        assertEquals(12, StagePresentation.cardCornerRadiusDp(WorkspaceMode.WORKBENCH_WINDOWS, false, false, false));
+        assertEquals(4, StagePresentation.cardCornerRadiusDp(WorkspaceMode.WORKBENCH_WINDOWS, false, false, true));
+        assertEquals(16, StagePresentation.cardCornerRadiusDp(WorkspaceMode.OPEN_CANVAS, false, false, false));
+        assertEquals(4, StagePresentation.cardCornerRadiusDp(WorkspaceMode.OPEN_CANVAS, false, false, true));
+    }
+
+    @Test public void workspaceModeTransitionsAreIdempotentAndClearTransientControls() {
+        StagePresentation p = new StagePresentation();
+        assertEquals(WorkspaceMode.STAGE, p.workspaceMode());
+        assertFalse(p.parallelMode());
+        assertFalse(p.setWorkspaceMode(WorkspaceMode.STAGE));
+        assertTrue(p.setWorkspaceMode(WorkspaceMode.PARALLEL));
+        assertEquals(WorkspaceMode.PARALLEL, p.workspaceMode());
+        assertTrue(p.parallelMode());
+        assertTrue(p.setParallelControlsVisible(true));
+        assertTrue(p.parallelControlsVisible());
+        assertTrue(p.setWorkspaceMode(WorkspaceMode.WORKBENCH_WINDOWS));
+        assertEquals(WorkspaceMode.WORKBENCH_WINDOWS, p.workspaceMode());
+        assertFalse(p.parallelMode());
+        assertTrue(p.usesFloatingControls());
+        assertTrue(p.setParallelControlsVisible(true));
+        assertTrue(p.parallelControlsVisible());
+        assertTrue(p.setWorkspaceMode(WorkspaceMode.STAGE));
+        assertFalse(p.parallelControlsVisible());
+        // Implemented HyperOS and Open Canvas modes activate cleanly and support shared floating controls.
+        assertTrue(p.setWorkspaceMode(WorkspaceMode.WORKBENCH_WINDOWS));
+        assertTrue(p.usesFloatingControls());
+        assertTrue(p.setFloatingControlsVisible(true));
+        assertTrue(p.floatingControlsVisible());
+        assertTrue(p.setWorkspaceMode(WorkspaceMode.OPEN_CANVAS));
+        assertTrue(p.openCanvasMode());
+        assertTrue(p.usesFloatingControls());
+        assertTrue(p.setFloatingControlsVisible(true));
+        assertTrue(p.floatingControlsVisible());
+        assertTrue(p.setWorkspaceMode(WorkspaceMode.STAGE));
+        assertFalse(p.floatingControlsVisible());
+        assertEquals(WorkspaceMode.STAGE, p.workspaceMode());
+    }
+
+    @Test public void desktopClearsTransientToolsAndIsImmersiveByDefaultWithoutAlteringPreference() {
+        StagePresentation p = new StagePresentation();
+        p.setWorkspaceMode(WorkspaceMode.PARALLEL);
+        assertFalse(p.workspaceFullscreen());
+        assertFalse(p.immersive());
+        p.setFloatingControlsVisible(true);
+        assertTrue(p.setWorkspaceMode(WorkspaceMode.PC_DESKTOP));
+        assertFalse(p.workspaceFullscreen());
+        assertTrue(p.immersive());
+        assertFalse(p.floatingControlsVisible());
+        assertTrue(p.setFloatingControlsVisible(true));
+        assertFalse(p.setWorkspaceMode(WorkspaceMode.PC_DESKTOP));
+        assertEquals(DesktopSession.CORNER_DP, StagePresentation.cardCornerRadiusDp(p.workspaceMode(), true, true, false));
+        assertEquals(4, StagePresentation.cardCornerRadiusDp(p.workspaceMode(), true, false, true));
+        assertTrue(p.setWorkspaceMode(WorkspaceMode.STAGE));
+        assertFalse(p.immersive());
+        assertFalse(p.floatingControlsVisible());
+
+        // Leaving PC mode preserves an explicit fullscreen preference.
+        p.setWorkspaceFullscreen(true);
+        p.setWorkspaceMode(WorkspaceMode.PC_DESKTOP);
+        assertTrue(p.immersive());
+        p.setWorkspaceMode(WorkspaceMode.STAGE);
+        assertTrue(p.workspaceFullscreen());
+        assertTrue(p.immersive());
+    }
+
+    @Test public void oneStepClearsParallelControlsAndKeepsItsFullscreenPrimaryCorners() {
+        StagePresentation p = new StagePresentation();
+        assertFalse(p.oneStepMode());
+        p.setWorkspaceMode(WorkspaceMode.PARALLEL);
+        p.setParallelControlsVisible(true);
+        assertTrue(p.setWorkspaceMode(WorkspaceMode.ONE_STEP));
+        assertTrue(p.oneStepMode());
+        assertFalse(p.dockSupportedByMode());
+        assertFalse(p.showsDock());
+        assertFalse(p.parallelMode());
+        assertFalse(p.parallelControlsVisible());
+        assertFalse(p.usesFloatingControls());
+        assertFalse(p.setWorkspaceMode(WorkspaceMode.ONE_STEP));
+        assertTrue(p.setWorkspaceMode(WorkspaceMode.STAGE));
+        assertTrue(p.dockSupportedByMode());
+        assertTrue(p.showsDock());
+        assertTrue(p.setWorkspaceFullscreen(true));
+        // Fullscreen hides Dock without revoking mode Dock support (preserving fullscreen fade transitions).
+        assertTrue(p.dockSupportedByMode());
+        assertFalse(p.showsDock());
+        assertTrue(p.setWorkspaceFullscreen(false));
+        assertTrue(p.showsDock());
+        assertTrue(p.setWorkspaceMode(WorkspaceMode.ONE_STEP));
+
+        assertEquals(0, StagePresentation.cardCornerRadiusDp(WorkspaceMode.ONE_STEP, false, true, false));
+        assertEquals(0, StagePresentation.cardCornerRadiusDp(WorkspaceMode.ONE_STEP, true, false, false));
+        assertEquals(0, StagePresentation.cardCornerRadiusDp(WorkspaceMode.ONE_STEP, false, true, true));
+        assertEquals(0, StagePresentation.cardCornerRadiusDp(WorkspaceMode.ONE_STEP, true, false, true));
+        assertEquals(0, StagePresentation.cardCornerRadiusDp(WorkspaceMode.ONE_STEP, true, true, false));
+        assertEquals(0, StagePresentation.cardCornerRadiusDp(WorkspaceMode.ONE_STEP, true, true, true));
     }
 
     @Test public void ordinaryModeDefersPrimaryCanvasOnlyWhenPromotedCardIsStale() {
@@ -170,6 +266,22 @@ public class StagePresentationTest {
         presentation.deferPrimaryCanvas(false, true);
         assertTrue(presentation.takePrimaryCanvasRequest());
         assertFalse(presentation.takePrimaryCanvasRequest());
+    }
+
+    @Test public void portraitGameSlotsUseSecondarySplitIndependentlyOfMainPane() {
+        StagePresentation p = new StagePresentation();
+        p.setSceneFraction(ParallelLayout.Axis.COLUMNS,.70f);
+        p.setSceneFraction(ParallelLayout.Axis.ROWS,.70f);
+        for (boolean portrait : new boolean[]{true,false,true}) {
+            ParallelLayout.Axis main = portrait ? ParallelLayout.Axis.ROWS : ParallelLayout.Axis.COLUMNS;
+            ParallelLayout.Axis pair = portrait ? ParallelLayout.Axis.COLUMNS : ParallelLayout.Axis.TRAILING_ROWS;
+            assertEquals(.70f,p.sceneFraction(StagePresentation.sceneAxis(main,portrait,3)),.001f);
+            assertEquals(.50f,p.sceneFraction(StagePresentation.sceneAxis(pair,portrait,3)),.001f);
+            assertEquals(main,StagePresentation.sceneAxis(main,portrait,2));
+        }
+        p.setSceneFraction(StagePresentation.sceneAxis(ParallelLayout.Axis.COLUMNS,true,3),.42f);
+        assertEquals(.42f,p.sceneFraction(ParallelLayout.Axis.TRAILING_ROWS),.001f);
+        assertEquals(.70f,p.sceneFraction(ParallelLayout.Axis.COLUMNS),.001f);
     }
 
     @Test public void parallelFractionsStayIsolatedPerPresetAndRoundTripThroughPreferences() {

@@ -1,0 +1,63 @@
+package cn.paperfly.workbench;
+
+import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
+
+import cn.paperfly.workbench.model.TransferPayload;
+
+import java.util.List;
+import java.util.function.Consumer;
+
+/**
+ * Mode-agnostic contract bridging TransferDragController with all workspace modes.
+ */
+interface TransferSceneAdapter {
+    /** Returns the displayId of the window currently receiving an active finger touch, or -1. */
+    int activeTouchDisplayId();
+
+    /** Returns the screen bounds (in scene coordinates) of the source window, or null if absent. */
+    RectF sourceWindowBounds(String windowId);
+
+    /** Returns the live canvas pixel size (width, height) of the source display, or null if absent. */
+    int[] sourceCanvasSize(int displayId);
+
+    /** Collects all drop targets currently available in the active workspace mode (topmost last). */
+    List<TransferPolicy.DropTarget> collectTargets(String excludeSourceWindowId);
+
+    /** Hit-tests drop targets at scene coordinates (x, y). */
+    TransferPolicy.DropTarget hitTest(float x, float y, String excludeSourceWindowId);
+
+    /** Called during active drag to drive hover feedback or mode-specific edge auto-scroll. */
+    void onHover(TransferPolicy.DropTarget target, float x, float y);
+
+    /** Called when dragging ends or cancels so edge scroll / hover timers stop cleanly. */
+    void onDragEnded();
+
+    /** Ensures the chosen target window is live, visible and resumed before delivering payload. */
+    void prepareTarget(TransferDelivery delivery, Runnable onReady, Consumer<String> onFailed);
+
+    /** Unsubscribe only the selection and callbacks belonging to this request. */
+    void cancelPreparation(TransferDelivery delivery);
+
+    /** Injects synthetic MOVE + UP on the source display so the expanded catcher receives DROP. */
+    void completeSyntheticDropOnSource(String windowId, int displayId, int canvasWidth, int canvasHeight);
+
+    /** Terminate only the original pointer when a capture is interrupted before its synthetic UP. */
+    void cancelSourceTouch(String windowId, int displayId);
+
+    /** Writes text to clipboard, focuses target display and injects KEYCODE_PASTE. */
+    void pasteTextToTarget(TransferDelivery delivery, String text, Consumer<String> onDone);
+
+    /** Dispatches an explicit share action/component to target display via privileged service. */
+    void dispatchShareToTarget(TransferDelivery delivery, TransferPolicy.ActionOption option,
+                               TransferPayload payload, Consumer<String> onDone);
+
+    /** Opens standard Android system share chooser as fallback. */
+    void openSystemChooser(TransferPayload payload);
+
+    /** Resolves an icon drawable for the given target window/app. */
+    Drawable iconForTarget(TransferPolicy.DropTarget target);
+
+    /** Displays a concise user-facing status notice. */
+    void showNotice(String message);
+}

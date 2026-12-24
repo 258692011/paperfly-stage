@@ -14,12 +14,16 @@ final class SplitWindowMenu {
     static final class Item {
         final String name,position;
         final Drawable icon;
-        final Runnable detach,close;
-        Item(String name,String position,Drawable icon,Runnable detach,Runnable close){this.name=name;this.position=position;this.icon=icon;this.detach=detach;this.close=close;}
+        final Runnable slice,detach,close;
+        final boolean cropped;
+        Item(String name,String position,Drawable icon,Runnable slice,boolean cropped,Runnable detach,Runnable close){
+            this.name=name;this.position=position;this.icon=icon;this.close=close;
+            this.slice=slice;this.cropped=cropped;this.detach=detach;
+        }
     }
 
     static WorkbenchDialog create(Activity activity,View anchor,List<Item> items,Runnable layout){
-        WorkbenchDialog dialog=new WorkbenchDialog(activity,"分屏操作","拖动分隔条调比例，拆分后保留为独立应用",340).anchoredTo(anchor);
+        WorkbenchDialog dialog=new WorkbenchDialog(activity,"分屏操作","拖动分隔条调比例，拆分后保留为独立应用",400).anchoredTo(anchor);
         Context c=dialog.getContext();
         boolean stacked=stackActions(c);
         for(Item item:items){
@@ -34,6 +38,9 @@ final class SplitWindowMenu {
             TextView name=WorkbenchUi.text(c,item.name,15,WorkbenchUi.INK);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);words.addView(name);
             TextView position=WorkbenchUi.text(c,item.position,12,WorkbenchUi.MUTED);position.setPadding(0,dp(c,5),0,0);words.addView(position);
             LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(0,-2,1);wp.leftMargin=dp(c,10);wp.rightMargin=dp(c,stacked?4:8);row.addView(words,wp);
+            ImageButton crop=WorkbenchUi.iconButton(c,item.cropped?WorkbenchIcon.Kind.COLLAPSE:WorkbenchIcon.Kind.CROP_CAPTURE,
+                    (item.cropped?"还原完整窗口 ":"自由拼装 ")+item.name);
+            crop.setOnClickListener(v->dialog.runAfterDismiss(item.slice));
             Button detach=actionButton(c,"拆分",false,"拆分 "+item.name+" 为独立应用");
             detach.setOnClickListener(v->dialog.runAfterDismiss(item.detach));
             Button close=actionButton(c,"关闭",true,"关闭 "+item.name+" 窗口");
@@ -42,7 +49,8 @@ final class SplitWindowMenu {
                 LinearLayout entry=WorkbenchUi.column(c);
                 entry.addView(row);
                 LinearLayout actions=new LinearLayout(c);actions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-                actions.setPadding(dp(c,50),0,dp(c,4),dp(c,8));
+                actions.setPadding(dp(c,4),0,dp(c,4),dp(c,8));
+                actions.addView(crop,new LinearLayout.LayoutParams(dp(c,48),dp(c,48)));
                 LinearLayout.LayoutParams detachLp=new LinearLayout.LayoutParams(0,dp(c,48),1);detachLp.rightMargin=dp(c,8);
                 actions.addView(detach,detachLp);
                 actions.addView(close,new LinearLayout.LayoutParams(0,dp(c,48),1));
@@ -50,6 +58,7 @@ final class SplitWindowMenu {
                 dialog.body.addView(entry);
             }else{
                 LinearLayout.LayoutParams detachLp=new LinearLayout.LayoutParams(-2,dp(c,48));detachLp.rightMargin=dp(c,6);
+                row.addView(crop,new LinearLayout.LayoutParams(dp(c,48),dp(c,48)));
                 row.addView(detach,detachLp);
                 row.addView(close,new LinearLayout.LayoutParams(-2,dp(c,48)));
                 dialog.body.addView(row);
@@ -60,7 +69,7 @@ final class SplitWindowMenu {
     }
     private static boolean stackActions(Context c){
         android.content.res.Configuration config=c.getResources().getConfiguration();
-        return config.fontScale>1.15f||config.screenWidthDp>0&&config.screenWidthDp<360;
+        return config.fontScale>1.15f||config.screenWidthDp>0&&config.screenWidthDp<420;
     }
     private static Button actionButton(Context c,String label,boolean danger,String description){
         Button button=WorkbenchUi.button(c,label,false);

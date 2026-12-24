@@ -203,11 +203,13 @@ final class RailActivityPolicy {
     }
     private final Set<Integer> paused=new HashSet<>(),pausing=new HashSet<>(),resumeRequired=new HashSet<>();
     private final Map<String,CardOverride> cardOverrides=new HashMap<>();
-    private boolean keepActive=false,interactive,supported=true;
+    private boolean keepActive=false,interactive,supported=true,viewportOnly;
     private long generation;
     private String signature="";
     boolean keepActive(){return keepActive;}
-    boolean effectiveKeepActive(){return keepActive||interactive||!supported;}
+    boolean effectiveKeepActive(){return !supported||(!viewportOnly&&(keepActive||interactive));}
+    // Spatial activity follows the current viewport. Leave the user's regular rail settings intact.
+    void setViewportOnly(boolean value){if(viewportOnly!=value){viewportOnly=value;generation++;}}
     void setKeepActive(boolean value){if(keepActive!=value){keepActive=value;generation++;}}
     void setInteractive(boolean value){if(interactive!=value){interactive=value;generation++;}}
     void setSupported(boolean value){if(supported!=value){supported=value;generation++;}}
@@ -227,6 +229,7 @@ final class RailActivityPolicy {
         return true;
     }
     boolean isCardKeptActive(String cardId){
+        if(viewportOnly)return !supported;
         if(interactive||!supported)return true;
         CardOverride override=cardOverride(cardId);
         if(override==CardOverride.KEEP_ACTIVE)return true;
@@ -299,6 +302,9 @@ final class RailActivityPolicy {
         return new Completion(request.generation==generation,success);
     }
     boolean complete(Request request,boolean success){return finish(request,success).current();}
+    boolean pendingPause(Request request,int display){
+        return !request.active&&request.generation==generation&&pausing.contains(display);
+    }
     void cancelUndispatchedPause(Request request){
         for(int display:request.displays)pausing.remove(display);
     }

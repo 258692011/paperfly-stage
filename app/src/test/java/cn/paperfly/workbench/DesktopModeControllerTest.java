@@ -1,0 +1,94 @@
+package cn.paperfly.workbench;
+
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.Assert.*;
+
+public final class DesktopModeControllerTest {
+    @Test public void pauseRestoresOnlyTheDraggedSurfaceOnceBeforeAnyLateCancel() {
+        DesktopSession desk = new DesktopSession();
+        desk.viewport(1280, 844, 1);
+        desk.add("a");
+        DesktopSession.Window window = desk.add("b");
+        StageLayout.Bounds initial = window.content();
+        List<String> restored = new ArrayList<>();
+        DesktopModeController controller = new DesktopModeController(null, desk, new DesktopModeController.Host() {
+            @Override public void preview(String id) {
+                assertFalse(desk.moving());
+                assertFalse(desk.resizing(id));
+                assertFalse(desk.unsnapping(id));
+                assertEquals(DesktopSession.Snap.NONE, desk.preview());
+                assertEquals(initial.left, window.left, 0);
+                assertEquals(initial.top, window.top, 0);
+                assertEquals(initial.width(), window.width, 0);
+                assertEquals(initial.height(), window.height, 0);
+                restored.add(id);
+            }
+            @Override public void changed(String id, boolean sizeChanged) { fail("Unexpected commit"); }
+            @Override public void sync() { fail(); }
+            @Override public void select(String id) { fail(); }
+            @Override public void close(String id) { fail(); }
+            @Override public void arrange() { fail(); }
+            @Override public void add() { fail(); }
+        });
+
+        desk.begin(window, false, 350, 130);
+        desk.drag(4, 185);
+        assertEquals(DesktopSession.Snap.LEFT, desk.preview());
+        assertNotEquals(initial.left, window.left, 0);
+        controller.cancel();
+        assertEquals(List.of("b"), restored);
+        controller.cancel();
+        assertEquals(1, restored.size());
+
+        desk.begin(window, true, 950, 580);
+        desk.drag(850, 510);
+        assertNotEquals(initial.width(), window.width, 0);
+        controller.cancel();
+        controller.cancel();
+        assertEquals(List.of("b", "b"), restored);
+        assertFalse(controller.hasActiveVeil());
+        controller.beginVeilSync();
+        controller.setVeil("b", true, true);
+        controller.endVeilSync();
+        controller.clearVeilsImmediate();
+        assertFalse(controller.hasActiveVeil());
+    }
+
+    @Test public void resizeMaskCoversAllEightEdgesWhileProtectingTitleButtonsAndMaximizedState() {
+        float left = 100, contentTop = 136, width = 500, height = 400, titleH = 36, btnW = 40, dp = 1f;
+        // 4 corners
+        assertEquals(DesktopSession.EDGE_LEFT | DesktopSession.EDGE_TOP,
+                DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, false, 104, 102));
+        assertEquals(DesktopSession.EDGE_RIGHT | DesktopSession.EDGE_TOP,
+                DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, false, 597, 102));
+        assertEquals(DesktopSession.EDGE_LEFT | DesktopSession.EDGE_BOTTOM,
+                DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, false, 108, 528));
+        assertEquals(DesktopSession.EDGE_RIGHT | DesktopSession.EDGE_BOTTOM,
+                DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, false, 588, 520));
+        // 4 straight edges
+        assertEquals(DesktopSession.EDGE_TOP,
+                DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, false, 300, 102));
+        assertEquals(DesktopSession.EDGE_BOTTOM,
+                DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, false, 300, 533));
+        assertEquals(DesktopSession.EDGE_LEFT,
+                DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, false, 103, 300));
+        assertEquals(DesktopSession.EDGE_RIGHT,
+                DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, false, 596, 300));
+        // Title bar drag area & window control buttons (Min/Max/Close) are NOT stolen by top rim
+        assertEquals(DesktopSession.EDGE_NONE,
+                DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, false, 300, 120));
+        assertEquals(DesktopSession.EDGE_NONE,
+                DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, false, 580, 118));
+        assertEquals(DesktopSession.EDGE_NONE,
+                DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, false, 540, 103));
+        // Inner content & maximized state never trigger resize
+        assertEquals(DesktopSession.EDGE_NONE,
+                DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, false, 300, 300));
+        assertEquals(DesktopSession.EDGE_NONE,
+                DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, true, 596, 530));
+    }
+}

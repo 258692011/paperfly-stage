@@ -469,6 +469,20 @@ public class LiveWindowActivityTest {
         assertFalse(window.active);
     }
 
+    @Test public void neverFocusedReclaimedTaskCanBeRevealedWithoutTakingInputOwnership(){
+        Window window = new Window(10, 0, false);
+        LiveWindowActivity.Task rail = task(1, 10, 0, false);
+        Fake fake = new Fake(rail);
+        assertTrue(LiveWindowActivity.restoreForBackground(List.of(window), fake).success);
+        assertTrue(LiveWindowActivity.reapplyActive(List.of(window), new int[]{10}, false, fake).success);
+        Call pause = fake.calls.get(1);
+        assertFalse(pause.active);
+        assertTrue(pause.tokens.isEmpty());
+        assertTrue(LiveTaskVisibility.matchesReclaimedTask(rail.token, pause.tasks));
+        assertTrue(window.inputTokens().isEmpty());
+        assertFalse(window.isActive());
+    }
+
     @Test public void emptyBulkResizeKeepsSuccessfulNoOpSemantics(){
         int[] factories={0},operations={0};
         LiveWindowActivity.Result result=LiveWindowActivity.runResumed(Collections.emptyList(),new int[0],()->{
@@ -476,6 +490,22 @@ public class LiveWindowActivityTest {
         },()->operations[0]++);
         assertTrue(result.detail,result.success);assertEquals(1,operations[0]);assertEquals(0,factories[0]);
         assertArrayEquals(new int[0],result.resumedDisplays());
+    }
+
+    @Test public void onlySingleResumeCanReportAnEmptyDestination() {
+        List<Window> windows=List.of(new Window(10,0,false),new Window(11,0));
+        Fake elsewhere=new Fake(task(1,11,0));
+        LiveWindowActivity.Result missing=change(windows,new int[]{10},true,elsewhere);
+        assertFalse(missing.success);
+        assertEquals(10,missing.emptyDisplay);
+        assertFalse(windows.get(0).active);
+        assertEquals(-1,change(windows,new int[]{10,11},true,elsewhere).emptyDisplay);
+        assertEquals(-1,change(windows,new int[]{10},false,elsewhere).emptyDisplay);
+        assertEquals(-1,change(windows,new int[]{10},true,new Fake()).emptyDisplay);
+        assertEquals(-1,change(windows,new int[]{10},true,new Fake(task(2,10,1))).emptyDisplay);
+        elsewhere.snapshotFailure=true;
+        assertEquals(-1,change(windows,new int[]{10},true,elsewhere).emptyDisplay);
+        assertTrue(elsewhere.calls.isEmpty());
     }
 
     @Test public void resumeReportsAllEmptyDisplaysWithoutMutatingSurvivingWindows(){

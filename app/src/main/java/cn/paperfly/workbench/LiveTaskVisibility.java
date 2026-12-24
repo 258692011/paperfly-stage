@@ -11,8 +11,14 @@ import java.util.Set;
 final class LiveTaskVisibility implements LiveWindowActivity.Backend {
     private final LiveTaskCompat tasks;
     private final LiveTaskTransaction transactions;
+    private final Object reclaimedToken;
 
     LiveTaskVisibility()throws Exception{
+        this(null);
+    }
+
+    LiveTaskVisibility(Object reclaimedToken)throws Exception{
+        this.reclaimedToken = reclaimedToken;
         tasks = LiveTaskCompat.connect();
         transactions = new LiveTaskTransaction();
     }
@@ -42,7 +48,16 @@ final class LiveTaskVisibility implements LiveWindowActivity.Backend {
             transactions.setHidden(transaction,task.token,!active);
             if(inputTokens.contains(task.token))transactions.setFocusableIfSupported(transaction,task.token,active);
         }
-        transactions.apply(transaction);
+        if (!active && matchesReclaimedTask(reclaimedToken, tasks)) {
+            transactions.applyReclaimedPause(transaction, reclaimedToken);
+        } else {
+            transactions.apply(transaction);
+        }
         Log.i("WorkbenchLive","VISIBILITY active="+active+" tasks="+tasks.size()+" inputTokens="+inputTokens.size());
+    }
+
+    // inputTokens tracks focus changes. A verified task may have never received focus.
+    static boolean matchesReclaimedTask(Object token, List<LiveWindowActivity.Task> tasks) {
+        return token != null && tasks.size() == 1 && token.equals(tasks.get(0).token);
     }
 }

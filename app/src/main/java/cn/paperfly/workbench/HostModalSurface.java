@@ -14,6 +14,7 @@ import java.util.List;
 /** A modal surface in the existing window; never changes wallpaper or live Surface ownership. */
 final class HostModalSurface {
     private final FrameLayout host;
+    private final boolean customHost;
     private final FrameLayout overlay;
     private final View panel;
     private final View previousFocus;
@@ -23,8 +24,14 @@ final class HostModalSurface {
     private boolean showing,exiting,positioned,previewPeek;
 
     HostModalSurface(Activity activity,View panel,Runnable dismiss,Runnable fit){
-        host=activity.findViewById(android.R.id.content);this.panel=panel;previousFocus=activity.getCurrentFocus();
-        overlay=new FrameLayout(activity);overlay.setBackgroundColor(0x5e080a0e);
+        this(activity.findViewById(android.R.id.content),false,activity.getCurrentFocus(),panel,dismiss,fit);
+    }
+    HostModalSurface(FrameLayout targetHost,View previousFocus,View panel,Runnable dismiss,Runnable fit){
+        this(targetHost,true,previousFocus,panel,dismiss,fit);
+    }
+    private HostModalSurface(FrameLayout targetHost,boolean customHost,View previousFocus,View panel,Runnable dismiss,Runnable fit){
+        host=targetHost;this.customHost=customHost;this.panel=panel;this.previousFocus=previousFocus;
+        overlay=new FrameLayout(host.getContext());overlay.setBackgroundColor(0x5e080a0e);
         overlay.setClickable(true);overlay.setOnClickListener(v->dismiss.run());
         overlay.setTranslationZ(WorkbenchUi.dp(panel.getContext(),100));
         overlay.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(showing&&(r-l!=or-ol||b-t!=ob-ot))fit.run();});
@@ -56,7 +63,15 @@ final class HostModalSurface {
         overlay.setBackgroundColor(active?0x00000000:0x5e080a0e);
         panel.setElevation(active?0f:WorkbenchUi.dp(panel.getContext(),24));
     }
+    boolean isCustomHost(){return customHost;}
+    int hostWidth(){return host.getWidth();}
+    int hostHeight(){return host.getHeight();}
     Rect available(Rect screen,Insets safe,int keyboard){
+        if(customHost){
+            int w=host.getWidth()>0?host.getWidth():screen.width();
+            int h=host.getHeight()>0?host.getHeight():screen.height();
+            return new Rect(0,0,w,h);
+        }
         int[] origin=new int[2];host.getLocationOnScreen(origin);
         int w=host.getWidth()>0?host.getWidth():screen.width(),h=host.getHeight()>0?host.getHeight():screen.height();
         return new Rect(Math.max(0,screen.left+safe.left-origin[0]),Math.max(0,screen.top+safe.top-origin[1]),
@@ -82,8 +97,15 @@ final class HostModalSurface {
                     x=Math.max(safe.left+gap,Math.min(cx-width/2,safe.right-width-gap));
                     y=Math.max(safe.top+gap,Math.min(cy-height/2,safe.bottom-height-gap));
                 }else{
-                    x=Math.max(safe.left+gap,Math.min(a[0]-o[0],safe.right-width-gap));
-                    y=Math.max(safe.top+gap,Math.min(a[1]+anchor.getHeight()-o[1]+gap/2,safe.bottom-height-gap));
+                    int belowY=a[1]+anchor.getHeight()-o[1]+gap/2;
+                    int aboveY=a[1]-o[1]-height-gap/2;
+                    if(belowY+height>safe.bottom-gap&&aboveY>=safe.top+gap){
+                        x=Math.max(safe.left+gap,Math.min(a[0]-o[0]+(anchor.getWidth()-width)/2,safe.right-width-gap));
+                        y=aboveY;
+                    }else{
+                        x=Math.max(safe.left+gap,Math.min(a[0]-o[0],safe.right-width-gap));
+                        y=Math.max(safe.top+gap,Math.min(belowY,safe.bottom-height-gap));
+                    }
                 }
             }
             positioned=true;placedSafe.set(safe);

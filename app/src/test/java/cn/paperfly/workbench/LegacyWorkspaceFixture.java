@@ -4,13 +4,22 @@ import org.json.*;
 public final class LegacyWorkspaceFixture {
  public static JSONObject downgrade(JSONObject root,int version)throws Exception{
   root.put("schemaVersion",version);
-  if(version<32&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("menuSlots");
-  if(version<31&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("parallelMenusPinned");
-  if(version<30&&root.has("menuPreferences")){
-   root.getJSONObject("menuPreferences").remove("parallelDockRight");
-   root.getJSONObject("menuPreferences").remove("parallelDockHeightPermille");
+  if(version<31){
+   if(root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("menuSlots");
+   if(root.has("desktopGestures")){
+    cn.paperfly.workbench.model.DesktopGestures g=cn.paperfly.workbench.model.DesktopGestures.valueOf(root.getString("desktopGestures"));
+    if(g.hasGlobal())root.put("desktopGestures",cn.paperfly.workbench.model.DesktopGestures.of(g.three,g.corner,g.pinch).name());
+   }
   }
-  if(version<31)root.remove("parallelLayouts");
+  if(version<30){
+   root.remove("parallelLayouts");
+   if(root.has("menuPreferences")){
+    JSONObject menu=root.getJSONObject("menuPreferences");
+    menu.remove("parallelMenusPinned");menu.remove("parallelDockRight");menu.remove("parallelDockHeightPermille");
+   }
+  }
+  if(version<29)root.remove("scenes");
+  if(version<28&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("workspaceMode");
   if(version<27){
    root.remove("desktopGestures");
    if(root.has("menuPreferences")){
@@ -29,13 +38,13 @@ public final class LegacyWorkspaceFixture {
   convert(root.getJSONObject("current"),version);JSONArray saved=root.getJSONArray("saved");for(int i=0;i<saved.length();i++)convert(saved.getJSONObject(i),version);return root;
  }
  private static void convert(JSONObject definition,int version)throws Exception{
-  if(version<32){
+  if(version<31){
    JSONObject style=definition.getJSONObject("style");
    style.remove("customPortraitRailDp");style.remove("customLandscapeRailDp");
    style.remove("customPortraitHorizontalRailDp");style.remove("customLandscapeHorizontalRailDp");
-   if(style.optInt("cardMode",0)==3)style.put("cardMode",0);
+   if(style.optInt("cardMode",-1)==cn.paperfly.workbench.model.WorkspaceStyle.CARDS_CUSTOM)style.put("cardMode",0);
   }
-  if(version<31&&definition.has("options"))definition.getJSONObject("options").remove("parallelVisibleCards");
+  if(version<30&&definition.has("options"))definition.getJSONObject("options").remove("parallelVisibleCards");
   if(version<27)definition.getJSONObject("style").remove("flatRail");
   if(version<24){JSONObject style=definition.getJSONObject("style");style.remove("bottomRail");style.remove("bottomRailInPhonePortrait");}
   if(version<23)definition.getJSONObject("style").remove("topRail");

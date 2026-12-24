@@ -68,6 +68,10 @@ final class WorkbenchDialog extends Dialog {
     void divider(){View line=new View(getContext());line.setBackgroundColor(WorkbenchUi.LINE);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(1));lp.setMargins(dp(12),dp(8),dp(12),dp(8));body.addView(line,lp);}
     /** Stage menus stay in the host window; text editors keep a separate IME-capable window. */
     void preferHostSurface(){if(!hasEditor(panel))hostSurface=new HostModalSurface(activity,panel,this::dismiss,this::fit);}
+    void preferHostSurface(android.widget.FrameLayout targetHost){
+        if(targetHost==null){preferHostSurface();return;}
+        if(!hasEditor(panel))hostSurface=new HostModalSurface(targetHost,activity.getCurrentFocus(),panel,this::dismiss,this::fit);
+    }
     private static boolean hasEditor(View view){
         if(view instanceof EditText)return true;
         if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)if(hasEditor(group.getChildAt(i)))return true;}
@@ -149,7 +153,9 @@ final class WorkbenchDialog extends Dialog {
         Insets safe=WindowCompat.systemBarsAndCutoutInsets(metricsInsets);
         WindowInsets root=panel.getRootWindowInsets();int keyboard=WindowCompat.imeInsets(root).bottom;
         if(inHost()){
-            Rect usable=hostSurface.available(bounds,safe,keyboard);
+            Rect usable=hostSurface.isCustomHost()
+                    ?hostSurface.available(bounds,Insets.NONE,0)
+                    :hostSurface.available(bounds,safe,keyboard);
             int width=Math.max(dp(240),Math.min(dp(preferredWidth),usable.width()-dp(32)));
             panel.maxHeight=Math.max(dp(160),usable.height()-dp(32));
             panel.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(panel.maxHeight,View.MeasureSpec.AT_MOST));

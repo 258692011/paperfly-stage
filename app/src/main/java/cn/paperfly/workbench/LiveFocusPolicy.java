@@ -11,4 +11,94 @@ final class LiveFocusPolicy {
     static boolean restoreTaskFocusability(String manufacturer,String device,int sdk){
         return sdk==37&&"xiaomi".equalsIgnoreCase(manufacturer)&&"dali".equalsIgnoreCase(device);
     }
+
+    /**
+     * Only invalidate a cached focused display from an async layout probe when that display
+     * was already focused at probe start and neither the window identity nor the focus
+     * generation changed before the probe returned.
+     */
+    static boolean shouldInvalidateStaleFocus(
+            boolean focusedAtProbeStart,
+            int probeFocusGeneration,
+            int currentFocusGeneration,
+            int currentFocusedDisplay,
+            int probedDisplayId,
+            boolean sameWindow) {
+        return focusedAtProbeStart
+                && sameWindow
+                && probedDisplayId > 0
+                && currentFocusedDisplay == probedDisplayId
+                && currentFocusGeneration == probeFocusGeneration;
+    }
+
+    /**
+     * InputDispatcher focus can precede the app's asynchronous HIDE_UNSPECIFIED_WINDOW
+     * when focus enters a local-IME virtual display (from another virtual display, the
+     * host menu/dialog on display 0, or a reset state after resize/reclaim).
+     * Keep DOWN immediate. Give that hide a bounded window to clear before the editor
+     * requests SHOW on UP. Only the single input worker touches this one-shot state.
+     */
+    static final class ImeHandoff {
+        static final long SETTLE_MS = 48L;
+        static final int TOOL_FINGER = 1;
+        static final int TOOL_STYLUS = 2;
+        static final int TOOL_MOUSE = 3;
+        static final int BUTTON_PRIMARY = 1;
+
+        private int display = -1;
+        private long deadline, downTime;
+        private float x, y, slop;
+
+        static boolean isSupportedPointer(int pointerCount, int toolType, int buttonState) {
+            if (pointerCount != 1) return false;
+            if (toolType == TOOL_FINGER || toolType == TOOL_STYLUS) return true;
+            return toolType == TOOL_MOUSE && (buttonState == 0 || buttonState == BUTTON_PRIMARY);
+        }
+
+        void start(int previous, int target, int localDensityDpi, long now) {
+            if (previous == target || target <= 0 || localDensityDpi <= 0) {
+                clear();
+                return;
+            }
+            slop = 8f * localDensityDpi / 160f;
+            display = target;
+            deadline = now + SETTLE_MS;
+            downTime = -1;
+        }
+
+        boolean pending() { return display > 0; }
+        void clear() { display = -1; }
+
+        void recordImplicitDown(int target, long down, float px, float py, long now) {
+            if (!pending() || target != display || now >= deadline) {
+                clear();
+                return;
+            }
+            if (downTime < 0) {
+                downTime = down;
+                x = px;
+                y = py;
+            }
+        }
+
+        long delayMs(int target, int action, long down, float px, float py, long now) {
+            if (!pending() || target != display || now >= deadline) {
+                clear();
+                return 0;
+            }
+            if (action == LiveTouchTracker.ACTION_DOWN && downTime < 0) {
+                downTime = down;
+                x = px;
+                y = py;
+                return 0;
+            }
+            // Allow minor radial pointer jitter, never defer a drag or a different gesture.
+            float dx = px - x;
+            float dy = py - y;
+            boolean tap = downTime >= 0 && downTime == down && dx * dx + dy * dy <= slop * slop;
+            if (tap && action == LiveTouchTracker.ACTION_MOVE) return 0;
+            clear();
+            return tap && action == LiveTouchTracker.ACTION_UP ? deadline - now : 0;
+        }
+    }
 }

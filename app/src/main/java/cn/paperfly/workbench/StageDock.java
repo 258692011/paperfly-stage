@@ -26,6 +26,7 @@ final class StageDock extends LinearLayout {
     private static final int ACTIVE_ICON_START_DP=8;
     private static final int NO_POINTER=-1;
     interface DragListener {
+        boolean allowDiagonalDrag();
         boolean onStart(Item item, View anchor, float rawX, float rawY);
         void onMove(float rawX, float rawY);
         void onEnd(float rawX, float rawY, boolean commit);
@@ -70,7 +71,7 @@ final class StageDock extends LinearLayout {
     private final HorizontalScrollView scroll;
     private final LinearLayout row;
     private final FrameLayout separator;
-    private final ImageButton addButton,parallelLayout,parallelMenu;
+    private final ImageButton addButton,parallelLayout,parallelExit,parallelMenu;
     private final Map<String,Tile> tiles=new LinkedHashMap<>();
     private List<String> structure=Collections.emptyList();
     private BiConsumer<Item,View> select,menu;
@@ -82,13 +83,26 @@ final class StageDock extends LinearLayout {
     private boolean chromeInteractive=true,revealed=true,dragHidden;
 
     StageDock(Context context){
-        this(context,null,null);
+        this(context,null,null,null);
     }
-    StageDock(Context context,Runnable openParallelMenu,Runnable openParallelLayout){
+    StageDock(Context context,Runnable exitParallel,Runnable openParallelMenu){
+        this(context,exitParallel,openParallelMenu,null);
+    }
+    StageDock(Context context,Runnable exitParallel,Runnable openParallelMenu,Runnable openParallelLayout){
         super(context);setOrientation(HORIZONTAL);setGravity(Gravity.CENTER_VERTICAL);setPadding(dp(6),dp(4),dp(6),dp(4));
         setBackground(WorkbenchUi.glass(context,22));setClipToOutline(true);setElevation(dp(8));
         int itemSize=dp(ITEM_SIZE_DP);
-        scroll=new HorizontalScrollView(context);scroll.setHorizontalScrollBarEnabled(false);scroll.setOverScrollMode(OVER_SCROLL_NEVER);scroll.setFillViewport(false);
+        scroll=new HorizontalScrollView(context){
+            @Override public boolean onInterceptTouchEvent(MotionEvent event){
+                // A diagonal pull towards a split can cross horizontal slop before
+                // reaching the 14 dp lift threshold. Let the tile arbitrate that move.
+                if(event.getActionMasked()==MotionEvent.ACTION_MOVE&&pressedTile!=null
+                        &&pressedTile.diagonalPull(event.getRawX()-pressedTile.pressX,event.getRawY()-pressedTile.pressY))
+                    return false;
+                return super.onInterceptTouchEvent(event);
+            }
+        };
+        scroll.setHorizontalScrollBarEnabled(false);scroll.setOverScrollMode(OVER_SCROLL_NEVER);scroll.setFillViewport(false);
         scroll.setHorizontalFadingEdgeEnabled(true);scroll.setFadingEdgeLength(dp(18));
         row=new LinearLayout(context);row.setGravity(Gravity.CENTER_VERTICAL);scroll.addView(row,new HorizontalScrollView.LayoutParams(-2,itemSize));
         addView(scroll,new LayoutParams(0,itemSize,1));separator=divider();addView(separator,new LayoutParams(dp(10),itemSize));
@@ -96,11 +110,23 @@ final class StageDock extends LinearLayout {
         addView(addButton,new LayoutParams(itemSize,itemSize));
         parallelLayout=dockIconButton(context,WorkbenchIcon.Kind.LAYOUT_GRID,"切换多窗布局",false,openParallelLayout);
         LayoutParams layoutParams=new LayoutParams(itemSize,itemSize);layoutParams.setMarginStart(dp(2));addView(parallelLayout,layoutParams);
+        parallelExit=dockIconButton(context,WorkbenchIcon.Kind.MULTITASK,"返回工作台模式，保留全部窗口",true,exitParallel);
+        LayoutParams exitParams=new LayoutParams(itemSize,itemSize);exitParams.setMarginStart(dp(2));addView(parallelExit,exitParams);
         parallelMenu=dockIconButton(context,WorkbenchIcon.Kind.MENU,"多任务菜单",false,openParallelMenu);
         LayoutParams menuParams=new LayoutParams(itemSize,itemSize);menuParams.setMarginStart(dp(2));addView(parallelMenu,menuParams);
-        showParallelActions(false,false);
+        showParallelActions(false,false,false);
     }
     int heightPx(){return getPaddingTop()+dp(ITEM_SIZE_DP)+getPaddingBottom();}
+    // The normal stage also controls visibility directly during fullscreen motion.
+    // Discard a stale floating-mode target before the next mode takes ownership.
+    void syncRevealOnModeChange(){
+        animate().cancel();
+        revealed=getVisibility()==VISIBLE;
+        setTranslationX(0f);
+        setRevealDirection(false,false,false);
+        setAlpha(1f);
+        setTranslationY(0f);
+    }
     private int revealOffsetX, revealOffsetY;
     void setRevealDirection(boolean adjacent,boolean right,boolean above){
         revealOffsetX=adjacent?dp(right?14:-14):0;
@@ -133,9 +159,10 @@ final class StageDock extends LinearLayout {
                     .withEndAction(()->{if(!revealed)resetReveal();}).start();
         }else resetReveal();
     }
-    void showParallelActions(boolean visible,boolean showLayout){
-        boolean show=visible&&parallelMenu.hasOnClickListeners();
+    void showParallelActions(boolean visible,boolean showLayout,boolean showExit){
+        boolean show=visible&&parallelMenu.hasOnClickListeners()&&parallelExit.hasOnClickListeners();
         parallelMenu.setVisibility(show?VISIBLE:GONE);
+        parallelExit.setVisibility(show&&showExit?VISIBLE:GONE);
         parallelLayout.setVisibility(show&&showLayout&&parallelLayout.hasOnClickListeners()?VISIBLE:GONE);
     }
     View parallelMenuAnchor(){return parallelMenu;}
@@ -198,7 +225,7 @@ final class StageDock extends LinearLayout {
         int apps=scroll.getVisibility()==GONE?0:row.getMeasuredWidth()+dp(10);
         int actions=dp(ITEM_SIZE_DP);
         if(parallelLayout.getVisibility()==VISIBLE)actions+=dp(ITEM_SIZE_DP)+dp(2);
-        if(parallelMenu.getVisibility()==VISIBLE)actions+=dp(ITEM_SIZE_DP)+dp(2);
+        if(parallelMenu.getVisibility()==VISIBLE)actions+=dp(ITEM_SIZE_DP)*2+dp(4);
         int width=resolveSize(getPaddingLeft()+getPaddingRight()+apps+actions,widthSpec);
         super.onMeasure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),heightSpec);
     }
@@ -277,6 +304,11 @@ final class StageDock extends LinearLayout {
             setOnContextClickListener(v->{menu.accept(item,this);return true;});
         }
 
+        private boolean diagonalPull(float x,float y){
+            return -y>Math.abs(x)*.75f&&heldItem==null&&item!=null&&!item.isFolder()&&item.available
+                    &&dragListener!=null&&dragListener.allowDiagonalDrag();
+        }
+
         @android.annotation.SuppressLint("ClickableViewAccessibility") // View owns ordinary click and long-click dispatch.
         @Override public boolean onTouchEvent(MotionEvent event){
             int action=event.getActionMasked();
@@ -302,7 +334,8 @@ final class StageDock extends LinearLayout {
                 float x=rawX-pressX,y=rawY-pressY;
                 Item candidate=heldItem!=null?heldItem:item;
                 boolean startFromHold=heldItem!=null&&Math.hypot(x,y)>=Math.max(touchSlop,dp(10));
-                boolean startDirectUp=heldItem==null&&-y>=Math.max(touchSlop,dp(14))&&-y>Math.abs(x)*1.15f;
+                boolean pulling=diagonalPull(x,y);
+                boolean startDirectUp=heldItem==null&&-y>=Math.max(touchSlop,dp(14))&&(pulling||-y>Math.abs(x)*1.15f);
                 if(candidate!=null&&!candidate.isFolder()&&candidate.available&&(startFromHold||startDirectUp)){
                     swallowRelease=true;
                     cancelLongPress();setPressed(false);
@@ -317,7 +350,7 @@ final class StageDock extends LinearLayout {
                     startDragAndDrop(ClipData.newPlainText("工作台窗口",candidate.name),new View.DragShadowBuilder(this),new Drag(candidate),0);
                     endPress();return true;
                 }
-                if(heldItem==null&&(Math.abs(x)>touchSlop||y>touchSlop)){
+                if(heldItem==null&&!pulling&&(Math.abs(x)>touchSlop||y>touchSlop)){
                     // HorizontalScrollView sees MOVE first and takes over horizontal scrolling.
                     abortPress();return true;
                 }

@@ -291,7 +291,7 @@ final class DesktopGestureMonitor extends Binder implements DisplayManager.Displ
                     WorkbenchService.runWithTimeout(2, "/system/bin/am", "start", "--user", "0",
                             "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
                             "--ez", MainActivity.EXTRA_DESKTOP_GESTURE, "true",
-                            "-n", "cn.paperfly.workbench/.MainActivity");
+                            "-n", BuildConfig.APPLICATION_ID + "/cn.paperfly.workbench.MainActivity");
                 }
             } catch (Exception ignored) {
                 // A failed launch must not leave the next desktop visit disabled.

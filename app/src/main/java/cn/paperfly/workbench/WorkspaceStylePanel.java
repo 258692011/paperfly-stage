@@ -8,13 +8,15 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
+import cn.paperfly.workbench.model.WorkspaceMode;
 import cn.paperfly.workbench.model.WorkspaceStyle;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-/** Streamlined background & IME panel; rail and primary window controls live directly on StageMenu. */
+/** Streamlined background & fine-tuning panel; quick rail position, card size, and aspect ratio live on StageMenu. */
 final class WorkspaceStylePanel {
     static final class ImeCompatUi {
         final String imePackage;
@@ -43,15 +45,20 @@ final class WorkspaceStylePanel {
     };
 
     static void show(Activity activity, WorkspaceStyle value, Consumer<Dialog> show, Consumer<WorkspaceStyle> apply, Runnable image) {
-        show(activity, value, false, null, show, (style, parallel) -> apply.accept(style), image);
+        show(activity, value, WorkspaceMode.STAGE, null, show, (style, mode) -> apply.accept(style), image);
     }
 
     static void show(Activity activity, WorkspaceStyle value, boolean parallel, Consumer<Dialog> show, BiConsumer<WorkspaceStyle, Boolean> apply, Runnable image) {
-        show(activity, value, parallel, null, show, apply, image);
+        show(activity, value, WorkspaceMode.fromParallelFlag(parallel), null, show, (style, mode) -> apply.accept(style, mode == WorkspaceMode.PARALLEL), image);
     }
 
-    static void show(Activity activity, WorkspaceStyle value, boolean parallel, ImeCompatUi imeCompat,
-                     Consumer<Dialog> show, BiConsumer<WorkspaceStyle, Boolean> apply, Runnable image) {
+    static void show(Activity activity, WorkspaceStyle value, WorkspaceMode mode, Consumer<Dialog> show, BiConsumer<WorkspaceStyle, WorkspaceMode> apply, Runnable image) {
+        show(activity, value, mode, null, show, apply, image);
+    }
+
+    static void show(Activity activity, WorkspaceStyle value, WorkspaceMode mode, ImeCompatUi imeCompat,
+                     Consumer<Dialog> show, BiConsumer<WorkspaceStyle, WorkspaceMode> apply, Runnable image) {
+        WorkspaceMode resolved = mode == null ? WorkspaceMode.DEFAULT : mode;
         WorkbenchDialog dialog = new WorkbenchDialog(activity,
                 "背景与输入法",
                 "选择工作台背景颜色、壁纸与输入法宽度兼容",
@@ -106,7 +113,7 @@ final class WorkspaceStylePanel {
             if (selected == 0) {
                 dialog.runAfterDismiss(() -> {
                     if (imeChoiceChanged && imeCompat.applyChoice != null) imeCompat.applyChoice.accept(nextImeChoice, null);
-                    else apply.accept(value, parallel);
+                    else apply.accept(value, resolved);
                 });
                 return;
             }
@@ -116,9 +123,9 @@ final class WorkspaceStylePanel {
                     selected == 1);
             dialog.runAfterDismiss(() -> {
                 if (imeChoiceChanged && imeCompat.applyChoice != null) {
-                    imeCompat.applyChoice.accept(nextImeChoice, () -> apply.accept(changed, parallel));
+                    imeCompat.applyChoice.accept(nextImeChoice, () -> apply.accept(changed, resolved));
                 } else {
-                    apply.accept(changed, parallel);
+                    apply.accept(changed, resolved);
                 }
             });
         });

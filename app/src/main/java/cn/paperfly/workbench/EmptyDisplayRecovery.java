@@ -16,6 +16,21 @@ final class EmptyDisplayRecovery {
         return active && usableSurface && !restorePending;
     }
 
+    /** An empty display alone is not proof of task loss. It may be parked or displaced. */
+    static boolean missingPausedTask(CrossAppLaunchPolicy.WindowSnapshot window,
+                                     java.util.List<CrossAppLaunchPolicy.RootSnapshot> roots) {
+        if (window == null || window.active || window.additionalInstance || window.displayId <= 0
+                || window.taskId < 0 || window.taskToken == null || window.packageName == null
+                || roots == null || roots.isEmpty()) return false;
+        for (CrossAppLaunchPolicy.RootSnapshot root : roots) {
+            if (root == null || root.displayId == window.displayId || root.taskId == window.taskId
+                    || window.taskToken.equals(root.token)) return false;
+            if (root.userId == window.userId && (window.packageName.equals(root.basePackageName)
+                    || window.packageName.equals(root.topPackageName))) return false;
+        }
+        return true;
+    }
+
     enum ReleaseStatus {
         RELEASED,
         ALREADY_REMOVED,

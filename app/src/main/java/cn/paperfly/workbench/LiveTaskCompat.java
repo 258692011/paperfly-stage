@@ -175,6 +175,20 @@ final class LiveTaskCompat {
         focusTop.invoke(manager, displayId);
     }
 
+    boolean focusExternalHost(Root expected) throws ReflectiveOperationException {
+        if (legacy || expected.displayId <= 0 || expected.token == null || expected.topActivity == null) return false;
+        for (Root root : rootsOnDisplay(expected.displayId)) {
+            if (root.id != expected.id || root.userId != expected.userId || !root.visible
+                    || root.displayId != expected.displayId || !expected.token.equals(root.token)
+                    || !expected.topActivity.equals(root.topActivity)) continue;
+            methods.setFocused().invoke(manager, root.id);
+            Root focused = focusedRoot();
+            return focused != null && focused.displayId == root.displayId && focused.id == root.id
+                    && focused.userId == root.userId && root.token.equals(focused.token);
+        }
+        return false;
+    }
+
     boolean focusRootOnDisplay0(Root expected) throws ReflectiveOperationException {
         if (expected == null || expected.id < 0 || expected.topActivity == null) return false;
         String expectedPackage = expected.topActivity.getPackageName();

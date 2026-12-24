@@ -11,6 +11,31 @@ android_storage = {
     'android.content.Context', 'android.content.SharedPreferences', 'android.util.AtomicFile',
     'android.os.Handler', 'android.os.Looper',
 }
+pure_java = {
+    'DiagnosticRedactor.java', 'FreeformGestureExclusion.java', 'LiveStageCleanup.java',
+    'PlatformCapabilities.java', 'SecureWindowPolicy.java', 'ShellV2Result.java',
+    'StylusInputPolicy.java', 'SyncScrollPolicy.java', 'SplitEmphasis.java',
+    'DesktopSession.java', 'SpatialCanvasSession.java', 'SpatialDisplayPolicy.java', 'SliceGeometry.java', 'SliceSnap.java', 'TransferShelf.java',
+    'StageLayout.java', 'StagePresentation.java', 'StageMenuCustomization.java', 'StageSelection.java', 'WorkspaceModeSpec.java',
+    'HyperRibbonSession.java', 'HyperQuickNavMath.java', 'ResizeVeilPolicy.java',
+    'CardPlacement.java', 'ParallelSession.java', 'ParallelDividerPlan.java', 'OpenCanvasSession.java', 'OpenCanvasPair.java', 'OpenCanvasLayout.java', 'OpenCanvasPinchGesture.java', 'OpenCanvasPeekGesture.java',
+    'OneStepLayout.java', 'OneStepReplacement.java', 'OneStepTrayState.java', 'OneStepSharePolicy.java',
+    'TransferPolicy.java', 'TransferDelivery.java',
+    'StageReenterPolicy.java', 'StageRefreshRatePolicy.java', 'SceneDiagnosticsQueue.java', 'PreviewCopy.java', 'ScreenOffPolicy.java', 'PlayerBrightness.java', 'StandaloneWatchPolicy.java',
+    'RailLazyLoadPolicy.java', 'CardSession.java', 'PaneLayout.java', 'WindowLoadQueue.java',
+    'ScreenOnPolicy.java', 'HomeLayout.java', 'RailRadialMenuLayout.java',
+    'WindowCanvasPolicy.java', 'ImeCanvasCompat.java', 'TaskHandoff.java',
+    'TaskTerminationPolicy.java', 'TaskRestore.java', 'EntryRoute.java', 'AdbEndpointIdentity.java',
+    'AdbEndpointCatalog.java', 'AdbPrerequisites.java', 'RootActivationPolicy.java',
+    'DockModel.java', 'MultitouchGesture.java', 'BridgeSource.java', 'ShizukuAccess.java',
+    'InputFocusGate.java', 'LiveKeyCoordinator.java', 'LiveLaunchPolicy.java', 'AppLockPolicy.java',
+    'CrossAppLaunchPolicy.java', 'AppCapabilitySignals.java', 'AppCapabilityProfiler.java',
+    'ViewportPlanner.java', 'AppSearchIndex.java', 'RotationHysteresisPolicy.java',
+    'AppOrientationPolicy.java', 'LiveTouchQueue.java', 'LiveTouchTracker.java',
+    'ActivityProbePolicy.java', 'PowerMonitorPolicy.java', 'StageReclaimPolicy.java',
+    'QuickSettingsTilePolicy.java', 'DesktopGesture.java', 'CornerEntryPolicy.java', 'DesktopTouchPanel.java', 'LiveCanvasPolicy.java', 'LiveMirrorPolicy.java',
+    'ExternalDisplayPolicy.java', 'TrackpadEngine.java', 'ExternalInputCodec.java',
+}
 for path in sorted(root.rglob('*.java')):
     rel = path.relative_to(root)
     sources[rel] = path.read_text()
@@ -23,7 +48,7 @@ for path in sorted(root.rglob('*.java')):
         elif rel.parts[0] == 'data':
             allowed = dependency.startswith(('java.', 'org.json.', 'cn.paperfly.workbench.model.',
                                               'cn.paperfly.workbench.data.')) or dependency in android_storage
-        elif path.name in {'StageLayout.java', 'HomeLayout.java', 'StagePresentation.java', 'StageMenuCustomization.java', 'StageReenterPolicy.java', 'StageRefreshRatePolicy.java', 'SceneDiagnosticsQueue.java', 'PreviewCopy.java', 'ScreenOffPolicy.java', 'ScreenOnPolicy.java', 'StandaloneWatchPolicy.java', 'RailLazyLoadPolicy.java', 'RailRadialMenuLayout.java', 'FreeformGestureExclusion.java', 'CardSession.java', 'PaneLayout.java', 'ParallelLayout.java', 'ParallelSession.java', 'ParallelDividerPlan.java', 'PlayerBrightness.java', 'SplitResizeMaskPolicy.java', 'WindowLoadQueue.java', 'WindowCanvasPolicy.java', 'ImeCanvasCompat.java', 'TaskHandoff.java', 'TaskTerminationPolicy.java', 'TaskRestore.java', 'EntryRoute.java', 'AdbEndpointIdentity.java', 'AdbEndpointCatalog.java', 'AdbPrerequisites.java', 'RootActivationPolicy.java', 'ShellV2Result.java', 'DiagnosticRedactor.java', 'DockModel.java', 'MultitouchGesture.java', 'BridgeSource.java', 'ShizukuAccess.java', 'InputFocusGate.java', 'LiveKeyCoordinator.java', 'LiveLaunchPolicy.java', 'AppLockPolicy.java', 'CrossAppLaunchPolicy.java', 'AppCapabilitySignals.java', 'AppCapabilityProfiler.java', 'ViewportPlanner.java', 'AppSearchIndex.java', 'RotationHysteresisPolicy.java', 'AppOrientationPolicy.java', 'LiveTouchQueue.java', 'LiveTouchTracker.java', 'ActivityProbePolicy.java', 'PowerMonitorPolicy.java', 'StageReclaimPolicy.java', 'QuickSettingsTilePolicy.java', 'DesktopGesture.java', 'CornerEntryPolicy.java', 'DesktopTouchPanel.java', 'LiveCanvasPolicy.java', 'LiveMirrorPolicy.java', 'SecureWindowPolicy.java', 'StylusInputPolicy.java', 'LiveStageCleanup.java', 'PlatformCapabilities.java'}:
+        elif path.name in pure_java:
             allowed = dependency.startswith(('java.', 'cn.paperfly.workbench.model.'))
         else:
             continue
@@ -52,6 +77,9 @@ if 'android:name=".LauncherActivity"' in manifest:
 stage_activity = re.search(r'<activity\s+android:name="\.StageActivity"[^>]*', manifest)
 if stage_activity is None or 'android:launchMode="singleTask"' not in stage_activity.group(0) or 'android:taskAffinity=".stage"' not in stage_activity.group(0):
     errors.append('AndroidManifest.xml: StageActivity must stay in its own singleTask affinity for warm recovery')
+
+from public_hygiene import check_repo as check_public_hygiene
+errors.extend(check_public_hygiene(Path(__file__).resolve().parents[1]))
 
 # Report generation must never change the result of the boundary checks.
 try:

@@ -9,13 +9,13 @@ import java.nio.charset.StandardCharsets;
 /** One-shot, shell-armed offline QA restoration. No Binder method or normal app UI can arm it. */
 final class ServerValidation {
     static void attach(Context context){
-        File arm=new File("/data/local/tmp/paperfly-workbench-offline-restore.once");
+        File arm=new File("/data/local/tmp/paperfly-workbench-v2-offline-restore.once");
         String runId;
         try(BufferedReader reader=new BufferedReader(new FileReader(arm))){runId=reader.readLine();}catch(Exception error){return;}
         if(runId==null)return;String[] args=runId.split(" ");String nonce=args[0];boolean unplugged=args.length==2&&args[1].equals("unplugged");
         if(!nonce.matches("[0-9a-f]{32}")||!arm.delete())return;
         new Thread(()->{
-            File log=new File("/data/local/tmp/paperfly-workbench-offline-restore.log");
+            File log=new File("/data/local/tmp/paperfly-workbench-v2-offline-restore.log");
             long until=SystemClock.elapsedRealtime()+28800000;
             try{
                 while(SystemClock.elapsedRealtime()<until){
@@ -29,7 +29,7 @@ final class ServerValidation {
                         Thread.sleep(8000);String adbd=WorkbenchService.run("/system/bin/pidof","adbd").output.trim();append(log,"adbd_after_8s="+adbd);
                         org.json.JSONObject signal=new org.json.JSONObject().put("run_id",nonce).put("usb_debugging",Integer.parseInt(usbSetting)).put("wireless_debugging",0)
                             .put("usb_connected",connected).put("condition",unplugged?"wireless_off_usb_unplugged":"both_debug_settings_off").put("helper_pid",android.os.Process.myPid()).put("adbd_pid_after_8s",adbd).put("at",System.currentTimeMillis());
-                        File external=new File("/sdcard/Android/data/cn.paperfly.workbench/files/offline-transports-off.json");
+                        File external=new File("/sdcard/Android/data/" + BuildConfig.APPLICATION_ID + "/files/offline-transports-off.json");
                         try(FileOutputStream out=new FileOutputStream(external)){out.write(signal.toString().getBytes(StandardCharsets.UTF_8));out.getFD().sync();}
                         Thread.sleep(42000);
                         if(!unplugged)WorkbenchService.run("/system/bin/settings","put","global","adb_enabled","1");

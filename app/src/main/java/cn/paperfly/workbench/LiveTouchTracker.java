@@ -153,6 +153,12 @@ final class LiveTouchTracker {
         return state != null && state.count > 0;
     }
 
+    boolean ownsSingleTouch(int displayId, long downTime) {
+        DisplayState state = lookup(displayId);
+        return state != null && state.count == 1 && state.downTime == downTime
+                && state.pointerIds[0] == 0 && state.toolTypes[0] == StylusInputPolicy.TOOL_TYPE_FINGER;
+    }
+
     boolean hasActiveStylus(int displayId) {
         DisplayState state = lookup(displayId);
         return state != null && state.stylus;

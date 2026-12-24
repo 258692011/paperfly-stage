@@ -43,6 +43,18 @@ public class LiveCanvasPolicyTest {
         assertEquals("TRANSIT_CHANGE", LiveCanvasPolicy.taskRevealTransitionField());
     }
 
+    @Test public void xiaomiApi36PlusDetachesVirtualDisplaySurfaceBeforeResizeToPreventDisplayZeroGhost() {
+        assertTrue(LiveCanvasPolicy.needsSurfaceDetachForResize("Xiaomi", 37));
+        assertTrue(LiveCanvasPolicy.needsSurfaceDetachForResize("xiaomi", 36));
+        assertTrue(LiveCanvasPolicy.needsSurfaceDetachForResize("Redmi", 36));
+        assertTrue(LiveCanvasPolicy.needsSurfaceDetachForResize("Redmi", 37));
+        assertFalse(LiveCanvasPolicy.needsSurfaceDetachForResize("Xiaomi", 35));
+        assertFalse(LiveCanvasPolicy.needsSurfaceDetachForResize("HONOR", 37));
+        assertFalse(LiveCanvasPolicy.needsSurfaceDetachForResize("OPPO", 37));
+        assertFalse(LiveCanvasPolicy.needsSurfaceDetachForResize("Lenovo", 36));
+        assertFalse(LiveCanvasPolicy.needsSurfaceDetachForResize(null, 37));
+    }
+
     @Test public void bothBilibiliVariantsUseTheOptionalPerDisplaySizeOverride(){
         assertTrue(LiveCanvasPolicy.ignoreActivitySizeRestrictions("Honor","HES-W00",37,"tv.danmaku.bilibilihd"));
         assertTrue(LiveCanvasPolicy.ignoreActivitySizeRestrictions("Xiaomi","violin",36,"tv.danmaku.bili"));

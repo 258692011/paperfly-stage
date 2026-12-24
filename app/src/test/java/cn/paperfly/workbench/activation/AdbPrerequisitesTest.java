@@ -73,7 +73,7 @@ public final class AdbPrerequisitesTest {
 
         String missingApkHint=AdbPrerequisites.launchFailureHint(42,"OpenWorkbench is not installed",true);
         assertNotNull(missingApkHint);
-        assertTrue(missingApkHint.contains("未找到纸飞工作台安装包"));
+        assertTrue(missingApkHint.contains("未找到纸飞工作台2.0安装包"));
 
         String missingBinaryHint=AdbPrerequisites.launchFailureHint(43,"app_process is unavailable",true);
         assertNotNull(missingBinaryHint);

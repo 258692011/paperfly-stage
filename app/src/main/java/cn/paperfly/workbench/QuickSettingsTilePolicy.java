@@ -23,17 +23,17 @@ final class QuickSettingsTilePolicy {
     }
 
     static String messageFor(Outcome outcome) {
-        if (outcome == null) return "添加失败，请下拉控制中心 → 编辑 → 拖出「纸飞工作台」磁贴";
+        if (outcome == null) return "添加失败，请下拉控制中心 → 编辑 → 拖出「纸飞工作台2.0」磁贴";
         switch (outcome) {
             case ADDED:
-                return "已添加到控制中心，下拉即可一键进入纸飞工作台";
+                return "已添加到控制中心，下拉即可一键进入纸飞工作台2.0";
             case ALREADY_ADDED:
-                return "控制中心中已有「纸飞工作台」磁贴";
+                return "控制中心中已有「纸飞工作台2.0」磁贴";
             case DENIED:
                 return "已取消添加到控制中心";
             case FAILED:
             default:
-                return "添加失败，请下拉控制中心 → 编辑 → 拖出「纸飞工作台」磁贴";
+                return "添加失败，请下拉控制中心 → 编辑 → 拖出「纸飞工作台2.0」磁贴";
         }
     }
 
@@ -44,10 +44,10 @@ final class QuickSettingsTilePolicy {
     static String subtitle(int sdkInt) {
         return supportsDirectRequest(sdkInt)
                 ? "一键添加到下拉控制中心，随时唤起工作台"
-                : "下拉控制中心 → 编辑 → 拖出纸飞工作台磁贴";
+                : "下拉控制中心 → 编辑 → 拖出纸飞工作台2.0磁贴";
     }
 
     static String manualGuide() {
-        return "当前系统版本不支持应用内一键添加。\n\n请下拉控制中心 → 点击编辑 → 找到并拖出「纸飞工作台」磁贴，即可在任意界面一键启动工作台。";
+        return "当前系统版本不支持应用内一键添加。\n\n请下拉控制中心 → 点击编辑 → 找到并拖出「纸飞工作台2.0」磁贴，即可在任意界面一键启动工作台。";
     }
 }

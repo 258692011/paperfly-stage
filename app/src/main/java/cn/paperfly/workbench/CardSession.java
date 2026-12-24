@@ -78,6 +78,30 @@ final class CardSession {
         draft.replace(current.withCards(cards));return true;
     }
     void remove(int id){String component=bindings.remove(id);revision++;if(component!=null)draft.removeWindow(component);}
+    boolean canReplaceWindow(int previous,AppTarget target){
+        if(card(previous)==null)return false;
+        for(WorkspaceCard other:draft.snapshot().cards)for(AppTarget app:other.apps){
+            if(app.id.equals(target.id)||app.userId==target.userId&&app.packageName.equals(target.packageName))return false;
+        }
+        return true;
+    }
+    /** Replace just one member, including its layout keys, in the current draft. */
+    boolean replaceWindow(int previous,int incoming,AppTarget target){
+        if(bindings.containsKey(incoming)||!canReplaceWindow(previous,target))return false;
+        WorkspaceCard card=card(previous);
+        String old=bindings.get(previous);
+        List<AppTarget> apps=new ArrayList<>(card.apps);
+        for(int i=0;i<apps.size();i++)if(apps.get(i).id.equals(old)){apps.set(i,target);break;}
+        Map<String,Float> weights=new LinkedHashMap<>(card.paneWeights);
+        Map<String,WindowPlacement> placements=new LinkedHashMap<>(card.placements);
+        weights.put(target.id,weights.remove(old));
+        placements.put(target.id,placements.remove(old));
+        String focus=card.focusedWindowId.equals(old)?target.id:card.focusedWindowId;
+        replace(card,new WorkspaceCard(card.id,apps,focus,weights,card.axis,card.freeform,placements));
+        bindings.remove(previous);
+        add(incoming,target);
+        return true;
+    }
     boolean moveSide(int id,int delta){
         WorkspaceCard card=card(id);if(card==null||Math.abs(delta)!=1)return false;
         List<WorkspaceCard> cards=new ArrayList<>(draft.snapshot().cards);int from=cards.indexOf(card),to=from+delta;

@@ -24,7 +24,7 @@ public final class AdbEndpointCatalogTest {
     }
 
     @Test public void postPairConnectionWaitsForAuthenticatedDeviceInsteadOfFirstLocalAddress(){
-        String other=AdbEndpointCatalog.key("_adb-tls-connect._tcp.","adb-EXAMP123-qKwfb0");
+        String other=AdbEndpointCatalog.key("_adb-tls-connect._tcp.","adb-TESTDEV02-qKwfb0");
         catalog.update(other,catalog.found(other),40123,true);
         assertEquals(0,AdbEndpointCatalog.nextPort(catalog.connections(),"adb-device",java.util.Collections.emptySet()));
         boolean accepted = AdbEndpointIdentity.local(true, "device", 36, "device", "36.1");
