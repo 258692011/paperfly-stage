@@ -93,6 +93,20 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <activity android:name=".WorkbenchUriActivity"
+            android:label="纸飞工作台快捷调用"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="paperfly" />
+            </intent-filter>
+        </activity>
         <service android:name=".activation.WirelessActivationService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <provider android:name=".BridgeProvider"
             android:authorities="${applicationId}.bridge"

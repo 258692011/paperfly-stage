@@ -33,7 +33,7 @@ pure_java = {
     'ViewportPlanner.java', 'AppSearchIndex.java', 'RotationHysteresisPolicy.java',
     'AppOrientationPolicy.java', 'LiveTouchQueue.java', 'LiveTouchTracker.java',
     'ActivityProbePolicy.java', 'PowerMonitorPolicy.java', 'StageReclaimPolicy.java',
-    'QuickSettingsTilePolicy.java', 'DesktopGesture.java', 'CornerEntryPolicy.java', 'DesktopTouchPanel.java', 'LiveCanvasPolicy.java', 'LiveMirrorPolicy.java',
+    'QuickSettingsTilePolicy.java', 'WorkbenchUriPolicy.java', 'WorkbenchUriDispatch.java', 'DesktopGesture.java', 'CornerEntryPolicy.java', 'DesktopTouchPanel.java', 'LiveCanvasPolicy.java', 'LiveMirrorPolicy.java',
     'ExternalDisplayPolicy.java', 'TrackpadEngine.java', 'ExternalInputCodec.java',
 }
 for path in sorted(root.rglob('*.java')):

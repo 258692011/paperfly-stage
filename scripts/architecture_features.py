@@ -27,6 +27,8 @@ FEATURES = {
          'DesktopGestureSettings DesktopGesture CornerEntryPolicy CornerWindowGuard DesktopGestureMonitor DesktopTouchPanel model/DesktopGestures WorkbenchService'),
         ('桌面快捷方式', '为保存的组合创建桌面入口，启动时按组合 ID 查找最新配置。',
          'WorkspaceShortcuts WorkspaceManager MainActivity data/WorkspaceRepository'),
+        ('外部 URL 调用', '通过 paperfly:// 协议供第三方手势软件触发带当前应用进工作台、切换全屏、新增应用等动作。',
+         'WorkbenchUriPolicy WorkbenchUriDispatch WorkbenchUriActivity UrlSchemePanel MainActivity StageActivity ShortcutsPanel'),
     ],
     'update': [
         ('检查版本', '根据构建配置从 NAS 或 GitHub 获取版本信息与更新说明。',
