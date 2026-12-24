@@ -236,7 +236,7 @@ public final class StageMenuPresentationTest {
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.SPLIT_CARD,
                 StageMenuPresentation.Command.SLICE_WINDOW,
-                StageMenuPresentation.Command.OPEN_ON_PHYSICAL), commands(single.windowActionRows()));
+                StageMenuPresentation.Command.NEW_WINDOW), commands(single.windowActionRows()));
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.APP_COMBINATIONS,
                 StageMenuPresentation.Command.SCENE_PRESETS,
@@ -280,12 +280,12 @@ public final class StageMenuPresentationTest {
         assertTrue(StageMenuPresentation.useTwoColumnLayout(760, 340));
         assertFalse(StageMenuPresentation.shouldAutoExpandDirectControls(340, true));
 
-        // Compact and regular portrait phones use single-column with collapsed drawer (zero scroll).
+        // Portrait phones and tablets auto-expand Rail direct controls in single-column layout.
         assertFalse(StageMenuPresentation.useTwoColumnLayout(360, 620));
-        assertFalse(StageMenuPresentation.shouldAutoExpandDirectControls(620, false));
-        assertFalse(StageMenuPresentation.shouldAutoExpandDirectControls(780, false));
+        assertTrue(StageMenuPresentation.shouldAutoExpandDirectControls(620, false));
+        assertTrue(StageMenuPresentation.shouldAutoExpandDirectControls(780, false));
 
-        // Tall tablet portrait has enough room to auto-expand the rail drawer.
+        // Tall tablet portrait also auto-expands the rail drawer.
         assertFalse(StageMenuPresentation.useTwoColumnLayout(720, 960));
         assertTrue(StageMenuPresentation.shouldAutoExpandDirectControls(960, false));
 

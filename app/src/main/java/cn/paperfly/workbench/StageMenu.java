@@ -779,12 +779,12 @@ final class StageMenu {
         bar.addView(memValue, memLp);
 
         boolean hasPower = powerSummary != null && !powerSummary.isEmpty();
-        TextView sep = WorkbenchUi.text(c, "·", 12, 0x66ffffff);
+        TextView sep = WorkbenchUi.text(c, "|", 12, 0x55ffffff);
         sep.setTag(POWER_SEP_TAG);
         sep.setVisibility(hasPower ? View.VISIBLE : View.GONE);
         LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(-2, -2);
-        sepLp.leftMargin = WorkbenchUi.dp(c, 7);
-        sepLp.rightMargin = WorkbenchUi.dp(c, 7);
+        sepLp.leftMargin = WorkbenchUi.dp(c, 8);
+        sepLp.rightMargin = WorkbenchUi.dp(c, 8);
         bar.addView(sep, sepLp);
 
         TextView powerVal = WorkbenchUi.text(c, hasPower ? powerSummary : "", 12, powerColor);
@@ -902,25 +902,25 @@ final class StageMenu {
         for (StageMenuPresentation.Row row : rows) {
             WorkbenchIcon.Kind iconKind = iconForCommand(row.command);
             LinearLayout card = WorkbenchUi.column(c);
-            card.setPadding(WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 10));
+            card.setPadding(WorkbenchUi.dp(c, 9), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 9), WorkbenchUi.dp(c, 10));
             card.setFocusable(true);
 
             LinearLayout topRow = new LinearLayout(c);
             topRow.setGravity(Gravity.CENTER_VERTICAL);
             ImageView icon = WorkbenchUi.icon(c, iconKind, row.iconColor());
-            topRow.addView(icon, new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 17), WorkbenchUi.dp(c, 17)));
-            TextView title = WorkbenchUi.text(c, row.label, 13.5f, row.labelColor());
+            topRow.addView(icon, new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 15), WorkbenchUi.dp(c, 15)));
+            TextView title = WorkbenchUi.text(c, row.label, 13f, row.labelColor());
             title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             title.setMaxLines(1);
             title.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1);
-            titleLp.leftMargin = WorkbenchUi.dp(c, 6);
-            titleLp.rightMargin = WorkbenchUi.dp(c, 4);
+            titleLp.leftMargin = WorkbenchUi.dp(c, 5);
+            titleLp.rightMargin = WorkbenchUi.dp(c, 3);
             topRow.addView(title, titleLp);
 
             TextView badge = WorkbenchUi.text(c, "", 12, row.badgeTextColor());
             badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            badge.setPadding(WorkbenchUi.dp(c, 7), WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 7), WorkbenchUi.dp(c, 2));
+            badge.setPadding(WorkbenchUi.dp(c, 5), WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 5), WorkbenchUi.dp(c, 2));
             topRow.addView(badge);
             card.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
 

@@ -245,9 +245,9 @@ final class StageMenuPresentation {
         return usableWidthDp >= TWO_COLUMN_MIN_WIDTH_DP && usableHeightDp < TWO_COLUMN_MAX_HEIGHT_DP;
     }
 
-    /** Only tall tablet portrait viewports auto-expand the direct layout drawer; phones start compact. */
+    /** Expand the Rail direct controls by default in normal single-column menus; stay compact in short landscape two-column. */
     static boolean shouldAutoExpandDirectControls(int usableHeightDp, boolean twoColumn) {
-        return !twoColumn && usableHeightDp >= AUTO_EXPAND_DIRECT_MIN_HEIGHT_DP;
+        return !twoColumn;
     }
 
     private final WorkspaceMode mode;
@@ -373,10 +373,13 @@ final class StageMenuPresentation {
                 }
             }
             windowActions.add(new Row(Command.SLICE_WINDOW, "自由拼装", null, "框选局部画面", false, false, true, false));
-            if (canReturnToPhysical && this.mode != WorkspaceMode.PC_DESKTOP) {
+            boolean physicalInHero = heroActions.contains(MenuSlotAction.OPEN_ON_PHYSICAL) || this.mode == WorkspaceMode.PC_DESKTOP;
+            if (!physicalInHero && canReturnToPhysical) {
                 windowActions.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "移回物理主屏", false, false, true, false));
             } else if (!multiMember && cardCommands && spec.supportsCardCommands) {
                 windowActions.add(new Row(Command.NEW_WINDOW, "多开窗口", null, "新建同应用窗", false, false, true, false));
+            } else if (canReturnToPhysical && this.mode != WorkspaceMode.PC_DESKTOP) {
+                windowActions.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "移回物理主屏", false, false, true, false));
             }
         }
         this.windowActionRows = Collections.unmodifiableList(windowActions);

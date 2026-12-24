@@ -48,7 +48,7 @@ final class WorkbenchUi {
         return glass(c,radius,0xf7181b21,0xfc111318,RIM,0x16ffffff);
     }
     static Drawable menuPanel(Context c,float radius){
-        return glass(c,radius,0xf2161920,0xf7101217,RIM,0x18ffffff);
+        return glass(c,radius,0xf7161920,0xfb101217,RIM,0x18ffffff);
     }
     static GradientDrawable segmentedTrack(Context c,float radius){
         GradientDrawable background=shape(c,0x4c000000,radius);
