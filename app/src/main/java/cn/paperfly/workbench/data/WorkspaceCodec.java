@@ -1,6 +1,7 @@
 package cn.paperfly.workbench.data;
 
 import cn.paperfly.workbench.model.AppDisplayProfile;
+import cn.paperfly.workbench.model.AppPickerPreferences;
 import cn.paperfly.workbench.model.ScenePreset;
 import cn.paperfly.workbench.model.SceneLibrary;
 import cn.paperfly.workbench.model.CropRegion;
@@ -43,7 +44,8 @@ public final class WorkspaceCodec {
     private static final int CUSTOMIZATION_AND_GLOBAL_GESTURES = 31;
     private static final int NOTIFICATION_TARGETS = 32;
     private static final int FLOATING_HUB = 33;
-    public static final int SCHEMA_VERSION = FLOATING_HUB;
+    private static final int APP_PICKER_PREFERENCES = 34;
+    public static final int SCHEMA_VERSION = APP_PICKER_PREFERENCES;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -374,6 +376,9 @@ public final class WorkspaceCodec {
         FloatingHubConfig floatingHub = version >= FLOATING_HUB
                 ? readFloatingHub(value.getJSONObject("floatingHub"))
                 : FloatingHubConfig.DEFAULT;
+        AppPickerPreferences appPicker = version >= APP_PICKER_PREFERENCES
+                ? readAppPicker(value.getJSONObject("appPicker"))
+                : AppPickerPreferences.DEFAULT;
         return new MenuPreferences(
                 requiredBoolean(value, "railKeepActive"),
                 requiredBoolean(value, "workspaceFullscreen"),
@@ -386,7 +391,28 @@ public final class WorkspaceCodec {
                 format.hasMenuSlots ? readMenuSlots(value.getJSONObject("menuSlots")) : MenuSlots.DEFAULT,
                 version >= NOTIFICATION_TARGETS ? readNotificationTargets(value.getJSONArray("notificationTargets"))
                         : NotificationTargets.NONE,
-                floatingHub);
+                floatingHub,
+                appPicker);
+    }
+
+    private AppPickerPreferences readAppPicker(JSONObject picker) throws JSONException {
+        List<String> rawOrder = strings(picker.getJSONArray("sectionOrder"));
+        List<AppPickerPreferences.Section> order = new ArrayList<>(rawOrder.size());
+        for (String name : rawOrder) {
+            order.add(AppPickerPreferences.Section.valueOf(name));
+        }
+        List<String> rawEnabled = strings(picker.getJSONArray("enabledSections"));
+        LinkedHashSet<AppPickerPreferences.Section> enabled = new LinkedHashSet<>();
+        for (String name : rawEnabled) {
+            AppPickerPreferences.Section section = AppPickerPreferences.Section.valueOf(name);
+            if (!enabled.add(section)) throw new IllegalArgumentException("Duplicate enabled app picker section");
+        }
+        AppPickerPreferences.ComboStyle comboStyle = AppPickerPreferences.ComboStyle.valueOf(requiredString(picker, "comboStyle"));
+        AppPickerPreferences.LibraryLayout libraryLayout = AppPickerPreferences.LibraryLayout.valueOf(requiredString(picker, "libraryLayout"));
+        AppPickerPreferences.GridDensity gridDensity = AppPickerPreferences.GridDensity.valueOf(requiredString(picker, "gridDensity"));
+        AppPickerPreferences.SortOrder sortOrder = AppPickerPreferences.SortOrder.valueOf(requiredString(picker, "sortOrder"));
+        List<String> favorites = strings(picker.getJSONArray("favoriteApps"));
+        return new AppPickerPreferences(order, enabled, comboStyle, libraryLayout, gridDensity, sortOrder, favorites);
     }
 
     private NotificationTargets readNotificationTargets(JSONArray items) throws JSONException {
@@ -451,6 +477,22 @@ public final class WorkspaceCodec {
                 .put("idleStyle", preferences.floatingHub.idleStyle.name())
                 .put("dockedRight", preferences.floatingHub.dockedRight)
                 .put("verticalFraction", (double) preferences.floatingHub.verticalFraction);
+        JSONArray sectionOrder = new JSONArray();
+        for (AppPickerPreferences.Section section : preferences.appPicker.sectionOrder) {
+            sectionOrder.put(section.name());
+        }
+        JSONArray enabledSections = new JSONArray();
+        for (AppPickerPreferences.Section section : preferences.appPicker.sectionOrder) {
+            if (preferences.appPicker.isSectionEnabled(section)) enabledSections.put(section.name());
+        }
+        JSONObject appPickerJson = new JSONObject()
+                .put("sectionOrder", sectionOrder)
+                .put("enabledSections", enabledSections)
+                .put("comboStyle", preferences.appPicker.comboStyle.name())
+                .put("libraryLayout", preferences.appPicker.libraryLayout.name())
+                .put("gridDensity", preferences.appPicker.gridDensity.name())
+                .put("sortOrder", preferences.appPicker.sortOrder.name())
+                .put("favoriteApps", new JSONArray(preferences.appPicker.favoriteApps));
         return new JSONObject()
                 .put("railKeepActive", preferences.railKeepActive)
                 .put("workspaceFullscreen", preferences.workspaceFullscreen)
@@ -464,7 +506,8 @@ public final class WorkspaceCodec {
                 .put("notificationTargets", writeNotificationTargets(preferences.notificationTargets))
                 .put("parallelDockRight", preferences.dockPosition.right())
                 .put("parallelDockHeightPermille", preferences.dockPosition.heightPermille())
-                .put("floatingHub", hubJson);
+                .put("floatingHub", hubJson)
+                .put("appPicker", appPickerJson);
     }
 
     private boolean requiredBoolean(JSONObject value, String key) throws JSONException {

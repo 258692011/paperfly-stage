@@ -1,5 +1,6 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.AppPickerPreferences;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -65,5 +66,19 @@ public class AppPanelGeometryTest {
         assertEquals(2336, AppPanelGeometry.height(3114, 3114, 0, false));
         assertEquals(6, AppPanelGeometry.columns(Math.round(736 * density), density, true));
         assertEquals(8, AppPanelGeometry.columns(Math.round(808 * density), density, false));
+    }
+
+    @Test public void compactDensityIncreasesColumnCountAndHeaderEditAdaptsToWidth() {
+        assertEquals(5, AppPanelGeometry.columns(Math.round(334 * 3.25f), 3.25f, true,
+                AppPickerPreferences.GridDensity.COMPACT));
+        assertEquals(5, AppPanelGeometry.columns(Math.round(303 * 3f), 3f, true,
+                AppPickerPreferences.GridDensity.COMPACT));
+        assertEquals(7, AppPanelGeometry.columns(Math.round(736 * 2.5f), 2.5f, true,
+                AppPickerPreferences.GridDensity.COMPACT));
+        assertEquals(10, AppPanelGeometry.columns(Math.round(808 * 2.5f), 2.5f, false,
+                AppPickerPreferences.GridDensity.COMPACT));
+        assertTrue(AppPanelGeometry.fitsHeaderEditLabel(Math.round(370 * 3f), 3f, 1f));
+        assertFalse(AppPanelGeometry.fitsHeaderEditLabel(Math.round(330 * 3f), 3f, 1f));
+        assertFalse(AppPanelGeometry.fitsHeaderEditLabel(Math.round(380 * 3f), 3f, 1.3f));
     }
 }

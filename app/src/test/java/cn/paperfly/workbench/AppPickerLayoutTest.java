@@ -1,0 +1,158 @@
+package cn.paperfly.workbench;
+
+import cn.paperfly.workbench.model.AppPickerPreferences;
+import cn.paperfly.workbench.model.AppTarget;
+import cn.paperfly.workbench.model.WorkspaceCard;
+import cn.paperfly.workbench.model.WorkspaceDefinition;
+import cn.paperfly.workbench.model.WorkspaceStyle;
+import org.junit.Test;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+import static org.junit.Assert.*;
+
+public class AppPickerLayoutTest {
+    private static final class Entry {
+        final String key, pkg, section;
+        Entry(String key, String pkg, String section) {
+            this.key = key;
+            this.pkg = pkg;
+            this.section = section;
+        }
+    }
+
+    private static List<Entry> sampleEntries() {
+        return Arrays.asList(
+                new Entry("0:com.a1/.Main", "com.a1", "A"),
+                new Entry("0:com.a2/.Main", "com.a2", "A"),
+                new Entry("0:com.b1/.Main", "com.b1", "B"),
+                new Entry("0:com.b2/.Main", "com.b2", "B"),
+                new Entry("0:com.b3/.Main", "com.b3", "B"),
+                new Entry("0:com.b4/.Main", "com.b4", "B"),
+                new Entry("0:com.b5/.Main", "com.b5", "B"),
+                new Entry("0:com.c1/.Main", "com.c1", "C")
+        );
+    }
+
+    private static WorkspaceDefinition combo(String id, String name) {
+        return new WorkspaceDefinition(id, name,
+                Collections.singletonList(WorkspaceCard.single("card-" + id, new AppTarget("com.a1/.Main"))),
+                WorkspaceStyle.DEFAULT);
+    }
+
+    @Test public void flatDefaultPacksAppsContinuouslyWithCompactCombosAndRecents() {
+        List<Entry> entries = sampleEntries();
+        AppPickerLayout.Plan<Entry> plan = AppPickerLayout.build(
+                entries, e -> e.key, e -> e.pkg, e -> e.section,
+                Arrays.asList("com.b2/.Main", "com.c1/.Main"),
+                Arrays.asList(combo("1", "双游"), combo("2", "办公")),
+                AppPickerPreferences.DEFAULT,
+                4, "", false, true);
+
+        assertEquals(AppPickerLayout.RowKind.COMBO_CHIPS, plan.rows.get(0).kind);
+        assertEquals(AppPickerLayout.RowKind.RECENT_STRIP, plan.rows.get(1).kind);
+        assertEquals(2, plan.rows.get(1).items.size());
+        assertEquals("0:com.b2/.Main", plan.rows.get(1).items.get(0).key);
+        assertEquals(AppPickerLayout.RowKind.DIVIDER, plan.rows.get(2).kind);
+        // 8 entries packed continuously into 2 full rows of 4 (zero trailing letter gaps).
+        assertEquals(AppPickerLayout.RowKind.GRID_ROW, plan.rows.get(3).kind);
+        assertFalse(plan.rows.get(3).showGutter);
+        assertEquals(4, plan.rows.get(3).items.size());
+        assertEquals(4, plan.rows.get(4).items.size());
+        assertEquals(5, plan.rows.size());
+        assertTrue(plan.showFastIndex);
+        assertEquals(Integer.valueOf(3), plan.sectionRowIndex.get("A"));
+        assertEquals(Integer.valueOf(4), plan.sectionRowIndex.get("C"));
+    }
+
+    @Test public void alphaSectionsWrapPerLetterAndPlaceFavoritesWithStarGutter() {
+        List<Entry> entries = sampleEntries();
+        AppPickerPreferences prefs = AppPickerPreferences.DEFAULT
+                .withComboStyle(AppPickerPreferences.ComboStyle.CARD)
+                .withLibraryLayout(AppPickerPreferences.LibraryLayout.ALPHA_SECTIONS)
+                .toggleFavorite("0:com.c1/.Main")
+                .toggleFavorite("0:com.missing/.Main");
+
+        AppPickerLayout.Plan<Entry> plan = AppPickerLayout.build(
+                entries, e -> e.key, e -> e.pkg, e -> e.section,
+                Collections.emptyList(),
+                Collections.singletonList(combo("1", "双游")),
+                prefs,
+                4, "", false, true);
+
+        assertEquals(AppPickerLayout.RowKind.COMBO_CARDS, plan.rows.get(0).kind);
+        // Favorites row uses star gutter, unavailable favorite skipped in display only.
+        assertEquals(AppPickerLayout.RowKind.GRID_ROW, plan.rows.get(1).kind);
+        assertEquals("★", plan.rows.get(1).label);
+        assertTrue(plan.rows.get(1).showGutter);
+        assertEquals(1, plan.rows.get(1).items.size());
+        assertEquals("0:com.c1/.Main", plan.rows.get(1).items.get(0).key);
+        assertEquals(AppPickerLayout.RowKind.DIVIDER, plan.rows.get(2).kind);
+        // A: 2 items in 1 row; B: 5 items wrapped into 2 rows (4 + 1); C: 1 item in 1 row.
+        assertEquals("A", plan.rows.get(3).label);
+        assertEquals(2, plan.rows.get(3).items.size());
+        assertEquals("B", plan.rows.get(4).label);
+        assertEquals(4, plan.rows.get(4).items.size());
+        assertEquals("", plan.rows.get(5).label);
+        assertEquals(1, plan.rows.get(5).items.size());
+        assertEquals("C", plan.rows.get(6).label);
+        assertEquals(Integer.valueOf(1), plan.sectionRowIndex.get("★"));
+        assertEquals(Integer.valueOf(4), plan.sectionRowIndex.get("B"));
+        assertTrue(plan.showFastIndex);
+    }
+
+    @Test public void searchHidesTopCardsAndMatchesSavedCombos() {
+        List<Entry> entries = Collections.singletonList(new Entry("0:com.b1/.Main", "com.b1", "B"));
+        AppPickerLayout.Plan<Entry> plan = AppPickerLayout.build(
+                entries, e -> e.key, e -> e.pkg, e -> e.section,
+                Collections.singletonList("com.a1/.Main"),
+                Arrays.asList(combo("1", "B站笔记"), combo("2", "双游")),
+                AppPickerPreferences.DEFAULT,
+                4, "b", false, true);
+
+        assertEquals(AppPickerLayout.RowKind.SECTION_HEADER, plan.rows.get(0).kind);
+        assertEquals(AppPickerLayout.RowKind.COMBO_CHIPS, plan.rows.get(1).kind);
+        assertEquals(1, plan.rows.get(1).combos.size());
+        assertEquals("B站笔记", plan.rows.get(1).combos.get(0).name);
+        assertEquals(AppPickerLayout.RowKind.SECTION_HEADER, plan.rows.get(2).kind);
+        assertEquals(AppPickerLayout.RowKind.GRID_ROW, plan.rows.get(3).kind);
+        assertFalse(plan.showFastIndex);
+    }
+
+    @Test public void multiSelectAndEmptyCombosCollapseComboSection() {
+        List<Entry> entries = sampleEntries();
+        AppPickerLayout.Plan<Entry> plan = AppPickerLayout.build(
+                entries, e -> e.key, e -> e.pkg, e -> e.section,
+                Collections.emptyList(),
+                Collections.singletonList(combo("1", "双游")),
+                AppPickerPreferences.DEFAULT,
+                5, "", true, true);
+
+        assertEquals(AppPickerLayout.RowKind.GRID_ROW, plan.rows.get(0).kind);
+        assertEquals(5, plan.rows.get(0).items.size());
+        assertEquals(3, plan.rows.get(1).items.size());
+    }
+
+    @Test public void recentsPreferExactComponentAndNeverCrossMatchCloneUsers() {
+        List<Entry> entries = Arrays.asList(
+                new Entry("999:com.chat/.Main", "com.chat", "C"),
+                new Entry("0:com.chat/.AltEntry", "com.chat", "C"),
+                new Entry("0:com.chat/.Main", "com.chat", "C"),
+                new Entry("999:com.onlyclone/.Main", "com.onlyclone", "O")
+        );
+        AppPickerLayout.Plan<Entry> plan = AppPickerLayout.build(
+                entries, e -> e.key, e -> e.pkg, e -> e.section,
+                Arrays.asList("com.chat/.Main", "com.onlyclone/.Main"),
+                Collections.emptyList(),
+                AppPickerPreferences.DEFAULT,
+                4, "", false, true);
+
+        assertEquals(AppPickerLayout.RowKind.RECENT_STRIP, plan.rows.get(0).kind);
+        // Must pick exact primary user component 0:com.chat/.Main (not clone 999 or AltEntry),
+        // and must NOT fall back to clone user 999 for legacy user-less com.onlyclone/.Main.
+        assertEquals(1, plan.rows.get(0).items.size());
+        assertEquals("0:com.chat/.Main", plan.rows.get(0).items.get(0).key);
+    }
+}

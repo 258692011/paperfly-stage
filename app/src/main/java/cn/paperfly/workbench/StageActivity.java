@@ -10,6 +10,7 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import cn.paperfly.workbench.model.WorkspaceCard;
 import cn.paperfly.workbench.model.AppDisplayProfile;
+import cn.paperfly.workbench.model.AppPickerPreferences;
 import cn.paperfly.workbench.model.AppTarget;
 import cn.paperfly.workbench.model.CropRegion;
 import cn.paperfly.workbench.model.SceneLibrary;
@@ -205,6 +206,8 @@ public final class StageActivity extends Activity {
     private final boolean physicalSupported=PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT);
     private WorkbenchFloatingHub floatingHub;
     private FloatingHubConfig floatingHubConfig=FloatingHubConfig.DEFAULT;
+    private AppPickerPreferences appPickerPreferences=AppPickerPreferences.DEFAULT;
+    private List<WorkspaceDefinition> savedWorkspaces=Collections.emptyList();
     private boolean hubTouchSequence;
     private final android.graphics.Rect hubExclusionRect=new android.graphics.Rect();
     private ParallelWindowControls parallelWindowControls;
@@ -878,6 +881,7 @@ public final class StageActivity extends Activity {
         persistence.library(library->{
             if(ending||isFinishing()||isDestroyed())return;
             WorkspaceDefinition definition=library.current;
+            savedWorkspaces=library.saved;
             scenes=library.scenes;
             portraitChoices=library.portraitChoices;
             displayProfiles=library.displayProfiles;
@@ -1070,6 +1074,58 @@ public final class StageActivity extends Activity {
         // Only Stage promotes the loading card immediately. One Step commits via select() after open.
         AppWindow added=addTarget(requested,workspaceMode()==WorkspaceMode.STAGE,targetCardId!=null,insertAt);
         if(added!=null)selectFromPicker(added,targetCardId);
+    }
+    private void addAppsBatch(List<AppTarget> targets){
+        if(ending||targets==null||targets.isEmpty())return;
+        if(targets.size()==1){
+            AppTarget single=targets.get(0);
+            addApp(single.component,single.userId,null);
+            return;
+        }
+        AppWindow firstAdded=null;
+        Set<String> seen=new HashSet<>();
+        for(AppWindow w:windows)seen.add(w.userId+":"+w.packageName);
+        restoring=true;
+        try{
+            for(AppTarget target:targets){
+                if(target==null)continue;
+                String pkgKey=target.userId+":"+target.packageName;
+                if(!seen.add(pkgKey))continue;
+                AppWindow created=addTarget(new AppTarget(target.component,target.userId),false,false);
+                if(created!=null&&firstAdded==null)firstAdded=created;
+            }
+            if(firstAdded!=null&&workspaceMode()==WorkspaceMode.STAGE){
+                slots.select(firstAdded.id);
+            }
+        }finally{
+            restoring=false;
+        }
+        arrange(true);
+        changed();
+        if(firstAdded==null)return;
+        if(parallelMode()){
+            WorkspaceCard card=slots.card(firstAdded.id);
+            if(card!=null&&!parallelTiles.needsReplacementTarget(card.id)){
+                selectFromPicker(firstAdded,null);
+            }else{
+                scheduleLoads();
+                syncRailActivity();
+            }
+        }else if(openCanvasMode()){
+            WorkspaceCard card=slots.card(firstAdded.id);
+            if(card!=null&&!openCanvas.needsReplacementTarget(card.id)){
+                selectFromPicker(firstAdded,null);
+            }else{
+                scheduleLoads();
+                syncRailActivity();
+            }
+        }else{
+            selectFromPicker(firstAdded,null);
+        }
+    }
+    private void openCombinationFromPicker(WorkspaceDefinition definition){
+        if(ending||switchingDefinition||definition==null)return;
+        persistence.activate(definition.id,this::applyDefinition,this::saveFailed);
     }
     private void selectFromPicker(AppWindow w,String targetCardId){
         if(parallelMode()){
@@ -6707,7 +6763,14 @@ public final class StageActivity extends Activity {
             public void remove(int id){AppWindow w=byId(id);if(w!=null)StageActivity.this.remove(w);}
             public void move(int id,int delta){if(slots.moveSide(id,delta)){arrange(true);changed();}}
             public void select(int id){AppWindow w=byId(id);if(w!=null)selectFromPicker(w,targetCardId);}
-        }).forWorkbench(this::recentAppsForPicker);
+        }).forWorkbench(this::recentAppsForPicker)
+                .withPreferences(appPickerPreferences,next->{
+                    if(ending||next==null||next.equals(appPickerPreferences))return;
+                    appPickerPreferences=next;
+                    saveMenuPreferences();
+                })
+                .withSavedCombinations(savedWorkspaces,this::openCombinationFromPicker)
+                .withBatchAdd(this::addAppsBatch);
         if(hyperTarget!=null)appPanel.replacingWindow(hyperTarget.name,draft.targets());
         else if(targetCardId!=null){
             for(AppWindow w:windows)if(slots.card(w.id).id.equals(targetCardId)){appPanel.replacing(cardName(w));break;}
@@ -6719,6 +6782,11 @@ public final class StageActivity extends Activity {
         else if((parallelMode()&&!parallelTiles.allPinned()&&parallelTiles.needsReplacementTarget(null))
                 ||(openCanvasMode()&&openCanvas.size()==OpenCanvasSession.MAX_VISIBLE))appPanel.replacingAny();
         AppPanel panel=appPanel;activeDialog=panel;
+        persistence.library(library->{
+            if(ending||isFinishing()||isDestroyed())return;
+            savedWorkspaces=library.saved;
+            if(appPanel==panel&&panel.isShowing())panel.updateSavedCombinations(savedWorkspaces);
+        },error->{});
         syncParallelEdgeGesture();
         panel.setOnDismissListener(d->{if(activeDialog==panel)activeDialog=null;if(appPanel==panel)appPanel=null;recoverAfterDialog();});
         panel.show();backGesture.watchDialog(panel);focusPicker();updateDockHold();
@@ -11446,6 +11514,7 @@ public final class StageActivity extends Activity {
         }
         boolean countChanged=floatingHubConfig.actions.size()!=preferences.floatingHub.actions.size();
         floatingHubConfig=preferences.floatingHub;
+        appPickerPreferences=preferences.appPicker;
         if(floatingHub!=null)floatingHub.applyConfig(floatingHubConfig);
         if(toolbar!=null){toolbar.applyConfig(floatingHubConfig);updateStageControls();}
         if(countChanged&&globalControl()==StageChromePolicy.GlobalControl.STAGE_BAR&&scene!=null&&scene.getWidth()>0){
@@ -11469,7 +11538,7 @@ public final class StageActivity extends Activity {
                 externalPresenter!=null?externalPresenter.persistedWorkspaceMode(workspaceMode()):workspaceMode(),
                 touchGesturesEnabled,
                 screenOnMode,
-                powerOverlayEnabled,parallelDockPosition,presentation.parallelMenusPinned(),menuSlots,notificationTargets,floatingHubConfig);
+                powerOverlayEnabled,parallelDockPosition,presentation.parallelMenusPinned(),menuSlots,notificationTargets,floatingHubConfig,appPickerPreferences);
         if(snapshot.equals(lastQueuedMenuPreferences))return;
         lastQueuedMenuPreferences=snapshot;
         persistence.setMenuPreferences(snapshot,library->{},this::saveMenuPreferencesFailed);

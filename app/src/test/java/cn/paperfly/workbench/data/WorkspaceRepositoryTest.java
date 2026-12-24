@@ -1336,6 +1336,21 @@ public class WorkspaceRepositoryTest {
         noMenuHub30.getJSONObject("menuPreferences").getJSONObject("floatingHub")
                 .put("actions", new org.json.JSONArray().put("DOCK"));
         rejectWithoutWriting(noMenuHub30);
+
+        // Schema 31 missing or invalid appPicker must fail without writing.
+        JSONObject missingPicker31 = new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]")));
+        missingPicker31.getJSONObject("menuPreferences").remove("appPicker");
+        rejectWithoutWriting(missingPicker31);
+
+        JSONObject badFavorite31 = new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]")));
+        badFavorite31.getJSONObject("menuPreferences").getJSONObject("appPicker")
+                .put("favoriteApps", new org.json.JSONArray().put("not-a-key"));
+        rejectWithoutWriting(badFavorite31);
+
+        JSONObject incompleteSections31 = new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]")));
+        incompleteSections31.getJSONObject("menuPreferences").getJSONObject("appPicker")
+                .put("sectionOrder", new org.json.JSONArray().put("COMBOS").put("RECENT"));
+        rejectWithoutWriting(incompleteSections31);
     }
 
     @Test public void schema32MigratesFloatingHubAndPersistsCustomConfig() throws Exception {
@@ -1345,6 +1360,7 @@ public class WorkspaceRepositoryTest {
         WorkspaceRepository repo = new WorkspaceRepository(disk);
         WorkspaceLibrary migrated = repo.load();
         assertEquals(cn.paperfly.workbench.model.FloatingHubConfig.DEFAULT, migrated.menuPreferences.floatingHub);
+        assertEquals(cn.paperfly.workbench.model.AppPickerPreferences.DEFAULT, migrated.menuPreferences.appPicker);
         assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
 
         cn.paperfly.workbench.model.FloatingHubConfig custom = cn.paperfly.workbench.model.FloatingHubConfig.DEFAULT
@@ -1852,5 +1868,31 @@ public class WorkspaceRepositoryTest {
         JSONObject v1Schema30UnexpectedLayouts = new JSONObject(v1Schema30.toString())
                 .put("parallelLayouts", new JSONObject().put("presets", new JSONObject()).put("fractions", new JSONObject()));
         rejectWithoutWriting(v1Schema30UnexpectedLayouts);
+    }
+
+    @Test public void schema33MigratesAppPickerPreferencesAndPersistsCustomLayout() throws Exception {
+        JSONObject v33 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]"))), 33);
+        Disk disk = new Disk();
+        disk.document = v33.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(cn.paperfly.workbench.model.AppPickerPreferences.DEFAULT, migrated.menuPreferences.appPicker);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        cn.paperfly.workbench.model.AppPickerPreferences custom = cn.paperfly.workbench.model.AppPickerPreferences.DEFAULT
+                .moveSection(cn.paperfly.workbench.model.AppPickerPreferences.Section.RECENT, -1)
+                .withComboStyle(cn.paperfly.workbench.model.AppPickerPreferences.ComboStyle.CARD)
+                .withLibraryLayout(cn.paperfly.workbench.model.AppPickerPreferences.LibraryLayout.ALPHA_SECTIONS)
+                .withGridDensity(cn.paperfly.workbench.model.AppPickerPreferences.GridDensity.COMPACT)
+                .withSortOrder(cn.paperfly.workbench.model.AppPickerPreferences.SortOrder.INSTALLED)
+                .toggleFavorite("0:com.example.alpha/.Main")
+                .toggleFavorite("999:com.example.clone/.Main");
+        repo.setMenuPreferences(migrated.menuPreferences.withAppPicker(custom));
+
+        Disk fresh = new Disk();
+        fresh.document = disk.document;
+        WorkspaceLibrary reloaded = new WorkspaceRepository(fresh).load();
+        assertEquals(custom, reloaded.menuPreferences.appPicker);
     }
 }

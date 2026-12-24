@@ -41,8 +41,8 @@ FEATURES = {
          'SoftwareUpdateActivity update/UpdateApkProvider update/UpdateClient'),
     ],
     'ui': [
-        ('搜索与添加', '从加号进入选择器，搜索并单选应用，加入后切到主位。',
-         'AppPanel AppSearchIndex AppCatalog StageActivity CardSession'),
+        ('搜索与添加', '从加号进入选择器，搜索、单/多选或自定义模块添加应用与组合。',
+         'AppPanel AppPanelGeometry AppPickerLayout AppSearchIndex AppCatalog model/AppPickerPreferences StageActivity CardSession'),
         ('Dock 文件夹', '从 Dock 展开文件夹、启动成员或调整固定应用。',
          'StageDock DockFolderEditor DockPopover DockModel model/DockEntry'),
         ('应用栏与主窗', '按方向调整应用栏尺寸和立体效果，预览主窗比例与缩放，拖动顶底栏卡片换序。',

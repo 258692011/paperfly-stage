@@ -13,7 +13,7 @@ final class WorkbenchIcon extends Drawable {
         REMOVE, EXIT, PLUS, CHECK, NEXT, SAVE, RENAME, SHORTCUT, TRASH, IMAGE, MENU, SWITCH_MODE, MULTITASK, LAYOUT_GRID,
         FREEFORM_WINDOWS, OPEN_CANVAS, ONE_STEP, SPATIAL_CANVAS, PC_DESKTOP, CLIPBOARD, CROP_CAPTURE, SHARE, PIN, PASTE, SWAP_SIDE, COLLAPSE,
         FOLDER, SEARCH, SORT, CHEVRON_DOWN, LIVE, DOCK, KEYBOARD, RESIZE, SCREEN_ON, SIDEBAR, PHYSICAL_SCREEN,
-        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND }
+        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND, STAR, STAR_FILLED }
     private static final float[] EXPAND_ARROWS = {
         13.5f,10.5f,17,7,  13.5f,7,17,7,  17,7,17,10.5f,
         10.5f,13.5f,7,17,  7,13.5f,7,17,  7,17,10.5f,17
@@ -205,6 +205,23 @@ final class WorkbenchIcon extends Drawable {
             case SHORTCUT: line(canvas,13,4,20,4,20,11);canvas.drawLine(20,4,10,14,paint);line(canvas,8,5,4,5,4,20,19,20,19,16);break;
             case TRASH: line(canvas,5,7,19,7);line(canvas,7,7,8,20,16,20,17,7);line(canvas,9,7,9,4,15,4,15,7);canvas.drawLine(11,10,11,16,paint);canvas.drawLine(14,10,14,16,paint);break;
             case IMAGE: canvas.drawRoundRect(3,4,21,20,2.5f,2.5f,paint);canvas.drawCircle(8,9,1.5f,paint);line(canvas,4,18,10,12,14,16,17,13,20,16);break;
+            case STAR:
+            case STAR_FILLED:
+                path.rewind();
+                path.moveTo(12f, 3.6f);
+                path.lineTo(14.55f, 8.75f);
+                path.lineTo(20.25f, 9.58f);
+                path.lineTo(16.12f, 13.6f);
+                path.lineTo(17.1f, 19.28f);
+                path.lineTo(12f, 16.6f);
+                path.lineTo(6.9f, 19.28f);
+                path.lineTo(7.88f, 13.6f);
+                path.lineTo(3.75f, 9.58f);
+                path.lineTo(9.45f, 8.75f);
+                path.close();
+                if (kind == Kind.STAR_FILLED) paint.setStyle(Paint.Style.FILL);
+                canvas.drawPath(path, paint);
+                break;
             case PHYSICAL_SCREEN:
                 canvas.drawRoundRect(3,3,21,21,3,3,paint);
                 canvas.scale(.8f,.8f,12,12);
