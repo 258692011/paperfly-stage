@@ -220,8 +220,8 @@ final class StageMenuCustomization {
         if (action == null) return "";
         switch (action) {
             case OPEN_ON_PHYSICAL: return "切回原屏";
-            case RAIL_ACTIVITY: return "侧栏活跃";
-            case WORKSPACE_FULLSCREEN: return "沉浸全屏";
+            case RAIL_ACTIVITY: return "应用栏活跃";
+            case WORKSPACE_FULLSCREEN: return parallelMode ? "沉浸全屏" : "工作台全屏";
             case PIN_PARALLEL_MENUS: return "三点常驻";
             case DOCK_VISIBLE: return "Dock 显示";
             case POWER_OVERLAY: return "功耗浮标";
@@ -243,7 +243,7 @@ final class StageMenuCustomization {
         if (action == null) return "";
         switch (action) {
             case OPEN_ON_PHYSICAL: return "将当前应用移至物理主屏继续使用";
-            case RAIL_ACTIVITY: return "切换侧栏后台实时运行或省电暂停";
+            case RAIL_ACTIVITY: return "切换应用栏后台实时运行或省电暂停";
             case WORKSPACE_FULLSCREEN: return "一键隐藏系统栏与 Dock 铺满全屏";
             case PIN_PARALLEL_MENUS: return "控制多任务窗口三点按钮始终显示或随 Dock 显示";
             case DOCK_VISIBLE: return "原地一键显示或隐藏底部 Dock 栏";

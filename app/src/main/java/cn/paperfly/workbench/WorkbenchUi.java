@@ -13,10 +13,10 @@ import android.widget.*;
 
 /** Shared Monochrome Silver frosted primitives, independent of storage and live windows. */
 final class WorkbenchUi {
-    static final int INK=0xfff5f6f8,MUTED=0xa8e0e4ea,MUTED_READABLE=0xcce2e7ef,ACCENT=0xfff2f4f7,ON_ACCENT=0xff121418;
-    static final int SURFACE=0xcc16181d,TILE=0x1cffffff,FIELD=0x16ffffff,GROUP=0x0effffff,GROUP_CARD=0x14ffffff;
-    static final int LINE=0x22ffffff,RIM=0x36ffffff,DANGER=0xffff8a80,DANGER_SURFACE=0x22ff6e64,SUCCESS=0xff5ce0a0;
-    static final int SCOPE_BG=0x247bc9f0,SCOPE_INK=0xffbfe6fb,STATUS_ON_BG=0x265ce0a0,STATUS_OFF_BG=0x18ffffff;
+    static final int INK=0xfff5f6f8,MUTED=0xc2e2e7ef,MUTED_READABLE=0xd8e6ebf2,ACCENT=0xfff2f4f7,ON_ACCENT=0xff121418;
+    static final int SURFACE=0xcc16181d,TILE=0x1affffff,FIELD=0x16ffffff,GROUP=0x10ffffff,GROUP_CARD=0x14ffffff;
+    static final int LINE=0x22ffffff,RIM=0x38ffffff,DANGER=0xffff8a80,DANGER_SURFACE=0x26ff6e64,SUCCESS=0xff5ce0a0;
+    static final int SCOPE_BG=0x267bc9f0,SCOPE_INK=0xffbfe6fb,STATUS_ON_BG=0x265ce0a0,STATUS_OFF_BG=0x18ffffff;
     private WorkbenchUi(){}
     static int dp(Context c,float value){return Math.round(value*c.getResources().getDisplayMetrics().density);}
     static GradientDrawable shape(Context c,int color,float radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(c,radius));return d;}
@@ -47,6 +47,14 @@ final class WorkbenchUi {
     static Drawable panel(Context c,float radius){
         return glass(c,radius,0xf7181b21,0xfc111318,RIM,0x16ffffff);
     }
+    static Drawable menuPanel(Context c,float radius){
+        return glass(c,radius,0xf2161920,0xf7101217,RIM,0x18ffffff);
+    }
+    static GradientDrawable segmentedTrack(Context c,float radius){
+        GradientDrawable background=shape(c,0x4c000000,radius);
+        background.setStroke(Math.max(1,dp(c,.75f)),0x18ffffff);
+        return background;
+    }
     static GradientDrawable field(Context c,float radius){
         GradientDrawable background=shape(c,FIELD,radius);
         background.setStroke(Math.max(1,dp(c,.75f)),LINE);
@@ -57,7 +65,8 @@ final class WorkbenchUi {
         background.setStroke(Math.max(1,dp(c,.75f)),0x18ffffff);
         return background;
     }
-    static TextView text(Context c,String value,int sp,int color){TextView t=new TextView(c);t.setText(value);t.setTextSize(sp);t.setTextColor(color);t.setIncludeFontPadding(false);t.setGravity(Gravity.CENTER_VERTICAL);return t;}
+    static TextView text(Context c,String value,int sp,int color){return text(c,value,(float)sp,color);}
+    static TextView text(Context c,String value,float sp,int color){TextView t=new TextView(c);t.setText(value);t.setTextSize(sp);t.setTextColor(color);t.setIncludeFontPadding(false);t.setGravity(Gravity.CENTER_VERTICAL);return t;}
     static LinearLayout column(Context c){LinearLayout b=new LinearLayout(c);b.setOrientation(LinearLayout.VERTICAL);return b;}
     static void space(LinearLayout box,int height){box.addView(new View(box.getContext()),new LinearLayout.LayoutParams(1,dp(box.getContext(),height)));}
     static void section(LinearLayout box,String label){Context c=box.getContext();TextView t=text(c,label,12,MUTED);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));t.setPadding(dp(c,4),dp(c,18),0,dp(c,8));box.addView(t);}

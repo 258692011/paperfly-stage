@@ -34,10 +34,10 @@ final class FloatingHubEditor {
                                   Supplier<FloatingHubConfig> current,
                                   Consumer<FloatingHubConfig> onChange,
                                   Runnable onBack) {
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "控制胶囊",
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "悬浮控制胶囊",
                 "有侧栏空档时直接展开，无空档时贴边显示", 420).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
-        if (onBack != null) dialog.backAction("更多设置", onBack);
+        if (onBack != null) dialog.backAction("全部设置", onBack);
         Context c = dialog.getContext();
 
         // Live preview card with clear spatial badge
@@ -119,7 +119,7 @@ final class FloatingHubEditor {
                 tLp.leftMargin = dp(c, 8);
                 tLp.rightMargin = dp(c, 4);
                 chip.addView(title, tLp);
-                TextView badge = WorkbenchUi.text(c, "", 11, WorkbenchUi.MUTED_READABLE);
+                TextView badge = WorkbenchUi.text(c, "", 12, WorkbenchUi.MUTED_READABLE);
                 chip.addView(badge);
 
                 syncHooks.add(() -> {
@@ -166,7 +166,7 @@ final class FloatingHubEditor {
             TextView title = WorkbenchUi.text(c, styleOption.label, 13, WorkbenchUi.INK);
             title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             card.addView(title);
-            TextView detail = WorkbenchUi.text(c, styleOption.detail, 11, WorkbenchUi.MUTED_READABLE);
+            TextView detail = WorkbenchUi.text(c, styleOption.detail, 12, WorkbenchUi.MUTED_READABLE);
             detail.setPadding(0, dp(c, 4), 0, 0);
             detail.setMaxLines(2);
             detail.setLineSpacing(0f, 1.2f);

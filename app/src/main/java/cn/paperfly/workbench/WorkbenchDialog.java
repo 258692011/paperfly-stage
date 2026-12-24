@@ -13,7 +13,9 @@ final class WorkbenchDialog extends Dialog {
     final LinearLayout body;
     private final Activity activity;
     private final Panel panel;
-    private final LinearLayout heading, headingWords, footer;
+    private final LinearLayout heading, headingWords, stickyHeader, footer;
+    private final ScrollView scrollView;
+    private final View bottomScrollFade;
     private final ImageButton backButton;
     private final TextView breadcrumbView;
     private final int preferredWidth;
@@ -40,16 +42,33 @@ final class WorkbenchDialog extends Dialog {
         heading.addView(backButton,backLp);
         headingWords=WorkbenchUi.column(c);
         headingWords.setPadding(dp(4),0,dp(8),0);
-        breadcrumbView=WorkbenchUi.text(c,"",11,WorkbenchUi.SCOPE_INK);
+        breadcrumbView=WorkbenchUi.text(c,"",12,WorkbenchUi.SCOPE_INK);
         breadcrumbView.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
         breadcrumbView.setPadding(0,0,0,dp(3));
         breadcrumbView.setVisibility(View.GONE);
         headingWords.addView(breadcrumbView);
-        TextView name=WorkbenchUi.text(c,title,20,WorkbenchUi.INK);name.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));headingWords.addView(name);
-        if(subtitle!=null&&!subtitle.isEmpty()){TextView detail=WorkbenchUi.text(c,subtitle,12,WorkbenchUi.MUTED_READABLE);detail.setPadding(0,dp(5),dp(4),0);detail.setMaxLines(2);detail.setLineSpacing(0f,1.2f);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);headingWords.addView(detail);}
+        TextView name=WorkbenchUi.text(c,title,19,WorkbenchUi.INK);name.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));headingWords.addView(name);
+        if(subtitle!=null&&!subtitle.isEmpty()){TextView detail=WorkbenchUi.text(c,subtitle,12.5f,WorkbenchUi.MUTED_READABLE);detail.setPadding(0,dp(4),dp(4),0);detail.setMaxLines(2);detail.setLineSpacing(0f,1.2f);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);headingWords.addView(detail);}
         heading.addView(headingWords,new LinearLayout.LayoutParams(0,-2,1));ImageButton close=WorkbenchUi.iconButton(c,WorkbenchIcon.Kind.CLOSE,"关闭"+title);close.setBackground(WorkbenchUi.touch(c,WorkbenchUi.FIELD,20));close.setOnClickListener(v->dismiss());heading.addView(close,new LinearLayout.LayoutParams(dp(40),dp(40)));panel.addView(heading);
-        ScrollView scroll=new ScrollView(c);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);body=WorkbenchUi.column(c);scroll.addView(body);panel.addView(scroll,new LinearLayout.LayoutParams(-1,-2,1));
-        footer=new LinearLayout(c);footer.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);footer.setPadding(0,dp(14),0,0);footer.setVisibility(View.GONE);panel.addView(footer);
+        stickyHeader=WorkbenchUi.column(c);stickyHeader.setVisibility(View.GONE);panel.addView(stickyHeader,new LinearLayout.LayoutParams(-1,-2));
+        FrameLayout scrollContainer=new FrameLayout(c);
+        scrollView=new ScrollView(c);scrollView.setFillViewport(false);scrollView.setVerticalScrollBarEnabled(true);scrollView.setScrollbarFadingEnabled(true);scrollView.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+        body=WorkbenchUi.column(c);scrollView.addView(body);
+        scrollContainer.addView(scrollView,new FrameLayout.LayoutParams(-1,-2));
+        bottomScrollFade=new View(c);
+        bottomScrollFade.setBackground(new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x00101217,0xd8101217}));
+        bottomScrollFade.setClickable(false);
+        bottomScrollFade.setFocusable(false);
+        bottomScrollFade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        bottomScrollFade.setVisibility(View.GONE);
+        scrollContainer.addView(bottomScrollFade,new FrameLayout.LayoutParams(-1,dp(22),Gravity.BOTTOM));
+        scrollView.setOnScrollChangeListener((v,sx,sy,osx,osy)->updateScrollFade());
+        body.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->scrollView.post(this::updateScrollFade));
+        scrollView.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->scrollView.post(this::updateScrollFade));
+        panel.addView(scrollContainer,new LinearLayout.LayoutParams(-1,-2,1));
+        footer=new LinearLayout(c);footer.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);footer.setPadding(0,dp(12),0,0);footer.setVisibility(View.GONE);panel.addView(footer);
         setContentView(panel);setCanceledOnTouchOutside(true);
         Window window=getWindow();
         window.setBackgroundDrawableResource(android.R.color.transparent);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.20f);window.setElevation(dp(24));window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -78,11 +97,28 @@ final class WorkbenchDialog extends Dialog {
     WorkbenchDialog customSurface(android.graphics.drawable.Drawable background){panel.setBackground(background);return this;}
     WorkbenchDialog menuSurface(){
         Context c=getContext();
-        panel.setBackground(WorkbenchUi.glass(c,24));
-        panel.setPadding(dp(14),dp(14),dp(14),dp(14));
+        panel.setBackground(WorkbenchUi.menuPanel(c,24));
+        panel.setPadding(dp(14),dp(13),dp(14),dp(13));
         heading.setVisibility(View.GONE);
         footer.setPadding(0,dp(10),0,0);
         return this;
+    }
+    void setStickyHeader(View view){
+        stickyHeader.removeAllViews();
+        if(view==null){
+            stickyHeader.setVisibility(View.GONE);
+            return;
+        }
+        stickyHeader.addView(view,new LinearLayout.LayoutParams(-1,-2));
+        stickyHeader.setVisibility(View.VISIBLE);
+    }
+    <T extends View> T findPanelViewWithTag(Object tag){
+        return panel.findViewWithTag(tag);
+    }
+    private void updateScrollFade(){
+        boolean canScrollDown=!previewPeeking&&scrollView.canScrollVertically(1);
+        int target=canScrollDown?View.VISIBLE:View.GONE;
+        if(bottomScrollFade.getVisibility()!=target)bottomScrollFade.setVisibility(target);
     }
     Button action(String label,boolean primary,Runnable action){Button button=WorkbenchUi.button(getContext(),label,primary);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1);if(footer.getChildCount()>0)lp.leftMargin=dp(10);footer.addView(button,lp);footer.setVisibility(View.VISIBLE);button.setOnClickListener(v->action.run());return button;}
     void runAfterDismiss(Runnable action){dismiss();activity.getWindow().getDecorView().post(action);}
@@ -108,7 +144,7 @@ final class WorkbenchDialog extends Dialog {
         titleView.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
         header.addView(titleView,new LinearLayout.LayoutParams(0,-2,1));
         if(scopeTag!=null&&!scopeTag.isEmpty()){
-            TextView badge=WorkbenchUi.text(c,scopeTag,11,WorkbenchUi.SCOPE_INK);
+            TextView badge=WorkbenchUi.text(c,scopeTag,12,WorkbenchUi.SCOPE_INK);
             badge.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
             badge.setPadding(dp(8),dp(3),dp(8),dp(3));
             badge.setBackground(WorkbenchUi.shape(c,WorkbenchUi.SCOPE_BG,99));
@@ -152,7 +188,7 @@ final class WorkbenchDialog extends Dialog {
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         topLine.addView(titleView,new LinearLayout.LayoutParams(0,-2,1));
         if(statusPill!=null&&!statusPill.isEmpty()){
-            TextView pill=WorkbenchUi.text(c,statusPill,11,statusActive?WorkbenchUi.SUCCESS:WorkbenchUi.MUTED_READABLE);
+            TextView pill=WorkbenchUi.text(c,statusPill,12,statusActive?WorkbenchUi.SUCCESS:WorkbenchUi.MUTED_READABLE);
             pill.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
             pill.setPadding(dp(8),dp(3),dp(8),dp(3));
             pill.setBackground(WorkbenchUi.shape(c,statusActive?WorkbenchUi.STATUS_ON_BG:WorkbenchUi.STATUS_OFF_BG,99));
@@ -188,45 +224,101 @@ final class WorkbenchDialog extends Dialog {
     /** In-place toggle row inside a group card: toggles immediately WITHOUT dismissing the dialog. */
     Switch switchRowLive(LinearLayout group,WorkbenchIcon.Kind icon,String title,String subtitle,
                          boolean checked,boolean dividerBelow,java.util.function.Consumer<Boolean> onToggle){
+        return switchRowLive(group,icon,title,subtitle,checked,true,dividerBelow,null,null,onToggle);
+    }
+    /** Enhanced in-place toggle row that syncs icon badge, status pill, and dynamic subtitle on change. */
+    Switch switchRowLive(LinearLayout group,WorkbenchIcon.Kind icon,String title,String subtitle,
+                         boolean checked,boolean enabled,boolean dividerBelow,
+                         java.util.function.Function<Boolean,String> statusText,
+                         java.util.function.Function<Boolean,String> subtitleText,
+                         java.util.function.Consumer<Boolean> onToggle){
         Context c=getContext();
         LinearLayout row=new LinearLayout(c);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(62));
         row.setPadding(dp(12),dp(11),dp(12),dp(11));
         row.setBackground(WorkbenchUi.touch(c,0,12));
-        row.setFocusable(true);
+        row.setFocusable(enabled);
+        row.setEnabled(enabled);
+        row.setAlpha(enabled?1f:.48f);
+        FrameLayout badge=null;
+        ImageView iconView=null;
         if(icon!=null){
-            FrameLayout badge=new FrameLayout(c);
-            badge.setBackground(WorkbenchUi.shape(c,checked?0x24ffffff:0x16ffffff,11));
-            badge.addView(WorkbenchUi.icon(c,icon,WorkbenchUi.INK),
-                    new FrameLayout.LayoutParams(dp(18),dp(18),Gravity.CENTER));
+            badge=new FrameLayout(c);
+            iconView=WorkbenchUi.icon(c,icon,WorkbenchUi.ACCENT);
+            badge.addView(iconView,new FrameLayout.LayoutParams(dp(18),dp(18),Gravity.CENTER));
             LinearLayout.LayoutParams iconLp=new LinearLayout.LayoutParams(dp(36),dp(36));
             iconLp.rightMargin=dp(12);
             row.addView(badge,iconLp);
         }
         LinearLayout words=WorkbenchUi.column(c);
+        LinearLayout topLine=new LinearLayout(c);
+        topLine.setGravity(Gravity.CENTER_VERTICAL);
         TextView titleView=WorkbenchUi.text(c,title,15,WorkbenchUi.INK);
         titleView.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
-        words.addView(titleView);
-        if(subtitle!=null&&!subtitle.isEmpty()){
-            TextView sub=WorkbenchUi.text(c,subtitle,12,WorkbenchUi.MUTED_READABLE);
-            sub.setPadding(0,dp(4),0,0);
-            sub.setMaxLines(2);
-            sub.setLineSpacing(0f,1.22f);
-            sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            words.addView(sub);
+        titleView.setMaxLines(1);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        topLine.addView(titleView,new LinearLayout.LayoutParams(0,-2,1));
+        TextView pillView=null;
+        if(statusText!=null){
+            pillView=WorkbenchUi.text(c,"",12,WorkbenchUi.MUTED_READABLE);
+            pillView.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
+            pillView.setPadding(dp(8),dp(3),dp(8),dp(3));
+            LinearLayout.LayoutParams pillLp=new LinearLayout.LayoutParams(-2,-2);
+            pillLp.leftMargin=dp(8);
+            topLine.addView(pillView,pillLp);
+        }
+        words.addView(topLine,new LinearLayout.LayoutParams(-1,-2));
+        String initialSub=subtitleText!=null?subtitleText.apply(checked):subtitle;
+        TextView subView=null;
+        if(initialSub!=null&&!initialSub.isEmpty()||subtitleText!=null){
+            subView=WorkbenchUi.text(c,initialSub==null?"":initialSub,12,WorkbenchUi.MUTED_READABLE);
+            subView.setPadding(0,dp(4),0,0);
+            subView.setMaxLines(2);
+            subView.setLineSpacing(0f,1.22f);
+            subView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            words.addView(subView);
         }
         row.addView(words,new LinearLayout.LayoutParams(0,-2,1));
         Switch toggle=new Switch(c);
         toggle.setShowText(false);
         toggle.setContentDescription(title);
         toggle.setChecked(checked);
+        toggle.setEnabled(enabled);
         WorkbenchUi.styleSwitch(toggle);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);
         lp.leftMargin=dp(12);
         row.addView(toggle,lp);
-        row.setOnClickListener(v->toggle.performClick());
+        final FrameLayout finalBadge=badge;
+        final ImageView finalIconView=iconView;
+        final TextView finalPillView=pillView;
+        final TextView finalSubView=subView;
+        java.util.function.Consumer<Boolean> syncVisuals=isChecked->{
+            if(finalBadge!=null&&finalIconView!=null){
+                finalBadge.setBackground(WorkbenchUi.shape(c,isChecked?WorkbenchUi.STATUS_ON_BG:0x16ffffff,11));
+                finalIconView.setImageDrawable(new WorkbenchIcon(icon,isChecked?WorkbenchUi.SUCCESS:WorkbenchUi.ACCENT));
+            }
+            if(finalPillView!=null&&statusText!=null){
+                String text=statusText.apply(isChecked);
+                if(text==null||text.isEmpty()){
+                    finalPillView.setVisibility(View.GONE);
+                }else{
+                    finalPillView.setVisibility(View.VISIBLE);
+                    finalPillView.setText(text);
+                    finalPillView.setTextColor(isChecked?WorkbenchUi.SUCCESS:WorkbenchUi.MUTED_READABLE);
+                    finalPillView.setBackground(WorkbenchUi.shape(c,isChecked?WorkbenchUi.STATUS_ON_BG:WorkbenchUi.STATUS_OFF_BG,99));
+                }
+            }
+            if(finalSubView!=null&&subtitleText!=null){
+                String text=subtitleText.apply(isChecked);
+                finalSubView.setText(text==null?"":text);
+                finalSubView.setVisibility(text==null||text.isEmpty()?View.GONE:View.VISIBLE);
+            }
+        };
+        syncVisuals.accept(checked);
+        row.setOnClickListener(v->{if(toggle.isEnabled())toggle.performClick();});
         toggle.setOnCheckedChangeListener((buttonView,isChecked)->{
+            syncVisuals.accept(isChecked);
             if(onToggle!=null)onToggle.accept(isChecked);
         });
         group.addView(row,new LinearLayout.LayoutParams(-1,-2));
@@ -258,6 +350,7 @@ final class WorkbenchDialog extends Dialog {
         previewPeeking=active;
         if(hostSurface!=null)hostSurface.setPreviewPeek(active);
         if(active){
+            bottomScrollFade.setVisibility(View.GONE);
             peekDimmedViews.clear();
             peekOriginalAlphas.clear();
             peekClearedBgViews.clear();
@@ -265,6 +358,7 @@ final class WorkbenchDialog extends Dialog {
             applyPeekAlpha(panel,keepVisible,0f);
         }else{
             restorePeekAlpha();
+            scrollView.post(this::updateScrollFade);
         }
     }
     private boolean applyPeekAlpha(View view,View target,float hiddenAlpha){

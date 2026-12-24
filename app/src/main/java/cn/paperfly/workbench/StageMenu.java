@@ -5,11 +5,16 @@ import cn.paperfly.workbench.model.MenuPreferences.ScreenOnMode;
 import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Insets;
+import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -22,7 +27,14 @@ import cn.paperfly.workbench.model.WorkspaceStyle;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Visual Control Center menu with live in-place layout/ratio controls and explicit state clarity. */
+/**
+ * High-readability adaptive Control Center menu:
+ * - Sticky top header (app identity + explicit Back/Close + unified memory/power telemetry)
+ *   and sticky bottom footer so short screens never lose navigation or exit actions.
+ * - Collapsible dual summary triggers for Rail / Primary live controls (keeps portrait phones
+ *   single-screen without scrolling) and automatic 2-column layout on short-wide landscape phones.
+ * - All toggle hero cards (including Workspace Fullscreen) apply in-place with live state sync.
+ */
 final class StageMenu {
     interface Actions {
         void switchMode();
@@ -31,6 +43,10 @@ final class StageMenu {
         void railActivity();
         boolean parallelMenusPinned();
         void setParallelMenusPinned(boolean pinned);
+        default Drawable appIcon() { return null; }
+        default boolean isSliceCropped() { return false; }
+        default void editSlice() {}
+        default void restoreSlice() {}
         default boolean isRailActive() { return false; }
         default boolean isFullscreen() { return false; }
         default boolean isDockVisible() { return true; }
@@ -85,9 +101,10 @@ final class StageMenu {
     }
 
     private static final Object MEMORY_VALUE_TAG = new Object();
-    private static final Object POWER_CHIP_TAG = new Object();
+    private static final Object POWER_SEP_TAG = new Object();
     private static final Object POWER_VALUE_TAG = new Object();
-    private static StageMenuPresentation.DirectTab lastDirectTab = StageMenuPresentation.DirectTab.RAIL;
+    private static final Object TELEMETRY_BAR_TAG = new Object();
+    private static final Object TWO_COLUMN_STATE_TAG = new Object();
 
     static final class SliderDragController {
         enum ProgressAction { IGNORE, UPDATE_LABEL_ONLY, PREVIEW, COMMIT }
@@ -128,40 +145,48 @@ final class StageMenu {
         }
     }
 
-    private static final class TabButton {
+    private static final class TriggerChip {
         final StageMenuPresentation.DirectTab tab;
         final LinearLayout container;
         final TextView title;
-        final TextView pill;
-        Boolean appliedSelected;
+        final TextView summary;
+        final TextView arrow;
+        Boolean appliedOpen;
 
-        TabButton(StageMenuPresentation.DirectTab tab, LinearLayout container, TextView title, TextView pill) {
+        TriggerChip(StageMenuPresentation.DirectTab tab, LinearLayout container,
+                    TextView title, TextView summary, TextView arrow) {
             this.tab = tab;
             this.container = container;
             this.title = title;
-            this.pill = pill;
+            this.summary = summary;
+            this.arrow = arrow;
         }
 
-        void apply(Context c, boolean selected, String pillText) {
-            String safePill = pillText == null ? "" : pillText;
-            if (!safePill.contentEquals(pill.getText())) pill.setText(safePill);
-            if (appliedSelected != null && appliedSelected == selected) return;
-            appliedSelected = selected;
-            container.setSelected(selected);
-            container.setBackground(selected ? WorkbenchUi.shape(c, WorkbenchUi.ACCENT, 9) : null);
-            title.setTextColor(selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED);
-            pill.setTextColor(selected ? 0xb8121418 : 0x80e0e4ea);
+        void apply(Context c, boolean open, String summaryText) {
+            String safeSummary = summaryText == null ? "" : summaryText;
+            if (!safeSummary.contentEquals(summary.getText())) summary.setText(safeSummary);
+            if (appliedOpen != null && appliedOpen == open) return;
+            appliedOpen = open;
+            container.setSelected(open);
+            container.setBackground(WorkbenchUi.touchBorder(c,
+                    open ? WorkbenchUi.SCOPE_BG : WorkbenchUi.TILE,
+                    open ? 0x777bc9f0 : WorkbenchUi.LINE, 13));
+            title.setTextColor(WorkbenchUi.INK);
+            summary.setTextColor(open ? WorkbenchUi.SCOPE_INK : WorkbenchUi.MUTED_READABLE);
+            arrow.setText(open ? "▴" : "▾");
+            arrow.setTextColor(open ? WorkbenchUi.SCOPE_INK : WorkbenchUi.MUTED_READABLE);
         }
     }
 
     private static final class DirectStyleBinding {
-        final TabButton railTab;
-        final TabButton primaryTab;
+        final TriggerChip railTrigger;
+        final TriggerChip primaryTrigger;
+        final View drawerContainer;
         final View railPane;
         final View primaryPane;
         final TextView posSummary;
         final List<SegmentButton<StageMenuPresentation.RailPosition>> posButtons = new ArrayList<>();
-        final View cardRow;
+        final View railSubContainer;
         final TextView cardSummary;
         final List<SegmentButton<StageMenuPresentation.CardStyleOption>> cardButtons = new ArrayList<>();
         final LinearLayout customDrawer;
@@ -176,15 +201,15 @@ final class StageMenu {
         final List<SegmentButton<StageMenuPresentation.AspectOption>> aspectButtons = new ArrayList<>();
         final TextView scaleSummary;
         final LinearLayout scaleDrawer;
+        final TextView scaleHint;
         final TextView scaleValue;
         final TextView scaleReset;
         final SeekBar scaleSlider;
         final WorkbenchDialog dialog;
         final Actions actions;
-        final boolean hasApp;
         final Runnable onFullscreenSync;
 
-        StageMenuPresentation.DirectTab activeTab = lastDirectTab;
+        StageMenuPresentation.DirectTab openDrawer;
         boolean horizontalRail;
         boolean portraitScene;
         int customMin = WorkspaceStyle.MIN_CUSTOM_SIDE_RAIL_DP;
@@ -198,22 +223,27 @@ final class StageMenu {
         boolean syncingSliders;
 
         DirectStyleBinding(WorkbenchDialog dialog, Actions actions,
-                           TabButton railTab, TabButton primaryTab, View railPane, View primaryPane,
-                           TextView posSummary, View cardRow, TextView cardSummary,
+                           StageMenuPresentation.DirectTab initialDrawer,
+                           TriggerChip railTrigger, TriggerChip primaryTrigger,
+                           View drawerContainer, View railPane, View primaryPane,
+                           TextView posSummary, View railSubContainer, TextView cardSummary,
                            LinearLayout customDrawer, TextView customTitle, TextView customValue,
                            TextView customReset, SeekBar customSlider,
                            View tiltRow, TextView tiltSummary,
                            TextView aspectSummary, TextView scaleSummary,
-                           LinearLayout scaleDrawer, TextView scaleValue, TextView scaleReset, SeekBar scaleSlider,
-                           boolean hasApp, Runnable onFullscreenSync) {
+                           LinearLayout scaleDrawer, TextView scaleHint, TextView scaleValue,
+                           TextView scaleReset, SeekBar scaleSlider,
+                           Runnable onFullscreenSync) {
             this.dialog = dialog;
             this.actions = actions;
-            this.railTab = railTab;
-            this.primaryTab = primaryTab;
+            this.openDrawer = initialDrawer;
+            this.railTrigger = railTrigger;
+            this.primaryTrigger = primaryTrigger;
+            this.drawerContainer = drawerContainer;
             this.railPane = railPane;
             this.primaryPane = primaryPane;
             this.posSummary = posSummary;
-            this.cardRow = cardRow;
+            this.railSubContainer = railSubContainer;
             this.cardSummary = cardSummary;
             this.customDrawer = customDrawer;
             this.customTitle = customTitle;
@@ -225,10 +255,10 @@ final class StageMenu {
             this.aspectSummary = aspectSummary;
             this.scaleSummary = scaleSummary;
             this.scaleDrawer = scaleDrawer;
+            this.scaleHint = scaleHint;
             this.scaleValue = scaleValue;
             this.scaleReset = scaleReset;
             this.scaleSlider = scaleSlider;
-            this.hasApp = hasApp;
             this.onFullscreenSync = onFullscreenSync;
         }
 
@@ -236,8 +266,8 @@ final class StageMenu {
             boolean cancelledCustom = customDrag.cancelActiveDrag();
             boolean cancelledScale = scaleDrag.cancelActiveDrag();
             if (!cancelledCustom && !cancelledScale) return;
-            if (cancelledCustom) customDrawer.setBackground(WorkbenchUi.field(c, 11));
-            if (cancelledScale) scaleDrawer.setBackground(WorkbenchUi.field(c, 11));
+            if (cancelledCustom) customDrawer.setBackground(WorkbenchUi.field(c, 12));
+            if (cancelledScale) scaleDrawer.setBackground(WorkbenchUi.field(c, 12));
             dialog.setPreviewPeek(false, null);
             actions.cancelStylePreview();
         }
@@ -249,10 +279,9 @@ final class StageMenu {
             return Math.max(min, Math.min(max, WorkspaceStyle.defaultCustomRailDpFor(horiz, portrait)));
         }
 
-        void selectTab(Context c, StageMenuPresentation.DirectTab tab, WorkspaceStyle style,
-                       boolean phonePortrait, boolean portrait, boolean fullscreen) {
-            activeTab = tab == null ? StageMenuPresentation.DirectTab.RAIL : tab;
-            lastDirectTab = activeTab;
+        void toggleDrawer(Context c, StageMenuPresentation.DirectTab tab, WorkspaceStyle style,
+                          boolean phonePortrait, boolean portrait, boolean fullscreen) {
+            openDrawer = (openDrawer == tab) ? null : tab;
             sync(c, style, phonePortrait, portrait, fullscreen);
         }
 
@@ -260,10 +289,10 @@ final class StageMenu {
             StageMenuPresentation.RailPosition pos = StageMenuPresentation.RailPosition.resolve(style, phonePortrait);
             StageMenuPresentation.CardStyleOption card = StageMenuPresentation.CardStyleOption.resolve(style.cardMode);
             StageMenuPresentation.RailTiltOption tilt = StageMenuPresentation.RailTiltOption.resolve(style.flatRail);
-            StageMenuPresentation.AspectOption aspect = StageMenuPresentation.AspectOption.resolve(style.aspectRatio, fullscreen);
+            StageMenuPresentation.AspectOption aspect = StageMenuPresentation.AspectOption.resolve(style.aspectRatio);
             boolean hidden = pos == StageMenuPresentation.RailPosition.HIDDEN;
             boolean horiz = pos == StageMenuPresentation.RailPosition.TOP || pos == StageMenuPresentation.RailPosition.BOTTOM;
-            boolean tiltEnabled = !hidden && card != StageMenuPresentation.CardStyleOption.ICONS;
+            boolean tiltVisible = !hidden && card != StageMenuPresentation.CardStyleOption.ICONS;
             boolean customVisible = !hidden && card == StageMenuPresentation.CardStyleOption.CUSTOM;
 
             if (customDrag.isDragging() && (horiz != dragHorizontal || portrait != dragPortrait || !customVisible)) {
@@ -279,23 +308,46 @@ final class StageMenu {
             customMin = StageLayout.customRailMinDp(horiz);
             customMax = Math.max(customMin, actions.customRailMaxDp(horiz));
             int customDp = Math.max(customMin, Math.min(customMax, style.customRailDpFor(horiz, portrait)));
+            int scalePct = Math.max(60, Math.min(100, Math.round(style.primaryScale * 100f)));
 
-            railTab.apply(c, activeTab == StageMenuPresentation.DirectTab.RAIL, pos.shortLabel);
-            primaryTab.apply(c, activeTab == StageMenuPresentation.DirectTab.PRIMARY, aspect.label);
+            String railSummaryText = hidden ? "已隐藏"
+                    : pos.shortLabel + " · " + (customVisible ? (customDp + "dp") : card.label);
+            String primarySummaryText = fullscreen ? "工作台全屏"
+                    : aspect.label + " · " + scalePct + "%";
+
+            railTrigger.apply(c, openDrawer == StageMenuPresentation.DirectTab.RAIL, railSummaryText);
+            primaryTrigger.apply(c, openDrawer == StageMenuPresentation.DirectTab.PRIMARY, primarySummaryText);
+
             boolean layoutHeightChanged = false;
-            int nextRailVis = activeTab == StageMenuPresentation.DirectTab.RAIL ? View.VISIBLE : View.GONE;
-            int nextPrimaryVis = activeTab == StageMenuPresentation.DirectTab.PRIMARY ? View.VISIBLE : View.GONE;
-            if (railPane.getVisibility() != nextRailVis) { railPane.setVisibility(nextRailVis); layoutHeightChanged = true; }
-            if (primaryPane.getVisibility() != nextPrimaryVis) { primaryPane.setVisibility(nextPrimaryVis); layoutHeightChanged = true; }
+            int nextDrawerVis = openDrawer != null ? View.VISIBLE : View.GONE;
+            int nextRailVis = openDrawer == StageMenuPresentation.DirectTab.RAIL ? View.VISIBLE : View.GONE;
+            int nextPrimaryVis = openDrawer == StageMenuPresentation.DirectTab.PRIMARY ? View.VISIBLE : View.GONE;
+            if (drawerContainer.getVisibility() != nextDrawerVis) {
+                drawerContainer.setVisibility(nextDrawerVis);
+                layoutHeightChanged = true;
+            }
+            if (railPane.getVisibility() != nextRailVis) {
+                railPane.setVisibility(nextRailVis);
+                layoutHeightChanged = true;
+            }
+            if (primaryPane.getVisibility() != nextPrimaryVis) {
+                primaryPane.setVisibility(nextPrimaryVis);
+                layoutHeightChanged = true;
+            }
 
             posSummary.setText(pos.summaryLabel);
             for (SegmentButton<StageMenuPresentation.RailPosition> btn : posButtons) {
                 btn.apply(c, btn.value == pos, true);
             }
 
-            cardRow.setAlpha(hidden ? .42f : 1f);
+            // Collapse invalid rail sub-options cleanly when rail is hidden.
+            int nextSubVis = hidden ? View.GONE : View.VISIBLE;
+            if (railSubContainer.getVisibility() != nextSubVis) {
+                railSubContainer.setVisibility(nextSubVis);
+                layoutHeightChanged = true;
+            }
             String railText = customVisible ? railLabel(customDp) : null;
-            cardSummary.setText(hidden ? "已隐藏" : customVisible
+            cardSummary.setText(customVisible
                     ? c.getString(R.string.stage_custom_rail_summary, railText) : card.label);
             for (SegmentButton<StageMenuPresentation.CardStyleOption> btn : cardButtons) {
                 btn.apply(c, btn.value == card, !hidden);
@@ -308,7 +360,7 @@ final class StageMenu {
             }
             if (customVisible && !customDrag.isDragging()) {
                 boolean adjustable = customMax > customMin;
-                customTitle.setText(horiz ? "主窗 / 顶底栏分隔" : "主窗 / 侧栏分隔");
+                customTitle.setText(horiz ? "主窗 / 顶底栏分隔" : "主窗 / 应用栏分隔");
                 customValue.setText(railText);
                 int defaultDp = effectiveDefaultCustomDp(horiz, portrait, customMin, customMax);
                 customReset.setVisibility(adjustable && customDp != defaultDp ? View.VISIBLE : View.GONE);
@@ -320,33 +372,31 @@ final class StageMenu {
                 } finally {
                     syncingSliders = false;
                 }
-                customSlider.setContentDescription(horiz ? "主窗与顶底栏分隔高度" : "主窗与侧栏分隔宽度");
+                customSlider.setContentDescription(horiz ? "主窗与顶底栏分隔高度" : "主窗与应用栏分隔宽度");
             }
 
-            tiltRow.setAlpha(tiltEnabled ? 1f : .42f);
-            if (!tiltEnabled) {
-                tiltSummary.setText(hidden ? "隐藏时不可用" : "仅图标固定平放");
-                tiltSummary.setTextColor(WorkbenchUi.MUTED);
-            } else {
+            int nextTiltVis = tiltVisible ? View.VISIBLE : View.GONE;
+            if (tiltRow.getVisibility() != nextTiltVis) {
+                tiltRow.setVisibility(nextTiltVis);
+                layoutHeightChanged = true;
+            }
+            if (tiltVisible) {
                 tiltSummary.setText(tilt.label);
-                tiltSummary.setTextColor(WorkbenchUi.INK);
-            }
-            for (SegmentButton<StageMenuPresentation.RailTiltOption> btn : tiltButtons) {
-                boolean selected = tiltEnabled ? btn.value == tilt : (!hidden && btn.value == StageMenuPresentation.RailTiltOption.FLAT);
-                btn.apply(c, selected, tiltEnabled);
+                for (SegmentButton<StageMenuPresentation.RailTiltOption> btn : tiltButtons) {
+                    btn.apply(c, btn.value == tilt, true);
+                }
             }
 
-            aspectSummary.setText(aspect.summary);
+            aspectSummary.setText(fullscreen ? "全屏铺满（点任意比例退出）" : aspect.summary);
             for (SegmentButton<StageMenuPresentation.AspectOption> btn : aspectButtons) {
-                boolean optEnabled = !btn.value.fullscreen || hasApp || fullscreen;
-                btn.apply(c, btn.value == aspect, optEnabled);
+                btn.apply(c, !fullscreen && btn.value == aspect, true);
             }
 
-            int scalePct = Math.max(60, Math.min(100, Math.round(style.primaryScale * 100f)));
             String scaleText = scaleLabel(scalePct);
-            scaleSummary.setText(fullscreen ? "全屏下铺满显示" : scaleText);
-            scaleSummary.setTextColor(fullscreen ? WorkbenchUi.MUTED : WorkbenchUi.INK);
-            scaleDrawer.setAlpha(fullscreen ? .42f : 1f);
+            scaleSummary.setText(fullscreen ? "全屏铺满" : scaleText);
+            scaleSummary.setTextColor(fullscreen ? WorkbenchUi.MUTED_READABLE : WorkbenchUi.INK);
+            scaleDrawer.setAlpha(fullscreen ? .52f : 1f);
+            scaleHint.setText(fullscreen ? "工作台全屏下自动铺满，退出全屏后可调缩放" : "纯画面缩放（不改应用分辨率）");
             scaleSlider.setEnabled(!fullscreen);
             scaleReset.setEnabled(!fullscreen);
             if (!scaleDrag.isDragging()) {
@@ -392,15 +442,13 @@ final class StageMenu {
             appliedEnabled = enabled;
             container.setEnabled(enabled);
             container.setSelected(selected);
-            container.setAlpha(enabled ? 1f : .42f);
-            int fill = selected ? WorkbenchUi.ACCENT : WorkbenchUi.GROUP;
-            int stroke = selected ? 0x66ffffff : WorkbenchUi.LINE;
-            int fg = selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK;
-            int mutedIcon = selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED;
-            container.setBackground(WorkbenchUi.touchBorder(c, fill, stroke, 11));
+            container.setAlpha(enabled ? 1f : .40f);
+            // Frameless inside segmentedTrack: only the active pill lights up.
+            container.setBackground(selected ? WorkbenchUi.shape(c, WorkbenchUi.ACCENT, 9) : WorkbenchUi.touch(c, 0, 9));
+            int fg = selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED_READABLE;
             label.setTextColor(fg);
             if (icon != null && iconKind != null) {
-                icon.setImageDrawable(new WorkbenchIcon(iconKind, mutedIcon));
+                icon.setImageDrawable(new WorkbenchIcon(iconKind, selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED_READABLE));
             }
         }
     }
@@ -425,7 +473,7 @@ final class StageMenu {
             card.setEnabled(row.enabled || longClickable);
             card.setClickable(row.enabled);
             card.setLongClickable(longClickable);
-            card.setAlpha(row.enabled ? 1f : .38f);
+            card.setAlpha(row.enabled ? 1f : .42f);
             String desc = row.contentDescription(row.subtitle);
             card.setContentDescription(longClickable ? desc + "，长按可更换此快捷卡" : desc);
             card.setTooltipText(row.subtitle);
@@ -451,6 +499,23 @@ final class StageMenu {
                                   boolean cardCommands, WorkspaceMode mode, boolean showPairAxis,
                                   ScreenOnMode screenOnMode, boolean powerOverlay, WorkspaceStyle style,
                                   boolean supportsTopRail, Actions actions) {
+        Rect bounds = WindowCompat.currentWindowBounds(activity);
+        WindowInsets insets = WindowCompat.currentWindowInsets(activity, activity.getWindow().getDecorView());
+        Insets safe = WindowCompat.systemBarsAndCutoutInsets(insets);
+        float density = Math.max(1f, activity.getResources().getDisplayMetrics().density);
+        int usableWidthDp = Math.round(Math.max(0, bounds.width() - safe.left - safe.right) / density);
+        int usableHeightDp = Math.round(Math.max(0, bounds.height() - safe.top - safe.bottom) / density);
+        return create(activity, anchor, app, memory, powerSummary, powerColor, fullscreen,
+                multiMember, railActive, cardCommands, mode, showPairAxis, screenOnMode, powerOverlay,
+                style, supportsTopRail, usableWidthDp, usableHeightDp, actions);
+    }
+
+    static WorkbenchDialog create(Activity activity, View anchor, String app, String memory,
+                                  String powerSummary, int powerColor, boolean fullscreen,
+                                  boolean multiMember, boolean railActive,
+                                  boolean cardCommands, WorkspaceMode mode, boolean showPairAxis,
+                                  ScreenOnMode screenOnMode, boolean powerOverlay, WorkspaceStyle style,
+                                  boolean supportsTopRail, int usableWidthDp, int usableHeightDp, Actions actions) {
         WorkspaceMode resolved = mode == null ? WorkspaceMode.DEFAULT : mode;
         WorkspaceModeSpec modeSpec = WorkspaceModeSpec.of(resolved);
         boolean hasApp = app != null;
@@ -460,56 +525,117 @@ final class StageMenu {
                 hasApp, multiMember, fullscreen, railActive, android.os.Build.VERSION.SDK_INT, cardCommands,
                 resolved, showPairAxis, screenOnMode, powerOverlay, actions.parallelMenusPinned(), style, supportsTopRail,
                 actions.menuSlots(), actions.isDockVisible());
+
+        boolean twoColumn = StageMenuPresentation.useTwoColumnLayout(usableWidthDp, usableHeightDp);
+        StageMenuPresentation.DirectTab initialDrawer = StageMenuPresentation.shouldAutoExpandDirectControls(usableHeightDp, twoColumn)
+                ? StageMenuPresentation.DirectTab.RAIL : null;
+
         String surfaceTitle = nonStage ? modeSpec.shortLabel : "工作台";
-        WorkbenchDialog d = new WorkbenchDialog(activity, surfaceTitle, null, 480).anchoredTo(anchor).menuSurface();
+        int preferredWidthDp = twoColumn ? 660 : 460;
+        WorkbenchDialog d = new WorkbenchDialog(activity, surfaceTitle, null, preferredWidthDp).anchoredTo(anchor).menuSurface();
+        View layoutMarker = new View(d.getContext());
+        layoutMarker.setTag(TWO_COLUMN_STATE_TAG);
+        layoutMarker.setSelected(twoColumn);
+        layoutMarker.setVisibility(View.GONE);
+        d.body.addView(layoutMarker, new LinearLayout.LayoutParams(0, 0));
 
-        headerRow(d, hasApp ? app : surfaceTitle, hasApp, memory, powerSummary, powerColor, actions::back, actions::memory);
-        modeStrip(d, presentation.modeRow(), resolved, actions::switchMode);
-        Runnable heroFullscreenSync = heroCards(d, presentation.heroRows(), parallelMode, hasApp, actions);
+        // Sticky top header stays visible regardless of body scrolling.
+        d.setStickyHeader(buildStickyHeader(d, hasApp ? app : surfaceTitle, actions.appIcon(), hasApp,
+                memory, powerSummary, powerColor, twoColumn, actions::back, actions::memory));
 
-        if (presentation.showsStageDirectControls()) {
-            stageDirectControls(d, style == null ? WorkspaceStyle.DEFAULT : style, supportsTopRail, hasApp, fullscreen, actions, heroFullscreenSync);
-        } else if (!presentation.modeActionRows().isEmpty()) {
-            modeActionsBlock(d, modeSpec.label + "操作", presentation.modeActionRows(), actions);
+        LinearLayout primaryCol;
+        LinearLayout secondaryCol;
+        if (twoColumn) {
+            LinearLayout columns = new LinearLayout(d.getContext());
+            columns.setBaselineAligned(false);
+            primaryCol = WorkbenchUi.column(d.getContext());
+            secondaryCol = WorkbenchUi.column(d.getContext());
+            columns.addView(primaryCol, new LinearLayout.LayoutParams(0, -2, 1.08f));
+            LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, -2, 0.92f);
+            rightLp.leftMargin = WorkbenchUi.dp(d.getContext(), 10);
+            columns.addView(secondaryCol, rightLp);
+            d.body.addView(columns, new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            primaryCol = d.body;
+            secondaryCol = d.body;
         }
 
-        quickActionGrid(d, presentation.quickActionRows(), actions);
+        modeStrip(d, primaryCol, presentation.modeRow(), resolved, twoColumn, actions::switchMode);
 
-        d.row(WorkbenchIcon.Kind.LAYOUT_GRID, "场景预设", "游戏挂机、追剧和我的场景", true, false, actions::scenes);
-        int shelfCount = actions.transferShelfCount();
-        d.row(WorkbenchIcon.Kind.CLIPBOARD, shelfCount == 0 ? "跨窗暂存架" : "跨窗暂存架 · " + shelfCount,
-                null, true, false, actions::transferShelf);
-        hairline(d, 10);
+        final DirectStyleBinding[] directHolder = new DirectStyleBinding[1];
+        final Runnable[] heroSyncHolder = new Runnable[1];
+        Runnable onFullscreenToggled = () -> {
+            if (heroSyncHolder[0] != null) heroSyncHolder[0].run();
+            if (directHolder[0] != null) {
+                directHolder[0].sync(d.getContext(), actions.currentStyle(),
+                        actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen());
+            }
+        };
+
+        heroSyncHolder[0] = heroCards(d, primaryCol, presentation.heroRows(), presentation.customHeroEditable(),
+                parallelMode, hasApp, modeSpec.fullscreenLabel, actions, onFullscreenToggled);
+
+        if (presentation.showsStageDirectControls()) {
+            directHolder[0] = stageDirectControls(d, primaryCol, style == null ? WorkspaceStyle.DEFAULT : style,
+                    supportsTopRail, fullscreen, initialDrawer, actions, () -> {
+                        if (heroSyncHolder[0] != null) heroSyncHolder[0].run();
+                    });
+        } else if (!presentation.modeActionRows().isEmpty()) {
+            modeActionsBlock(d, primaryCol, modeSpec.label + "操作", presentation.modeActionRows(), actions);
+        }
+
+        // Current window actions (Split/Layout + Slice + Physical/New Window).
+        if (!presentation.windowActionRows().isEmpty()) {
+            currentWindowBlock(d, secondaryCol, hasApp ? app : null, presentation.windowActionRows(),
+                    actions.isSliceCropped(), twoColumn, actions);
+        }
+
+        // Stable 2x2 workspace grid + dedicated full-width All Settings bar.
+        workspaceGridBlock(d, secondaryCol, presentation.quickActionRows(), presentation.moreEntryRow(),
+                actions.transferShelfCount(), twoColumn, actions);
+
+        // Sticky footer buttons.
         if (hasApp) {
             Button close = d.action("关闭当前窗口", false, () -> d.runAfterDismiss(actions::remove));
-            styleFooterButton(close, WorkbenchUi.TILE, WorkbenchUi.LINE, WorkbenchUi.INK);
+            styleFooterButton(close, WorkbenchUi.TILE, WorkbenchUi.LINE, WorkbenchUi.INK, twoColumn);
             close.setContentDescription("关闭当前应用窗口，保留其他窗口");
         }
         Button exit = d.action("回到主页面", false, () -> d.runAfterDismiss(actions::exit));
-        styleFooterButton(exit, WorkbenchUi.DANGER_SURFACE, 0x44ff8c82, WorkbenchUi.DANGER);
+        styleFooterButton(exit, WorkbenchUi.DANGER_SURFACE, 0x48ff8c82, WorkbenchUi.DANGER, twoColumn);
         return d;
     }
 
+    static boolean isTwoColumn(WorkbenchDialog dialog) {
+        if (dialog == null) return false;
+        View marker = dialog.findPanelViewWithTag(TWO_COLUMN_STATE_TAG);
+        return marker != null && marker.isSelected();
+    }
+
     static void updateMemorySummary(WorkbenchDialog dialog, String memory) {
-        TextView value = dialog.body.findViewWithTag(MEMORY_VALUE_TAG);
+        if (dialog == null) return;
+        TextView value = dialog.findPanelViewWithTag(MEMORY_VALUE_TAG);
         if (value == null) return;
         value.setText(memory);
-        View row = (View) value.getParent();
-        row.setContentDescription("系统可用内存，" + memory + "，点击查看内存与功耗详情");
+        View telemetry = dialog.findPanelViewWithTag(TELEMETRY_BAR_TAG);
+        if (telemetry != null) {
+            telemetry.setContentDescription("系统可用内存 " + memory + "，点击查看内存与功耗详情");
+        }
     }
 
     static void updatePowerSummary(WorkbenchDialog dialog, String powerSummary, int powerColor) {
-        View chip = dialog.body.findViewWithTag(POWER_CHIP_TAG);
-        TextView value = dialog.body.findViewWithTag(POWER_VALUE_TAG);
-        if (chip == null || value == null) return;
+        if (dialog == null) return;
+        View sep = dialog.findPanelViewWithTag(POWER_SEP_TAG);
+        TextView value = dialog.findPanelViewWithTag(POWER_VALUE_TAG);
+        if (value == null) return;
         if (powerSummary == null || powerSummary.isEmpty()) {
-            chip.setVisibility(View.GONE);
+            value.setVisibility(View.GONE);
+            if (sep != null) sep.setVisibility(View.GONE);
             return;
         }
-        chip.setVisibility(View.VISIBLE);
+        value.setVisibility(View.VISIBLE);
+        if (sep != null) sep.setVisibility(View.VISIBLE);
         if (!powerSummary.contentEquals(value.getText())) value.setText(powerSummary);
         value.setTextColor(powerColor);
-        chip.setContentDescription("实时功耗与温度，" + powerSummary + "，点击查看详情");
     }
 
     static void updateDirectStyle(WorkbenchDialog dialog, WorkspaceStyle style, boolean phonePortrait, boolean fullscreen) {
@@ -532,122 +658,187 @@ final class StageMenu {
         }
     }
 
-    private static void headerRow(WorkbenchDialog d, String title, boolean hasApp, String memory,
-                                  String powerSummary, int powerColor, Runnable backAction, Runnable memoryAction) {
+    private static View buildStickyHeader(WorkbenchDialog d, String title, Drawable appIcon, boolean hasApp,
+                                          String memory, String powerSummary, int powerColor, boolean compactSingleLine,
+                                          Runnable backAction, Runnable memoryAction) {
         Context c = d.getContext();
-        LinearLayout bar = new LinearLayout(c);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(WorkbenchUi.dp(c, 4), 0, WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 10));
-        if (hasApp) {
+        LinearLayout container = WorkbenchUi.column(c);
+
+        LinearLayout topRow = new LinearLayout(c);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        if (hasApp && appIcon != null) {
+            ImageView icon = new ImageView(c);
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            StageDock.bindIcon(icon, appIcon);
+            icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            int iconSize = WorkbenchUi.dp(c, compactSingleLine ? 22 : 26);
+            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
+            iconLp.rightMargin = WorkbenchUi.dp(c, 8);
+            topRow.addView(icon, iconLp);
+        } else if (hasApp) {
             View dot = new View(c);
             dot.setBackground(WorkbenchUi.shape(c, WorkbenchUi.SUCCESS, 4));
             LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 8));
             dotParams.rightMargin = WorkbenchUi.dp(c, 8);
-            bar.addView(dot, dotParams);
+            topRow.addView(dot, dotParams);
         }
-        TextView name = WorkbenchUi.text(c, title, 15, WorkbenchUi.INK);
+
+        TextView name = WorkbenchUi.text(c, title, compactSingleLine ? 15f : 16f, WorkbenchUi.INK);
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         name.setMaxLines(1);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        bar.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        topRow.addView(name, compactSingleLine
+                ? new LinearLayout.LayoutParams(-2, -2)
+                : new LinearLayout.LayoutParams(0, -2, 1));
+
+        if (compactSingleLine) {
+            LinearLayout inlineTele = buildTelemetryBar(d, memory, powerSummary, powerColor, true, memoryAction);
+            LinearLayout.LayoutParams teleLp = new LinearLayout.LayoutParams(0, -2, 1);
+            teleLp.leftMargin = WorkbenchUi.dp(c, 10);
+            teleLp.rightMargin = WorkbenchUi.dp(c, 8);
+            topRow.addView(inlineTele, teleLp);
+        }
 
         if (hasApp) {
-            LinearLayout backChip = new LinearLayout(c);
-            backChip.setGravity(Gravity.CENTER_VERTICAL);
-            backChip.setPadding(WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 5), WorkbenchUi.dp(c, 9), WorkbenchUi.dp(c, 5));
-            backChip.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.GROUP, WorkbenchUi.LINE, 99));
-            backChip.setFocusable(true);
-            backChip.setContentDescription("向当前应用发送一次返回");
-            backChip.setTooltipText("向当前应用发送一次返回");
-            backChip.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.BACK, WorkbenchUi.MUTED),
-                    new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 13), WorkbenchUi.dp(c, 13)));
-            TextView backLabel = WorkbenchUi.text(c, "返回", 11, WorkbenchUi.INK);
+            LinearLayout backBtn = new LinearLayout(c);
+            backBtn.setGravity(Gravity.CENTER);
+            backBtn.setMinimumHeight(WorkbenchUi.dp(c, compactSingleLine ? 30 : 32));
+            backBtn.setPadding(WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 5), WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 5));
+            backBtn.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 99));
+            backBtn.setFocusable(true);
+            backBtn.setContentDescription("向当前应用发送一次返回");
+            backBtn.setTooltipText("向当前应用发送一次返回");
+            backBtn.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.BACK, WorkbenchUi.INK),
+                    new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 14), WorkbenchUi.dp(c, 14)));
+            TextView backLabel = WorkbenchUi.text(c, "返回", 12, WorkbenchUi.INK);
             backLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(-2, -2);
-            backLp.leftMargin = WorkbenchUi.dp(c, 3);
-            backChip.addView(backLabel, backLp);
-            backChip.setOnClickListener(v -> d.runAfterDismiss(backAction));
-            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-2, -2);
-            chipLp.leftMargin = WorkbenchUi.dp(c, 6);
-            bar.addView(backChip, chipLp);
+            backLp.leftMargin = WorkbenchUi.dp(c, 4);
+            backBtn.addView(backLabel, backLp);
+            backBtn.setOnClickListener(v -> d.runAfterDismiss(backAction));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.leftMargin = WorkbenchUi.dp(c, 8);
+            topRow.addView(backBtn, lp);
         }
 
-        LinearLayout powerChip = new LinearLayout(c);
-        powerChip.setTag(POWER_CHIP_TAG);
-        powerChip.setGravity(Gravity.CENTER_VERTICAL);
-        powerChip.setPadding(WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 5), WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 5));
-        powerChip.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.GROUP, WorkbenchUi.LINE, 99));
-        powerChip.setFocusable(true);
-        powerChip.setTooltipText("查看内存与功耗详情");
-        TextView powerValue = WorkbenchUi.text(c, powerSummary == null ? "" : powerSummary, 11, powerColor);
-        powerValue.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        powerValue.setFontFeatureSettings("tnum");
-        powerValue.setMaxLines(1);
-        powerValue.setTag(POWER_VALUE_TAG);
-        powerChip.addView(powerValue);
-        powerChip.setOnClickListener(v -> d.runAfterDismiss(memoryAction));
-        if (powerSummary == null || powerSummary.isEmpty()) {
-            powerChip.setVisibility(View.GONE);
-        } else {
-            powerChip.setContentDescription("实时功耗与温度，" + powerSummary + "，点击查看详情");
+        FrameLayout closeBtn = new FrameLayout(c);
+        int closeSize = WorkbenchUi.dp(c, compactSingleLine ? 30 : 32);
+        closeBtn.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 99));
+        closeBtn.setFocusable(true);
+        closeBtn.setContentDescription("收起主菜单");
+        closeBtn.setTooltipText("收起主菜单");
+        closeBtn.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.CLOSE, WorkbenchUi.MUTED_READABLE),
+                new FrameLayout.LayoutParams(WorkbenchUi.dp(c, 14), WorkbenchUi.dp(c, 14), Gravity.CENTER));
+        closeBtn.setOnClickListener(v -> d.dismiss());
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(closeSize, closeSize);
+        closeLp.leftMargin = WorkbenchUi.dp(c, 7);
+        topRow.addView(closeBtn, closeLp);
+
+        container.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
+
+        if (!compactSingleLine) {
+            LinearLayout telemetryBar = buildTelemetryBar(d, memory, powerSummary, powerColor, false, memoryAction);
+            LinearLayout.LayoutParams teleLp = new LinearLayout.LayoutParams(-1, -2);
+            teleLp.topMargin = WorkbenchUi.dp(c, 8);
+            container.addView(telemetryBar, teleLp);
         }
-        LinearLayout.LayoutParams powerParams = new LinearLayout.LayoutParams(-2, -2);
-        powerParams.leftMargin = WorkbenchUi.dp(c, 6);
-        bar.addView(powerChip, powerParams);
 
-        LinearLayout memChip = new LinearLayout(c);
-        memChip.setGravity(Gravity.CENTER_VERTICAL);
-        memChip.setPadding(WorkbenchUi.dp(c, 9), WorkbenchUi.dp(c, 5), WorkbenchUi.dp(c, 7), WorkbenchUi.dp(c, 5));
-        memChip.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.GROUP, WorkbenchUi.LINE, 99));
-        memChip.setFocusable(true);
-        memChip.setContentDescription("系统可用内存，" + memory + "，点击查看内存与功耗详情");
-        memChip.setTooltipText("查看内存与功耗详情");
-        TextView prefix = WorkbenchUi.text(c, "可用", 11, WorkbenchUi.MUTED);
-        prefix.setMaxLines(1);
-        memChip.addView(prefix);
-        TextView value = WorkbenchUi.text(c, memory, 11, 0xe6eef2f7);
-        value.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        value.setMaxLines(1);
-        value.setTag(MEMORY_VALUE_TAG);
-        LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(-2, -2);
-        valueParams.leftMargin = WorkbenchUi.dp(c, 4);
-        memChip.addView(value, valueParams);
-        ImageView next = WorkbenchUi.icon(c, WorkbenchIcon.Kind.NEXT, WorkbenchUi.MUTED);
-        LinearLayout.LayoutParams nextParams = new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 12));
-        nextParams.leftMargin = WorkbenchUi.dp(c, 3);
-        memChip.addView(next, nextParams);
-        memChip.setOnClickListener(v -> d.runAfterDismiss(memoryAction));
-        LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(-2, -2);
-        chipParams.leftMargin = WorkbenchUi.dp(c, 6);
-        bar.addView(memChip, chipParams);
-
-        d.body.addView(bar);
-        hairline(d, 0);
+        View divider = new View(c);
+        divider.setBackgroundColor(0x18ffffff);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(-1, Math.max(1, WorkbenchUi.dp(c, 1)));
+        divLp.topMargin = WorkbenchUi.dp(c, compactSingleLine ? 8 : 9);
+        divLp.bottomMargin = WorkbenchUi.dp(c, compactSingleLine ? 7 : 8);
+        container.addView(divider, divLp);
+        return container;
     }
 
-    private static void modeStrip(WorkbenchDialog d, StageMenuPresentation.Row row, WorkspaceMode mode, Runnable switchMode) {
+    private static LinearLayout buildTelemetryBar(WorkbenchDialog d, String memory, String powerSummary,
+                                                  int powerColor, boolean inline, Runnable memoryAction) {
+        Context c = d.getContext();
+        LinearLayout bar = new LinearLayout(c);
+        bar.setTag(TELEMETRY_BAR_TAG);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, inline ? 5 : 6),
+                WorkbenchUi.dp(c, 9), WorkbenchUi.dp(c, inline ? 5 : 6));
+        bar.setBackground(WorkbenchUi.touch(c, WorkbenchUi.GROUP, 11));
+        bar.setFocusable(true);
+        bar.setContentDescription("系统可用内存 " + memory + "，点击查看内存与功耗详情");
+        bar.setTooltipText("查看内存与功耗详情");
+
+        TextView memPrefix = WorkbenchUi.text(c, inline ? "内存" : "可用内存", 12, WorkbenchUi.MUTED_READABLE);
+        memPrefix.setMaxLines(1);
+        bar.addView(memPrefix);
+
+        TextView memValue = WorkbenchUi.text(c, memory, 12, WorkbenchUi.INK);
+        memValue.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        memValue.setFontFeatureSettings("tnum");
+        memValue.setMaxLines(1);
+        memValue.setTag(MEMORY_VALUE_TAG);
+        LinearLayout.LayoutParams memLp = new LinearLayout.LayoutParams(-2, -2);
+        memLp.leftMargin = WorkbenchUi.dp(c, 5);
+        bar.addView(memValue, memLp);
+
+        boolean hasPower = powerSummary != null && !powerSummary.isEmpty();
+        TextView sep = WorkbenchUi.text(c, "·", 12, 0x66ffffff);
+        sep.setTag(POWER_SEP_TAG);
+        sep.setVisibility(hasPower ? View.VISIBLE : View.GONE);
+        LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(-2, -2);
+        sepLp.leftMargin = WorkbenchUi.dp(c, 7);
+        sepLp.rightMargin = WorkbenchUi.dp(c, 7);
+        bar.addView(sep, sepLp);
+
+        TextView powerVal = WorkbenchUi.text(c, hasPower ? powerSummary : "", 12, powerColor);
+        powerVal.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        powerVal.setFontFeatureSettings("tnum");
+        powerVal.setMaxLines(1);
+        powerVal.setEllipsize(TextUtils.TruncateAt.END);
+        powerVal.setTag(POWER_VALUE_TAG);
+        powerVal.setVisibility(hasPower ? View.VISIBLE : View.GONE);
+        bar.addView(powerVal, new LinearLayout.LayoutParams(-2, -2));
+
+        bar.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1));
+
+        TextView detailText = WorkbenchUi.text(c, "详情", 12, WorkbenchUi.MUTED_READABLE);
+        detailText.setMaxLines(1);
+        LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(-2, -2);
+        detailLp.leftMargin = WorkbenchUi.dp(c, 6);
+        bar.addView(detailText, detailLp);
+
+        ImageView arrow = WorkbenchUi.icon(c, WorkbenchIcon.Kind.NEXT, WorkbenchUi.MUTED_READABLE);
+        LinearLayout.LayoutParams arrowLp = new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 13), WorkbenchUi.dp(c, 13));
+        arrowLp.leftMargin = WorkbenchUi.dp(c, 2);
+        bar.addView(arrow, arrowLp);
+
+        bar.setOnClickListener(v -> d.runAfterDismiss(memoryAction));
+        return bar;
+    }
+
+    private static void modeStrip(WorkbenchDialog d, LinearLayout parent, StageMenuPresentation.Row row,
+                                  WorkspaceMode mode, boolean compact, Runnable switchMode) {
         Context c = d.getContext();
         LinearLayout strip = new LinearLayout(c);
         strip.setGravity(Gravity.CENTER_VERTICAL);
-        strip.setPadding(WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 9), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 9));
-        strip.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 15));
+        strip.setPadding(WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, compact ? 7 : 9),
+                WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, compact ? 7 : 9));
+        strip.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 14));
         strip.setFocusable(true);
         strip.setContentDescription("当前模式：" + row.label + "，点击切换工作台模式");
 
         FrameLayout iconBox = new FrameLayout(c);
-        iconBox.setBackground(WorkbenchUi.shape(c, 0x1cffffff, 10));
-        iconBox.addView(WorkbenchUi.icon(c, StageModePanel.iconFor(mode), WorkbenchUi.ACCENT),
+        iconBox.setBackground(WorkbenchUi.shape(c, WorkbenchUi.SCOPE_BG, 10));
+        iconBox.addView(WorkbenchUi.icon(c, StageModePanel.iconFor(mode), WorkbenchUi.SCOPE_INK),
                 new FrameLayout.LayoutParams(WorkbenchUi.dp(c, 18), WorkbenchUi.dp(c, 18), Gravity.CENTER));
-        strip.addView(iconBox, new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 34), WorkbenchUi.dp(c, 34)));
+        int boxSize = WorkbenchUi.dp(c, compact ? 30 : 34);
+        strip.addView(iconBox, new LinearLayout.LayoutParams(boxSize, boxSize));
 
         LinearLayout words = WorkbenchUi.column(c);
         TextView title = WorkbenchUi.text(c, row.label, 14, WorkbenchUi.INK);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setMaxLines(1);
         words.addView(title);
-        TextView desc = WorkbenchUi.text(c, row.subtitle == null ? "" : row.subtitle, 11, WorkbenchUi.MUTED);
+        TextView desc = WorkbenchUi.text(c, row.subtitle == null ? "" : row.subtitle, 12, WorkbenchUi.MUTED_READABLE);
         desc.setMaxLines(1);
-        desc.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        desc.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(-1, -2);
         descLp.topMargin = WorkbenchUi.dp(c, 2);
         words.addView(desc, descLp);
@@ -659,29 +850,53 @@ final class StageMenu {
         LinearLayout pill = new LinearLayout(c);
         pill.setGravity(Gravity.CENTER_VERTICAL);
         pill.setPadding(WorkbenchUi.dp(c, 9), WorkbenchUi.dp(c, 5), WorkbenchUi.dp(c, 7), WorkbenchUi.dp(c, 5));
-        pill.setBackground(WorkbenchUi.shape(c, 0x22ffffff, 99));
-        TextView pillText = WorkbenchUi.text(c, row.badge != null ? row.badge : "切换模式", 11, WorkbenchUi.ACCENT);
+        pill.setBackground(WorkbenchUi.shape(c, WorkbenchUi.SCOPE_BG, 99));
+        TextView pillText = WorkbenchUi.text(c, compact ? "切换" : "切换模式", 12, WorkbenchUi.SCOPE_INK);
         pillText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         pill.addView(pillText);
-        ImageView arrow = WorkbenchUi.icon(c, WorkbenchIcon.Kind.NEXT, WorkbenchUi.ACCENT);
+        ImageView arrow = WorkbenchUi.icon(c, WorkbenchIcon.Kind.NEXT, WorkbenchUi.SCOPE_INK);
         LinearLayout.LayoutParams arrowLp = new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 12));
         arrowLp.leftMargin = WorkbenchUi.dp(c, 2);
         pill.addView(arrow, arrowLp);
         strip.addView(pill);
 
         strip.setOnClickListener(v -> d.runAfterDismiss(switchMode));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = WorkbenchUi.dp(c, 10);
-        d.body.addView(strip, lp);
+        parent.addView(strip, new LinearLayout.LayoutParams(-1, -2));
     }
 
-    private static Runnable heroCards(WorkbenchDialog d, List<StageMenuPresentation.Row> rows, boolean parallelMode, boolean hasApp, Actions actions) {
+    private static Runnable heroCards(WorkbenchDialog d, LinearLayout parent, List<StageMenuPresentation.Row> rows,
+                                      boolean customEditable, boolean parallelMode, boolean hasApp,
+                                      String fullscreenLabel, Actions actions, Runnable onFullscreenToggled) {
         if (rows.isEmpty()) return null;
         Context c = d.getContext();
+
+        if (customEditable) {
+            LinearLayout head = new LinearLayout(c);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            TextView label = WorkbenchUi.text(c, "常用快捷", 12, WorkbenchUi.MUTED_READABLE);
+            label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            head.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+
+            TextView editHint = WorkbenchUi.text(c, "长按可换 · 自定义", 12, WorkbenchUi.SCOPE_INK);
+            editHint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            editHint.setPadding(WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 2));
+            editHint.setBackground(WorkbenchUi.touch(c, 0, 8));
+            editHint.setFocusable(true);
+            editHint.setContentDescription("自定义主菜单顶部大卡");
+            editHint.setOnClickListener(v -> d.runAfterDismiss(actions::customizeMenu));
+            head.addView(editHint);
+
+            LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(-1, -2);
+            headLp.topMargin = WorkbenchUi.dp(c, 10);
+            headLp.bottomMargin = WorkbenchUi.dp(c, 5);
+            head.setPadding(WorkbenchUi.dp(c, 2), 0, WorkbenchUi.dp(c, 2), 0);
+            parent.addView(head, headLp);
+        }
+
         LinearLayout container = new LinearLayout(c);
         container.setBaselineAligned(false);
         LinearLayout.LayoutParams containerParams = new LinearLayout.LayoutParams(-1, -2);
-        containerParams.topMargin = WorkbenchUi.dp(c, 9);
+        if (!customEditable) containerParams.topMargin = WorkbenchUi.dp(c, 9);
         List<Runnable> fullscreenSyncs = new ArrayList<>();
 
         for (StageMenuPresentation.Row row : rows) {
@@ -694,24 +909,24 @@ final class StageMenu {
             topRow.setGravity(Gravity.CENTER_VERTICAL);
             ImageView icon = WorkbenchUi.icon(c, iconKind, row.iconColor());
             topRow.addView(icon, new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 17), WorkbenchUi.dp(c, 17)));
-            TextView title = WorkbenchUi.text(c, row.label, 13, row.labelColor());
+            TextView title = WorkbenchUi.text(c, row.label, 13.5f, row.labelColor());
             title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             title.setMaxLines(1);
-            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            title.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1);
             titleLp.leftMargin = WorkbenchUi.dp(c, 6);
             titleLp.rightMargin = WorkbenchUi.dp(c, 4);
             topRow.addView(title, titleLp);
 
-            TextView badge = WorkbenchUi.text(c, "", 10, row.badgeTextColor());
+            TextView badge = WorkbenchUi.text(c, "", 12, row.badgeTextColor());
             badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            badge.setPadding(WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 2));
+            badge.setPadding(WorkbenchUi.dp(c, 7), WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 7), WorkbenchUi.dp(c, 2));
             topRow.addView(badge);
             card.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
 
-            TextView subtitle = WorkbenchUi.text(c, "", 11, row.subtitleColor());
+            TextView subtitle = WorkbenchUi.text(c, "", 12, row.subtitleColor());
             subtitle.setMaxLines(1);
-            subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            subtitle.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
             subLp.topMargin = WorkbenchUi.dp(c, 5);
             card.addView(subtitle, subLp);
@@ -731,6 +946,13 @@ final class StageMenu {
                     views.bind(c, iconKind,
                             StageMenuPresentation.dockVisibleRow(actions.isDockVisible(), actions.isFullscreen(), parallelMode)
                                     .withSlotIndex(row.slotIndex), canLongPress);
+                });
+            } else if (row.command == StageMenuPresentation.Command.WORKSPACE_FULLSCREEN) {
+                // In-place fullscreen toggle (no menu dismissal), syncing dependent tiles & sliders immediately.
+                card.setOnClickListener(v -> {
+                    if (!hasApp && !actions.isFullscreen()) return;
+                    actions.setFullscreen(!actions.isFullscreen());
+                    if (onFullscreenToggled != null) onFullscreenToggled.run();
                 });
             } else if (row.enabled) {
                 if (row.command == StageMenuPresentation.Command.RAIL_ACTIVITY) {
@@ -774,10 +996,10 @@ final class StageMenu {
                 fullscreenSyncs.add(() -> views.bind(c, iconKind,
                         StageMenuPresentation.dockVisibleRow(actions.isDockVisible(), actions.isFullscreen(), parallelMode)
                                 .withSlotIndex(slotIndex), canLongPress));
-            } else if (row.command == StageMenuPresentation.Command.WORKSPACE_FULLSCREEN && canLongPress) {
+            } else if (row.command == StageMenuPresentation.Command.WORKSPACE_FULLSCREEN) {
                 int slotIndex = row.slotIndex;
                 fullscreenSyncs.add(() -> views.bind(c, iconKind,
-                        StageMenuPresentation.fullscreenRow(actions.isFullscreen(), hasApp, parallelMode)
+                        StageMenuPresentation.fullscreenRow(actions.isFullscreen(), hasApp, parallelMode, fullscreenLabel)
                                 .withSlotIndex(slotIndex), canLongPress));
             }
 
@@ -785,108 +1007,103 @@ final class StageMenu {
             if (container.getChildCount() > 0) cardParams.leftMargin = WorkbenchUi.dp(c, 8);
             container.addView(card, cardParams);
         }
-        d.body.addView(container, containerParams);
+        parent.addView(container, containerParams);
         if (fullscreenSyncs.isEmpty()) return null;
         return () -> { for (Runnable sync : fullscreenSyncs) sync.run(); };
     }
 
     @android.annotation.SuppressLint("ClickableViewAccessibility")
-    private static void stageDirectControls(WorkbenchDialog d, WorkspaceStyle initialStyle,
-                                            boolean supportsTopRail, boolean hasApp, boolean fullscreen, Actions actions,
-                                            Runnable onFullscreenSync) {
+    private static DirectStyleBinding stageDirectControls(WorkbenchDialog d, LinearLayout parent,
+                                                          WorkspaceStyle initialStyle,
+                                                          boolean supportsTopRail, boolean fullscreen,
+                                                          StageMenuPresentation.DirectTab initialDrawer,
+                                                          Actions actions, Runnable onFullscreenSync) {
         Context c = d.getContext();
+
+        // Compact dual trigger chips: keeps portrait phones single-screen until user expands.
+        LinearLayout triggerRow = new LinearLayout(c);
+        triggerRow.setBaselineAligned(false);
+        TriggerChip railTrigger = buildTriggerChip(c, StageMenuPresentation.DirectTab.RAIL, "应用栏调节");
+        TriggerChip primaryTrigger = buildTriggerChip(c, StageMenuPresentation.DirectTab.PRIMARY, "主窗调节");
+        triggerRow.addView(railTrigger.container, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams rightTrigLp = new LinearLayout.LayoutParams(0, -2, 1);
+        rightTrigLp.leftMargin = WorkbenchUi.dp(c, 8);
+        triggerRow.addView(primaryTrigger.container, rightTrigLp);
+        LinearLayout.LayoutParams trigRowLp = new LinearLayout.LayoutParams(-1, -2);
+        trigRowLp.topMargin = WorkbenchUi.dp(c, 8);
+        parent.addView(triggerRow, trigRowLp);
+
+        // Expandable live-control drawer container (uses frameless segmented tracks inside).
         LinearLayout box = WorkbenchUi.column(c);
         box.setPadding(WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 10));
         box.setBackground(WorkbenchUi.groupCard(c, 15));
 
-        LinearLayout tabBar = new LinearLayout(c);
-        tabBar.setBaselineAligned(false);
-        tabBar.setPadding(WorkbenchUi.dp(c, 3), WorkbenchUi.dp(c, 3), WorkbenchUi.dp(c, 3), WorkbenchUi.dp(c, 3));
-        android.graphics.drawable.GradientDrawable tabBarBg = WorkbenchUi.shape(c, 0x45000000, 11);
-        tabBarBg.setStroke(Math.max(1, WorkbenchUi.dp(c, .75f)), 0x16ffffff);
-        tabBar.setBackground(tabBarBg);
-        TabButton railTab = buildTabButton(c, StageMenuPresentation.DirectTab.RAIL);
-        TabButton primaryTab = buildTabButton(c, StageMenuPresentation.DirectTab.PRIMARY);
-        tabBar.addView(railTab.container, new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams rightTabLp = new LinearLayout.LayoutParams(0, -2, 1);
-        rightTabLp.leftMargin = WorkbenchUi.dp(c, 4);
-        tabBar.addView(primaryTab.container, rightTabLp);
-        box.addView(tabBar, new LinearLayout.LayoutParams(-1, -2));
-
         LinearLayout railPane = WorkbenchUi.column(c);
-        LinearLayout.LayoutParams paneLp = new LinearLayout.LayoutParams(-1, -2);
-        paneLp.topMargin = WorkbenchUi.dp(c, 10);
-
-        TextView posSummary = WorkbenchUi.text(c, "", 11, WorkbenchUi.INK);
+        TextView posSummary = WorkbenchUi.text(c, "", 12, WorkbenchUi.INK);
         posSummary.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        railPane.addView(sectionHeader(c, "方向", posSummary));
+        railPane.addView(sectionHeader(c, "位置", posSummary));
 
-        LinearLayout posGroup = new LinearLayout(c);
-        posGroup.setBaselineAligned(false);
+        LinearLayout posGroup = buildSegmentedTrack(c);
         LinearLayout.LayoutParams posGroupLp = new LinearLayout.LayoutParams(-1, -2);
         posGroupLp.topMargin = WorkbenchUi.dp(c, 6);
         railPane.addView(posGroup, posGroupLp);
 
-        LinearLayout cardRow = WorkbenchUi.column(c);
-        LinearLayout.LayoutParams cardRowLp = new LinearLayout.LayoutParams(-1, -2);
-        cardRowLp.topMargin = WorkbenchUi.dp(c, 10);
-        TextView cardSummary = WorkbenchUi.text(c, "", 11, WorkbenchUi.INK);
+        LinearLayout railSubContainer = WorkbenchUi.column(c);
+        LinearLayout.LayoutParams subContainerLp = new LinearLayout.LayoutParams(-1, -2);
+        subContainerLp.topMargin = WorkbenchUi.dp(c, 10);
+
+        TextView cardSummary = WorkbenchUi.text(c, "", 12, WorkbenchUi.INK);
         cardSummary.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        cardRow.addView(sectionHeader(c, "尺寸", cardSummary));
-        LinearLayout cardGroup = new LinearLayout(c);
-        cardGroup.setBaselineAligned(false);
+        railSubContainer.addView(sectionHeader(c, "样式与宽度", cardSummary));
+        LinearLayout cardGroup = buildSegmentedTrack(c);
         LinearLayout.LayoutParams cardGroupLp = new LinearLayout.LayoutParams(-1, -2);
         cardGroupLp.topMargin = WorkbenchUi.dp(c, 6);
-        cardRow.addView(cardGroup, cardGroupLp);
+        railSubContainer.addView(cardGroup, cardGroupLp);
 
         LinearLayout customDrawer = buildSliderDrawer(c);
         LinearLayout.LayoutParams customDrawerLp = new LinearLayout.LayoutParams(-1, -2);
-        customDrawerLp.topMargin = WorkbenchUi.dp(c, 7);
-        TextView customTitle = WorkbenchUi.text(c, "主窗 / 侧栏分隔", 11, WorkbenchUi.MUTED);
+        customDrawerLp.topMargin = WorkbenchUi.dp(c, 8);
+        TextView customTitle = WorkbenchUi.text(c, "主窗 / 应用栏分隔", 12, WorkbenchUi.MUTED_READABLE);
         customTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         TextView customValue = buildSliderValueView(c);
         TextView customReset = buildResetPill(c, "重置");
         customDrawer.addView(buildSliderHeader(c, customTitle, customValue, customReset));
         SeekBar customSlider = buildCompactSeekBar(c, "主窗与应用栏分隔");
-        customDrawer.addView(customSlider, new LinearLayout.LayoutParams(-1, WorkbenchUi.dp(c, 34)));
+        customDrawer.addView(customSlider, new LinearLayout.LayoutParams(-1, WorkbenchUi.dp(c, 36)));
         LinearLayout customEnds = new LinearLayout(c);
         customEnds.setPadding(WorkbenchUi.dp(c, 2), 0, WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 2));
-        TextView mainMore = WorkbenchUi.text(c, "主窗更大", 10, 0x99e0e4ea);
-        TextView railMore = WorkbenchUi.text(c, "应用栏更大", 10, 0x99e0e4ea);
+        TextView mainMore = WorkbenchUi.text(c, "主窗更大", 12, WorkbenchUi.MUTED_READABLE);
+        TextView railMore = WorkbenchUi.text(c, "应用栏更大", 12, WorkbenchUi.MUTED_READABLE);
         customEnds.addView(mainMore, new LinearLayout.LayoutParams(0, -2, 1));
         customEnds.addView(railMore);
         customDrawer.addView(customEnds);
-        cardRow.addView(customDrawer, customDrawerLp);
-        railPane.addView(cardRow, cardRowLp);
+        railSubContainer.addView(customDrawer, customDrawerLp);
 
         LinearLayout tiltRow = WorkbenchUi.column(c);
         LinearLayout.LayoutParams tiltRowLp = new LinearLayout.LayoutParams(-1, -2);
         tiltRowLp.topMargin = WorkbenchUi.dp(c, 10);
-        TextView tiltSummary = WorkbenchUi.text(c, "", 11, WorkbenchUi.INK);
+        TextView tiltSummary = WorkbenchUi.text(c, "", 12, WorkbenchUi.INK);
         tiltSummary.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        tiltRow.addView(sectionHeader(c, "倾斜角度", tiltSummary));
-        LinearLayout tiltGroup = new LinearLayout(c);
-        tiltGroup.setBaselineAligned(false);
+        tiltRow.addView(sectionHeader(c, "卡片视角", tiltSummary));
+        LinearLayout tiltGroup = buildSegmentedTrack(c);
         LinearLayout.LayoutParams tiltGroupLp = new LinearLayout.LayoutParams(-1, -2);
         tiltGroupLp.topMargin = WorkbenchUi.dp(c, 6);
         tiltRow.addView(tiltGroup, tiltGroupLp);
-        railPane.addView(tiltRow, tiltRowLp);
-        box.addView(railPane, paneLp);
+        railSubContainer.addView(tiltRow, tiltRowLp);
+        railPane.addView(railSubContainer, subContainerLp);
+        box.addView(railPane, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout primaryPane = WorkbenchUi.column(c);
-        LinearLayout.LayoutParams primaryPaneLp = new LinearLayout.LayoutParams(-1, -2);
-        primaryPaneLp.topMargin = WorkbenchUi.dp(c, 10);
-
-        TextView aspectSummary = WorkbenchUi.text(c, "", 11, WorkbenchUi.INK);
+        TextView aspectSummary = WorkbenchUi.text(c, "", 12, WorkbenchUi.INK);
         aspectSummary.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        primaryPane.addView(sectionHeader(c, "主窗比例", aspectSummary));
+        primaryPane.addView(sectionHeader(c, "画面比例", aspectSummary));
 
-        LinearLayout aspectGrid = WorkbenchUi.column(c);
-        LinearLayout.LayoutParams aspectGridLp = new LinearLayout.LayoutParams(-1, -2);
-        aspectGridLp.topMargin = WorkbenchUi.dp(c, 6);
-        primaryPane.addView(aspectGrid, aspectGridLp);
+        LinearLayout aspectTrack = buildSegmentedTrack(c);
+        LinearLayout.LayoutParams aspectTrackLp = new LinearLayout.LayoutParams(-1, -2);
+        aspectTrackLp.topMargin = WorkbenchUi.dp(c, 6);
+        primaryPane.addView(aspectTrack, aspectTrackLp);
 
-        TextView scaleSummary = WorkbenchUi.text(c, "", 11, WorkbenchUi.INK);
+        TextView scaleSummary = WorkbenchUi.text(c, "", 12, WorkbenchUi.INK);
         scaleSummary.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         LinearLayout scaleHeader = sectionHeader(c, "显示缩放", scaleSummary);
         LinearLayout.LayoutParams scaleHeadLp = new LinearLayout.LayoutParams(-1, -2);
@@ -896,55 +1113,55 @@ final class StageMenu {
         LinearLayout scaleDrawer = buildSliderDrawer(c);
         LinearLayout.LayoutParams scaleDrawerLp = new LinearLayout.LayoutParams(-1, -2);
         scaleDrawerLp.topMargin = WorkbenchUi.dp(c, 6);
-        TextView scaleTitle = WorkbenchUi.text(c, "纯显示缩放（不改应用分辨率）", 11, WorkbenchUi.MUTED);
+        TextView scaleHint = WorkbenchUi.text(c, "纯画面缩放（不改应用分辨率）", 12, WorkbenchUi.MUTED_READABLE);
         TextView scaleValue = buildSliderValueView(c);
         TextView scaleReset = buildResetPill(c, "100%");
-        scaleDrawer.addView(buildSliderHeader(c, scaleTitle, scaleValue, scaleReset));
+        scaleDrawer.addView(buildSliderHeader(c, scaleHint, scaleValue, scaleReset));
         SeekBar scaleSlider = buildCompactSeekBar(c, "主窗显示缩放");
         scaleSlider.setMax(40);
-        scaleDrawer.addView(scaleSlider, new LinearLayout.LayoutParams(-1, WorkbenchUi.dp(c, 34)));
+        scaleDrawer.addView(scaleSlider, new LinearLayout.LayoutParams(-1, WorkbenchUi.dp(c, 36)));
         primaryPane.addView(scaleDrawer, scaleDrawerLp);
-        box.addView(primaryPane, primaryPaneLp);
+        box.addView(primaryPane, new LinearLayout.LayoutParams(-1, -2));
 
         DirectStyleBinding binding = new DirectStyleBinding(
-                d, actions,
-                railTab, primaryTab, railPane, primaryPane,
-                posSummary, cardRow, cardSummary,
+                d, actions, initialDrawer,
+                railTrigger, primaryTrigger, box, railPane, primaryPane,
+                posSummary, railSubContainer, cardSummary,
                 customDrawer, customTitle, customValue, customReset, customSlider,
                 tiltRow, tiltSummary,
                 aspectSummary, scaleSummary,
-                scaleDrawer, scaleValue, scaleReset, scaleSlider,
-                hasApp, onFullscreenSync);
+                scaleDrawer, scaleHint, scaleValue, scaleReset, scaleSlider,
+                onFullscreenSync);
         d.body.setTag(R.id.stage_direct_style, binding);
 
-        railTab.container.setOnClickListener(v -> binding.selectTab(c, StageMenuPresentation.DirectTab.RAIL,
+        railTrigger.container.setOnClickListener(v -> binding.toggleDrawer(c, StageMenuPresentation.DirectTab.RAIL,
                 actions.currentStyle(), actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen()));
-        primaryTab.container.setOnClickListener(v -> binding.selectTab(c, StageMenuPresentation.DirectTab.PRIMARY,
+        primaryTrigger.container.setOnClickListener(v -> binding.toggleDrawer(c, StageMenuPresentation.DirectTab.PRIMARY,
                 actions.currentStyle(), actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen()));
 
         for (StageMenuPresentation.RailPosition pos : StageMenuPresentation.RailPosition.options()) {
             WorkbenchIcon.Kind iconKind = iconForRailPosition(pos);
             SegmentButton<StageMenuPresentation.RailPosition> btn = buildIconSegment(c, pos, iconKind, pos.shortLabel);
-            btn.container.setContentDescription("应用栏方向：" + pos.summaryLabel);
+            btn.container.setContentDescription("应用栏位置：" + pos.summaryLabel);
             btn.container.setOnClickListener(v -> {
                 actions.applyRailPosition(pos);
                 binding.sync(c, actions.currentStyle(), actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen());
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            if (posGroup.getChildCount() > 0) lp.leftMargin = WorkbenchUi.dp(c, 6);
+            if (posGroup.getChildCount() > 0) lp.leftMargin = WorkbenchUi.dp(c, 3);
             posGroup.addView(btn.container, lp);
             binding.posButtons.add(btn);
         }
 
         for (StageMenuPresentation.CardStyleOption opt : StageMenuPresentation.CardStyleOption.values()) {
             SegmentButton<StageMenuPresentation.CardStyleOption> btn = buildTextSegment(c, opt, opt.label);
-            btn.container.setContentDescription("应用栏尺寸：" + opt.label);
+            btn.container.setContentDescription("应用栏样式：" + opt.label);
             btn.container.setOnClickListener(v -> {
                 actions.applyCardMode(opt.mode);
                 binding.sync(c, actions.currentStyle(), actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen());
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            if (cardGroup.getChildCount() > 0) lp.leftMargin = WorkbenchUi.dp(c, 6);
+            if (cardGroup.getChildCount() > 0) lp.leftMargin = WorkbenchUi.dp(c, 3);
             cardGroup.addView(btn.container, lp);
             binding.cardButtons.add(btn);
         }
@@ -969,7 +1186,7 @@ final class StageMenu {
                 binding.dragPortrait = binding.portraitScene;
                 binding.dragCustomMin = binding.customMin;
                 binding.dragCustomMax = binding.customMax;
-                customDrawer.setBackground(WorkbenchUi.glass(c, 12));
+                customDrawer.setBackground(WorkbenchUi.menuPanel(c, 13));
                 d.setPreviewPeek(true, customDrawer);
             }
 
@@ -997,7 +1214,7 @@ final class StageMenu {
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {
                 boolean shouldCommit = binding.customDrag.onStopTracking();
-                customDrawer.setBackground(WorkbenchUi.field(c, 11));
+                customDrawer.setBackground(WorkbenchUi.field(c, 12));
                 d.setPreviewPeek(false, customDrawer);
                 if (!shouldCommit) {
                     actions.cancelStylePreview();
@@ -1012,46 +1229,28 @@ final class StageMenu {
         for (StageMenuPresentation.RailTiltOption opt : StageMenuPresentation.RailTiltOption.values()) {
             WorkbenchIcon.Kind iconKind = opt.flat ? WorkbenchIcon.Kind.RAIL_FLAT : WorkbenchIcon.Kind.RAIL_TILTED;
             SegmentButton<StageMenuPresentation.RailTiltOption> btn = buildInlineIconSegment(c, opt, iconKind, opt.label);
-            btn.container.setContentDescription("应用栏倾斜角度：" + opt.label);
+            btn.container.setContentDescription("应用栏卡片视角：" + opt.label);
             btn.container.setOnClickListener(v -> {
                 actions.applyFlatRail(opt.flat);
                 binding.sync(c, actions.currentStyle(), actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen());
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            if (tiltGroup.getChildCount() > 0) lp.leftMargin = WorkbenchUi.dp(c, 6);
+            if (tiltGroup.getChildCount() > 0) lp.leftMargin = WorkbenchUi.dp(c, 3);
             tiltGroup.addView(btn.container, lp);
             binding.tiltButtons.add(btn);
         }
 
-        StageMenuPresentation.AspectOption[] aspectOptions = StageMenuPresentation.AspectOption.values();
-        int columns = 3;
-        for (int rowStart = 0; rowStart < aspectOptions.length; rowStart += columns) {
-            LinearLayout row = new LinearLayout(c);
-            row.setBaselineAligned(false);
-            int rowEnd = Math.min(aspectOptions.length, rowStart + columns);
-            for (int i = rowStart; i < rowEnd; i++) {
-                StageMenuPresentation.AspectOption opt = aspectOptions[i];
-                SegmentButton<StageMenuPresentation.AspectOption> btn = buildTextSegment(c, opt, opt.label);
-                btn.container.setContentDescription("主窗比例：" + opt.summary);
-                btn.container.setOnClickListener(v -> {
-                    if (opt.fullscreen) {
-                        if (!actions.isFullscreen()) {
-                            actions.setFullscreen(true);
-                            binding.sync(c, actions.currentStyle(), actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen());
-                        }
-                        return;
-                    }
-                    actions.applyAspectRatio(opt.ratio);
-                    binding.sync(c, actions.currentStyle(), actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen());
-                });
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-                if (i > rowStart) lp.leftMargin = WorkbenchUi.dp(c, 6);
-                row.addView(btn.container, lp);
-                binding.aspectButtons.add(btn);
-            }
-            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
-            if (rowStart > 0) rowLp.topMargin = WorkbenchUi.dp(c, 6);
-            aspectGrid.addView(row, rowLp);
+        for (StageMenuPresentation.AspectOption opt : StageMenuPresentation.AspectOption.values()) {
+            SegmentButton<StageMenuPresentation.AspectOption> btn = buildTextSegment(c, opt, opt.label);
+            btn.container.setContentDescription("画面比例：" + opt.summary);
+            btn.container.setOnClickListener(v -> {
+                actions.applyAspectRatio(opt.ratio);
+                binding.sync(c, actions.currentStyle(), actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen());
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+            if (aspectTrack.getChildCount() > 0) lp.leftMargin = WorkbenchUi.dp(c, 3);
+            aspectTrack.addView(btn.container, lp);
+            binding.aspectButtons.add(btn);
         }
 
         scaleReset.setOnClickListener(v -> {
@@ -1068,7 +1267,7 @@ final class StageMenu {
             @Override
             public void onStartTrackingTouch(SeekBar seekBar) {
                 binding.scaleDrag.onStartTracking();
-                scaleDrawer.setBackground(WorkbenchUi.glass(c, 12));
+                scaleDrawer.setBackground(WorkbenchUi.menuPanel(c, 13));
                 d.setPreviewPeek(true, scaleDrawer);
             }
 
@@ -1091,7 +1290,7 @@ final class StageMenu {
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {
                 boolean shouldCommit = binding.scaleDrag.onStopTracking();
-                scaleDrawer.setBackground(WorkbenchUi.field(c, 11));
+                scaleDrawer.setBackground(WorkbenchUi.field(c, 12));
                 d.setPreviewPeek(false, scaleDrawer);
                 if (!shouldCommit) {
                     actions.cancelStylePreview();
@@ -1106,38 +1305,57 @@ final class StageMenu {
         binding.sync(c, initialStyle, supportsTopRail, actions.isPortraitScene(), fullscreen);
 
         LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(-1, -2);
-        boxLp.topMargin = WorkbenchUi.dp(c, 9);
-        d.body.addView(box, boxLp);
+        boxLp.topMargin = WorkbenchUi.dp(c, 7);
+        parent.addView(box, boxLp);
+        return binding;
     }
 
-    private static TabButton buildTabButton(Context c, StageMenuPresentation.DirectTab tab) {
+    private static TriggerChip buildTriggerChip(Context c, StageMenuPresentation.DirectTab tab, String titleText) {
         LinearLayout container = new LinearLayout(c);
-        container.setGravity(Gravity.CENTER);
-        container.setMinimumHeight(WorkbenchUi.dp(c, 32));
-        container.setPadding(WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 6));
+        container.setGravity(Gravity.CENTER_VERTICAL);
+        container.setPadding(WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 9), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 9));
         container.setFocusable(true);
-        container.setContentDescription(tab.label + "设置");
-        TextView title = WorkbenchUi.text(c, tab.label, 12, WorkbenchUi.INK);
+        container.setContentDescription(titleText + "，点按展开或收起");
+
+        LinearLayout words = WorkbenchUi.column(c);
+        TextView title = WorkbenchUi.text(c, titleText, 13, WorkbenchUi.INK);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setMaxLines(1);
-        container.addView(title);
-        TextView pill = WorkbenchUi.text(c, "", 10, WorkbenchUi.MUTED);
-        pill.setMaxLines(1);
-        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-2, -2);
-        pillLp.leftMargin = WorkbenchUi.dp(c, 5);
-        container.addView(pill, pillLp);
-        return new TabButton(tab, container, title, pill);
+        words.addView(title);
+
+        TextView summary = WorkbenchUi.text(c, "", 12, WorkbenchUi.MUTED_READABLE);
+        summary.setMaxLines(1);
+        summary.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams sumLp = new LinearLayout.LayoutParams(-1, -2);
+        sumLp.topMargin = WorkbenchUi.dp(c, 2);
+        words.addView(summary, sumLp);
+        container.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView arrow = WorkbenchUi.text(c, "▾", 13, WorkbenchUi.MUTED_READABLE);
+        LinearLayout.LayoutParams arrLp = new LinearLayout.LayoutParams(-2, -2);
+        arrLp.leftMargin = WorkbenchUi.dp(c, 6);
+        container.addView(arrow, arrLp);
+
+        return new TriggerChip(tab, container, title, summary, arrow);
+    }
+
+    private static LinearLayout buildSegmentedTrack(Context c) {
+        LinearLayout track = new LinearLayout(c);
+        track.setBaselineAligned(false);
+        track.setPadding(WorkbenchUi.dp(c, 3), WorkbenchUi.dp(c, 3), WorkbenchUi.dp(c, 3), WorkbenchUi.dp(c, 3));
+        track.setBackground(WorkbenchUi.segmentedTrack(c, 11));
+        return track;
     }
 
     private static LinearLayout buildSliderDrawer(Context c) {
         LinearLayout drawer = WorkbenchUi.column(c);
         drawer.setPadding(WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 4));
-        drawer.setBackground(WorkbenchUi.field(c, 11));
+        drawer.setBackground(WorkbenchUi.field(c, 12));
         return drawer;
     }
 
     private static TextView buildSliderValueView(Context c) {
-        TextView value = WorkbenchUi.text(c, "", 11, WorkbenchUi.INK);
+        TextView value = WorkbenchUi.text(c, "", 12, WorkbenchUi.INK);
         value.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         value.setFontFeatureSettings("tnum");
         value.setMaxLines(1);
@@ -1145,9 +1363,9 @@ final class StageMenu {
     }
 
     private static TextView buildResetPill(Context c, String label) {
-        TextView reset = WorkbenchUi.text(c, label, 10, WorkbenchUi.INK);
+        TextView reset = WorkbenchUi.text(c, label, 12, WorkbenchUi.INK);
         reset.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        reset.setPadding(WorkbenchUi.dp(c, 7), WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 7), WorkbenchUi.dp(c, 2));
+        reset.setPadding(WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 2));
         reset.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 99));
         reset.setFocusable(true);
         reset.setContentDescription("恢复默认" + label);
@@ -1158,7 +1376,7 @@ final class StageMenu {
         LinearLayout row = new LinearLayout(c);
         row.setGravity(Gravity.CENTER_VERTICAL);
         title.setMaxLines(1);
-        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(-2, -2);
         valLp.leftMargin = WorkbenchUi.dp(c, 6);
@@ -1181,12 +1399,12 @@ final class StageMenu {
     private static <T> SegmentButton<T> buildInlineIconSegment(Context c, T value, WorkbenchIcon.Kind iconKind, String text) {
         LinearLayout box = new LinearLayout(c);
         box.setGravity(Gravity.CENTER);
-        box.setMinimumHeight(WorkbenchUi.dp(c, 34));
+        box.setMinimumHeight(WorkbenchUi.dp(c, 36));
         box.setPadding(WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 6));
         box.setFocusable(true);
-        ImageView icon = WorkbenchUi.icon(c, iconKind, WorkbenchUi.MUTED);
+        ImageView icon = WorkbenchUi.icon(c, iconKind, WorkbenchUi.MUTED_READABLE);
         box.addView(icon, new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 15), WorkbenchUi.dp(c, 15)));
-        TextView label = WorkbenchUi.text(c, text, 11, WorkbenchUi.INK);
+        TextView label = WorkbenchUi.text(c, text, 12.5f, WorkbenchUi.INK);
         label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         label.setMaxLines(1);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
@@ -1195,25 +1413,146 @@ final class StageMenu {
         return new SegmentButton<>(value, box, icon, label, iconKind);
     }
 
-    private static void modeActionsBlock(WorkbenchDialog d, String heading, List<StageMenuPresentation.Row> rows, Actions actions) {
+    private static void modeActionsBlock(WorkbenchDialog d, LinearLayout parent, String heading,
+                                         List<StageMenuPresentation.Row> rows, Actions actions) {
         Context c = d.getContext();
         LinearLayout box = WorkbenchUi.column(c);
         box.setPadding(WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 10));
         box.setBackground(WorkbenchUi.groupCard(c, 15));
         box.addView(sectionHeader(c, heading, null));
-        addTwoColumnGrid(d, box, rows, actions, 7);
+        addTwoColumnGrid(d, box, rows, actions, 7, 0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = WorkbenchUi.dp(c, 9);
-        d.body.addView(box, lp);
+        parent.addView(box, lp);
     }
 
-    private static void quickActionGrid(WorkbenchDialog d, List<StageMenuPresentation.Row> rows, Actions actions) {
-        if (rows.isEmpty()) return;
-        addTwoColumnGrid(d, d.body, rows, actions, 9);
+    private static void currentWindowBlock(WorkbenchDialog d, LinearLayout parent, String appName,
+                                           List<StageMenuPresentation.Row> rows, boolean sliceCropped,
+                                           boolean compact, Actions actions) {
+        Context c = d.getContext();
+        if (!compact) {
+            String title = appName != null && !appName.isEmpty() ? "当前窗口 · " + appName : "当前窗口";
+            TextView sec = WorkbenchUi.text(c, title, 12, WorkbenchUi.MUTED_READABLE);
+            sec.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            sec.setMaxLines(1);
+            sec.setEllipsize(TextUtils.TruncateAt.END);
+            sec.setPadding(WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 5));
+            parent.addView(sec, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        LinearLayout strip = new LinearLayout(c);
+        strip.setBaselineAligned(false);
+        for (int i = 0; i < rows.size(); i++) {
+            StageMenuPresentation.Row row = rows.get(i);
+            boolean activeSlice = row.command == StageMenuPresentation.Command.SLICE_WINDOW && sliceCropped;
+            String label = activeSlice ? "调整裁切" : row.label;
+            LinearLayout btn = WorkbenchUi.column(c);
+            btn.setGravity(Gravity.CENTER);
+            btn.setMinimumHeight(WorkbenchUi.dp(c, compact ? 48 : 54));
+            btn.setPadding(WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 8));
+            btn.setBackground(WorkbenchUi.touchBorder(c,
+                    activeSlice ? WorkbenchUi.STATUS_ON_BG : WorkbenchUi.TILE,
+                    activeSlice ? 0x665ce0a0 : WorkbenchUi.LINE, 13));
+            btn.setFocusable(true);
+            btn.setContentDescription(label);
+            int fg = activeSlice ? WorkbenchUi.SUCCESS : WorkbenchUi.INK;
+            btn.addView(WorkbenchUi.icon(c, iconForCommand(row.command), activeSlice ? WorkbenchUi.SUCCESS : WorkbenchUi.ACCENT),
+                    new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 17), WorkbenchUi.dp(c, 17)));
+            TextView tv = WorkbenchUi.text(c, label, 12.5f, fg);
+            tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            tv.setGravity(Gravity.CENTER);
+            tv.setMaxLines(1);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(-1, -2);
+            tvLp.topMargin = WorkbenchUi.dp(c, 4);
+            btn.addView(tv, tvLp);
+            Runnable handler = handlerFor(row.command, actions);
+            btn.setOnClickListener(v -> d.runAfterDismiss(handler));
+
+            LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i > 0) cellLp.leftMargin = WorkbenchUi.dp(c, 7);
+            strip.addView(btn, cellLp);
+        }
+        parent.addView(strip, new LinearLayout.LayoutParams(-1, -2));
+
+        if (sliceCropped) {
+            LinearLayout restoreBar = new LinearLayout(c);
+            restoreBar.setGravity(Gravity.CENTER);
+            restoreBar.setMinimumHeight(WorkbenchUi.dp(c, 36));
+            restoreBar.setPadding(WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 6));
+            restoreBar.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.GROUP_CARD, WorkbenchUi.LINE, 11));
+            restoreBar.setFocusable(true);
+            restoreBar.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.COLLAPSE, WorkbenchUi.ACCENT),
+                    new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 15), WorkbenchUi.dp(c, 15)));
+            TextView lbl = WorkbenchUi.text(c, "还原完整窗口", 12.5f, WorkbenchUi.INK);
+            lbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            LinearLayout.LayoutParams lblLp = new LinearLayout.LayoutParams(-2, -2);
+            lblLp.leftMargin = WorkbenchUi.dp(c, 6);
+            restoreBar.addView(lbl, lblLp);
+            restoreBar.setOnClickListener(v -> d.runAfterDismiss(actions::restoreSlice));
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(-1, -2);
+            barLp.topMargin = WorkbenchUi.dp(c, 6);
+            parent.addView(restoreBar, barLp);
+        }
+    }
+
+    private static void workspaceGridBlock(WorkbenchDialog d, LinearLayout parent,
+                                           List<StageMenuPresentation.Row> rows,
+                                           StageMenuPresentation.Row moreEntry,
+                                           int shelfCount, boolean compact, Actions actions) {
+        Context c = d.getContext();
+        if (!compact) {
+            TextView sec = WorkbenchUi.text(c, "工作台", 12, WorkbenchUi.MUTED_READABLE);
+            sec.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            sec.setPadding(WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 5));
+            parent.addView(sec, new LinearLayout.LayoutParams(-1, -2));
+        }
+        addTwoColumnGrid(d, parent, rows, actions, compact ? 7 : 0, shelfCount);
+
+        // Dedicated full-width All Workspace Settings gateway.
+        LinearLayout moreBar = new LinearLayout(c);
+        moreBar.setGravity(Gravity.CENTER_VERTICAL);
+        moreBar.setMinimumHeight(WorkbenchUi.dp(c, compact ? 44 : 50));
+        moreBar.setPadding(WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 9), WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 9));
+        moreBar.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 14));
+        moreBar.setFocusable(true);
+        moreBar.setContentDescription(moreEntry.contentDescription(moreEntry.subtitle));
+
+        FrameLayout icoBox = new FrameLayout(c);
+        icoBox.setBackground(WorkbenchUi.shape(c, 0x18ffffff, 9));
+        icoBox.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.SLIDERS, WorkbenchUi.ACCENT),
+                new FrameLayout.LayoutParams(WorkbenchUi.dp(c, 16), WorkbenchUi.dp(c, 16), Gravity.CENTER));
+        moreBar.addView(icoBox, new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 30), WorkbenchUi.dp(c, 30)));
+
+        LinearLayout words = WorkbenchUi.column(c);
+        TextView title = WorkbenchUi.text(c, moreEntry.label, 14, WorkbenchUi.INK);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        title.setMaxLines(1);
+        words.addView(title);
+        if (moreEntry.subtitle != null && !moreEntry.subtitle.isEmpty()) {
+            TextView sub = WorkbenchUi.text(c, moreEntry.subtitle, 12, WorkbenchUi.MUTED_READABLE);
+            sub.setMaxLines(1);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
+            subLp.topMargin = WorkbenchUi.dp(c, 2);
+            words.addView(sub, subLp);
+        }
+        LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(0, -2, 1);
+        wLp.leftMargin = WorkbenchUi.dp(c, 10);
+        wLp.rightMargin = WorkbenchUi.dp(c, 6);
+        moreBar.addView(words, wLp);
+
+        moreBar.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.NEXT, WorkbenchUi.MUTED_READABLE),
+                new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 15), WorkbenchUi.dp(c, 15)));
+        moreBar.setOnClickListener(v -> d.runAfterDismiss(actions::moreSettings));
+
+        LinearLayout.LayoutParams moreLp = new LinearLayout.LayoutParams(-1, -2);
+        moreLp.topMargin = WorkbenchUi.dp(c, 8);
+        parent.addView(moreBar, moreLp);
     }
 
     private static void addTwoColumnGrid(WorkbenchDialog d, LinearLayout parent, List<StageMenuPresentation.Row> rows,
-                                         Actions actions, int topMarginDp) {
+                                         Actions actions, int topMarginDp, int shelfCount) {
         Context c = d.getContext();
         LinearLayout grid = WorkbenchUi.column(c);
         for (int i = 0; i < rows.size(); i += 2) {
@@ -1222,44 +1561,61 @@ final class StageMenu {
             LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(-1, -2);
             if (i > 0) lineLp.topMargin = WorkbenchUi.dp(c, 7);
             if (i + 1 == rows.size()) {
-                line.addView(quickTile(d, rows.get(i), actions), new LinearLayout.LayoutParams(-1, -2));
+                line.addView(quickTile(d, rows.get(i), actions, shelfCount), new LinearLayout.LayoutParams(-1, -2));
             } else {
                 for (int col = 0; col < 2; col++) {
                     LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(0, -2, 1);
                     if (col > 0) cellLp.leftMargin = WorkbenchUi.dp(c, 7);
-                    line.addView(quickTile(d, rows.get(i + col), actions), cellLp);
+                    line.addView(quickTile(d, rows.get(i + col), actions, shelfCount), cellLp);
                 }
             }
             grid.addView(line, lineLp);
         }
         LinearLayout.LayoutParams gridLp = new LinearLayout.LayoutParams(-1, -2);
-        gridLp.topMargin = WorkbenchUi.dp(c, topMarginDp);
+        if (topMarginDp > 0) gridLp.topMargin = WorkbenchUi.dp(c, topMarginDp);
         parent.addView(grid, gridLp);
     }
 
-    private static LinearLayout quickTile(WorkbenchDialog d, StageMenuPresentation.Row row, Actions actions) {
+    private static LinearLayout quickTile(WorkbenchDialog d, StageMenuPresentation.Row row,
+                                          Actions actions, int shelfCount) {
         Context c = d.getContext();
         LinearLayout tile = new LinearLayout(c);
         tile.setGravity(Gravity.CENTER_VERTICAL);
-        tile.setMinimumHeight(WorkbenchUi.dp(c, 46));
+        tile.setMinimumHeight(WorkbenchUi.dp(c, 50));
         tile.setPadding(WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 8));
-        tile.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 12));
+        tile.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 13));
         tile.setFocusable(true);
         tile.setContentDescription(row.contentDescription(row.subtitle));
 
-        tile.addView(WorkbenchUi.icon(c, iconForCommand(row.command), WorkbenchUi.ACCENT),
-                new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 17), WorkbenchUi.dp(c, 17)));
+        FrameLayout icoBox = new FrameLayout(c);
+        icoBox.setBackground(WorkbenchUi.shape(c, 0x16ffffff, 8));
+        icoBox.addView(WorkbenchUi.icon(c, iconForCommand(row.command), WorkbenchUi.ACCENT),
+                new FrameLayout.LayoutParams(WorkbenchUi.dp(c, 16), WorkbenchUi.dp(c, 16), Gravity.CENTER));
+        tile.addView(icoBox, new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 28), WorkbenchUi.dp(c, 28)));
 
         LinearLayout words = WorkbenchUi.column(c);
-        TextView label = WorkbenchUi.text(c, row.label, 13, WorkbenchUi.INK);
+        LinearLayout titleLine = new LinearLayout(c);
+        titleLine.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = WorkbenchUi.text(c, row.label, 13.5f, WorkbenchUi.INK);
         label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         label.setMaxLines(1);
-        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        words.addView(label);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        titleLine.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        if (row.command == StageMenuPresentation.Command.TRANSFER_SHELF && shelfCount > 0) {
+            TextView count = WorkbenchUi.text(c, String.valueOf(shelfCount), 12f, WorkbenchUi.SCOPE_INK);
+            count.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            count.setPadding(WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 1), WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 1));
+            count.setBackground(WorkbenchUi.shape(c, WorkbenchUi.SCOPE_BG, 99));
+            LinearLayout.LayoutParams cntLp = new LinearLayout.LayoutParams(-2, -2);
+            cntLp.leftMargin = WorkbenchUi.dp(c, 4);
+            titleLine.addView(count, cntLp);
+        }
+        words.addView(titleLine, new LinearLayout.LayoutParams(-1, -2));
+
         if (row.subtitle != null && !row.subtitle.isEmpty()) {
-            TextView sub = WorkbenchUi.text(c, row.subtitle, 10, WorkbenchUi.MUTED);
+            TextView sub = WorkbenchUi.text(c, row.subtitle, 12, WorkbenchUi.MUTED_READABLE);
             sub.setMaxLines(1);
-            sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
             subLp.topMargin = WorkbenchUi.dp(c, 1);
             words.addView(sub, subLp);
@@ -1276,7 +1632,7 @@ final class StageMenu {
     private static LinearLayout sectionHeader(Context c, String title, TextView trailing) {
         LinearLayout header = new LinearLayout(c);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView label = WorkbenchUi.text(c, title, 11, WorkbenchUi.MUTED);
+        TextView label = WorkbenchUi.text(c, title, 12, WorkbenchUi.MUTED_READABLE);
         label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         header.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         if (trailing != null) header.addView(trailing);
@@ -1286,11 +1642,11 @@ final class StageMenu {
     private static <T> SegmentButton<T> buildIconSegment(Context c, T value, WorkbenchIcon.Kind iconKind, String text) {
         LinearLayout box = WorkbenchUi.column(c);
         box.setGravity(Gravity.CENTER);
-        box.setPadding(WorkbenchUi.dp(c, 4), WorkbenchUi.dp(c, 7), WorkbenchUi.dp(c, 4), WorkbenchUi.dp(c, 7));
+        box.setPadding(WorkbenchUi.dp(c, 4), WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 4), WorkbenchUi.dp(c, 6));
         box.setFocusable(true);
-        ImageView icon = WorkbenchUi.icon(c, iconKind, WorkbenchUi.MUTED);
-        box.addView(icon, new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 18), WorkbenchUi.dp(c, 18)));
-        TextView label = WorkbenchUi.text(c, text, 11, WorkbenchUi.INK);
+        ImageView icon = WorkbenchUi.icon(c, iconKind, WorkbenchUi.MUTED_READABLE);
+        box.addView(icon, new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 16), WorkbenchUi.dp(c, 16)));
+        TextView label = WorkbenchUi.text(c, text, 12, WorkbenchUi.INK);
         label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         label.setGravity(Gravity.CENTER);
         label.setMaxLines(1);
@@ -1303,10 +1659,10 @@ final class StageMenu {
     private static <T> SegmentButton<T> buildTextSegment(Context c, T value, String text) {
         LinearLayout box = WorkbenchUi.column(c);
         box.setGravity(Gravity.CENTER);
-        box.setMinimumHeight(WorkbenchUi.dp(c, 34));
+        box.setMinimumHeight(WorkbenchUi.dp(c, 36));
         box.setPadding(WorkbenchUi.dp(c, 4), WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 4), WorkbenchUi.dp(c, 6));
         box.setFocusable(true);
-        TextView label = WorkbenchUi.text(c, text, 11, WorkbenchUi.INK);
+        TextView label = WorkbenchUi.text(c, text, 12.5f, WorkbenchUi.INK);
         label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         label.setGravity(Gravity.CENTER);
         label.setMaxLines(1);
@@ -1329,9 +1685,12 @@ final class StageMenu {
         switch (cmd) {
             case LAYOUT: return WorkbenchIcon.Kind.APPS;
             case SPLIT_CARD: return WorkbenchIcon.Kind.SPLIT;
+            case SLICE_WINDOW: return WorkbenchIcon.Kind.CROP_CAPTURE;
             case NEW_WINDOW: return WorkbenchIcon.Kind.PLUS;
             case PARALLEL_PAIR_AXIS:
-            case OPEN_CANVAS_LAYOUT: return WorkbenchIcon.Kind.LAYOUT_GRID;
+            case OPEN_CANVAS_LAYOUT:
+            case SCENE_PRESETS: return WorkbenchIcon.Kind.LAYOUT_GRID;
+            case TRANSFER_SHELF: return WorkbenchIcon.Kind.CLIPBOARD;
             case SPATIAL_SETTINGS: return WorkbenchIcon.Kind.SPATIAL_CANVAS;
             case DESKTOP_SETTINGS: return WorkbenchIcon.Kind.PC_DESKTOP;
             case HYPER_ARRANGE: return WorkbenchIcon.Kind.FREEFORM_WINDOWS;
@@ -1346,7 +1705,7 @@ final class StageMenu {
             case DOCK_VISIBLE: return WorkbenchIcon.Kind.DOCK_APPS;
             case APP_COMBINATIONS: return WorkbenchIcon.Kind.COLLECTION;
             case APPEARANCE: return WorkbenchIcon.Kind.APPEARANCE;
-            case MORE_SETTINGS: return WorkbenchIcon.Kind.MORE;
+            case MORE_SETTINGS: return WorkbenchIcon.Kind.SLIDERS;
             case DOCK_SETTINGS: return WorkbenchIcon.Kind.DOCK;
             case KEEP_SCREEN_ON: return WorkbenchIcon.Kind.SCREEN_ON;
             case POWER_OVERLAY: return WorkbenchIcon.Kind.LIVE;
@@ -1361,6 +1720,7 @@ final class StageMenu {
         switch (cmd) {
             case LAYOUT: return actions::freeform;
             case SPLIT_CARD: return actions::split;
+            case SLICE_WINDOW: return actions::editSlice;
             case NEW_WINDOW: return actions::newWindow;
             case PARALLEL_PAIR_AXIS: return actions::pairAxis;
             case SPATIAL_SETTINGS: return actions::spatialSettings;
@@ -1377,6 +1737,8 @@ final class StageMenu {
             case PIN_PARALLEL_MENUS: return () -> actions.setParallelMenusPinned(!actions.parallelMenusPinned());
             case DOCK_VISIBLE: return actions::toggleDockVisible;
             case APP_COMBINATIONS: return actions::combinations;
+            case SCENE_PRESETS: return actions::scenes;
+            case TRANSFER_SHELF: return actions::transferShelf;
             case APPEARANCE: return actions::appearance;
             case MORE_SETTINGS: return actions::moreSettings;
             case DOCK_SETTINGS: return actions::dock;
@@ -1389,23 +1751,16 @@ final class StageMenu {
         }
     }
 
-    private static void hairline(WorkbenchDialog d, int topMarginDp) {
-        Context c = d.getContext();
-        View line = new View(c);
-        line.setBackgroundColor(0x16ffffff);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Math.max(1, WorkbenchUi.dp(c, 1)));
-        lp.topMargin = WorkbenchUi.dp(c, topMarginDp);
-        d.body.addView(line, lp);
-    }
-
-    private static void styleFooterButton(Button button, int fill, int stroke, int textColor) {
+    private static void styleFooterButton(Button button, int fill, int stroke, int textColor, boolean compact) {
         Context c = button.getContext();
+        int heightPx = WorkbenchUi.dp(c, compact ? 38 : 42);
         button.setTextColor(textColor);
-        button.setMinHeight(WorkbenchUi.dp(c, 42));
-        button.setMinimumHeight(WorkbenchUi.dp(c, 42));
-        button.setBackground(WorkbenchUi.touchBorder(c, fill, stroke, 21));
+        button.setTextSize(compact ? 13f : 13.5f);
+        button.setMinHeight(heightPx);
+        button.setMinimumHeight(heightPx);
+        button.setBackground(WorkbenchUi.touchBorder(c, fill, stroke, heightPx / 2f));
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) button.getLayoutParams();
-        lp.height = WorkbenchUi.dp(c, 42);
+        lp.height = heightPx;
         button.setLayoutParams(lp);
     }
 }

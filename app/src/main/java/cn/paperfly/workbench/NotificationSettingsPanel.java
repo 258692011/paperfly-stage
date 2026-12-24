@@ -10,11 +10,13 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.provider.Settings;
 import android.view.View;
-import android.widget.Switch;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import cn.paperfly.workbench.model.NotificationTargets;
 import cn.paperfly.workbench.model.NotificationTargets.Target;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -31,13 +33,23 @@ final class NotificationSettingsPanel {
 
     NotificationSettingsPanel(Activity host, Map<Target, String> windows, NotificationTargets choices,
                               Consumer<NotificationTargets> save) {
+        this(host, null, windows, choices, save, null);
+    }
+
+    NotificationSettingsPanel(Activity host, View anchor, Map<Target, String> windows, NotificationTargets choices,
+                              Consumer<NotificationTargets> save, Runnable onBack) {
         this.host = host;
         this.windows = windows;
         this.choices = choices;
         this.save = save;
         listener = new ComponentName(host, WorkbenchNotificationListener.class);
         dialog = new WorkbenchDialog(host, "通知跳转",
-                "新消息会多一条静音通知。点「在工作台打开」回到已有窗口，原通知仍按系统方式打开。", 440).panelSurface();
+                "点「在工作台打开」直接回到已有窗口，原通知仍按系统方式打开", 440).panelSurface();
+        if (anchor != null) dialog.anchoredTo(anchor);
+        if (onBack != null) {
+            dialog.backAction("全部设置", onBack);
+            dialog.action("返回全部设置", false, () -> dialog.runAfterDismiss(onBack));
+        }
         refresh();
     }
 
@@ -48,43 +60,74 @@ final class NotificationSettingsPanel {
         boolean enabled = manager.areNotificationsEnabled();
         NotificationChannel channel = manager.getNotificationChannel(WorkbenchNotificationListener.CHANNEL);
         boolean blocked = channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE;
-        permission(access, "通知使用权", "允许工作台接收系统通知", this::accessSettings);
-        permission(enabled && !blocked, "发送通知", enabled && blocked ? "开启「在工作台打开」通知类别" : "允许显示跳转入口",
-                () -> postSettings(enabled && blocked));
-        note("系统会授予全部通知的访问权限。工作台只为勾选的应用提供入口，不解析或保存消息正文。");
-        dialog.divider();
-        if (windows.isEmpty()) note("先把需要的应用加入工作台。");
-        else note("每个应用只保留最新入口。同一应用有多个窗口时暂停跳转。");
+
+        LinearLayout permGroup = dialog.settingsGroup("系统权限", "两项均需开启");
+        dialog.settingsRow(permGroup,
+                access ? WorkbenchIcon.Kind.CHECK : WorkbenchIcon.Kind.SLIDERS,
+                "通知使用权",
+                access ? "已允许 · 仅响应下方勾选应用" : "允许工作台接收系统通知",
+                access ? "已允许" : "未开启",
+                access, true, true, false, this::accessSettings);
+        boolean postOk = enabled && !blocked;
+        dialog.settingsRow(permGroup,
+                postOk ? WorkbenchIcon.Kind.CHECK : WorkbenchIcon.Kind.SLIDERS,
+                "发送通知",
+                enabled && blocked ? "开启「在工作台打开」通知类别" : (postOk ? "已允许显示跳转入口" : "允许显示跳转入口"),
+                postOk ? "已允许" : "未开启",
+                postOk, true, false, false, () -> postSettings(enabled && blocked));
+        note("系统会授予全部通知访问权限，但工作台仅对已勾选应用提供静音入口，不解析或保存消息正文。");
+
+        LinearLayout appGroup = dialog.settingsGroup("启用通知跳转的应用", "按应用勾选");
+        List<AppOption> items = new ArrayList<>();
         for (Map.Entry<Target, String> entry : windows.entrySet()) {
             Target target = entry.getKey();
-            option(target, entry.getValue(), target.userId() == 0 ? "主应用" : "分身 · 用户 " + target.userId());
+            items.add(new AppOption(target, entry.getValue(),
+                    target.userId() == 0 ? "主应用" : "分身 · 用户 " + target.userId()));
         }
         for (Target target : choices.enabled()) {
-            if (!windows.containsKey(target)) option(target, target.packageName(),
-                    (target.userId() == 0 ? "主应用" : "分身 · 用户 " + target.userId()) + " · 未在工作台打开");
+            if (!windows.containsKey(target)) {
+                items.add(new AppOption(target, target.packageName(),
+                        (target.userId() == 0 ? "主应用" : "分身 · 用户 " + target.userId()) + " · 未在工作台打开"));
+            }
+        }
+        if (items.isEmpty()) {
+            TextView empty = WorkbenchUi.text(dialog.getContext(), "先把需要的应用加入工作台，即可在此勾选。", 13, WorkbenchUi.MUTED_READABLE);
+            empty.setPadding(WorkbenchUi.dp(host, 14), WorkbenchUi.dp(host, 14), WorkbenchUi.dp(host, 14), WorkbenchUi.dp(host, 14));
+            appGroup.addView(empty);
+        } else {
+            for (int i = 0; i < items.size(); i++) {
+                AppOption item = items.get(i);
+                boolean dividerBelow = i + 1 < items.size();
+                dialog.switchRowLive(appGroup, WorkbenchIcon.Kind.APPS, item.title, item.detail,
+                        choices.enabled().contains(item.target), true, dividerBelow,
+                        on -> on ? "已启用" : null,
+                        null,
+                        checked -> {
+                            choices = choices.with(item.target, checked);
+                            save.accept(choices);
+                        });
+            }
+            note("每个应用只保留最新入口；同一应用多开多个窗口时暂不跳转。");
         }
     }
 
-    private void option(Target target, String title, String detail) {
-        Switch toggle = dialog.switchRow(WorkbenchIcon.Kind.APPS, title, detail, choices.enabled().contains(target), null);
-        toggle.setOnCheckedChangeListener((button, enabled) -> {
-            choices = choices.with(target, enabled);
-            save.accept(choices);
-        });
+    private static final class AppOption {
+        final Target target;
+        final String title;
+        final String detail;
+        AppOption(Target target, String title, String detail) {
+            this.target = target;
+            this.title = title;
+            this.detail = detail;
+        }
     }
 
     private void note(String text) {
-        TextView label = WorkbenchUi.text(dialog.getContext(), text, 13, WorkbenchUi.MUTED);
-        int h = WorkbenchUi.dp(host, 12), v = WorkbenchUi.dp(host, 6);
-        label.setPadding(h, v, h, v);
+        TextView label = WorkbenchUi.text(dialog.getContext(), text, 12, WorkbenchUi.MUTED_READABLE);
+        label.setLineSpacing(0f, 1.2f);
+        int h = WorkbenchUi.dp(host, 6), v = WorkbenchUi.dp(host, 7);
+        label.setPadding(h, v, h, 0);
         dialog.body.addView(label);
-    }
-
-    private void permission(boolean enabled, String title, String hint, Runnable open) {
-        View row = WorkbenchUi.row(dialog.getContext(), enabled ? WorkbenchIcon.Kind.CHECK : WorkbenchIcon.Kind.SLIDERS,
-                title, enabled ? "已允许 · 管理权限" : hint, true, false);
-        dialog.body.addView(row);
-        row.setOnClickListener(v -> open.run());
     }
 
     private void accessSettings() {

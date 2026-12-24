@@ -76,6 +76,10 @@ final class StageExternalPresenter {
     private CompanionDeckView companionDeck;
     private View promptBanner;
     private WorkbenchDialog settingsDialog;
+    private boolean settingsPreferLocalPhone;
+    private View settingsAnchor;
+    private Runnable settingsOnBack;
+    private String settingsAppPkg;
 
     private ExternalDisplayPolicy.DisplayInfo connectedDisplay;
     private ExternalDisplayPolicy.Mode mode = ExternalDisplayPolicy.Mode.MIRROR;
@@ -246,6 +250,10 @@ final class StageExternalPresenter {
         if (companionDeck != null) {
             companionDeck.updateActiveApp(appName, prefs.appScalePreset(packageName));
         }
+        String nextPkg = packageName == null ? "" : packageName;
+        if (settingsDialog != null && settingsDialog.isShowing() && !nextPkg.equals(settingsAppPkg)) {
+            refreshOpenSettingsPanel();
+        }
     }
 
     void updateWorkspaceMode(WorkspaceMode workspaceMode) {
@@ -255,20 +263,47 @@ final class StageExternalPresenter {
     }
 
     void togglePrivacyCurtain() {
+        setPrivacyCurtain(!privacyCurtainEnabled);
+    }
+
+    void setPrivacyCurtain(boolean enabled) {
         if (presentation == null) return;
-        privacyCurtainEnabled = !privacyCurtainEnabled;
+        if (privacyCurtainEnabled == enabled && presentation.isPrivacyCurtainEnabled() == enabled) return;
+        privacyCurtainEnabled = enabled;
         presentation.setPrivacyCurtain(privacyCurtainEnabled);
         if (companionDeck != null) companionDeck.updatePrivacyCurtain(privacyCurtainEnabled);
+        if (settingsDialog != null && settingsDialog.isShowing()) {
+            ExternalDisplayPanel.syncPrivacyCurtain(settingsDialog, privacyCurtainEnabled);
+        }
         host.notice(privacyCurtainEnabled ? "已开启外屏隐私遮屏" : "已恢复外屏画面");
     }
 
+    private void refreshOpenSettingsPanel() {
+        if (settingsDialog == null || !settingsDialog.isShowing()) return;
+        boolean preferLocal = settingsPreferLocalPhone;
+        View savedAnchor = settingsAnchor;
+        Runnable savedOnBack = settingsOnBack;
+        settingsDialog.dismiss();
+        main.post(() -> {
+            if (host.isAlive()) showPanel(preferLocal, savedAnchor, savedOnBack);
+        });
+    }
+
     void showPanel(boolean preferLocalPhone) {
+        showPanel(preferLocalPhone, null, null);
+    }
+
+    void showPanel(boolean preferLocalPhone, View anchor, Runnable onBack) {
         if (monitor != null) monitor.refresh();
+        settingsPreferLocalPhone = preferLocalPhone;
+        settingsAnchor = anchor;
+        settingsOnBack = onBack;
         String appName = host.activeAppName();
-        String pkg = host.activeAppPackage();
+        final String targetPkg = host.activeAppPackage() == null ? "" : host.activeAppPackage();
+        settingsAppPkg = targetPkg;
         boolean privacyOn = presentation != null && presentation.isPrivacyCurtainEnabled();
         WorkbenchDialog dialog = ExternalDisplayPanel.create(
-                activity, connectedDisplay, mode, prefs, appName, prefs.appScalePreset(pkg), privacyOn,
+                activity, anchor, connectedDisplay, mode, prefs, appName, prefs.appScalePreset(targetPkg), privacyOn,
                 new ExternalDisplayPanel.Actions() {
                     @Override public void onSelectMode(ExternalDisplayPolicy.Mode selectedMode) {
                         prefs.setPreferredMode(selectedMode);
@@ -302,7 +337,7 @@ final class StageExternalPresenter {
                     }
 
                     @Override public void onSelectActiveAppScale(ExternalDisplayPolicy.AppScalePreset preset) {
-                        applyActiveAppScale(preset);
+                        applyActiveAppScale(targetPkg, preset);
                     }
 
                     @Override public void onSelectAspectMode(ExternalDisplayPolicy.AspectMode aspectMode) {
@@ -325,6 +360,10 @@ final class StageExternalPresenter {
                         togglePrivacyCurtain();
                     }
 
+                    @Override public void onSetPrivacyCurtain(boolean enabled) {
+                        setPrivacyCurtain(enabled);
+                    }
+
                     @Override public void onToggleCapFourK(boolean enabled) {
                         prefs.setCapFourKCanvas(enabled);
                         if (isActive()) host.onStageMetricsChanged(true);
@@ -341,19 +380,24 @@ final class StageExternalPresenter {
                     @Override public void onTogglePromptOnConnect(boolean enabled) {
                         prefs.setPromptOnConnect(enabled);
                     }
-                });
+                }, onBack);
         settingsDialog = dialog;
         host.showDialog(dialog, preferLocalPhone);
     }
 
     private void applyActiveAppScale(ExternalDisplayPolicy.AppScalePreset preset) {
-        String pkg = host.activeAppPackage();
+        applyActiveAppScale(host.activeAppPackage(), preset);
+    }
+
+    private void applyActiveAppScale(String pkg, ExternalDisplayPolicy.AppScalePreset preset) {
         if (pkg == null || pkg.isEmpty()) {
             host.notice("请先打开应用后再调整独立缩放");
             return;
         }
         prefs.setAppScalePreset(pkg, preset);
-        updateActiveApp(host.activeAppName(), pkg);
+        if (pkg.equals(host.activeAppPackage())) {
+            updateActiveApp(host.activeAppName(), pkg);
+        }
         host.onAppScaleChanged(pkg);
         host.notice("已调整当前应用外屏缩放：" + preset.label);
     }
@@ -395,7 +439,14 @@ final class StageExternalPresenter {
                 companionDeck.updateDisplayInfo(stageDisplayInfo(next, stageWidth, stageHeight),
                         prefs.touchpadSensitivity(), prefs.naturalScroll());
             }
+            if (settingsDialog != null && settingsDialog.isShowing() && (changedDisplay || changedMetrics)) {
+                refreshOpenSettingsPanel();
+            }
             return;
+        }
+        if (settingsDialog != null && settingsDialog.isShowing()
+                && (previous == null || previous.displayId != next.displayId)) {
+            refreshOpenSettingsPanel();
         }
         if (host.isForeground() && prefs.promptOnConnect() && promptedDisplayId != next.displayId) {
             promptedDisplayId = next.displayId;
