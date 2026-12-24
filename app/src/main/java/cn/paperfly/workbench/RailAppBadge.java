@@ -14,6 +14,7 @@ final class RailAppBadge extends FrameLayout {
     private final TextView count;
     private final View pinnedDot;
     private String name="";
+    private int memberCount=-1;
     private boolean paused,deferred,pinnedActive;
     RailAppBadge(Context context){
         super(context);setClipChildren(false);
@@ -33,7 +34,18 @@ final class RailAppBadge extends FrameLayout {
         addView(pinnedDot,dotLp);
         setElevation(dp(2));setFocusable(true);
     }
-    void describe(String name,int members){this.name=name;updateDescription();setTooltipText(name);count.setVisibility(members>1?VISIBLE:GONE);if(members>1)count.setText(Integer.toString(members));}
+    void describe(String name,int members){
+        boolean first=memberCount<0;
+        if(memberCount!=members){
+            memberCount=members;
+            count.setVisibility(members>1?VISIBLE:GONE);
+            if(members>1)count.setText(Integer.toString(members));
+        }
+        if(!first&&java.util.Objects.equals(this.name,name))return;
+        this.name=name;
+        updateDescription();
+        setTooltipText(name);
+    }
     void setPausedDescription(boolean value){if(paused==value)return;paused=value;updateDescription();}
     void setDeferredDescription(boolean value){if(deferred==value)return;deferred=value;updateDescription();}
     void setPinnedActive(boolean value){

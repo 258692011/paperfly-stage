@@ -6,6 +6,13 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class RailFramePreviewTest {
+    @Test public void prefetchSkipsInvalidAndRecentlyUpdatedFrames(){
+        assertFalse(RailFramePreview.stationary(0L,100_000_000L));
+        assertFalse(RailFramePreview.stationary(101_000_000L,100_000_000L));
+        assertFalse(RailFramePreview.stationary(31_000_000L,100_000_000L));
+        assertTrue(RailFramePreview.stationary(30_000_000L,100_000_000L));
+    }
+
     @Test public void allZeroTransparentReadbackIsRejected() {
         assertFalse(RailFramePreview.hasReadablePixels(240, 512, (x, y) -> 0));
     }

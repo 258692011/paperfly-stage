@@ -4,6 +4,38 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class WindowLoadQueueTest {
+    @Test public void cancellingANewPriorityCannotReviveThePriorTap(){
+        WindowLoadQueue<String> q=new WindowLoadQueue<>();
+        q.interaction(100);q.add("a");q.add("b");q.confirmTap("a");
+        q.prioritize("missing");q.prioritize("a");
+        assertEquals(0,q.nextDelayMs(120));
+        q.prioritize("b");q.cancel("b",140);
+        assertNull(q.next(599));
+        assertEquals("a",q.next(600));
+    }
+
+    @Test public void confirmedPaneLeadsSiblingsAndOnlyItSkipsTapCooldown(){
+        WindowLoadQueue<String> q=new WindowLoadQueue<>();
+        q.interaction(100);q.add("other");q.add("target");q.add("sibling");
+        q.prioritize("sibling");q.confirmTap("target");
+        assertEquals(0,q.nextDelayMs(160));assertEquals("target",q.next(160));
+        q.opened("target",170,true);q.frame("target",171);
+        assertEquals(249,q.nextDelayMs(351));assertNull(q.next(599));
+        assertEquals("sibling",q.next(600));
+    }
+    @Test public void tapNeverPreemptsLaunchOrItsFirstFrameSettle(){
+        WindowLoadQueue<String> q=new WindowLoadQueue<>();q.add("a");q.add("b");
+        q.next(0);q.interaction(50);q.confirmTap("b");
+        assertNull(q.next(80));q.opened("a",90);assertNull(q.next(100));q.frame("a",110);
+        q.interaction(1000);q.confirmTap("b");
+        assertEquals(10,q.nextDelayMs(1000));assertNull(q.next(1009));assertEquals("b",q.next(1010));
+    }
+    @Test public void furtherGestureOrCancellationRevokesShortcut(){
+        WindowLoadQueue<String> q=new WindowLoadQueue<>();
+        q.add("a");q.add("b");q.interaction(50);q.confirmTap("a");q.interaction(90);
+        assertNull(q.next(150));q.confirmTap("a");q.cancel("a",180);
+        assertNull(q.next(589));assertEquals("b",q.next(590));
+    }
     @Test public void reusedTaskWaitsForFrameThenUsesShortSettle(){
         WindowLoadQueue<String> q=new WindowLoadQueue<>();q.add("warm");q.add("cold");q.add("next");
         q.next(0);q.opened("warm",20,true);assertNull(q.next(1000));

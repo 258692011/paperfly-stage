@@ -47,5 +47,6 @@ interface IWorkbenchService {
     // ID 39 was used by NAS 1.4.11-1.4.13. Keep it reserved.
     boolean setGlobalCornerGesture(boolean three, boolean pinch, IBinder owner) = 40;
     boolean setGlobalPinchGesture(boolean three, boolean corner, boolean globalCorner, IBinder owner) = 41;
+    Bundle releaseEmptyLiveWindow(int displayId, IBinder session) = 42;
     void destroy() = 16777114;
 }

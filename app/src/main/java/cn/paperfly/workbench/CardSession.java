@@ -9,17 +9,47 @@ final class CardSession {
     private final Map<Integer,String> bindings=new LinkedHashMap<>();
     private WorkspaceDefinition cached;
     private int revision,cachedRevision=-1;
-    private final Map<String,WorkspaceCard> componentCards=new HashMap<>();
+    private static final class WindowSlot {
+        final int id;
+        int slot=-1,representative;
+        WindowSlot(int id){this.id=id;}
+    }
+    private final Map<String,WindowSlot> windowSlots=new LinkedHashMap<>();
     private final List<WorkspaceCard> activeCache=new ArrayList<>();
+    private int primaryId=-1;
     private void ensure(){
         WorkspaceDefinition value=draft==null?null:draft.snapshot();if(value==cached&&revision==cachedRevision)return;
-        cached=value;cachedRevision=revision;componentCards.clear();activeCache.clear();if(value==null)return;
-        for(WorkspaceCard card:value.cards){boolean available=false;for(AppTarget app:card.apps){componentCards.put(app.id,card);available|=bindings.containsValue(app.id);}if(available)activeCache.add(card);}
+        if(revision!=cachedRevision){
+            windowSlots.clear();
+            for(Map.Entry<Integer,String> entry:bindings.entrySet())
+                windowSlots.putIfAbsent(entry.getValue(),new WindowSlot(entry.getKey()));
+            cachedRevision=revision;
+        }else{
+            for(WindowSlot window:windowSlots.values())window.slot=-1;
+        }
+        cached=value;activeCache.clear();primaryId=-1;
+        if(value==null)return;
+        for(WorkspaceCard card:value.cards){
+            WindowSlot first=null;
+            for(AppTarget app:card.apps){
+                WindowSlot window=windowSlots.get(app.id);
+                if(window==null)continue;
+                if(first==null)first=window;
+                window.slot=activeCache.size();
+                window.representative=first.id;
+            }
+            if(first!=null)activeCache.add(card);
+        }
+        if(activeCache.isEmpty())return;
+        WindowSlot focused=windowSlots.get(activeCache.get(0).focusedWindowId);
+        if(focused!=null)primaryId=focused.id;
+        // Missing focus falls back in binding order. The rail representative uses card order.
+        else for(WindowSlot window:windowSlots.values())if(window.slot==0){primaryId=window.id;break;}
     }
     void bind(WorkspaceDraft draft){this.draft=draft;bindings.clear();revision++;}
     void add(int id,String component){bindings.put(id,component.contains("/")?new AppTarget(component).id:component);revision++;}
     void add(int id,AppTarget target){bindings.put(id,target.id);revision++;}
-    WorkspaceCard card(int id){ensure();return componentCards.get(bindings.get(id));}
+    WorkspaceCard card(int id){int slot=slotOf(id);return slot<0?null:activeCache.get(slot);}
     private List<WorkspaceCard> active(){ensure();return activeCache;}
     int size(){return active().size();}
     List<String> activeCardIds(){
@@ -27,25 +57,25 @@ final class CardSession {
         for(WorkspaceCard card:active())ids.add(card.id);
         return ids;
     }
-    int slotOf(int id){WorkspaceCard card=card(id);return card==null?-1:active().indexOf(card);}
+    private WindowSlot window(int id){ensure();return windowSlots.get(bindings.get(id));}
+    int slotOf(int id){WindowSlot window=window(id);return window==null?-1:window.slot;}
     boolean primaryCard(int id){return slotOf(id)==0;}
     int representative(int id){
-        WorkspaceCard card=card(id);if(card==null)return -1;
-        for(AppTarget app:card.apps)for(Map.Entry<Integer,String> binding:bindings.entrySet())if(binding.getValue().equals(app.id))return binding.getKey();
-        return -1;
+        WindowSlot window=window(id);
+        return window==null||window.slot<0?-1:window.representative;
     }
-    int primary(){
-        List<WorkspaceCard> cards=active();if(cards.isEmpty())return -1;WorkspaceCard card=cards.get(0);
-        for(Map.Entry<Integer,String> b:bindings.entrySet())if(b.getValue().equals(card.focusedWindowId))return b.getKey();
-        for(Map.Entry<Integer,String> b:bindings.entrySet())if(card.apps.stream().anyMatch(a->a.id.equals(b.getValue())))return b.getKey();
-        return -1;
-    }
+    int primary(){ensure();return primaryId;}
     boolean select(int id){
         WorkspaceCard card=card(id);if(card==null)return false;
-        List<WorkspaceCard> cards=new ArrayList<>(draft.snapshot().cards);int from=cards.indexOf(card);
-        boolean changed=from!=0||!card.focusedWindowId.equals(bindings.get(id));
-        cards.set(from,card.withFocus(bindings.get(id)));
-        if(from!=0)Collections.swap(cards,0,from);draft.replace(draft.snapshot().withCards(cards));return changed;
+        WorkspaceDefinition current=draft.snapshot();
+        String selected=bindings.get(id);
+        boolean focusChanged=!card.focusedWindowId.equals(selected);
+        // A missing card may precede the first active slot in the draft.
+        if(!focusChanged&&current.cards.get(0)==card)return false;
+        List<WorkspaceCard> cards=new ArrayList<>(current.cards);int from=cards.indexOf(card);
+        if(focusChanged)cards.set(from,card.withFocus(selected));
+        if(from!=0)Collections.swap(cards,0,from);
+        draft.replace(current.withCards(cards));return true;
     }
     void remove(int id){String component=bindings.remove(id);revision++;if(component!=null)draft.removeWindow(component);}
     boolean moveSide(int id,int delta){

@@ -370,105 +370,152 @@ public final class LiveTaskHandoffTest {
         return new LiveTaskHandoff(new LiveTaskCompat(manager, 34), tx, mover, fakePackageResolver(), logger);
     }
 
-    @Test public void verifiedStageAndAppAreOrderedTogetherWithoutExtraTaskQueries() throws Exception {
+    @Test public void verifiedStageAndAppAreOrderedTogetherWithoutPreHideOrExtraTaskQueries() throws Exception {
         FakeToken stage = new FakeToken("stage");
         runStageHandoff(stage, stage, 0, true);
         assertEquals(List.of("setHidden:app:false", "setFocusable:app:true",
                 "reorder:stage:true", "reorder:app:true"), APPLIED_OPS);
+        assertFalse(APPLIED_OPS.contains("setHidden:app:true"));
     }
 
-    private TaskHandoff.ForegroundResult transitionHandoff(ScriptedTaskManager manager,
-            boolean replaceBeforeMove, boolean replaceAfterMove) throws Exception {
-        return transitionHandoff(manager, replaceBeforeMove, replaceAfterMove, true);
-    }
-
-    private TaskHandoff.ForegroundResult transitionHandoff(ScriptedTaskManager manager,
-            boolean replaceBeforeMove, boolean replaceAfterMove, boolean stageVisible) throws Exception {
+    @Test public void visiblePhysicalHandoffNeverPreHidesOrStartsCustomTransition() throws Exception {
+        TransitionOrganizer.acceptTransition = true;
         RecordingLogger logger = new RecordingLogger();
         LiveTaskTransaction tx = new LiveTaskTransaction(FakeToken.class, ReorderCapableTransaction.class,
                 TransitionOrganizer.class, FakeBinder.class, FakeRect.class, FakeRect::new, logger,
                 FakeWindowManager.class);
+        ScriptedTaskManager manager = new ScriptedTaskManager();
         FakeToken app = new FakeToken("original");
-        FakeToken replacement = new FakeToken("replacement");
         FakeRootTaskInfo stage = root(19, 0, 0, new FakeToken("stage"), "host");
-        stage.visible = stageVisible;
+        stage.visible = true;
         manager.enqueue(stage, root(642, 18, 0, app, "app"));
-        manager.enqueue(stage, root(642, 18, 0, replaceBeforeMove ? replacement : app, "app"));
-        manager.enqueue(stage, root(642, 0, 0, replaceAfterMove ? replacement : app, "app"));
+        manager.enqueue(stage, root(642, 18, 0, app, "app"));
+        manager.enqueue(stage, root(642, 0, 0, app, "app"));
         manager.enqueue(root(642, 0, 0, app, "app"));
-        LiveTaskHandoff backend = newBackend(manager, tx, id -> {
-            assertFalse(replaceBeforeMove || replaceAfterMove);
-            return true;
-        }, logger);
-        return LiveTaskHandoff.openOnPhysicalDisplay(18, 0, "app", 642, app, Collections.emptySet(),
-                backend, r -> r.id == 19);
-    }
+        LiveTaskHandoff backend = newBackend(manager, tx, id -> true, logger);
 
-    @Test public void acceptedTransitionSubmitsRevealAndOrderExactlyOnce() throws Exception {
-        TransitionOrganizer.acceptTransition = true;
-        assertTrue(transitionHandoff(new ScriptedTaskManager(), false, false).broughtToFront);
-        assertEquals(1, TransitionOrganizer.transitionCount);
-        assertEquals(List.of("setHidden:original:true", "transition:" + FakeWindowManager.TRANSIT_CHANGE,
-                "setHidden:original:false", "setFocusable:original:true",
-                "reorder:stage:true", "reorder:original:true"), APPLIED_OPS);
-    }
+        TaskHandoff.ForegroundResult result = LiveTaskHandoff.openOnPhysicalDisplay(
+                18, 0, "app", 642, app, Collections.emptySet(), backend, r -> r.id == 19);
 
-    @Test public void invisibleStageSkipsPreHideAndTransition() throws Exception {
-        TransitionOrganizer.acceptTransition = true;
-        assertTrue(transitionHandoff(new ScriptedTaskManager(), false, false, false).broughtToFront);
+        assertTrue(result.broughtToFront);
         assertEquals(0, TransitionOrganizer.transitionCount);
+        assertEquals(4, manager.rootQueryCount);
         assertEquals(List.of("setHidden:original:false", "setFocusable:original:true",
-                "reorder:original:true"), APPLIED_OPS);
-    }
-
-    @Test public void transitionRejectionFallsBackToVisibleAtomicOrder() throws Exception {
-        ScriptedTaskManager manager = new ScriptedTaskManager();
-        assertTrue(transitionHandoff(manager, false, false).broughtToFront);
-        assertEquals(1, TransitionOrganizer.transitionCount);
-        assertEquals(4, manager.rootQueryCount);
-        assertEquals(List.of("setHidden:original:true", "setHidden:original:false",
-                "setFocusable:original:true", "reorder:stage:true", "reorder:original:true"), APPLIED_OPS);
-    }
-
-    @Test public void rejectedPreHideRestoresBeforeUsingOriginalVisibleMove() throws Exception {
-        TransitionOrganizer.rejectHide = true;
-        ScriptedTaskManager manager = new ScriptedTaskManager();
-        assertTrue(transitionHandoff(manager, false, false).broughtToFront);
-        assertEquals(4, manager.rootQueryCount);
-        assertEquals(List.of("setHidden:original:true", "setHidden:original:false",
-                "setHidden:original:false", "setFocusable:original:true",
                 "reorder:stage:true", "reorder:original:true"), APPLIED_OPS);
     }
 
-    @Test public void amSuccessCannotMaskFailedVisibilityRestore() throws Exception {
-        TransitionOrganizer.rejectShow = true;
-        TaskHandoff.ForegroundResult result = transitionHandoff(new ScriptedTaskManager(), false, false);
-        assertTrue(result.movedToMain);
-        assertFalse(result.broughtToFront);
-        assertNotNull(result.failure);
-        assertEquals(3, Collections.frequency(APPLIED_OPS, "setHidden:original:false"));
-    }
-
-    @Test public void preMoveReplacementUndoesOnlyTheOriginalHide() {
+    private static LiveTaskCompat.Root stageRoot(int id, FakeToken token, boolean visible, boolean focused)
+            throws Exception {
         ScriptedTaskManager manager = new ScriptedTaskManager();
-        assertThrows(IllegalStateException.class, () -> transitionHandoff(manager, true, false));
-        assertTrue(manager.moved.isEmpty());
-        assertEquals(List.of("setHidden:original:true", "setHidden:original:false"), APPLIED_OPS);
+        FakeRootTaskInfo info = root(id, 0, 0, token, "cn.paperfly.workbench");
+        info.visible = visible;
+        info.isFocused = focused;
+        manager.enqueue(info);
+        return new LiveTaskCompat(manager, 34).roots().get(0);
     }
 
-    @Test public void moveFailureUndoesTheHideWithoutRaisingStage() {
+    @Test public void bringHostStageToFrontReturnsImmediatelyWhenStageAlreadyVisibleAndFocused() throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        FakeToken token = new FakeToken("stage");
+        List<Integer> amMoves = new ArrayList<>();
+        LiveTaskCompat.Root front = stageRoot(19, token, true, true);
+
+        assertTrue(LiveTaskHandoff.bringHostStageToFront(19, token,
+                reorderTx(logger), amMoves::add, () -> front, logger, ms -> {}));
+        assertTrue(APPLIED_OPS.isEmpty());
+        assertTrue(amMoves.isEmpty());
+    }
+
+    @Test public void bringHostStageToFrontVerifiesWctResultAndFallsBackToAmWhenIgnored() throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        FakeToken token = new FakeToken("stage");
+        LiveTaskCompat.Root hidden = stageRoot(19, token, false, false);
+        LiveTaskCompat.Root front = stageRoot(19, token, true, true);
+
+        // Case 1: WCT brings Stage visible+focused on bounded check -> succeeds without AM.
+        Queue<LiveTaskCompat.Root> wctSuccessStates = new ArrayDeque<>(List.of(hidden, hidden, front));
+        List<Integer> amMoves = new ArrayList<>();
+        assertTrue(LiveTaskHandoff.bringHostStageToFront(19, token,
+                reorderTx(logger), amMoves::add, wctSuccessStates::poll, logger, ms -> {}));
+        assertEquals(List.of("setHidden:stage:false", "setFocusable:stage:true", "reorder:stage:true"), APPLIED_OPS);
+        assertTrue(amMoves.isEmpty());
+
+        // Case 2: WCT returns normally but Stage stays hidden -> falls back to AM and verifies result.
+        APPLIED_OPS.clear();
+        Queue<LiveTaskCompat.Root> wctIgnoredStates = new ArrayDeque<>(
+                List.of(hidden, hidden, hidden, hidden, hidden, front));
+        assertTrue(LiveTaskHandoff.bringHostStageToFront(19, token,
+                reorderTx(logger), amMoves::add, wctIgnoredStates::poll, logger, ms -> {}));
+        assertEquals(List.of(19), amMoves);
+
+        // Case 3: Both WCT and AM leave Stage hidden -> returns false so caller falls back to MainActivity.
+        APPLIED_OPS.clear();
+        amMoves.clear();
+        assertFalse(LiveTaskHandoff.bringHostStageToFront(19, token,
+                reorderTx(logger), amMoves::add, () -> hidden, logger, ms -> {}));
+        assertEquals(List.of(19), amMoves);
+    }
+
+    @Test public void bringHostStageToFrontAbortsWithoutAmWhenStageDisappearsOrTokenChanges() throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        FakeToken token = new FakeToken("stage");
+        LiveTaskCompat.Root hidden = stageRoot(19, token, false, false);
+        List<Integer> amMoves = new ArrayList<>();
+
+        // Missing before WCT.
+        assertFalse(LiveTaskHandoff.bringHostStageToFront(19, token,
+                reorderTx(logger), amMoves::add, () -> null, logger, ms -> {}));
+        assertTrue(APPLIED_OPS.isEmpty());
+        assertTrue(amMoves.isEmpty());
+
+        // Disappears/token replaced after WCT -> must NOT invoke AM fallback on stale taskId.
+        Queue<LiveTaskCompat.Root> disappearedAfterWct = new ArrayDeque<>();
+        disappearedAfterWct.add(hidden);
+        assertFalse(LiveTaskHandoff.bringHostStageToFront(19, token,
+                reorderTx(logger), amMoves::add, disappearedAfterWct::poll, logger, ms -> {}));
+        assertTrue(amMoves.isEmpty());
+
+        // Invalid taskId or missing verifier.
+        assertFalse(LiveTaskHandoff.bringHostStageToFront(-1, token,
+                reorderTx(logger), amMoves::add, () -> hidden, logger, ms -> {}));
+        assertFalse(LiveTaskHandoff.bringHostStageToFront(19, token,
+                reorderTx(logger), amMoves::add, null, logger, ms -> {}));
+    }
+
+    @Test public void verifiedVisibleFocusedReorderDoesNotRequestASecondTransition() throws Exception {
+        assertEquals(List.of(), foregroundMoves(true, true, true, true));
+        assertEquals(List.of(642), foregroundMoves(true, true, false, true));
+        assertEquals(List.of(642), foregroundMoves(true, true, true, false));
+        assertEquals(List.of(642), foregroundMoves(true, true, false, false));
+    }
+
+    @Test public void missingStageOrUnsupportedReorderKeepsForegroundFallback() throws Exception {
+        assertEquals(List.of(642), foregroundMoves(false, true, true, true));
+        assertEquals(List.of(642), foregroundMoves(true, false, true, true));
+    }
+
+    private List<Integer> foregroundMoves(boolean withStage, boolean canReorder,
+            boolean visible, boolean focused) throws Exception {
+        RecordingLogger logger = new RecordingLogger();
         ScriptedTaskManager manager = new ScriptedTaskManager();
-        manager.moveError = new SecurityException("move rejected");
-        assertThrows(InvocationTargetException.class, () -> transitionHandoff(manager, false, false));
-        assertEquals(List.of("setHidden:original:true", "setHidden:original:false"), APPLIED_OPS);
-    }
-
-    @Test public void postMoveReplacementPreservesRecoveryAndUndoesOnlyTheOriginalHide() throws Exception {
-        TaskHandoff.ForegroundResult result = transitionHandoff(new ScriptedTaskManager(), false, true);
-        assertTrue(result.movedToMain);
-        assertFalse(result.broughtToFront);
-        assertEquals("original", ((FakeToken) result.task.token).id);
-        assertEquals(List.of("setHidden:original:true", "setHidden:original:false"), APPLIED_OPS);
+        FakeToken app = new FakeToken("app");
+        FakeRootTaskInfo stage = root(19, 0, 0, new FakeToken("stage"), "host");
+        FakeRootTaskInfo source = root(642, 18, 0, app, "app");
+        FakeRootTaskInfo current = root(642, 0, 0, app, "app");
+        current.visible = visible;
+        current.isFocused = focused;
+        manager.enqueue(stage, source);
+        manager.enqueue(stage, source);
+        manager.enqueue(stage, root(642, 0, 0, app, "app"));
+        manager.enqueue(current);
+        List<Integer> amMoves = new ArrayList<>();
+        LiveTaskTransaction tx = canReorder ? reorderTx(logger) : noReorderTx(logger);
+        LiveTaskHandoff backend = newBackend(manager, tx, amMoves::add, logger);
+        TaskHandoff.ForegroundResult result = LiveTaskHandoff.openOnPhysicalDisplay(
+                18, 0, "app", 642, app, Collections.emptySet(), backend, r -> withStage && r.id == 19);
+        assertTrue(result.broughtToFront);
+        assertEquals(4, manager.rootQueryCount);
+        return amMoves;
     }
 
     @Test public void hiddenReplacedOrDifferentUserStageIsNeverRaised() throws Exception {

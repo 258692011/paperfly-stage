@@ -8,14 +8,13 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
-import android.widget.SeekBar;
 import android.widget.TextView;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
 import cn.paperfly.workbench.model.WorkspaceStyle;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-/** Streamlined background & fine-tuning panel; quick rail position, card size, and aspect ratio live on StageMenu. */
+/** Streamlined background & IME panel; rail and primary window controls live directly on StageMenu. */
 final class WorkspaceStylePanel {
     static final class ImeCompatUi {
         final String imePackage;
@@ -53,10 +52,9 @@ final class WorkspaceStylePanel {
 
     static void show(Activity activity, WorkspaceStyle value, boolean parallel, ImeCompatUi imeCompat,
                      Consumer<Dialog> show, BiConsumer<WorkspaceStyle, Boolean> apply, Runnable image) {
-        boolean stageMode = !parallel;
         WorkbenchDialog dialog = new WorkbenchDialog(activity,
-                stageMode ? "背景与微调" : "背景与输入法",
-                stageMode ? "背景壁纸、侧栏宽度、主窗缩放与输入法宽度兼容" : "选择工作台背景颜色、壁纸与输入法宽度兼容",
+                "背景与输入法",
+                "选择工作台背景颜色、壁纸与输入法宽度兼容",
                 460);
         Context c = dialog.getContext();
         LinearLayout box = dialog.body;
@@ -69,27 +67,6 @@ final class WorkspaceStylePanel {
                 value.wallpaperBackground ? "当前：桌面壁纸 · 虚化"
                         : value.backgroundUri.isEmpty() ? "当前：颜色背景" : "当前：自选图片",
                 true, false, image);
-
-        final WorkbenchUi.Choices railPose;
-        final SeekBar widthSlider;
-        final int initialWidthProgress;
-        final SeekBar scaleSlider;
-        if (stageMode) {
-            WorkbenchUi.section(box, "左右侧栏预览");
-            railPose = new WorkbenchUi.Choices(c, new String[]{"立体", "平面"}, value.flatRail ? 1 : 0);
-            railPose.setContentDescription("左右侧栏预览");
-            box.addView(railPose);
-            WorkbenchUi.section(box, "台前调度微调");
-            widthSlider = WorkbenchUi.slider(c, box, "侧栏宽度", value.landscapeRailDp, 70, 260, " dp");
-            initialWidthProgress = widthSlider.getProgress();
-            WorkbenchUi.space(box, 10);
-            scaleSlider = WorkbenchUi.slider(c, box, "主窗显示缩放", Math.round(value.primaryScale * 100), 60, 100, "%");
-        } else {
-            railPose = null;
-            widthSlider = null;
-            initialWidthProgress = 0;
-            scaleSlider = null;
-        }
 
         final WorkbenchUi.Choices imeChoices;
         if (imeCompat != null && !imeCompat.imePackage.isEmpty()) {
@@ -121,34 +98,22 @@ final class WorkspaceStylePanel {
         dialog.action("取消", false, dialog::dismiss);
         dialog.action("应用", true, () -> {
             int selected = backgrounds.selected;
-            int rail = widthSlider == null || widthSlider.getProgress() == initialWidthProgress
-                    ? value.landscapeRailDp : widthSlider.getProgress() + 70;
-            float primaryScale = scaleSlider == null ? value.primaryScale : (scaleSlider.getProgress() + 60) / 100f;
             int[] colors = selected < 2
                     ? new int[]{value.backgroundStart, value.backgroundMiddle, value.backgroundEnd}
                     : PALETTES[selected - 2];
             ImeWidthCompatChoice nextImeChoice = imeChoices == null ? null : imeChoiceAt(imeChoices.selected());
             boolean imeChoiceChanged = imeCompat != null && nextImeChoice != null && nextImeChoice != imeCompat.currentChoice;
-            boolean flatRail = railPose == null ? value.flatRail : railPose.selected() == 1;
-            boolean styleUnchanged = flatRail == value.flatRail && selected == 0 && rail == value.landscapeRailDp
-                    && Math.abs(primaryScale - value.primaryScale) < .001f;
-            if (styleUnchanged) {
+            if (selected == 0) {
                 dialog.runAfterDismiss(() -> {
                     if (imeChoiceChanged && imeCompat.applyChoice != null) imeCompat.applyChoice.accept(nextImeChoice, null);
                     else apply.accept(value, parallel);
                 });
                 return;
             }
-            WorkspaceStyle changed = new WorkspaceStyle(
+            WorkspaceStyle changed = value.withBackground(
                     colors[0], colors[1], colors[2],
-                    rail == value.landscapeRailDp ? value.portraitRailDp : Math.max(70, Math.round(rail * .59f)),
-                    rail,
-                    rail == value.landscapeRailDp ? value.maxRailFraction : Math.max(.35f, value.maxRailFraction),
-                    value.railRight, value.cardMode, primaryScale,
-                    selected == 0 ? value.backgroundUri : "",
-                    value.aspectRatio,
-                    selected == 1 || (selected == 0 && value.wallpaperBackground),
-                    value.phonePortraitEdge, value.railHidden, value.railEdge, flatRail);
+                    "",
+                    selected == 1);
             dialog.runAfterDismiss(() -> {
                 if (imeChoiceChanged && imeCompat.applyChoice != null) {
                     imeCompat.applyChoice.accept(nextImeChoice, () -> apply.accept(changed, parallel));
