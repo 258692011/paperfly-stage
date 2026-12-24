@@ -17,6 +17,9 @@ Keep your active apps live in a side or top card rail so you can see them at a g
   <a href="https://github.com/businiaoyo/paperfly-stage/releases/latest">
     <img src="https://img.shields.io/github/downloads/businiaoyo/paperfly-stage/total?style=flat-square&label=Downloads&color=2563eb" alt="Total Downloads" />
   </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MITNC--1.0-dc2626?style=flat-square" alt="License: MITNC-1.0" />
+  </a>
 </p>
 
 <p>
@@ -230,3 +233,11 @@ The built APK is output to `app/build/outputs/apk/debug/app-debug.apk`.
 | [`StageLayout.java`](app/src/main/java/cn/paperfly/workbench/StageLayout.java) · [`CardSession.java`](app/src/main/java/cn/paperfly/workbench/CardSession.java) | Workspace geometry rules (side rail / phone top rail / split-screen), card ownership, focus, merging, and splitting |
 | [`WorkbenchService.java`](app/src/main/java/cn/paperfly/workbench/WorkbenchService.java) | Virtual display lifecycle management, task ownership verification, and ordered input dispatch |
 | [`third_party/libadb-android-bc`](third_party/libadb-android-bc/UPSTREAM.md) | On-device Wireless ADB pairing, connection, and protocol unit tests (including upstream version and license notices) |
+
+---
+
+## License
+
+First-party source code and documentation in this repository are licensed under the **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)** (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`), a source-available license (not OSI Open Source). Anyone other than an Excluded Party defined in the license (Anthropic, its affiliates, and its automated systems) may freely use, copy, modify, distribute, and sell the Work under MIT-style terms.
+
+Third-party components under `third_party/` and `app/src/main/assets/` remain under their respective original open-source licenses (such as Apache-2.0, BSD-3-Clause, and MIT).
