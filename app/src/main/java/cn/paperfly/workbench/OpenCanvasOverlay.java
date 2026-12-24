@@ -25,8 +25,8 @@ import java.util.function.Consumer;
  * - Clean live peeking edges (subtle 1dp rim only — no dark scrim covering live app content);
  * - Up to 2 simultaneous slim DividerHandles (vertical & horizontal) matching OPPO's 2-app,
  *   3-column, 2+1 T-stack, 2D 2+1, and 3-full layouts, including seam dividers on expanded windows;
- * - Top-center three-dot GrabberPill on each visible window (frosted micro-pill with crisp dots
- *   distinguishing focused vs unfocused windows; tap for menu, drag to float & swap slots);
+ * - Top-center bare three-dot GrabberPill on each visible window (crisp neutral dots with focus
+ *   opacity hierarchy; tap for menu, drag to float & swap slots);
  * - Panoramic Overview header + per-window tap targets & close buttons;
  * - Visual slot replacement picker when adding a 4th app onto a full 3-app canvas.
  *

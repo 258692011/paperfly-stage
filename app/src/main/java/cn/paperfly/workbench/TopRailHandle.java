@@ -7,7 +7,7 @@ import android.view.MotionEvent;
 import android.view.View;
 
 /**
- * Refined frosted three-dot menu handle at the top-center of the main app area
+ * Minimalist bare three-dot menu handle at the top-center of the main app area
  * when Stage uses a horizontal (top or bottom) rail. Shares {@link WindowHandleRenderer}
  * so its visual matches tiled, ribbon, canvas, and spatial window handles.
  */

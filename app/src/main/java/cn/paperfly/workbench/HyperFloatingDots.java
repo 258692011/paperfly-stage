@@ -9,9 +9,8 @@ import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 
 /**
- * Refined iPadOS / HyperOS-style three-dot floating handle centred at the top of a ribbon window.
- * Renders a compact frosted micro-pill with crisp dots via {@link WindowHandleRenderer}
- * so it remains legible on both bright and dark apps without obstructing content.
+ * Refined iPadOS / HyperOS-style bare three-dot floating handle centred at the top of a ribbon window.
+ * Renders three clean neutral-gray dots via {@link WindowHandleRenderer} without any capsule box.
  */
 @SuppressLint("ViewConstructor")
 final class HyperFloatingDots extends View {
