@@ -137,6 +137,12 @@ final class StageChromePolicy {
         return fingerX > middle || (fingerX == middle && currentlyRight);
     }
 
+    // On OPPO, Smart Sidebar can claim inward swipes beyond its visible edge strip.
+    // Keep the 4.5 dp handle centered about 22 dp in, inside the same 28 dp target.
+    static int sidebarBarMarginDp(String manufacturer, boolean right) {
+        return right && "OPPO".equalsIgnoreCase(manufacturer) ? 20 : 3;
+    }
+
     // Distances are in dp, velocity is positive in the direction of the current gesture.
     private static final float DETENT_DP = 20f;
     private static final float RELEASE_DP = 14f;

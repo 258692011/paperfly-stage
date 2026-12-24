@@ -55,7 +55,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
     }
 
     private static final float EDGE_BAR_WIDTH_DP = 4.5f;
-    private static final int EDGE_MARGIN_DP = 3;
     private static final int EDGE_HIT_W_DP = 28;
     private static final int EDGE_HIT_H_DP = 64;
     private static final int CAPSULE_BTN_DP = 36;
@@ -66,6 +65,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
     private final Listener listener;
     private final int touchSlop;
     private final float density;
+    private final int leftBarMarginPx, rightBarMarginPx;
     private final float slideDistancePx;
     private int capsuleHeightPx;
     private final int longPressMs;
@@ -116,6 +116,8 @@ final class WorkbenchFloatingHub extends FrameLayout {
         super(context);
         this.listener = listener;
         density = getResources().getDisplayMetrics().density;
+        leftBarMarginPx = dp(StageChromePolicy.sidebarBarMarginDp(android.os.Build.MANUFACTURER, false));
+        rightBarMarginPx = dp(StageChromePolicy.sidebarBarMarginDp(android.os.Build.MANUFACTURER, true));
         // Only the margin between bar and capsule lies between the leading edge and the screen.
         slideDistancePx = dp(EDGE_HIT_W_DP) + dp(SIDE_MARGIN_DP) + dp(CAPSULE_BTN_DP) + 2 * dp(4);
         this.pendingSingleTap = () -> {
@@ -835,7 +837,8 @@ final class WorkbenchFloatingHub extends FrameLayout {
             // release point, otherwise the first snap frame goes back against the drag.
             float shift = capsule.getVisibility() == VISIBLE
                     ? capsule.getLeft() + capsule.getRight() - row.getWidth()
-                    : (nextRight ? -1f : 1f) * (row.getWidth() - 2 * dp(EDGE_MARGIN_DP) - EDGE_BAR_WIDTH_DP * density);
+                    : (nextRight ? -1f : 1f) * (row.getWidth() - leftBarMarginPx - rightBarMarginPx
+                            - EDGE_BAR_WIDTH_DP * density);
             setTranslationX(getTranslationX() + shift);
         }
         config = config.withPosition(nextRight, nextFrac);
@@ -866,19 +869,19 @@ final class WorkbenchFloatingHub extends FrameLayout {
         }
 
         @Override protected void onDraw(Canvas canvas) {
-            float d = getResources().getDisplayMetrics().density;
+            float d = density;
             float grow = edgeHeld ? 1.65f : pressed ? 1f : 0f;
             float stretch = Math.max(grow, pullProgress);
             float barW = (EDGE_BAR_WIDTH_DP + 1.8f * stretch) * d;
             float barH = (48f + 9f * stretch) * d;
             float cy = getHeight() * 0.5f;
             float inwardShift = pullProgress * 4.5f * d;
+            float haloPad = (1.35f + 0.35f * stretch) * d;
             float left = config.dockedRight
-                    ? (getWidth() - dp(EDGE_MARGIN_DP) - barW - inwardShift)
-                    : (dp(EDGE_MARGIN_DP) + inwardShift);
+                    ? Math.max(haloPad, getWidth() - rightBarMarginPx - barW - inwardShift)
+                    : leftBarMarginPx + inwardShift;
             haloPaint.setColor(pullReady ? 0xb40a0e14 : pressed ? 0x990a0e14 : 0x780a0e14);
             barPaint.setColor(pullReady ? 0xffffffff : pressed ? 0xf8ffffff : 0xeef5f7fa);
-            float haloPad = (1.35f + 0.35f * stretch) * d;
             canvas.drawRoundRect(left - haloPad, cy - barH * 0.5f - haloPad,
                     left + barW + haloPad, cy + barH * 0.5f + haloPad,
                     (barW + haloPad * 2f) * 0.5f, (barW + haloPad * 2f) * 0.5f, haloPaint);

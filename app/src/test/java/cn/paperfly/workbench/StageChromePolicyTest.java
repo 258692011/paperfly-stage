@@ -375,6 +375,15 @@ public final class StageChromePolicyTest {
     }
 
     @Test
+    public void oppoRightHandleClearsSmartSidebarWithoutMovingOtherEdges() {
+        assertEquals(20, StageChromePolicy.sidebarBarMarginDp("OPPO", true));
+        assertEquals(20, StageChromePolicy.sidebarBarMarginDp("oppo", true));
+        assertEquals(3, StageChromePolicy.sidebarBarMarginDp("OPPO", false));
+        assertEquals(3, StageChromePolicy.sidebarBarMarginDp("Other", true));
+        assertEquals(3, StageChromePolicy.sidebarBarMarginDp(null, false));
+    }
+
+    @Test
     public void dockingTracksFingerAcrossMidpointRegardlessOfMenuWidth() {
         for (boolean right : new boolean[]{false, true}) {
             assertFalse(StageChromePolicy.sidebarDockRight(499f, 1000f, right));
