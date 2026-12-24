@@ -37,7 +37,17 @@ final class WorkbenchFloatingHub extends FrameLayout {
         void onOpenEditor(View anchor);
         void onPositionChanged(boolean dockedRight, float verticalFraction);
         void onExpandedChanged(boolean expanded);
+        default void onExpandInput() {}
         default void onBoundsChanged() {}
+    }
+
+    interface QuickNavHost {
+        boolean canScrub();
+        boolean canFoldOverview();
+        boolean onScrubStart(float anchorCenterX, float anchorTopY, float anchorBottomY, float startFingerX);
+        void onScrubMove(float localX, float rawY);
+        void onScrubEnd(boolean commit);
+        void onDoubleTap();
     }
 
     private static final int EDGE_HIT_W_DP = 24;
@@ -58,28 +68,46 @@ final class WorkbenchFloatingHub extends FrameLayout {
     private final LinearLayout capsule;
     private final LinearLayout restorePill;
     private final TextView restoreLabel;
+    private final LinearLayout imeExpandPill;
 
     private FloatingHubConfig config = FloatingHubConfig.DEFAULT;
+    private QuickNavHost quickNavHost;
     private boolean expanded;
     private boolean restoreVisible;
     private boolean restoreOnly;
+    private boolean imeExpandVisible;
     private int insetTopPx, insetBottomPx, insetLeftPx, insetRightPx;
 
     private boolean dragging;
     private boolean containerDragging;
     private boolean dragMoved;
     private boolean longPressFired;
+    private boolean scrubbing;
+    private boolean awaitingSecondTap;
     private float downRawX, downRawY, startTx, startTy;
     private final int[] hitLoc = new int[2];
+    private final int[] parentLoc = new int[2];
     private final Rect scratchExcl = new Rect();
     private final Rect lastNotifiedExcl = new Rect();
     private final Runnable longPressTask;
+    private final Runnable pendingSingleTap;
 
     WorkbenchFloatingHub(Context context, Listener listener) {
         super(context);
         this.listener = listener;
+        this.pendingSingleTap = () -> {
+            if (!awaitingSecondTap) return;
+            awaitingSecondTap = false;
+            setExpanded(!expanded);
+        };
         this.longPressTask = () -> {
             if (!dragMoved && !restoreOnly) {
+                if (!expanded && quickNavHost != null && quickNavHost.canScrub() && startQuickNavScrub()) {
+                    longPressFired = true;
+                    scrubbing = true;
+                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    return;
+                }
                 longPressFired = true;
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                 this.listener.onOpenEditor(anchorView());
@@ -125,8 +153,68 @@ final class WorkbenchFloatingHub extends FrameLayout {
         restorePill.addView(restoreLabel, lblLp);
         restorePill.setOnClickListener(v -> listener.onRestoreLayout());
 
+        imeExpandPill = new LinearLayout(context);
+        imeExpandPill.setOrientation(LinearLayout.HORIZONTAL);
+        imeExpandPill.setGravity(Gravity.CENTER_VERTICAL);
+        imeExpandPill.setBackground(WorkbenchUi.touch(context, WorkbenchUi.ACCENT, 18));
+        imeExpandPill.setElevation(dp(10));
+        imeExpandPill.setPadding(dp(10), dp(7), dp(12), dp(7));
+        imeExpandPill.setFocusable(true);
+        imeExpandPill.setContentDescription("临时展开当前输入窗口");
+        ImageView expandIcon = WorkbenchUi.icon(context, WorkbenchIcon.Kind.RESIZE, WorkbenchUi.ON_ACCENT);
+        imeExpandPill.addView(expandIcon, new LinearLayout.LayoutParams(dp(15), dp(15)));
+        TextView expandLabel = WorkbenchUi.text(context, "展开输入", 12, WorkbenchUi.ON_ACCENT);
+        expandLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        expandLabel.setSingleLine(true);
+        LinearLayout.LayoutParams expandLblLp = new LinearLayout.LayoutParams(-2, -2);
+        expandLblLp.leftMargin = dp(5);
+        imeExpandPill.addView(expandLabel, expandLblLp);
+        imeExpandPill.setOnClickListener(v -> listener.onExpandInput());
+
         addView(row, new LayoutParams(-2, -2));
         rebuildLayout();
+    }
+
+    void setQuickNavHost(QuickNavHost host) {
+        this.quickNavHost = host;
+    }
+
+    void setImeExpandVisible(boolean visible) {
+        if (imeExpandVisible == visible) return;
+        imeExpandVisible = visible;
+        rebuildLayout();
+        if (!dragging) snapToConfig(false);
+    }
+
+    void finishScrubFromHost() {
+        removeCallbacks(longPressTask);
+        removeCallbacks(pendingSingleTap);
+        awaitingSecondTap = false;
+        if (scrubbing) {
+            scrubbing = false;
+            longPressFired = false;
+            edgeBar.pressed = false;
+            edgeBar.invalidate();
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+        }
+    }
+
+    @Override public void setVisibility(int visibility) {
+        if (visibility != VISIBLE) finishScrubFromHost();
+        super.setVisibility(visibility);
+    }
+
+    private boolean startQuickNavScrub() {
+        ViewParent parent = getParent();
+        if (!(parent instanceof View) || quickNavHost == null) return false;
+        View host = (View) parent;
+        host.getLocationOnScreen(parentLoc);
+        edgeBar.getLocationOnScreen(hitLoc);
+        float anchorCenterX = (hitLoc[0] - parentLoc[0]) + edgeBar.getWidth() * 0.5f;
+        float anchorTopY = hitLoc[1] - parentLoc[1];
+        float anchorBottomY = anchorTopY + edgeBar.getHeight();
+        float localFingerX = downRawX - parentLoc[0];
+        return quickNavHost.onScrubStart(anchorCenterX, anchorTopY, anchorBottomY, localFingerX);
     }
 
     static WorkbenchIcon.Kind iconFor(FloatingHubConfig.Action action) {
@@ -316,6 +404,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
                 && (expanded || config.idleStyle == FloatingHubConfig.IdleStyle.TRANSLUCENT_CAPSULE);
         boolean showEdgeBar = !restoreOnly && (config.idleStyle == FloatingHubConfig.IdleStyle.EDGE_BAR || !showCapsule);
         boolean showRestorePill = restoreVisible && !expanded;
+        boolean showImeExpandPill = imeExpandVisible && !restoreVisible && !restoreOnly && !expanded;
 
         if (showCapsule) {
             List<FloatingHubConfig.Action> actions = config.verticalOrderedActions();
@@ -365,6 +454,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
 
         edgeBar.setVisibility(showEdgeBar ? VISIBLE : GONE);
         restorePill.setVisibility(showRestorePill ? VISIBLE : GONE);
+        imeExpandPill.setVisibility(showImeExpandPill ? VISIBLE : GONE);
 
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(dp(EDGE_HIT_W_DP), dp(EDGE_HIT_H_DP));
         LinearLayout.LayoutParams capLp = new LinearLayout.LayoutParams(-2, -2);
@@ -373,14 +463,19 @@ final class WorkbenchFloatingHub extends FrameLayout {
         LinearLayout.LayoutParams resLp = new LinearLayout.LayoutParams(-2, dp(36));
         resLp.leftMargin = dp(6);
         resLp.rightMargin = dp(6);
+        LinearLayout.LayoutParams imeLp = new LinearLayout.LayoutParams(-2, dp(36));
+        imeLp.leftMargin = dp(6);
+        imeLp.rightMargin = dp(6);
 
         if (config.dockedRight) {
             if (showRestorePill) row.addView(restorePill, resLp);
+            if (showImeExpandPill) row.addView(imeExpandPill, imeLp);
             if (showCapsule) row.addView(capsule, capLp);
             if (showEdgeBar) row.addView(edgeBar, barLp);
         } else {
             if (showEdgeBar) row.addView(edgeBar, barLp);
             if (showCapsule) row.addView(capsule, capLp);
+            if (showImeExpandPill) row.addView(imeExpandPill, imeLp);
             if (showRestorePill) row.addView(restorePill, resLp);
         }
         edgeBar.invalidate();
@@ -396,6 +491,9 @@ final class WorkbenchFloatingHub extends FrameLayout {
 
     @Override protected void onDetachedFromWindow() {
         removeCallbacks(longPressTask);
+        removeCallbacks(pendingSingleTap);
+        awaitingSecondTap = false;
+        scrubbing = false;
         super.onDetachedFromWindow();
     }
 
@@ -495,14 +593,35 @@ final class WorkbenchFloatingHub extends FrameLayout {
                 dragging = false;
                 dragMoved = false;
                 longPressFired = false;
+                scrubbing = false;
                 pressed = true;
                 invalidate();
                 removeCallbacks(longPressTask);
+                if (awaitingSecondTap) {
+                    removeCallbacks(pendingSingleTap);
+                    awaitingSecondTap = false;
+                    if (quickNavHost != null && quickNavHost.canFoldOverview()) {
+                        longPressFired = true;
+                        pressed = false;
+                        invalidate();
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                        quickNavHost.onDoubleTap();
+                        return true;
+                    }
+                }
                 postDelayed(longPressTask, longPressMs);
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 return true;
             }
             if (action == MotionEvent.ACTION_MOVE) {
+                if (scrubbing) {
+                    ViewParent parent = WorkbenchFloatingHub.this.getParent();
+                    if (parent instanceof View && quickNavHost != null) {
+                        ((View) parent).getLocationOnScreen(parentLoc);
+                        quickNavHost.onScrubMove(event.getRawX() - parentLoc[0], event.getRawY());
+                    }
+                    return true;
+                }
                 if (longPressFired) return true;
                 float dx = event.getRawX() - downRawX;
                 float dy = event.getRawY() - downRawY;
@@ -540,16 +659,20 @@ final class WorkbenchFloatingHub extends FrameLayout {
             }
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 removeCallbacks(longPressTask);
+                boolean wasScrubbing = scrubbing;
                 boolean wasDragging = dragging;
                 boolean wasMoved = dragMoved;
                 boolean wasLongPress = longPressFired;
+                scrubbing = false;
                 dragging = false;
                 dragMoved = false;
                 longPressFired = false;
                 pressed = false;
                 invalidate();
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
-                if (wasDragging) {
+                if (wasScrubbing) {
+                    if (quickNavHost != null) quickNavHost.onScrubEnd(action == MotionEvent.ACTION_UP);
+                } else if (wasDragging) {
                     if (action == MotionEvent.ACTION_UP) {
                         handleEdgeDragEnd(WorkbenchFloatingHub.this.getTranslationX(),
                                 WorkbenchFloatingHub.this.getTranslationY());
@@ -566,6 +689,12 @@ final class WorkbenchFloatingHub extends FrameLayout {
 
         @Override public boolean performClick() {
             super.performClick();
+            if (!expanded && quickNavHost != null && quickNavHost.canFoldOverview()) {
+                awaitingSecondTap = true;
+                removeCallbacks(pendingSingleTap);
+                postDelayed(pendingSingleTap, 220L);
+                return true;
+            }
             setExpanded(!expanded);
             return true;
         }

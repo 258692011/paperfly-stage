@@ -36,6 +36,10 @@ public final class StageChromePolicyTest {
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, false, true, true));
         assertEquals(StageChromePolicy.GlobalControl.ONE_STEP_HEADER,
                 StageChromePolicy.globalControl(WorkspaceMode.ONE_STEP, false, false, false, true));
+        assertEquals(StageChromePolicy.GlobalControl.NONE,
+                StageChromePolicy.globalControl(WorkspaceMode.PC_DESKTOP, false, false, false, true));
+        assertEquals(StageChromePolicy.GlobalControl.NONE,
+                StageChromePolicy.globalControl(WorkspaceMode.PC_DESKTOP, true, false, false, true));
         for (WorkspaceMode mode : new WorkspaceMode[]{
                 WorkspaceMode.PARALLEL, WorkspaceMode.WORKBENCH_WINDOWS,
                 WorkspaceMode.OPEN_CANVAS, WorkspaceMode.SPATIAL_CANVAS}) {
@@ -275,5 +279,16 @@ public final class StageChromePolicyTest {
         // Already expanded edge bar always drags horizontally across edges.
         assertEquals(StageChromePolicy.EdgeBarMove.DRAG,
                 StageChromePolicy.classifyEdgeBarMove(true, true, -10f, 0f, slop, expand));
+    }
+
+    @Test
+    public void hyperWindowActionSpecExposesReplaceTileWhenNotEnlarged() {
+        WindowActionSpec normal = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
+                true, false, false, true, false, true, true, true, false, false, false, true, false, false);
+        assertTrue(normal.showReplaceTile);
+        assertTrue(normal.showHyperWidthTiers);
+        WindowActionSpec enlarged = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
+                true, false, true, true, false, true, true, true, false, false, false, true, false, false);
+        assertFalse(enlarged.showReplaceTile);
     }
 }

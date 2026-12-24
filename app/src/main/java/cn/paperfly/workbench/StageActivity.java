@@ -539,10 +539,14 @@ public final class StageActivity extends Activity {
         scene.addView(parallelDividers,new FrameLayout.LayoutParams(-1,-1));parallelDividers.setTranslationZ(dp(48));
         floatingHub=new WorkbenchFloatingHub(this,new WorkbenchFloatingHub.Listener(){
             @Override public void onAction(FloatingHubConfig.Action action,View anchor){
+                if(hyperQuickNav!=null&&hyperQuickNav.isOverviewOpen())hyperQuickNav.hide();
                 handleFloatingHubAction(action,anchor);
             }
             @Override public void onRestoreLayout(){
                 restoreTemporaryLayout();
+            }
+            @Override public void onExpandInput(){
+                expandHyperInput();
             }
             @Override public void onOpenEditor(View anchor){
                 showFloatingHubEditor(anchor);
@@ -626,6 +630,46 @@ public final class StageActivity extends Activity {
         hyperQuickNav=new HyperQuickNavOverlay(this,main,worker,this::hyperQuickNavSource,this::revealHyperPeek,()->endHyperScrub(true),this::syncDisplayMirrors);
         hyperQuickNav.setTranslationZ(dp(58));
         scene.addView(hyperQuickNav,new FrameLayout.LayoutParams(-1,-1));
+        floatingHub.setQuickNavHost(new WorkbenchFloatingHub.QuickNavHost(){
+            public boolean canScrub(){
+                return hyperMode()&&!ending&&!paused&&!switchingDefinition&&activeDialog==null
+                        &&!hyperSession.enlarged()&&ribbon!=null&&HyperQuickNavMath.canScrub(ribbon.layout(false));
+            }
+            public boolean canFoldOverview(){
+                return hyperMode()&&!ending&&!paused&&!switchingDefinition&&activeDialog==null
+                        &&!hyperSession.enlarged()&&ribbon!=null&&HyperQuickNavMath.canFoldOverview(ribbon.layout(false));
+            }
+            public boolean onScrubStart(float anchorCenterX,float anchorTopY,float anchorBottomY,float startFingerX){
+                if(!canScrub())return false;
+                setFloatingControlsVisible(false);
+                HyperRibbonSession.LayoutSnapshot snap=ribbon.layout(false);
+                if(!ribbon.onScrubStart())return false;
+                if(!hyperQuickNav.showScrub(snap,anchorCenterX,anchorTopY,anchorBottomY,startFingerX)){
+                    ribbon.onScrubEnd(false);
+                    return false;
+                }
+                return true;
+            }
+            public void onScrubMove(float localX,float rawY){
+                HyperQuickNavMath.ScrubTrack track=hyperQuickNav.scrubTrack();
+                if(track==null)return;
+                float applied=ribbon.onScrubTo(track.scrollForFingerX(localX));
+                hyperQuickNav.updateScrubScroll(applied);
+            }
+            public void onScrubEnd(boolean commit){
+                endHyperScrub(commit);
+            }
+            public void onDoubleTap(){
+                if(!canFoldOverview())return;
+                setFloatingControlsVisible(false);
+                if(hyperQuickNav.isOverviewOpen()){
+                    hyperQuickNav.hide();
+                    return;
+                }
+                for(AppWindow w:windows)w.cancelTouch();
+                hyperQuickNav.showOverview(ribbon.layout(false),hyperSession.focusedWindowId());
+            }
+        });
         resizeVeil=new ResizeVeilOverlay(this);
         resizeVeil.setTranslationZ(dp(23));
         scene.addView(resizeVeil,new FrameLayout.LayoutParams(-1,-1));
@@ -3874,6 +3918,7 @@ public final class StageActivity extends Activity {
         typingResizeWindow=null;
         if(ribbon!=null)ribbon.cancel();
         if(hyperDividers!=null)hyperDividers.cancel();
+        if(floatingHub!=null)floatingHub.finishScrubFromHost();
         if(hyperQuickNav!=null)hyperQuickNav.hide();
         return displaced;
     }
@@ -3967,9 +4012,10 @@ public final class StageActivity extends Activity {
         boolean canMoveLeft=idx>0,canMoveRight=idx>=0&&idx<order.size()-1;
         boolean canSlice=w.ready&&!w.activityPaused;
         boolean canPhysical=PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)&&w.display>0&&w.ready&&!w.removed&&!w.closing;
+        boolean canReplace=!w.closing&&!w.removed;
         WindowActionSpec spec=WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
                 w.windowId.equals(hyperSession.focusedWindowId()),false,enlarged,canMoveLeft||canMoveRight,
-                w.region!=null,canSlice,canPhysical,false,false,false,false,true,false,false);
+                w.region!=null,canSlice,canPhysical,canReplace,false,false,false,true,false,false);
         WindowActionMenu.HyperOptions hyperOpts=new WindowActionMenu.HyperOptions(
                 hyperSession.widthFraction(w.windowId),landscape,canMoveLeft,canMoveRight);
         WorkbenchDialog menu=WindowActionMenu.create(this,anchor,w.name,w.badge.icon.getDrawable(),spec,hyperOpts,
@@ -4004,6 +4050,9 @@ public final class StageActivity extends Activity {
                             stageDensity(),presentation.workspaceFullscreen());
                     arrange(true);enqueueDeferredWindows();focusCurrent();syncRailActivity();
                 }
+            }
+            @Override public void replaceTile(){
+                if(hyperMode()&&!w.removed&&!w.closing)pickApp(null,w);
             }
             @Override public void returnToStage(){
                 slots.select(w.id);switchWorkspaceMode(WorkspaceMode.STAGE);
@@ -6359,6 +6408,15 @@ public final class StageActivity extends Activity {
                 &&w.windowId.equals(hyperSession.focusedWindowId());
     }
     private void updateHandleActions(){
+        if(floatingHub!=null){
+            boolean hyper=hyperMode();
+            boolean restore=isTemporaryLayoutActive();
+            AppWindow target=hyper?byWindowId(hyperSession.focusedWindowId()):null;
+            StageLayout.Bounds pane=hyper&&hyperKeyboardVisible(target)?ribbon.layout(false).boundsOf(target.windowId):null;
+            boolean offer=pane!=null&&!restore&&HyperImeLayout.offer(pane,scene.getWidth(),
+                    getResources().getDisplayMetrics().density,target.imeInsetTop);
+            floatingHub.setImeExpandVisible(offer);
+        }
         previewParallelEdge(parallelEdgeProgress);
     }
     private void expandHyperInput(){
@@ -10253,6 +10311,7 @@ public final class StageActivity extends Activity {
         select(target);
     }
     private void endHyperScrub(boolean commit){
+        if(floatingHub!=null)floatingHub.finishScrubFromHost();
         if(hyperQuickNav!=null)hyperQuickNav.hide();
         if(ribbon!=null)ribbon.onScrubEnd(commit);
     }

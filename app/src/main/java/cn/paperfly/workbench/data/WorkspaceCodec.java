@@ -373,6 +373,12 @@ public final class WorkspaceCodec {
         }
         if (format.hasMenuSlots != value.has("menuSlots"))
             throw new IllegalArgumentException("Unexpected menu slots format");
+        if ((version >= NOTIFICATION_TARGETS) != value.has("notificationTargets"))
+            throw new IllegalArgumentException("Unexpected notification targets format");
+        if ((version >= FLOATING_HUB) != value.has("floatingHub"))
+            throw new IllegalArgumentException("Unexpected floatingHub format");
+        if ((version >= APP_PICKER_PREFERENCES) != value.has("appPicker"))
+            throw new IllegalArgumentException("Unexpected appPicker format");
         FloatingHubConfig floatingHub = version >= FLOATING_HUB
                 ? readFloatingHub(value.getJSONObject("floatingHub"))
                 : FloatingHubConfig.DEFAULT;

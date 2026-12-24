@@ -791,7 +791,7 @@ final class AppPanel extends Dialog {
     private void syncHeaderButtons(int panelWidth, float density, float fontScale) {
         if (!bounded) return;
         boolean normal = !managing && !editing && !starEditing;
-        selectedTab.setVisibility((normal || managing) && !batchSelecting ? View.VISIBLE : View.GONE);
+        selectedTab.setVisibility((normal || managing) && !batchSelecting && windowToReplace == null ? View.VISIBLE : View.GONE);
         multiButton.setVisibility(normal && canToggleMultiSelect() ? View.VISIBLE : View.GONE);
         boolean showEdit = normal && !batchSelecting && canCustomize();
         boolean useTextEdit = showEdit && AppPanelGeometry.fitsHeaderEditLabel(panelWidth, density, fontScale);
@@ -1155,6 +1155,7 @@ final class AppPanel extends Dialog {
     int visibleAppCount() { return filtered.size(); }
 
     private void enterManaging(boolean value) {
+        if (value && windowToReplace != null) return;
         managing = value;
         if (value) {
             editing = false;

@@ -1895,4 +1895,55 @@ public class WorkspaceRepositoryTest {
         WorkspaceLibrary reloaded = new WorkspaceRepository(fresh).load();
         assertEquals(custom, reloaded.menuPreferences.appPicker);
     }
+
+    @Test public void lowerSchemasRejectNewerMenuPreferenceFieldsAndNullsWithoutWriting() throws Exception {
+        JSONObject current = new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]")));
+        JSONObject currentMenu = current.getJSONObject("menuPreferences");
+        Object notificationTargetsVal = currentMenu.get("notificationTargets");
+        Object floatingHubVal = currentMenu.get("floatingHub");
+        Object appPickerVal = currentMenu.get("appPicker");
+
+        // v31 must reject notificationTargets, floatingHub, and appPicker (valid or JSONObject.NULL).
+        JSONObject v31 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(current.toString()), 31);
+        for (Object[] pair : new Object[][]{
+                {"notificationTargets", notificationTargetsVal},
+                {"floatingHub", floatingHubVal},
+                {"appPicker", appPickerVal}}) {
+            JSONObject bad = new JSONObject(v31.toString());
+            bad.getJSONObject("menuPreferences").put((String) pair[0], pair[1]);
+            rejectWithoutWriting(bad);
+            JSONObject badNull = new JSONObject(v31.toString());
+            badNull.getJSONObject("menuPreferences").put((String) pair[0], JSONObject.NULL);
+            rejectWithoutWriting(badNull);
+        }
+
+        // v32 must reject floatingHub and appPicker (valid or JSONObject.NULL).
+        JSONObject v32 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(current.toString()), 32);
+        for (Object[] pair : new Object[][]{
+                {"floatingHub", floatingHubVal},
+                {"appPicker", appPickerVal}}) {
+            JSONObject bad = new JSONObject(v32.toString());
+            bad.getJSONObject("menuPreferences").put((String) pair[0], pair[1]);
+            rejectWithoutWriting(bad);
+            JSONObject badNull = new JSONObject(v32.toString());
+            badNull.getJSONObject("menuPreferences").put((String) pair[0], JSONObject.NULL);
+            rejectWithoutWriting(badNull);
+        }
+
+        // v33 must reject appPicker (valid or JSONObject.NULL).
+        JSONObject v33 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(current.toString()), 33);
+        JSONObject bad33 = new JSONObject(v33.toString());
+        bad33.getJSONObject("menuPreferences").put("appPicker", appPickerVal);
+        rejectWithoutWriting(bad33);
+        JSONObject bad33Null = new JSONObject(v33.toString());
+        bad33Null.getJSONObject("menuPreferences").put("appPicker", JSONObject.NULL);
+        rejectWithoutWriting(bad33Null);
+
+        // Current schema (v34) must reject JSONObject.NULL for all three fields without overwriting.
+        for (String key : Arrays.asList("notificationTargets", "floatingHub", "appPicker")) {
+            JSONObject badNull = new JSONObject(current.toString());
+            badNull.getJSONObject("menuPreferences").put(key, JSONObject.NULL);
+            rejectWithoutWriting(badNull);
+        }
+    }
 }
