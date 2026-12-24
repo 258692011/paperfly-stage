@@ -5792,16 +5792,17 @@ public final class StageActivity extends Activity {
         return resizeSurface(w,preserveDensity,fullscreenCanvas,false);
     }
     private boolean resizeSurface(AppWindow w,boolean preserveDensity,boolean fullscreenCanvas,boolean deferFallback){
-        // Only the primary card fills the scene in workspace fullscreen and adapts its canvas;
-        // side cards keep their existing canvas and only letterbox inside the rail slot.
         WorkspaceCard card=slots.card(w.id);
         int tile=parallelMode()&&card!=null?parallelTiles.indexOf(card.id):-1;
         // A new open may need a canvas before a hidden parallel card can be shown.
         if(parallelMode()&&tile<0&&w.getLayoutParams()!=null&&(w.qualityChosen||w.failed))return false;
-        StageLayout canvas=tile>=0?layout():canvasLayout(fullscreenCanvas&&slots.primaryCard(w.id));
+        boolean needsCanvas=(!w.failed||w.display>=0)&&shouldAutoLoad(w);
+        boolean fullscreenTarget=WindowCanvasPolicy.useFullscreenCanvas(fullscreenCanvas,slots.primaryCard(w.id),
+                parallelMode(),w.display,w.requested,needsCanvas);
+        StageLayout canvas=tile>=0?layout():canvasLayout(fullscreenTarget);
         StageLayout.Bounds cardCanvas=tile>=0?parallelLayout(false).tile(tile):canvas.canvasTarget(0,0);
         boolean standaloneCard=!parallelMode()&&card!=null&&card.apps.size()==1;
-        if((!w.failed||w.display>=0)&&shouldAutoLoad(w))ensureCanvasQuality(w,cardCanvas,standaloneCard);
+        if(needsCanvas)ensureCanvasQuality(w,cardCanvas,standaloneCard);
         StageLayout.Bounds pane=tile>=0?ParallelLayout.member(cardCanvas,memberIndex(w,card),card,dp(ParallelLayout.MEMBER_GUTTER_DP)):memberInCard(w,card,canvas,cardCanvas);
         boolean nativePixels=nativePixelCanvas(w);
         int paneWidth=Math.max(1,nativePixels?(int)Math.floor(pane.width()):Math.round(pane.width()));
