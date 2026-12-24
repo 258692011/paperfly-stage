@@ -45,7 +45,8 @@ public final class WorkspaceCodec {
     private static final int NOTIFICATION_TARGETS = 32;
     private static final int FLOATING_HUB = 33;
     private static final int APP_PICKER_PREFERENCES = 34;
-    public static final int SCHEMA_VERSION = APP_PICKER_PREFERENCES;
+    private static final int DEFAULT_WORKSPACE_MODE = 35;
+    public static final int SCHEMA_VERSION = DEFAULT_WORKSPACE_MODE;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -379,12 +380,17 @@ public final class WorkspaceCodec {
             throw new IllegalArgumentException("Unexpected floatingHub format");
         if ((version >= APP_PICKER_PREFERENCES) != value.has("appPicker"))
             throw new IllegalArgumentException("Unexpected appPicker format");
+        if ((version >= DEFAULT_WORKSPACE_MODE) != value.has("defaultWorkspaceMode"))
+            throw new IllegalArgumentException("Unexpected defaultWorkspaceMode format");
         FloatingHubConfig floatingHub = version >= FLOATING_HUB
                 ? readFloatingHub(value.getJSONObject("floatingHub"))
                 : FloatingHubConfig.DEFAULT;
         AppPickerPreferences appPicker = version >= APP_PICKER_PREFERENCES
                 ? readAppPicker(value.getJSONObject("appPicker"))
                 : AppPickerPreferences.DEFAULT;
+        WorkspaceMode defaultWorkspaceMode = version >= DEFAULT_WORKSPACE_MODE
+                ? readOptionalWorkspaceMode(value, "defaultWorkspaceMode")
+                : null;
         return new MenuPreferences(
                 requiredBoolean(value, "railKeepActive"),
                 requiredBoolean(value, "workspaceFullscreen"),
@@ -398,7 +404,15 @@ public final class WorkspaceCodec {
                 version >= NOTIFICATION_TARGETS ? readNotificationTargets(value.getJSONArray("notificationTargets"))
                         : NotificationTargets.NONE,
                 floatingHub,
-                appPicker);
+                appPicker,
+                defaultWorkspaceMode);
+    }
+
+    private WorkspaceMode readOptionalWorkspaceMode(JSONObject value, String key) throws JSONException {
+        Object raw = value.get(key);
+        if (raw == JSONObject.NULL) return null;
+        if (!(raw instanceof String)) throw new IllegalArgumentException("Expected workspace mode string or null");
+        return WorkspaceMode.valueOf((String) raw);
     }
 
     private AppPickerPreferences readAppPicker(JSONObject picker) throws JSONException {
@@ -513,7 +527,9 @@ public final class WorkspaceCodec {
                 .put("parallelDockRight", preferences.dockPosition.right())
                 .put("parallelDockHeightPermille", preferences.dockPosition.heightPermille())
                 .put("floatingHub", hubJson)
-                .put("appPicker", appPickerJson);
+                .put("appPicker", appPickerJson)
+                .put("defaultWorkspaceMode", preferences.defaultWorkspaceMode == null
+                        ? JSONObject.NULL : preferences.defaultWorkspaceMode.name());
     }
 
     private boolean requiredBoolean(JSONObject value, String key) throws JSONException {

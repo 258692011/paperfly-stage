@@ -4,6 +4,7 @@ import org.json.*;
 public final class LegacyWorkspaceFixture {
  public static JSONObject downgrade(JSONObject root,int version)throws Exception{
   root.put("schemaVersion",version);
+  if(version<35&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("defaultWorkspaceMode");
   if(version<34&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("appPicker");
   if(version<33&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("floatingHub");
   if(version<32&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("notificationTargets");
