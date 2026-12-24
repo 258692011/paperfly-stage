@@ -266,7 +266,7 @@ public final class WorkspaceLibrary {
                 displayProfiles, reloadAppPolicy, updated, desktopGestures, scenes, parallelLayouts);
     }
 
-    private static void validatePackageName(String packageName) {
+    static void validatePackageName(String packageName) {
         if (packageName == null || !PACKAGE_NAME.matcher(packageName).matches())
             throw new IllegalArgumentException("Invalid package name");
     }

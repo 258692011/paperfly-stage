@@ -10,6 +10,7 @@ import cn.paperfly.workbench.model.ImeWidthCompatChoice;
 import cn.paperfly.workbench.model.MenuPreferences;
 import cn.paperfly.workbench.model.MenuSlotAction;
 import cn.paperfly.workbench.model.MenuSlots;
+import cn.paperfly.workbench.model.NotificationTargets;
 import cn.paperfly.workbench.model.ParallelLayoutPreferences;
 import cn.paperfly.workbench.model.DesktopGestures;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
@@ -39,7 +40,8 @@ public final class WorkspaceCodec {
     private static final int UNIFIED_PREFERENCES = 27;
     private static final int PARALLEL_LAYOUTS = 30;
     private static final int CUSTOMIZATION_AND_GLOBAL_GESTURES = 31;
-    public static final int SCHEMA_VERSION = CUSTOMIZATION_AND_GLOBAL_GESTURES;
+    private static final int NOTIFICATION_TARGETS = 32;
+    public static final int SCHEMA_VERSION = NOTIFICATION_TARGETS;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -376,7 +378,29 @@ public final class WorkspaceCodec {
                         : legacyScreenMode(value, version),
                 version >= 21 && requiredBoolean(value, "powerOverlay"), dockPosition,
                 format.hasParallelMenusPinned ? requiredBoolean(value, "parallelMenusPinned") : MenuPreferences.DEFAULT.parallelMenusPinned,
-                format.hasMenuSlots ? readMenuSlots(value.getJSONObject("menuSlots")) : MenuSlots.DEFAULT);
+                format.hasMenuSlots ? readMenuSlots(value.getJSONObject("menuSlots")) : MenuSlots.DEFAULT,
+                version >= NOTIFICATION_TARGETS ? readNotificationTargets(value.getJSONArray("notificationTargets"))
+                        : NotificationTargets.NONE);
+    }
+
+    private NotificationTargets readNotificationTargets(JSONArray items) throws JSONException {
+        LinkedHashSet<NotificationTargets.Target> targets = new LinkedHashSet<>();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            Object user = item.get("userId");
+            if (!(user instanceof Integer)) throw new IllegalArgumentException("Invalid notification user");
+            if (!targets.add(new NotificationTargets.Target(requiredString(item, "packageName"), (Integer) user)))
+                throw new IllegalArgumentException("Repeated notification target");
+        }
+        return new NotificationTargets(targets);
+    }
+
+    private JSONArray writeNotificationTargets(NotificationTargets targets) throws JSONException {
+        JSONArray items = new JSONArray();
+        for (NotificationTargets.Target target : targets.enabled()) {
+            items.put(new JSONObject().put("packageName", target.packageName()).put("userId", target.userId()));
+        }
+        return items;
     }
 
     private MenuSlots readMenuSlots(JSONObject value) throws JSONException {
@@ -408,6 +432,7 @@ public final class WorkspaceCodec {
                 .put("powerOverlay", preferences.powerOverlay)
                 .put("parallelMenusPinned", preferences.parallelMenusPinned)
                 .put("menuSlots", writeMenuSlots(preferences.slots))
+                .put("notificationTargets", writeNotificationTargets(preferences.notificationTargets))
                 .put("parallelDockRight", preferences.dockPosition.right())
                 .put("parallelDockHeightPermille", preferences.dockPosition.heightPermille());
     }

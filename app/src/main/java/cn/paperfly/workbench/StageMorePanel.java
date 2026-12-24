@@ -23,6 +23,7 @@ final class StageMorePanel {
         void keepScreenOn();
         void powerOverlay();
         void shortcuts();
+        void notificationRouting();
     }
 
     private StageMorePanel() {}
@@ -76,6 +77,9 @@ final class StageMorePanel {
                     break;
                 case POWER_OVERLAY:
                     dialog.switchRow(WorkbenchIcon.Kind.LIVE, row.label, row.subtitle, row.checked, actions::powerOverlay);
+                    break;
+                case NOTIFICATION_ROUTING:
+                    dialog.row(WorkbenchIcon.Kind.SHORTCUT, row.label, row.subtitle, true, false, actions::notificationRouting);
                     break;
                 case SHORTCUTS:
                     dialog.row(WorkbenchIcon.Kind.KEYBOARD, row.label, row.subtitle, true, false, actions::shortcuts);

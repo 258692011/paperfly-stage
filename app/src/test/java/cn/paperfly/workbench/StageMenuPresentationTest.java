@@ -13,6 +13,18 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class StageMenuPresentationTest {
+    @Test public void notificationSettingsRequireAnActivityIntentCheckAndStayInMore() {
+        for (int sdk : new int[]{29, 30, 31, 36}) {
+            for (WorkspaceMode mode : WorkspaceMode.values()) {
+                StageMenuPresentation menu = new StageMenuPresentation(true, false, false, false, sdk,
+                        mode == WorkspaceMode.STAGE, mode, false, ScreenOnMode.PRIMARY, false, true,
+                        WorkspaceStyle.DEFAULT, false);
+                assertEquals(sdk >= 31, commands(menu.moreRows()).contains(StageMenuPresentation.Command.NOTIFICATION_ROUTING));
+                assertFalse(commands(menu.quickActionRows()).contains(StageMenuPresentation.Command.NOTIFICATION_ROUTING));
+            }
+        }
+    }
+
     @Test public void stageHeroCardsShowOpenOnPhysicalAndRailActivityWithExplicitStatus() {
         StageMenuPresentation paused = new StageMenuPresentation(true, false, false, false);
         assertEquals(Arrays.asList(
