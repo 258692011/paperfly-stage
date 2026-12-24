@@ -342,6 +342,7 @@ public final class StageActivity extends Activity {
     private boolean powerSampling,powerOverlayEnabled;
     private PowerOverlayView powerOverlay;
     private RailGesture railGesture;
+    private TopRailHandle topRailHandle;
     private int menuCutoutTop;
     private AppWindow touchedSide;
     private boolean trackingRail,touchedAddCard,railDismissReady;
@@ -504,6 +505,9 @@ public final class StageActivity extends Activity {
         toolbar.applyConfig(floatingHubConfig);
         toolbar.setVisibility(View.INVISIBLE);
         scene.addView(toolbar,new FrameLayout.LayoutParams(dp(190),dp(48),Gravity.TOP));toolbar.setTranslationZ(dp(30));
+        topRailHandle=new TopRailHandle(this,this::windowMenu);
+        topRailHandle.setVisibility(View.GONE);topRailHandle.setTranslationZ(dp(48));
+        scene.addView(topRailHandle,new FrameLayout.LayoutParams(dp(TopRailHandle.TOUCH_WIDTH_DP),dp(TopRailHandle.TOUCH_HEIGHT_DP),Gravity.TOP|Gravity.LEFT));
         powerOverlay=new PowerOverlayView(this,this::showMemory);
         powerOverlay.setVisibility(View.GONE);powerOverlay.setTranslationZ(dp(49));
         scene.addView(powerOverlay,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT));
@@ -3683,6 +3687,7 @@ public final class StageActivity extends Activity {
         for(AppWindow w:windows)if(w.id==slots.primary()){
             String name=cardName(w);
             toolbar.appName(name);
+            if(topRailHandle!=null)topRailHandle.appName(name);
             if(externalPresenter!=null)externalPresenter.updateActiveApp(name,w.packageName);
         }
     }
@@ -6057,6 +6062,7 @@ public final class StageActivity extends Activity {
                 :desktopMode()&&desktopController.menuAnchor()!=null?desktopController.menuAnchor()
                 :floatingControlsMode()&&presentation.floatingControlsVisible()?dock.parallelMenuAnchor()
                 :ctrl==StageChromePolicy.GlobalControl.ONE_STEP_HEADER&&activeModeController!=null&&activeModeController.menuAnchor()!=null?activeModeController.menuAnchor()
+                :ctrl==StageChromePolicy.GlobalControl.TOP_HANDLE&&topRailHandle!=null?topRailHandle
                 :ctrl==StageChromePolicy.GlobalControl.FLOATING_HUB&&floatingHub!=null?floatingHub.anchorView()
                 :toolbar.menuAnchor();
         long[] systemMemory=systemMemoryKb();
@@ -6398,7 +6404,8 @@ public final class StageActivity extends Activity {
         boolean restoreActive=isTemporaryLayoutActive();
         boolean shown=StageChromePolicy.showsFloatingHub(ctrl,floatingControlsMode(),
                 presentation.floatingControlsVisible(),busy,restoreActive);
-        boolean restoreOnly=ctrl==StageChromePolicy.GlobalControl.STAGE_BAR&&restoreActive;
+        boolean restoreOnly=(ctrl==StageChromePolicy.GlobalControl.STAGE_BAR
+                ||ctrl==StageChromePolicy.GlobalControl.TOP_HANDLE)&&restoreActive;
         floatingHub.setRestoreState(restoreActive,restoreOnly);
         if(!shown)floatingHub.collapse();
         floatingHub.setVisibility(shown?View.VISIBLE:View.GONE);
@@ -6525,9 +6532,9 @@ public final class StageActivity extends Activity {
         boolean fullscreen=presentation.immersive(),transitioning=fullscreenMotion.active();
         StageChromePolicy.GlobalControl ctrl=globalControl();
         boolean showStageBar=ctrl==StageChromePolicy.GlobalControl.STAGE_BAR;
+        boolean showTopHandle=ctrl==StageChromePolicy.GlobalControl.TOP_HANDLE;
         float full=fullscreenMotion.progress(),normal=1-full;
         boolean interactive=!fullscreen;
-        float toolbarInset=transitioning&&fullscreen?fullscreenInsets.top:0;
         float dockInset=transitioning&&fullscreen?fullscreenInsets.bottom:0;
         float distance=dp(10);
         if(showStageBar){
@@ -6541,6 +6548,12 @@ public final class StageActivity extends Activity {
         }else{
             renderChrome(toolbar,false,0,0);
             toolbar.setChromeInteractive(false);
+        }
+        if(topRailHandle!=null){
+            topRailHandle.setAlpha(1f);
+            topRailHandle.setVisibility(showTopHandle?View.VISIBLE:View.GONE);
+            setChromeButtonInteractive(topRailHandle,showTopHandle);
+            if(showTopHandle)positionTopRailHandle();
         }
         boolean dockAllowed=presentation.dockSupportedByMode();
         boolean showDock=interactive&&dockAllowed&&dockShown,showReveal=interactive&&dockAllowed&&dockVisibility.revealAvailable();
@@ -6654,6 +6667,7 @@ public final class StageActivity extends Activity {
             int hubBottom=Math.max(dockSafeBottom,presentation.immersive()?cutout.bottom:0);
             floatingHub.setSafeInsets(hubLeft,hubTop,hubRight,hubBottom);
         }
+        if(globalControl()==StageChromePolicy.GlobalControl.TOP_HANDLE)positionTopRailHandle();
         if(dock!=null){
             FrameLayout.LayoutParams dockParams=(FrameLayout.LayoutParams)dock.getLayoutParams();
             int resolvedDockBottom=dp(StageLayout.DOCK_INSET_DP)-dockParams.height+dockSafeBottom;
@@ -8385,18 +8399,37 @@ public final class StageActivity extends Activity {
     }
     @android.annotation.SuppressLint("RtlHardcoded")
     private static int edgeGravity(boolean right){return right?Gravity.RIGHT:Gravity.LEFT;}
+    private void positionTopRailHandle(){
+        if(topRailHandle==null||scene==null||scene.getWidth()==0)return;
+        FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)topRailHandle.getLayoutParams();
+        topRailHandle.setTranslationX((scene.getWidth()-lp.width)/2f);
+        StageLayout cur=layout();
+        float stripBottom=cur.topRail()?presentedRailBottom():0f;
+        topRailHandle.setTranslationY(cur.menuHandleTop(stripBottom,lp.height,
+                presentation.immersive()?menuCutoutTop:0));
+    }
     private void updateStageControls(){
         StageChromePolicy.GlobalControl ctrl=globalControl();
         if(ctrl==StageChromePolicy.GlobalControl.NONE){
             toolbar.setVisibility(View.INVISIBLE);
             toolbar.setChromeInteractive(false);
+            if(topRailHandle!=null){
+                topRailHandle.setVisibility(View.GONE);
+                setChromeButtonInteractive(topRailHandle,false);
+            }
             if(floatingHub!=null)floatingHub.setVisibility(View.GONE);
             return;
         }
         boolean showStageBar=ctrl==StageChromePolicy.GlobalControl.STAGE_BAR;
+        boolean showTopHandle=ctrl==StageChromePolicy.GlobalControl.TOP_HANDLE;
         boolean oneStep=ctrl==StageChromePolicy.GlobalControl.ONE_STEP_HEADER;
         toolbar.setVisibility(showStageBar?View.VISIBLE:View.GONE);
         toolbar.setChromeInteractive(showStageBar);
+        if(topRailHandle!=null){
+            topRailHandle.setVisibility(showTopHandle?View.VISIBLE:View.GONE);
+            setChromeButtonInteractive(topRailHandle,showTopHandle);
+            if(showTopHandle)positionTopRailHandle();
+        }
         if(oneStep&&oneStepController!=null){
             oneStepController.applyChromeLayout();
             oneStepController.syncWindows();
@@ -11515,7 +11548,9 @@ public final class StageActivity extends Activity {
             case KeyEvent.KEYCODE_N:pickApp();break;}}return true;}
         View focusedView=getCurrentFocus();
         if(parallelDividers!=null&&parallelDividers.handlesKey(focusedView,e.getKeyCode()))return dispatchHostKey(e);
-        if(((floatingHub!=null&&floatingHub.hasFocus())||(floatingControlsMode()&&(dock.hasFocus()||(desktopMode()&&desktopController.taskbarFocused()))))
+        if(((floatingHub!=null&&floatingHub.hasFocus())
+                ||(topRailHandle!=null&&topRailHandle.hasFocus())
+                ||(floatingControlsMode()&&(dock.hasFocus()||(desktopMode()&&desktopController.taskbarFocused()))))
                 &&(e.getKeyCode()==KeyEvent.KEYCODE_DPAD_CENTER||e.getKeyCode()==KeyEvent.KEYCODE_ENTER||e.getKeyCode()==KeyEvent.KEYCODE_SPACE))return dispatchHostKey(e);
         AppWindow w=inputTarget();if(w!=null&&w.ready&&!stageSurfaceBlocksInput(w)&&!railNeedsResume(w)&&InputPolicy.allowedKey(e.getKeyCode())&&service!=null){
             if(keyboard.forward(service,session,w.display,e))return true;

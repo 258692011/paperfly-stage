@@ -10,7 +10,9 @@ final class StageChromePolicy {
     enum GlobalControl {
         /** Unified customizable capsule parked in the open space above the left/right Stage rail (normal & fullscreen). */
         STAGE_BAR,
-        /** Same customizable capsule collapsed to a slim edge bar when no rail space exists (hidden/horizontal rail or tiled/spatial modes). */
+        /** Refined bare three-dot handle centered on the main app top edge when Stage uses a top or bottom rail. */
+        TOP_HANDLE,
+        /** Same customizable capsule collapsed to a slim edge bar when no rail space exists (hidden rail or tiled/spatial modes). */
         FLOATING_HUB,
         /** Dedicated OneStep top header strip. */
         ONE_STEP_HEADER,
@@ -32,8 +34,8 @@ final class StageChromePolicy {
         WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
         if (resolved == WorkspaceMode.PC_DESKTOP) return GlobalControl.NONE;
         if (resolved == WorkspaceMode.ONE_STEP) return GlobalControl.ONE_STEP_HEADER;
-        if (resolved == WorkspaceMode.STAGE && !horizontalRail && !railHidden) {
-            return GlobalControl.STAGE_BAR;
+        if (resolved == WorkspaceMode.STAGE && !railHidden) {
+            return horizontalRail ? GlobalControl.TOP_HANDLE : GlobalControl.STAGE_BAR;
         }
         return GlobalControl.FLOATING_HUB;
     }
@@ -49,8 +51,8 @@ final class StageChromePolicy {
         if (control == GlobalControl.FLOATING_HUB) {
             return !floatingControlsMode || !floatingDockOpen;
         }
-        // In Stage normal mode with a temporarily enlarged split pane, show the restore pill only.
-        return control == GlobalControl.STAGE_BAR && restorePillActive;
+        // In Stage normal/top-handle mode with a temporarily enlarged split pane, show the restore pill only.
+        return (control == GlobalControl.STAGE_BAR || control == GlobalControl.TOP_HANDLE) && restorePillActive;
     }
 
     static boolean showsRestorePill(WorkspaceMode mode, boolean stageSplitEnlarged,
@@ -98,7 +100,7 @@ final class StageChromePolicy {
         return fullscreen ? 10f : 8f;
     }
 
-    /** Edge slim-bar move gesture classification to avoid touchSlop vs expand-threshold races. */
+    /** Edge slim-bar move gesture classification for smooth OEM-style sidebar pull vs reposition drag. */
     enum EdgeBarMove { PENDING, EXPAND, DRAG }
 
     static EdgeBarMove classifyEdgeBarMove(boolean expanded, boolean dockedRight,
@@ -108,12 +110,44 @@ final class StageChromePolicy {
         if (dist < touchSlop) return EdgeBarMove.PENDING;
         if (!expanded) {
             float inward = dockedRight ? -dx : dx;
-            if (inward > 0f && Math.abs(dx) > Math.abs(dy) * 1.25f) {
+            if (inward > 0f && Math.abs(dx) >= Math.abs(dy) * 0.85f) {
                 return inward >= Math.max(touchSlop, expandThreshold)
                         ? EdgeBarMove.EXPAND : EdgeBarMove.PENDING;
             }
         }
         return EdgeBarMove.DRAG;
+    }
+
+    /** Interactive sidebar pull/push/reposition gesture classification for the edge slim bar. */
+    enum SidebarMove { PENDING, PULL_OPEN, PUSH_CLOSE, DRAG }
+
+    static SidebarMove classifySidebarMove(boolean expanded, boolean dockedRight,
+                                           float dx, float dy, float touchSlop) {
+        if ((float) Math.hypot(dx, dy) < touchSlop) return SidebarMove.PENDING;
+        float inward = dockedRight ? -dx : dx;
+        boolean horizontalDominant = Math.abs(dx) >= Math.abs(dy) * 0.85f;
+        if (!expanded && inward > 0f && horizontalDominant) return SidebarMove.PULL_OPEN;
+        if (expanded && inward < 0f && horizontalDominant) return SidebarMove.PUSH_CLOSE;
+        return SidebarMove.DRAG;
+    }
+
+    /**
+     * Evaluate whether an interactive inward pull or outward push on the edge sidebar should commit
+     * on release, accounting for both displacement and flick velocity (ColorOS / HyperOS feel).
+     */
+    static boolean shouldCommitSidebarPull(float travelPx, float velocityPxPerSec,
+                                           float commitDistancePx, float minFlickDistancePx,
+                                           float minFlickVelocityPxPerSec) {
+        if (travelPx >= commitDistancePx) return true;
+        return travelPx >= minFlickDistancePx && velocityPxPerSec >= minFlickVelocityPxPerSec;
+    }
+
+    /** Damped rubber-band pull progress: linear up to 1.0, soft resistance beyond 1.0. */
+    static float dampedSidebarProgress(float travelPx, float fullTravelPx) {
+        if (fullTravelPx <= 0f || travelPx <= 0f) return 0f;
+        float raw = travelPx / fullTravelPx;
+        if (raw <= 1f) return raw;
+        return 1f + (raw - 1f) * 0.18f / (1f + (raw - 1f) * 0.35f);
     }
 
     /** Clamp vertical exclusion band for the slim edge bar inside [0, sceneHeightPx]. */

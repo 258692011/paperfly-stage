@@ -26,9 +26,10 @@ public final class StageChromePolicyTest {
         // Stage left/right rail retains open space above the rail in fullscreen, so keep STAGE_BAR instead of collapsing.
         assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, false, false, true));
-        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+        // Stage horizontal (top/bottom) rail uses refined top-center bare three-dot handle (TOP_HANDLE).
+        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, true));
-        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, true, false, true));
         assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, true, true));
@@ -63,6 +64,10 @@ public final class StageChromePolicyTest {
                 StageChromePolicy.GlobalControl.STAGE_BAR, false, false, false, false));
         assertTrue(StageChromePolicy.showsFloatingHub(
                 StageChromePolicy.GlobalControl.STAGE_BAR, false, false, false, true));
+        assertFalse(StageChromePolicy.showsFloatingHub(
+                StageChromePolicy.GlobalControl.TOP_HANDLE, false, false, false, false));
+        assertTrue(StageChromePolicy.showsFloatingHub(
+                StageChromePolicy.GlobalControl.TOP_HANDLE, false, false, false, true));
 
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.STAGE, true, false, false, false, false));
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.PARALLEL, false, true, false, false, false));
@@ -290,5 +295,49 @@ public final class StageChromePolicyTest {
         WindowActionSpec enlarged = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
                 true, false, true, true, false, true, true, true, false, false, false, true, false, false);
         assertFalse(enlarged.showReplaceTile);
+    }
+
+    @Test
+    public void sidebarPullPhysicsSupportsThresholdFlickAndDampedOverdrag() {
+        float commit = 24f, minFlick = 10f, minVel = 360f;
+        // Displacement past commit distance commits even at zero velocity
+        assertTrue(StageChromePolicy.shouldCommitSidebarPull(25f, 0f, commit, minFlick, minVel));
+        // Short quick flick commits via velocity
+        assertTrue(StageChromePolicy.shouldCommitSidebarPull(12f, 420f, commit, minFlick, minVel));
+        // Short slow drag retracts cleanly
+        assertFalse(StageChromePolicy.shouldCommitSidebarPull(14f, 120f, commit, minFlick, minVel));
+        // Tiny tap-like twitch never commits even with high velocity
+        assertFalse(StageChromePolicy.shouldCommitSidebarPull(4f, 800f, commit, minFlick, minVel));
+
+        // Rubber-band damping: linear up to 1.0, soft resistance beyond 1.0
+        assertEquals(0f, StageChromePolicy.dampedSidebarProgress(-5f, 52f), 0.0001f);
+        assertEquals(0.5f, StageChromePolicy.dampedSidebarProgress(26f, 52f), 0.0001f);
+        assertEquals(1.0f, StageChromePolicy.dampedSidebarProgress(52f, 52f), 0.0001f);
+        float over = StageChromePolicy.dampedSidebarProgress(104f, 52f);
+        assertTrue(over > 1.0f && over < 1.2f);
+    }
+
+    @Test
+    public void sidebarMoveClassifiesPullPushAndDragSymmetrically() {
+        float slop = 8f;
+        assertEquals(StageChromePolicy.SidebarMove.PENDING,
+                StageChromePolicy.classifySidebarMove(false, true, -5f, 2f, slop));
+        // Right-docked: inward (-x) pulls open when collapsed, outward (+x) pushes close when expanded.
+        assertEquals(StageChromePolicy.SidebarMove.PULL_OPEN,
+                StageChromePolicy.classifySidebarMove(false, true, -10f, 8f, slop));
+        assertEquals(StageChromePolicy.SidebarMove.PUSH_CLOSE,
+                StageChromePolicy.classifySidebarMove(true, true, 10f, -8f, slop));
+        // Left-docked mirrors symmetrically.
+        assertEquals(StageChromePolicy.SidebarMove.PULL_OPEN,
+                StageChromePolicy.classifySidebarMove(false, false, 10f, 8f, slop));
+        assertEquals(StageChromePolicy.SidebarMove.PUSH_CLOSE,
+                StageChromePolicy.classifySidebarMove(true, false, -10f, 8f, slop));
+        // Steep diagonal or opposite direction falls back to repositioning DRAG.
+        assertEquals(StageChromePolicy.SidebarMove.DRAG,
+                StageChromePolicy.classifySidebarMove(false, true, -6f, 10f, slop));
+        assertEquals(StageChromePolicy.SidebarMove.DRAG,
+                StageChromePolicy.classifySidebarMove(false, true, 10f, 0f, slop));
+        assertEquals(StageChromePolicy.SidebarMove.DRAG,
+                StageChromePolicy.classifySidebarMove(true, true, -10f, 0f, slop));
     }
 }
