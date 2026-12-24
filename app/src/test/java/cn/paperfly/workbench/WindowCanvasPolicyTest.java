@@ -2,6 +2,16 @@ package cn.paperfly.workbench;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class WindowCanvasPolicyTest {
+    @Test public void fullscreenOnlyPreparesNewRailDisplaysThatWillActuallyOpen(){
+        assertTrue(WindowCanvasPolicy.useFullscreenCanvas(true,false,false,-1,false,true));
+        assertFalse(WindowCanvasPolicy.useFullscreenCanvas(true,false,false,-1,false,false));
+        assertFalse(WindowCanvasPolicy.useFullscreenCanvas(true,false,false,-1,true,true));
+        assertFalse(WindowCanvasPolicy.useFullscreenCanvas(true,false,false,7,false,true));
+        assertFalse(WindowCanvasPolicy.useFullscreenCanvas(true,false,true,-1,false,true));
+        assertFalse(WindowCanvasPolicy.useFullscreenCanvas(false,false,false,-1,false,true));
+        assertTrue(WindowCanvasPolicy.useFullscreenCanvas(true,true,false,7,true,true));
+        assertFalse(WindowCanvasPolicy.useFullscreenCanvas(false,true,false,7,true,true));
+    }
     @Test public void deferredResizeRequiresConfirmedDismissalAndIsPerWindow(){
         WindowCanvasPolicy.ImeResize first=new WindowCanvasPolicy.ImeResize();
         WindowCanvasPolicy.ImeResize second=new WindowCanvasPolicy.ImeResize();

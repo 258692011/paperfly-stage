@@ -4,6 +4,13 @@ package cn.paperfly.workbench;
 final class WindowCanvasPolicy {
     private WindowCanvasPolicy(){}
 
+    // An app opening in fullscreen can start at its eventual primary size. An existing rail
+    // display keeps its canvas until the selection settles, even across fullscreen toggles.
+    static boolean useFullscreenCanvas(boolean fullscreen,boolean primary,boolean parallel,
+                                       int displayId,boolean requested,boolean willLoad){
+        return fullscreen&&(primary||(!parallel&&displayId<0&&!requested&&willLoad));
+    }
+
     /** A deferred resize belongs to one live window. Replan from current bounds after IME dismissal. */
     static final class ImeResize {
         private boolean pending;
