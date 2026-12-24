@@ -292,9 +292,18 @@ public final class StageChromePolicyTest {
                 true, false, false, true, false, true, true, true, false, false, false, true, false, false);
         assertTrue(normal.showReplaceTile);
         assertTrue(normal.showHyperWidthTiers);
+        assertTrue(normal.showAddAppRight);
+        WindowActionSpec single = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
+                true, false, false, false, false, true, true, true, false, false, false, false, false, false);
+        assertFalse(single.showHyperWidthTiers);
+        assertTrue(single.showAddAppRight);
         WindowActionSpec enlarged = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
                 true, false, true, true, false, true, true, true, false, false, false, true, false, false);
         assertFalse(enlarged.showReplaceTile);
+        assertFalse(enlarged.showAddAppRight);
+        WindowActionSpec parallel = WindowActionSpec.build(WorkspaceMode.PARALLEL,
+                true, false, false, true, false, true, true, true, true, false, false, false, false, false);
+        assertFalse(parallel.showAddAppRight);
     }
 
     @Test

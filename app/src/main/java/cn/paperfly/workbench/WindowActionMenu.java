@@ -24,6 +24,7 @@ final class WindowActionMenu {
         default void openOnPhysical() {}
         default void setHyperWidth(float fraction) {}
         default void moveHyper(int delta) {}
+        default void addAppRight() {}
         default void openCanvasOverview() {}
         default void swapWithNeighbor() {}
         default void replaceTile() {}
@@ -147,6 +148,10 @@ final class WindowActionMenu {
         }
 
         // 4. Common list rows
+        if (spec.showAddAppRight) {
+            dialog.row(WorkbenchIcon.Kind.PLUS, "添加应用",
+                    "在当前应用右侧加入", false, false, callbacks::addAppRight);
+        }
         if (spec.showOpenCanvasOverview) {
             dialog.row(WorkbenchIcon.Kind.OPEN_CANVAS, "全景总览（四指捏合）",
                     "缩放虚拟画布，一览全部运行窗口", false, false, callbacks::openCanvasOverview);

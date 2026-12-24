@@ -36,6 +36,7 @@ final class WindowActionSpec {
     final boolean statusHighlighted;
     final List<QuickItem> quickItems;
     final boolean showHyperWidthTiers;
+    final boolean showAddAppRight;
     final boolean showOpenCanvasOverview;
     final boolean showSwapWithNeighbor;
     final boolean showReplaceTile;
@@ -46,6 +47,7 @@ final class WindowActionSpec {
 
     private WindowActionSpec(WorkspaceMode mode, String statusBadge, boolean statusHighlighted,
                              List<QuickItem> quickItems, boolean showHyperWidthTiers,
+                             boolean showAddAppRight,
                              boolean showOpenCanvasOverview, boolean showSwapWithNeighbor,
                              boolean showReplaceTile, boolean showSwitchLayout,
                              boolean showSyncScroll, boolean syncScrollChecked,
@@ -55,6 +57,7 @@ final class WindowActionSpec {
         this.statusHighlighted = statusHighlighted;
         this.quickItems = Collections.unmodifiableList(quickItems);
         this.showHyperWidthTiers = showHyperWidthTiers;
+        this.showAddAppRight = showAddAppRight;
         this.showOpenCanvasOverview = showOpenCanvasOverview;
         this.showSwapWithNeighbor = showSwapWithNeighbor;
         this.showReplaceTile = showReplaceTile;
@@ -98,6 +101,7 @@ final class WindowActionSpec {
                 highlight,
                 quick,
                 resolved == WorkspaceMode.WORKBENCH_WINDOWS && showHyperWidths && !enlarged,
+                resolved == WorkspaceMode.WORKBENCH_WINDOWS && !enlarged,
                 resolved == WorkspaceMode.OPEN_CANVAS && canOverview,
                 resolved == WorkspaceMode.OPEN_CANVAS && canSwapNeighbor,
                 canReplace && !pinned && !enlarged,

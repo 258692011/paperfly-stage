@@ -1129,14 +1129,44 @@ public final class StageActivity extends Activity {
         AppWindow added=addTarget(requested,workspaceMode()==WorkspaceMode.STAGE,targetCardId!=null,insertAt);
         if(added!=null)selectFromPicker(added,targetCardId);
     }
+    private int hyperInsertIndexAfter(String anchorWindowId){
+        if(!hyperMode()||anchorWindowId==null)return -1;
+        syncHyperSession();
+        int idx=hyperSession.order().indexOf(anchorWindowId);
+        return idx>=0?idx+1:-1;
+    }
+    private void selectAfterHyperWindow(AppWindow w,String anchorWindowId){
+        if(w==null)return;
+        if(hyperMode()&&anchorWindowId!=null&&!w.windowId.equals(anchorWindowId)){
+            syncHyperSession();
+            if(hyperSession.moveAfter(w.windowId,anchorWindowId))changed();
+        }
+        selectFromPicker(w,null);
+    }
+    private void addAppAfterHyperWindow(String component,int userId,String anchorWindowId){
+        if(!hyperMode()||anchorWindowId==null){addApp(component,userId,null);return;}
+        AppTarget requested=new AppTarget(component,userId);
+        for(AppWindow existing:windows){
+            if(existing.userId==userId&&existing.packageName.equals(requested.packageName)){
+                selectAfterHyperWindow(existing,anchorWindowId);
+                return;
+            }
+        }
+        addApp(component,userId,null,hyperInsertIndexAfter(anchorWindowId));
+    }
     private void addAppsBatch(List<AppTarget> targets){
+        addAppsBatch(targets,null);
+    }
+    private void addAppsBatch(List<AppTarget> targets,String hyperInsertAfterId){
         if(ending||targets==null||targets.isEmpty())return;
         if(targets.size()==1){
             AppTarget single=targets.get(0);
-            addApp(single.component,single.userId,null);
+            if(hyperInsertAfterId!=null&&hyperMode())addAppAfterHyperWindow(single.component,single.userId,hyperInsertAfterId);
+            else addApp(single.component,single.userId,null);
             return;
         }
         AppWindow firstAdded=null;
+        List<String> createdIds=new ArrayList<>();
         Set<String> seen=new HashSet<>();
         for(AppWindow w:windows)seen.add(w.userId+":"+w.packageName);
         restoring=true;
@@ -1146,13 +1176,28 @@ public final class StageActivity extends Activity {
                 String pkgKey=target.userId+":"+target.packageName;
                 if(!seen.add(pkgKey))continue;
                 AppWindow created=addTarget(new AppTarget(target.component,target.userId),false,false);
-                if(created!=null&&firstAdded==null)firstAdded=created;
+                if(created!=null){
+                    createdIds.add(created.windowId);
+                    if(firstAdded==null)firstAdded=created;
+                }
             }
             if(firstAdded!=null&&workspaceMode()==WorkspaceMode.STAGE){
                 slots.select(firstAdded.id);
             }
         }finally{
             restoring=false;
+        }
+        if(hyperMode()&&hyperInsertAfterId!=null&&!createdIds.isEmpty()){
+            syncHyperSession();
+            String anchor=hyperInsertAfterId;
+            for(String id:createdIds){
+                hyperSession.moveAfter(id,anchor);
+                anchor=id;
+            }
+            if(scene!=null&&scene.getWidth()>0){
+                hyperSession.scrollToReveal(firstAdded.windowId,scene.getWidth(),scene.getHeight(),
+                        stageDensity(),presentation.workspaceFullscreen());
+            }
         }
         arrange(true);
         changed();
@@ -4076,6 +4121,9 @@ public final class StageActivity extends Activity {
                     arrange(true);enqueueDeferredWindows();focusCurrent();syncRailActivity();
                 }
             }
+            @Override public void addAppRight(){
+                if(hyperMode()&&!w.removed&&!w.closing)pickApp(null,null,w.windowId);
+            }
             @Override public void replaceTile(){
                 if(hyperMode()&&!w.removed&&!w.closing)pickApp(null,w);
             }
@@ -6832,8 +6880,9 @@ public final class StageActivity extends Activity {
     }
     private AppWindow byId(int id){for(AppWindow w:windows)if(w.id==id)return w;return null;}
     private void pickApp(){pickApp(null);}
-    private void pickApp(String targetCardId){pickApp(targetCardId,null);}
-    private void pickApp(String targetCardId,AppWindow hyperTarget){
+    private void pickApp(String targetCardId){pickApp(targetCardId,null,null);}
+    private void pickApp(String targetCardId,AppWindow hyperTarget){pickApp(targetCardId,hyperTarget,null);}
+    private void pickApp(String targetCardId,AppWindow hyperTarget,String hyperInsertAfterId){
         if(ending)return;if(appPanel!=null&&appPanel.isShowing())return;
         if(splitDivider!=null)splitDivider.cancel();
         dismissDockInteraction();
@@ -6849,12 +6898,18 @@ public final class StageActivity extends Activity {
             public void add(String component){add(component,0);}
             public void add(String component,int userId){
                 if(hyperTarget!=null)replaceHyperWindow(hyperTarget,new AppTarget(component,userId));
+                else if(hyperInsertAfterId!=null&&hyperMode())addAppAfterHyperWindow(component,userId,hyperInsertAfterId);
                 else addApp(component,userId,targetCardId);
             }
             public boolean supportsClones(){return true;}
             public void remove(int id){AppWindow w=byId(id);if(w!=null)StageActivity.this.remove(w);}
             public void move(int id,int delta){if(slots.moveSide(id,delta)){arrange(true);changed();}}
-            public void select(int id){AppWindow w=byId(id);if(w!=null)selectFromPicker(w,targetCardId);}
+            public void select(int id){
+                AppWindow w=byId(id);
+                if(w==null)return;
+                if(hyperInsertAfterId!=null&&hyperMode())selectAfterHyperWindow(w,hyperInsertAfterId);
+                else selectFromPicker(w,targetCardId);
+            }
         }).forWorkbench(this::recentAppsForPicker)
                 .withPreferences(appPickerPreferences,next->{
                     if(ending||next==null||next.equals(appPickerPreferences))return;
@@ -6862,7 +6917,7 @@ public final class StageActivity extends Activity {
                     saveMenuPreferences();
                 })
                 .withSavedCombinations(savedWorkspaces,this::openCombinationFromPicker)
-                .withBatchAdd(this::addAppsBatch);
+                .withBatchAdd(targets->addAppsBatch(targets,hyperInsertAfterId));
         if(hyperTarget!=null)appPanel.replacingWindow(hyperTarget.name,draft.targets());
         else if(targetCardId!=null){
             for(AppWindow w:windows)if(slots.card(w.id).id.equals(targetCardId)){appPanel.replacing(cardName(w));break;}

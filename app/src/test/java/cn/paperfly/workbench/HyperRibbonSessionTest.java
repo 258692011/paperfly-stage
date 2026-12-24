@@ -1316,4 +1316,38 @@ public final class HyperRibbonSessionTest {
         assertFalse("Restored focused window must be full main, not clipped peek", afterRestore.isPartiallyOffScreen("b"));
         assertTrue(afterRestore.isPartiallyOffScreen("a"));
     }
+
+    @Test public void moveAfterPlacesNewOrExistingWindowImmediatelyRightOfAnchor() {
+        HyperRibbonSession s = new HyperRibbonSession();
+        s.sync(Arrays.asList("a", "b", "c"), false, true);
+        // Move trailing window right after first window
+        assertTrue(s.moveAfter("c", "a"));
+        assertEquals(Arrays.asList("a", "c", "b"), s.order());
+        // Already immediately right -> no-op
+        assertFalse(s.moveAfter("c", "a"));
+        // Move leading window right after middle window
+        assertTrue(s.moveAfter("a", "c"));
+        assertEquals(Arrays.asList("c", "a", "b"), s.order());
+        // Self or unknown anchor -> no-op
+        assertFalse(s.moveAfter("a", "a"));
+        assertFalse(s.moveAfter("a", "missing"));
+        assertFalse(s.moveAfter("missing", "a"));
+        // Sequential batch insertion right of c: [c, a, b, d, e] -> [c, d, e, a, b]
+        s.sync(Arrays.asList("c", "a", "b", "d", "e"), false, true);
+        assertTrue(s.moveAfter("d", "c"));
+        assertTrue(s.moveAfter("e", "d"));
+        assertEquals(Arrays.asList("c", "d", "e", "a", "b"), s.order());
+
+        // Moving an existing window right of anchor followed by focus+reveal keeps widths intact and reveals it
+        float pw = 1272f, ph = 2573f, pd = 3.5f;
+        float widthBefore = s.widthFraction("b");
+        assertTrue(s.moveAfter("b", "c"));
+        assertEquals(Arrays.asList("c", "b", "d", "e", "a"), s.order());
+        assertEquals(widthBefore, s.widthFraction("b"), 0f);
+        s.focus("b");
+        s.scrollToReveal("b", pw, ph, pd, false);
+        HyperRibbonSession.LayoutSnapshot after = s.layout(pw, ph, pd, false);
+        assertFalse(after.isPartiallyOffScreen("b"));
+        assertTrue(after.boundsOf("c").right < after.boundsOf("b").left);
+    }
 }

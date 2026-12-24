@@ -498,6 +498,16 @@ final class HyperRibbonSession {
         return true;
     }
 
+    /** Place windowId immediately to the right of anchorWindowId without changing widths. */
+    boolean moveAfter(String windowId, String anchorWindowId) {
+        if (windowId == null || anchorWindowId == null || windowId.equals(anchorWindowId)) return false;
+        int idx = order.indexOf(windowId);
+        int anchorIdx = order.indexOf(anchorWindowId);
+        if (idx < 0 || anchorIdx < 0) return false;
+        int targetIdx = idx < anchorIdx ? anchorIdx : anchorIdx + 1;
+        return moveToIndex(windowId, targetIdx);
+    }
+
     /** Restore the default columns for the current window count and orientation. */
     boolean resetToUniformColumns(boolean landscape) {
         if (order.isEmpty()) return false;
