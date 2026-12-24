@@ -145,6 +145,11 @@ final class WorkspaceModeSpec {
         return of(requested).implemented ? requested : WorkspaceMode.DEFAULT;
     }
 
+    /** Preserves {@code null} (meaning follow-last-mode), resolving any non-null mode to an implemented one. */
+    static WorkspaceMode resolveAvailableOrNull(WorkspaceMode requested) {
+        return requested == null ? null : resolveAvailable(requested);
+    }
+
     /** Cycle to the next implemented mode (used by keyboard shortcuts / quick toggle). */
     static WorkspaceMode nextAvailable(WorkspaceMode current) {
         WorkspaceMode resolved = resolveAvailable(current);

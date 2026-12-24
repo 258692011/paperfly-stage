@@ -1974,20 +1974,96 @@ public class WorkspaceRepositoryTest {
             rejectWithoutWriting(badNull);
         }
 
-        // v33 must reject appPicker (valid or JSONObject.NULL).
+        // v33 must reject appPicker and defaultWorkspaceMode (valid or JSONObject.NULL).
         JSONObject v33 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(current.toString()), 33);
-        JSONObject bad33 = new JSONObject(v33.toString());
-        bad33.getJSONObject("menuPreferences").put("appPicker", appPickerVal);
-        rejectWithoutWriting(bad33);
-        JSONObject bad33Null = new JSONObject(v33.toString());
-        bad33Null.getJSONObject("menuPreferences").put("appPicker", JSONObject.NULL);
-        rejectWithoutWriting(bad33Null);
+        for (Object[] pair : new Object[][]{
+                {"appPicker", appPickerVal},
+                {"defaultWorkspaceMode", WorkspaceMode.STAGE.name()}}) {
+            JSONObject bad33 = new JSONObject(v33.toString());
+            bad33.getJSONObject("menuPreferences").put((String) pair[0], pair[1]);
+            rejectWithoutWriting(bad33);
+            JSONObject bad33Null = new JSONObject(v33.toString());
+            bad33Null.getJSONObject("menuPreferences").put((String) pair[0], JSONObject.NULL);
+            rejectWithoutWriting(bad33Null);
+        }
 
-        // Current schema (v34) must reject JSONObject.NULL for all three fields without overwriting.
+        // v34 must reject defaultWorkspaceMode (valid or JSONObject.NULL).
+        JSONObject v34 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(current.toString()), 34);
+        JSONObject bad34 = new JSONObject(v34.toString());
+        bad34.getJSONObject("menuPreferences").put("defaultWorkspaceMode", WorkspaceMode.PARALLEL.name());
+        rejectWithoutWriting(bad34);
+        JSONObject bad34Null = new JSONObject(v34.toString());
+        bad34Null.getJSONObject("menuPreferences").put("defaultWorkspaceMode", JSONObject.NULL);
+        rejectWithoutWriting(bad34Null);
+
+        // v35 must reject defaultWorkspaceMode (valid or JSONObject.NULL).
+        JSONObject v35 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(current.toString()), 35);
+        JSONObject bad35 = new JSONObject(v35.toString());
+        bad35.getJSONObject("menuPreferences").put("defaultWorkspaceMode", WorkspaceMode.PARALLEL.name());
+        rejectWithoutWriting(bad35);
+        JSONObject bad35Null = new JSONObject(v35.toString());
+        bad35Null.getJSONObject("menuPreferences").put("defaultWorkspaceMode", JSONObject.NULL);
+        rejectWithoutWriting(bad35Null);
+
+        // Current schema (v36) must reject JSONObject.NULL for non-nullable menu fields without overwriting.
         for (String key : Arrays.asList("notificationTargets", "floatingHub", "appPicker")) {
             JSONObject badNull = new JSONObject(current.toString());
             badNull.getJSONObject("menuPreferences").put(key, JSONObject.NULL);
             rejectWithoutWriting(badNull);
         }
+    }
+
+    @Test public void schema34MigratesDefaultWorkspaceModeAndPersistsFixedOrFollowLast() throws Exception {
+        JSONObject v34 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]"))), 34);
+        Disk disk = new Disk();
+        disk.document = v34.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        WorkspaceLibrary migrated = repo.load();
+        assertNull(migrated.menuPreferences.defaultWorkspaceMode);
+        assertEquals(migrated.menuPreferences.workspaceMode, migrated.menuPreferences.effectiveInitialWorkspaceMode());
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        // Persist fixed default mode distinct from last active workspaceMode.
+        MenuPreferences fixed = migrated.menuPreferences
+                .withWorkspaceMode(WorkspaceMode.PARALLEL)
+                .withDefaultWorkspaceMode(WorkspaceMode.STAGE);
+        assertEquals(WorkspaceMode.STAGE, fixed.effectiveInitialWorkspaceMode());
+        repo.setMenuPreferences(fixed);
+
+        Disk freshFixed = new Disk();
+        freshFixed.document = disk.document;
+        WorkspaceLibrary reloadedFixed = new WorkspaceRepository(freshFixed).load();
+        assertEquals(WorkspaceMode.PARALLEL, reloadedFixed.menuPreferences.workspaceMode);
+        assertEquals(WorkspaceMode.STAGE, reloadedFixed.menuPreferences.defaultWorkspaceMode);
+        assertEquals(WorkspaceMode.STAGE, reloadedFixed.menuPreferences.effectiveInitialWorkspaceMode());
+
+        // Switching back to follow-last persists JSONObject.NULL cleanly.
+        MenuPreferences followLast = reloadedFixed.menuPreferences.withDefaultWorkspaceMode(null);
+        assertEquals(WorkspaceMode.PARALLEL, followLast.effectiveInitialWorkspaceMode());
+        repo.setMenuPreferences(followLast);
+
+        Disk freshFollow = new Disk();
+        freshFollow.document = disk.document;
+        WorkspaceLibrary reloadedFollow = new WorkspaceRepository(freshFollow).load();
+        assertNull(reloadedFollow.menuPreferences.defaultWorkspaceMode);
+        assertEquals(WorkspaceMode.PARALLEL, reloadedFollow.menuPreferences.effectiveInitialWorkspaceMode());
+
+        // Failure protection: missing field, wrong type, unknown mode name, or future schema must be rejected without writing.
+        JSONObject valid35 = new JSONObject(disk.document);
+        JSONObject missing = new JSONObject(valid35.toString());
+        missing.getJSONObject("menuPreferences").remove("defaultWorkspaceMode");
+        rejectWithoutWriting(missing);
+
+        JSONObject wrongType = new JSONObject(valid35.toString());
+        wrongType.getJSONObject("menuPreferences").put("defaultWorkspaceMode", 123);
+        rejectWithoutWriting(wrongType);
+
+        JSONObject unknownEnum = new JSONObject(valid35.toString());
+        unknownEnum.getJSONObject("menuPreferences").put("defaultWorkspaceMode", "NON_EXISTENT_MODE");
+        rejectWithoutWriting(unknownEnum);
+
+        JSONObject future = new JSONObject(valid35.toString()).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
+        rejectWithoutWriting(future);
     }
 }

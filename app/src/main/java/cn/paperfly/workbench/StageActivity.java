@@ -207,6 +207,11 @@ public final class StageActivity extends Activity {
     private WorkbenchFloatingHub floatingHub;
     private FloatingHubConfig floatingHubConfig=FloatingHubConfig.DEFAULT;
     private AppPickerPreferences appPickerPreferences=AppPickerPreferences.DEFAULT;
+    private WorkspaceMode defaultWorkspaceMode=null;
+    private WorkspaceMode restoredSessionWorkspaceMode=null;
+    private static final String PROCESS_SESSION_ID=java.util.UUID.randomUUID().toString();
+    private static final String STATE_SESSION_WORKSPACE_MODE="session_workspace_mode";
+    private static final String STATE_SESSION_PROCESS_ID="session_process_id";
     private List<WorkspaceDefinition> savedWorkspaces=Collections.emptyList();
     private boolean hubTouchSequence;
     private final android.graphics.Rect hubExclusionRect=new android.graphics.Rect();
@@ -447,6 +452,13 @@ public final class StageActivity extends Activity {
             if((getIntent().getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0)
                 receiveGestureEntry(getIntent());
             captureUriTokenFromIntent(getIntent());
+        }else{
+            String savedProcess=state.getString(STATE_SESSION_PROCESS_ID);
+            String savedMode=PROCESS_SESSION_ID.equals(savedProcess)?state.getString(STATE_SESSION_WORKSPACE_MODE):null;
+            if(savedMode!=null){
+                try{restoredSessionWorkspaceMode=WorkspaceMode.valueOf(savedMode);}
+                catch(IllegalArgumentException ignored){restoredSessionWorkspaceMode=null;}
+            }
         }
         // Keep a focused host for physical-display navigation; live apps retain input ownership.
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
@@ -4510,7 +4522,15 @@ public final class StageActivity extends Activity {
     }
     private void showModePicker(View anchor,Runnable onBack){
         if(ending)return;
-        showWorkbenchDialog(StageModePanel.create(this,anchor,workspaceMode(),this::switchWorkspaceMode,onBack));
+        showWorkbenchDialog(StageModePanel.create(this,anchor,workspaceMode(),defaultWorkspaceMode,
+                this::switchWorkspaceMode,this::setDefaultWorkspaceMode,onBack));
+    }
+    private void setDefaultWorkspaceMode(WorkspaceMode target){
+        if(ending)return;
+        WorkspaceMode resolved=WorkspaceModeSpec.resolveAvailableOrNull(target);
+        if(defaultWorkspaceMode==resolved&&lastQueuedMenuPreferences!=null)return;
+        defaultWorkspaceMode=resolved;
+        saveMenuPreferences();
     }
     private void switchWorkspaceMode(WorkspaceMode target){
         if(ending||target==null)return;
@@ -8365,6 +8385,16 @@ public final class StageActivity extends Activity {
         });
     }
     @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(stopped&&level>=TRIM_MEMORY_COMPLETE&&!ending)leave();}
+    @Override protected void onSaveInstanceState(Bundle outState){
+        super.onSaveInstanceState(outState);
+        if(draft!=null){
+            WorkspaceMode localMode=externalPresenter!=null
+                    ?externalPresenter.persistedWorkspaceMode(workspaceMode())
+                    :workspaceMode();
+            outState.putString(STATE_SESSION_PROCESS_ID,PROCESS_SESSION_ID);
+            outState.putString(STATE_SESSION_WORKSPACE_MODE,localMode.name());
+        }
+    }
     @Override protected void onStop(){
         super.onStop();stopped=true;releaseAllDisplayMirrors();syncKeepScreenOn();syncTouchLayer();main.removeCallbacks(memoryTick);main.removeCallbacks(powerTick);
         StageReclaimPolicy.InterruptedResume interrupted=StageReclaimPolicy.interruptedOnStop(
@@ -11660,7 +11690,12 @@ public final class StageActivity extends Activity {
         parallelDockPosition=preferences.dockPosition;
         presentation.setParallelMenusPinned(preferences.parallelMenusPinned);
         railActivity.setKeepActive(preferences.railKeepActive);
-        WorkspaceMode resolved=WorkspaceModeSpec.resolveAvailable(preferences.workspaceMode);
+        defaultWorkspaceMode=WorkspaceModeSpec.resolveAvailableOrNull(preferences.defaultWorkspaceMode);
+        WorkspaceMode initialRequested=restoredSessionWorkspaceMode!=null
+                ?restoredSessionWorkspaceMode
+                :preferences.effectiveInitialWorkspaceMode();
+        restoredSessionWorkspaceMode=null;
+        WorkspaceMode resolved=WorkspaceModeSpec.resolveAvailable(initialRequested);
         railActivity.setViewportOnly(resolved==WorkspaceMode.SPATIAL_CANVAS||resolved==WorkspaceMode.PC_DESKTOP);
         railActivity.setInteractive(WorkspaceModeSpec.of(resolved).requiresAllDisplaysActive());
         presentation.setWorkspaceMode(resolved);
@@ -11707,7 +11742,7 @@ public final class StageActivity extends Activity {
                 externalPresenter!=null?externalPresenter.persistedWorkspaceMode(workspaceMode()):workspaceMode(),
                 touchGesturesEnabled,
                 screenOnMode,
-                powerOverlayEnabled,parallelDockPosition,presentation.parallelMenusPinned(),menuSlots,notificationTargets,floatingHubConfig,appPickerPreferences);
+                powerOverlayEnabled,parallelDockPosition,presentation.parallelMenusPinned(),menuSlots,notificationTargets,floatingHubConfig,appPickerPreferences,defaultWorkspaceMode);
         if(snapshot.equals(lastQueuedMenuPreferences))return;
         lastQueuedMenuPreferences=snapshot;
         persistence.setMenuPreferences(snapshot,library->{},this::saveMenuPreferencesFailed);

@@ -30,6 +30,8 @@ public final class MenuPreferences {
     public final boolean powerOverlay;
     public final FloatingHubConfig floatingHub;
     public final AppPickerPreferences appPicker;
+    /** Optional fixed startup workspace mode; {@code null} means follow the last used mode. */
+    public final WorkspaceMode defaultWorkspaceMode;
 
     public MenuPreferences(boolean railKeepActive, boolean workspaceFullscreen,
                            boolean parallelMode, boolean touchGesturesEnabled) {
@@ -111,6 +113,17 @@ public final class MenuPreferences {
                            ScreenOnMode screenOnMode, boolean powerOverlay, DockPosition dockPosition,
                            boolean parallelMenusPinned, MenuSlots slots, NotificationTargets notificationTargets,
                            FloatingHubConfig floatingHub, AppPickerPreferences appPicker) {
+        this(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled, screenOnMode,
+                powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets,
+                floatingHub, appPicker, null);
+    }
+
+    public MenuPreferences(boolean railKeepActive, boolean workspaceFullscreen,
+                           WorkspaceMode workspaceMode, boolean touchGesturesEnabled,
+                           ScreenOnMode screenOnMode, boolean powerOverlay, DockPosition dockPosition,
+                           boolean parallelMenusPinned, MenuSlots slots, NotificationTargets notificationTargets,
+                           FloatingHubConfig floatingHub, AppPickerPreferences appPicker,
+                           WorkspaceMode defaultWorkspaceMode) {
         this.notificationTargets = Objects.requireNonNull(notificationTargets, "Invalid notification targets");
         this.dockPosition = Objects.requireNonNull(dockPosition, "Invalid Dock position");
         this.parallelMenusPinned = parallelMenusPinned;
@@ -124,22 +137,28 @@ public final class MenuPreferences {
         this.powerOverlay = powerOverlay;
         this.floatingHub = Objects.requireNonNull(floatingHub, "Invalid floatingHub");
         this.appPicker = Objects.requireNonNull(appPicker, "Invalid appPicker");
+        this.defaultWorkspaceMode = defaultWorkspaceMode;
+    }
+
+    /** Mode to use on a fresh workspace entry: fixed default when configured, otherwise the last active mode. */
+    public WorkspaceMode effectiveInitialWorkspaceMode() {
+        return defaultWorkspaceMode != null ? defaultWorkspaceMode : workspaceMode;
     }
 
     public MenuPreferences withRailKeepActive(boolean value) {
         return railKeepActive == value ? this
-                : new MenuPreferences(value, workspaceFullscreen, workspaceMode, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker);
+                : new MenuPreferences(value, workspaceFullscreen, workspaceMode, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker, defaultWorkspaceMode);
     }
 
     public MenuPreferences withWorkspaceFullscreen(boolean value) {
         return workspaceFullscreen == value ? this
-                : new MenuPreferences(railKeepActive, value, workspaceMode, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker);
+                : new MenuPreferences(railKeepActive, value, workspaceMode, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker, defaultWorkspaceMode);
     }
 
     public MenuPreferences withWorkspaceMode(WorkspaceMode value) {
         Objects.requireNonNull(value, "Invalid workspace mode");
         return workspaceMode == value ? this
-                : new MenuPreferences(railKeepActive, workspaceFullscreen, value, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker);
+                : new MenuPreferences(railKeepActive, workspaceFullscreen, value, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker, defaultWorkspaceMode);
     }
 
     public MenuPreferences withParallelMode(boolean value) {
@@ -148,55 +167,61 @@ public final class MenuPreferences {
 
     public MenuPreferences withTouchGesturesEnabled(boolean value) {
         return touchGesturesEnabled == value ? this
-                : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, value, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker);
+                : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, value, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker, defaultWorkspaceMode);
     }
 
     public MenuPreferences withScreenOnMode(ScreenOnMode value) {
         Objects.requireNonNull(value, "Invalid screenOnMode");
         return screenOnMode == value ? this
-                : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled, value, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker);
+                : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled, value, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker, defaultWorkspaceMode);
     }
 
     public MenuPreferences withPowerOverlay(boolean value) {
         return powerOverlay == value ? this
-                : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled, screenOnMode, value, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker);
+                : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled, screenOnMode, value, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker, defaultWorkspaceMode);
     }
 
     public MenuPreferences withDockPosition(DockPosition value) {
         Objects.requireNonNull(value, "Invalid Dock position");
         return dockPosition.equals(value) ? this
-                : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled, screenOnMode, powerOverlay, value, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker);
+                : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled, screenOnMode, powerOverlay, value, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker, defaultWorkspaceMode);
     }
 
     public MenuPreferences withParallelMenusPinned(boolean value) {
         return parallelMenusPinned == value ? this
-                : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, value, slots, notificationTargets, floatingHub, appPicker);
+                : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, value, slots, notificationTargets, floatingHub, appPicker, defaultWorkspaceMode);
     }
 
     public MenuPreferences withSlots(MenuSlots value) {
         Objects.requireNonNull(value, "Invalid menu slots");
         return slots.equals(value) ? this
-                : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, value, notificationTargets, floatingHub, appPicker);
+                : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled, screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, value, notificationTargets, floatingHub, appPicker, defaultWorkspaceMode);
     }
 
     public MenuPreferences withNotificationTargets(NotificationTargets value) {
         return notificationTargets.equals(value) ? this
                 : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled,
-                        screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, value, floatingHub, appPicker);
+                        screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, value, floatingHub, appPicker, defaultWorkspaceMode);
     }
 
     public MenuPreferences withFloatingHub(FloatingHubConfig value) {
         Objects.requireNonNull(value, "Invalid floatingHub");
         return floatingHub.equals(value) ? this
                 : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled,
-                        screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, value, appPicker);
+                        screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, value, appPicker, defaultWorkspaceMode);
     }
 
     public MenuPreferences withAppPicker(AppPickerPreferences value) {
         Objects.requireNonNull(value, "Invalid appPicker");
         return appPicker.equals(value) ? this
                 : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled,
-                        screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, value);
+                        screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, value, defaultWorkspaceMode);
+    }
+
+    public MenuPreferences withDefaultWorkspaceMode(WorkspaceMode value) {
+        return defaultWorkspaceMode == value ? this
+                : new MenuPreferences(railKeepActive, workspaceFullscreen, workspaceMode, touchGesturesEnabled,
+                        screenOnMode, powerOverlay, dockPosition, parallelMenusPinned, slots, notificationTargets, floatingHub, appPicker, value);
     }
 
     @Override
@@ -215,7 +240,8 @@ public final class MenuPreferences {
                 && slots.equals(that.slots)
                 && notificationTargets.equals(that.notificationTargets)
                 && floatingHub.equals(that.floatingHub)
-                && appPicker.equals(that.appPicker);
+                && appPicker.equals(that.appPicker)
+                && defaultWorkspaceMode == that.defaultWorkspaceMode;
     }
 
     @Override
@@ -231,6 +257,7 @@ public final class MenuPreferences {
         result = 31 * result + slots.hashCode();
         result = 31 * result + notificationTargets.hashCode();
         result = 31 * result + floatingHub.hashCode();
-        return 31 * result + appPicker.hashCode();
+        result = 31 * result + appPicker.hashCode();
+        return 31 * result + Objects.hashCode(defaultWorkspaceMode);
     }
 }
