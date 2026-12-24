@@ -298,23 +298,64 @@ public final class StageChromePolicyTest {
     }
 
     @Test
-    public void sidebarPullPhysicsSupportsThresholdFlickAndDampedOverdrag() {
-        float commit = 24f, minFlick = 10f, minVel = 360f;
-        // Displacement past commit distance commits even at zero velocity
-        assertTrue(StageChromePolicy.shouldCommitSidebarPull(25f, 0f, commit, minFlick, minVel));
-        // Short quick flick commits via velocity
-        assertTrue(StageChromePolicy.shouldCommitSidebarPull(12f, 420f, commit, minFlick, minVel));
-        // Short slow drag retracts cleanly
-        assertFalse(StageChromePolicy.shouldCommitSidebarPull(14f, 120f, commit, minFlick, minVel));
-        // Tiny tap-like twitch never commits even with high velocity
-        assertFalse(StageChromePolicy.shouldCommitSidebarPull(4f, 800f, commit, minFlick, minVel));
+    public void sidebarDetentKeepsMinorRetreatsButAllowsReversing() {
+        assertFalse(StageChromePolicy.sidebarReady(19f, false));
+        assertTrue(StageChromePolicy.sidebarReady(20f, false));
+        assertTrue(StageChromePolicy.sidebarReady(16f, true));
+        assertFalse(StageChromePolicy.sidebarReady(13f, true));
+        assertTrue(StageChromePolicy.shouldCommitSidebarPull(20f, 0f, false));
+        assertFalse(StageChromePolicy.shouldCommitSidebarPull(16f, 0f, false));
+        assertTrue(StageChromePolicy.shouldCommitSidebarPull(16f, -45f, true));
+        assertFalse(StageChromePolicy.shouldCommitSidebarPull(16f, -420f, true));
+        assertFalse(StageChromePolicy.shouldCommitSidebarPull(13f, 0f, true));
+        assertTrue(StageChromePolicy.shouldCommitSidebarPull(12f, 420f, false));
+        assertFalse(StageChromePolicy.shouldCommitSidebarPull(4f, 800f, false));
+    }
 
-        // Rubber-band damping: linear up to 1.0, soft resistance beyond 1.0
-        assertEquals(0f, StageChromePolicy.dampedSidebarProgress(-5f, 52f), 0.0001f);
-        assertEquals(0.5f, StageChromePolicy.dampedSidebarProgress(26f, 52f), 0.0001f);
-        assertEquals(1.0f, StageChromePolicy.dampedSidebarProgress(52f, 52f), 0.0001f);
-        float over = StageChromePolicy.dampedSidebarProgress(104f, 52f);
-        assertTrue(over > 1.0f && over < 1.2f);
+    @Test
+    public void sidebarTravelIsContinuousAndOverdragIsBounded() {
+        assertEquals(0f, StageChromePolicy.dampedSidebarProgress(-1f, 60f), 0f);
+        assertEquals(0f, StageChromePolicy.dampedSidebarProgress(10f, 0f), 0f);
+        assertEquals(1f, StageChromePolicy.dampedSidebarProgress(60f, 60f), 0f);
+        float previous = 0f;
+        for (int distance = 1; distance <= 300; distance++) {
+            float progress = StageChromePolicy.dampedSidebarProgress(distance, 60f);
+            assertTrue(progress > previous && progress - previous < 0.023f);
+            assertTrue(progress < 1.063f);
+            previous = progress;
+        }
+        float before = 1f - StageChromePolicy.dampedSidebarProgress(59.9f, 60f);
+        float after = StageChromePolicy.dampedSidebarProgress(60.1f, 60f) - 1f;
+        assertEquals(before, after, 0.00002f);
+    }
+
+    @Test
+    public void sidebarCanReverseFromTheVisiblePoseWithoutJumpingOnInterception() {
+        assertTrue(StageChromePolicy.sidebarReveal(0f, 8f, 8f, false) > 0f);
+        assertEquals(1f, StageChromePolicy.sidebarReveal(1f, 8f, 8f, true), 0f);
+        assertEquals(0.6f, StageChromePolicy.sidebarReveal(0.6f, 8f, 8f, true), 0f);
+        assertTrue(StageChromePolicy.sidebarReveal(0.6f, 10f, 8f, true) < 0.6f);
+        assertTrue(StageChromePolicy.sidebarReveal(0.6f, 10f, 8f, false) > 0.6f);
+        assertEquals(0f, StageChromePolicy.sidebarReveal(0.6f, 80f, 8f, true), 0f);
+        assertTrue(StageChromePolicy.sidebarReveal(0.6f, 80f, 8f, false) < 1.063f);
+    }
+
+    @Test
+    public void sidebarSettleDependsOnRemainingDistanceAndDirection() {
+        long slow = StageChromePolicy.sidebarSettleMillis(0.6f, 0f);
+        assertTrue(StageChromePolicy.sidebarSettleMillis(0.1f, 0f) < slow);
+        assertTrue(StageChromePolicy.sidebarSettleMillis(0.6f, 700f) < slow);
+        assertEquals(slow, StageChromePolicy.sidebarSettleMillis(-0.6f, -700f));
+        assertTrue(StageChromePolicy.sidebarSettleMillis(0f, 3000f) > 0);
+    }
+
+    @Test
+    public void sidebarCenterKeepsTheHandleInPlaceAndClearsCutouts() {
+        for (int menuHeight : new int[]{64, 87, 128, 168}) {
+            assertEquals(90f, StageChromePolicy.sidebarCenterInset(58f, 0f, 64f, menuHeight), 0f);
+            assertEquals(108f, StageChromePolicy.sidebarCenterInset(76f, 0f, 64f, menuHeight), 0f);
+        }
+        assertEquals(124f, StageChromePolicy.sidebarCenterInset(58f, 40f, 64f, 168f), 0f);
     }
 
     @Test
