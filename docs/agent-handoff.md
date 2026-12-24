@@ -1,5 +1,7 @@
 # 纸飞工作台 2.0：Agent 开发交接手册
 
+> 2026-12-24 **8 个 2.0 已完成分支统一合入 `dev-2.0`（schema 31 → 34）并完成交叉审阅修正**：依次合入 `fix/v2-android10-shizuku`（Android 10 ADB Shizuku 13+）、`feat/v2-gesture-foreground-primary`（全局手势带入前台应用为主卡）、`feat/v2-url-scheme`（`paperfly://` 外部快捷调用与复制面板）、`feat/v2-notification-routing`（通知栏跳转到已有虚拟屏窗口，schema 32）、`fix/issue62-wechat-miniprogram`（紧凑手机前台微信小程序保持竖屏 #62）、`feat/v2-onestep-craft-ui`（一步工作台三套锤子官方主题实时校准）、`refactor/v2-exposed-controls`（外露按钮与悬浮胶囊枢纽、裸三点柄、分隔条菜单与二级空间分组设置，顺延 schema 33）以及 `feat/app-picker-redesign`（添加应用页紧凑组合、多选批量加入与原地自定义，顺延 schema 34）；同步保留远端 `origin/dev-2.0` 的 `MITNC-1.0` 许可证更新。经 `codex / gpt-6.3-astra` 交叉审阅后，已补齐 v31–v34 双向字段严格校验、澎湃原位替换/快速导航/键盘输入扩展入口及替换态隐藏「已加入」按钮保护。已被 `ef21b8a` + `feat/v2-hyper-menu-scrub` 替代的旧底部条分支 `feat/v2-hyper-scroll-preview` 与已整合的旧 `feat/external-display-mode` 未合入。
+
 > 2026-12-24 **2.0 公开开发基线 `dev-2.0` 已就绪（`2.0.2 / 137 / schema 31`）**。应用包名 `cn.paperfly.workbench.v2`，集成多任务工作台模式（台前调度、澎湃多分屏、全景虚拟屏、一步模式、PC 多窗口、外接显示扩展等），并已完整同步 1.x 至 V1.4.19 的稳定性、直通镜像、输入法兼容、应用栏 3D/自定义尺寸、控制中心直调、桌面/全局角落手势、全屏切窗防闪空与跨平台 USB 激活修复。敏感/本机配置已全部抽离到 `.local/` 与 `.env.deploy.local`（`.gitignore` 忽略），仓库内置公开卫生检查（`scripts/public_hygiene.py`，由 `scripts/check-architecture.py` 自动触发）。合入 `dev-2.0` 通过检查后自动快进推送至 GitHub `origin/dev-2.0`（不打包发布），便于多设备直接接力。历史 1.x/2.0 实机验证记录已归档至开发者本机，不进入公开仓库。
 
 供没有参与此前对话的 Agent 接手开发、排查回归和交付使用。版本与设备状态以本轮实际读取为准，开始新任务时必须重新核实。
