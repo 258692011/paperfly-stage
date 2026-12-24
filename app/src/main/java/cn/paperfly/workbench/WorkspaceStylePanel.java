@@ -78,13 +78,20 @@ final class WorkspaceStylePanel {
     static void show(Activity activity, View anchor, WorkspaceStyle value, WorkspaceMode mode, ImeCompatUi imeCompat,
                      Consumer<Dialog> show, BiConsumer<WorkspaceStyle, WorkspaceMode> apply, Runnable image,
                      Runnable onBack) {
+        show(activity, anchor, value, mode, imeCompat, show, apply, image, onBack, "主菜单");
+    }
+
+    static void show(Activity activity, View anchor, WorkspaceStyle value, WorkspaceMode mode, ImeCompatUi imeCompat,
+                     Consumer<Dialog> show, BiConsumer<WorkspaceStyle, WorkspaceMode> apply, Runnable image,
+                     Runnable onBack, String backLabel) {
         WorkspaceMode resolved = mode == null ? WorkspaceMode.DEFAULT : mode;
+        String parentTitle = (backLabel == null || backLabel.isEmpty()) ? "主菜单" : backLabel;
         WorkbenchDialog dialog = new WorkbenchDialog(activity,
                 "背景与输入法",
                 "工作台背景壁纸与输入法宽度兼容",
                 460).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
-        if (onBack != null) dialog.backAction("主菜单", onBack);
+        if (onBack != null) dialog.backAction(parentTitle, onBack);
         Context c = dialog.getContext();
 
         // Group 1: Background & wallpaper
@@ -136,7 +143,7 @@ final class WorkspaceStylePanel {
             imeChoices = null;
         }
 
-        dialog.action(onBack != null ? "返回主菜单" : "取消", false, () -> {
+        dialog.action(onBack != null ? "返回" + parentTitle : "取消", false, () -> {
             if (onBack != null) dialog.runAfterDismiss(onBack);
             else dialog.dismiss();
         });

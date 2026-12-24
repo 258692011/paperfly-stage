@@ -2,6 +2,8 @@ package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.model.FloatingHubConfig;
 import cn.paperfly.workbench.model.MenuPreferences.ScreenOnMode;
+import cn.paperfly.workbench.model.MenuSlotAction;
+import cn.paperfly.workbench.model.MenuSlots;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import cn.paperfly.workbench.model.WorkspaceOptions;
 import cn.paperfly.workbench.model.WorkspaceStyle;
@@ -89,6 +91,20 @@ public final class StageSettingsSpecTest {
         assertEquals("多指手势已开", StageSettingsSpec.gesturesSummary(true));
         assertEquals("多指手势已关", StageSettingsSpec.gesturesSummary(false));
         assertTrue(StageSettingsSpec.buildMoreSections(Collections.emptyList(), null).isEmpty());
+    }
+
+    @Test
+    public void preservesDisabledToggleStateForLegacyRailActivityInMorePanel() {
+        MenuSlots custom = MenuSlots.DEFAULT.withStageHero(1, MenuSlotAction.WORKSPACE_FULLSCREEN);
+        StageMenuPresentation legacy = new StageMenuPresentation(
+                true, false, false, true, PlatformCapabilities.ANDROID_10, true, WorkspaceMode.STAGE, false,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, custom, true);
+        List<StageSettingsSpec.Section> sections = StageSettingsSpec.buildMoreSections(legacy.moreRows(), null);
+        StageSettingsSpec.Item rail = find(sections, StageMenuPresentation.Command.RAIL_ACTIVITY);
+        assertTrue(rail.toggle);
+        assertTrue(rail.checked);
+        assertFalse(rail.enabled);
+        assertEquals("常开", rail.statusPill);
     }
 
     private static StageSettingsSpec.Item find(List<StageSettingsSpec.Section> sections,

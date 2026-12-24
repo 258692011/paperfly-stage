@@ -12,12 +12,17 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 
-/** Pure presentation model for the Stage Control Center menu and its Level-2 "More" panel. */
+/** Pure presentation model for the Stage Control Center menu and its Level-2 settings panel. */
 final class StageMenuPresentation {
+    static final int TWO_COLUMN_MIN_WIDTH_DP = 600;
+    static final int TWO_COLUMN_MAX_HEIGHT_DP = 520;
+    static final int AUTO_EXPAND_DIRECT_MIN_HEIGHT_DP = 820;
+
     enum Command {
         WORKSPACE_MODE,
         LAYOUT,
         SPLIT_CARD,
+        SLICE_WINDOW,
         NEW_WINDOW,
         PARALLEL_PAIR_AXIS,
         HYPER_ARRANGE,
@@ -34,6 +39,8 @@ final class StageMenuPresentation {
         PIN_PARALLEL_MENUS,
         RAIL_ACTIVITY,
         APPEARANCE,
+        SCENE_PRESETS,
+        TRANSFER_SHELF,
         KEEP_SCREEN_ON,
         POWER_OVERLAY,
         DOCK_VISIBLE,
@@ -124,8 +131,8 @@ final class StageMenuPresentation {
     }
 
     enum RailTiltOption {
-        TILTED(false, "倾斜"),
-        FLAT(true, "平放");
+        TILTED(false, "3D 倾斜"),
+        FLAT(true, "平面平放");
 
         final boolean flat;
         final String label;
@@ -140,36 +147,33 @@ final class StageMenuPresentation {
         }
     }
 
+    /** Pure primary window aspect-ratio presets (fullscreen is toggled independently via the dedicated toggle). */
     enum AspectOption {
-        AUTO(0f, "自动", "自动铺满", false),
-        FULLSCREEN(-1f, "全屏", "全屏铺满 · 隐藏 Dock", true),
-        RATIO_16_9(16f / 9f, "16:9", "16:9 居中", false),
-        RATIO_16_10(1.6f, "16:10", "16:10 居中", false),
-        RATIO_4_3(4f / 3f, "4:3", "4:3 居中", false),
-        RATIO_1_1(1f, "1:1", "1:1 居中", false);
+        AUTO(0f, "自动", "自动铺满"),
+        RATIO_16_9(16f / 9f, "16:9", "16:9 居中"),
+        RATIO_16_10(1.6f, "16:10", "16:10 居中"),
+        RATIO_4_3(4f / 3f, "4:3", "4:3 居中"),
+        RATIO_1_1(1f, "1:1", "1:1 居中");
 
         final float ratio;
         final String label;
         final String summary;
-        final boolean fullscreen;
 
-        AspectOption(float ratio, String label, String summary, boolean fullscreen) {
+        AspectOption(float ratio, String label, String summary) {
             this.ratio = ratio;
             this.label = label;
             this.summary = summary;
-            this.fullscreen = fullscreen;
         }
 
         static AspectOption resolve(float aspectRatio) {
-            return resolve(aspectRatio, false);
-        }
-
-        static AspectOption resolve(float aspectRatio, boolean fullscreen) {
-            if (fullscreen) return FULLSCREEN;
             for (AspectOption opt : values()) {
-                if (!opt.fullscreen && Math.abs(opt.ratio - aspectRatio) < .01f) return opt;
+                if (Math.abs(opt.ratio - aspectRatio) < .01f) return opt;
             }
             return AUTO;
+        }
+
+        static AspectOption resolve(float aspectRatio, boolean ignoredFullscreen) {
+            return resolve(aspectRatio);
         }
     }
 
@@ -226,9 +230,9 @@ final class StageMenuPresentation {
         }
         int iconColor() { return accentBackground() ? ON_ACCENT : WorkbenchUi.ACCENT; }
         int labelColor() { return accentBackground() ? ON_ACCENT : WorkbenchUi.INK; }
-        int subtitleColor() { return accentBackground() ? 0xc0121418 : WorkbenchUi.MUTED; }
+        int subtitleColor() { return accentBackground() ? 0xc0121418 : WorkbenchUi.MUTED_READABLE; }
         int badgeFillColor() { return accentBackground() ? 0x1c121418 : 0x1cffffff; }
-        int badgeTextColor() { return accentBackground() ? ON_ACCENT : (warmHint ? 0xfff6c76d : WorkbenchUi.MUTED); }
+        int badgeTextColor() { return accentBackground() ? ON_ACCENT : (warmHint ? 0xfff6c76d : WorkbenchUi.MUTED_READABLE); }
 
         String contentDescription(String description) {
             String detail = description != null && !description.isEmpty() ? description : (subtitle != null ? subtitle : "");
@@ -236,10 +240,21 @@ final class StageMenuPresentation {
         }
     }
 
+    /** Phone landscape and other short-wide viewports switch to a balanced two-column control center. */
+    static boolean useTwoColumnLayout(int usableWidthDp, int usableHeightDp) {
+        return usableWidthDp >= TWO_COLUMN_MIN_WIDTH_DP && usableHeightDp < TWO_COLUMN_MAX_HEIGHT_DP;
+    }
+
+    /** Expand the Rail direct controls by default in normal single-column menus; stay compact in short landscape two-column. */
+    static boolean shouldAutoExpandDirectControls(int usableHeightDp, boolean twoColumn) {
+        return !twoColumn;
+    }
+
     private final WorkspaceMode mode;
     private final boolean hasApp;
     private final boolean fullscreen;
     private final boolean supportsTopRail;
+    private final boolean customHeroEditable;
     private final RailPosition railPosition;
     private final List<RailPosition> availableRailPositions;
     private final CardStyleOption cardStyle;
@@ -248,7 +263,9 @@ final class StageMenuPresentation {
     private final Row modeRow;
     private final List<Row> heroRows;
     private final List<Row> modeActionRows;
+    private final List<Row> windowActionRows;
     private final List<Row> quickActionRows;
+    private final Row moreEntryRow;
     private final List<Row> moreRows;
 
     StageMenuPresentation(boolean hasApp, boolean multiMember, boolean fullscreen, boolean railActive) {
@@ -281,17 +298,18 @@ final class StageMenuPresentation {
         boolean nonStage = this.mode != WorkspaceMode.STAGE;
         boolean parallel = this.mode == WorkspaceMode.PARALLEL;
         boolean customHeroMode = this.mode == WorkspaceMode.STAGE || parallel;
+        this.customHeroEditable = customHeroMode;
 
         this.railPosition = RailPosition.resolve(resolvedStyle, supportsTopRail);
         this.availableRailPositions = RailPosition.options();
         this.cardStyle = CardStyleOption.resolve(resolvedStyle.cardMode);
         this.railTilt = RailTiltOption.resolve(resolvedStyle.flatRail);
-        this.aspectOption = AspectOption.resolve(resolvedStyle.aspectRatio, fullscreen);
+        this.aspectOption = AspectOption.resolve(resolvedStyle.aspectRatio);
 
         this.modeRow = new Row(Command.WORKSPACE_MODE, spec.label, "切换模式", spec.description,
                 false, nonStage, true, false);
 
-        Set<MenuSlotAction> primaryActions = EnumSet.noneOf(MenuSlotAction.class);
+        Set<MenuSlotAction> heroActions = EnumSet.noneOf(MenuSlotAction.class);
         List<Row> heroes = new ArrayList<>();
         if (customHeroMode) {
             for (int i = 0; i < 2; i++) {
@@ -301,22 +319,20 @@ final class StageMenuPresentation {
                         cardCommands, parallel, screenOnMode, powerOverlay, parallelMenusPinned, dockVisible);
                 if (hero != null) {
                     heroes.add(hero);
-                    primaryActions.add(action);
+                    heroActions.add(action);
+                }
+            }
+        } else if (this.mode == WorkspaceMode.PC_DESKTOP) {
+            if (hasApp) {
+                heroes.add(new Row(Command.DESKTOP_SETTINGS, "排列窗口", null, "层叠或平铺所有窗口",
+                        false, false, true, false));
+                if (canReturnToPhysical) {
+                    heroes.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "当前应用移至物理主屏",
+                            false, false, true, false));
                 }
             }
         } else {
-            if (this.mode == WorkspaceMode.PC_DESKTOP) {
-                heroes.add(new Row(Command.WORKSPACE_FULLSCREEN,
-                        spec.fullscreenLabel,
-                        "已开启", "PC 模式默认隐藏顶部状态栏",
-                        true, true, true, false));
-            } else {
-                String fsSubtitle = fullscreen ? "已隐藏顶部状态栏" : "显示顶部状态栏";
-                heroes.add(new Row(Command.WORKSPACE_FULLSCREEN,
-                        spec.fullscreenLabel,
-                        fullscreen ? "已开" : "关", fsSubtitle,
-                        true, fullscreen, hasApp || fullscreen, false));
-            }
+            heroes.add(fullscreenRow(fullscreen, hasApp, true, spec.fullscreenLabel));
             if (spec.hasRail && spec.railActivityEditable) {
                 heroes.add(railActivityRow(railActive, false, sdkInt));
             }
@@ -329,8 +345,6 @@ final class StageMenuPresentation {
             modeActions.add(new Row(Command.REPLACE_TILE, "替换此格", null, "换其他应用", false, false, true, false));
         } else if (this.mode == WorkspaceMode.SPATIAL_CANVAS) {
             modeActions.add(new Row(Command.SPATIAL_SETTINGS, "白板设置", null, "缩放 / 外屏", false, false, true, false));
-        } else if (hasApp && this.mode == WorkspaceMode.PC_DESKTOP) {
-            modeActions.add(new Row(Command.DESKTOP_SETTINGS, "排列窗口", null, "层叠 / 平铺", false, false, true, false));
         } else if (hasApp && this.mode == WorkspaceMode.WORKBENCH_WINDOWS) {
             modeActions.add(new Row(Command.HYPER_ARRANGE, "整理连排", null, "三列 / 适屏", false, false, true, false));
         } else if (hasApp && this.mode == WorkspaceMode.OPEN_CANVAS) {
@@ -348,51 +362,60 @@ final class StageMenuPresentation {
         }
         this.modeActionRows = Collections.unmodifiableList(modeActions);
 
-        List<Row> quick = new ArrayList<>();
-        if (hasApp && cardCommands && spec.supportsCardCommands && !primaryActions.contains(MenuSlotAction.SPLIT_OR_LAYOUT)) {
-            if (multiMember) {
-                quick.add(new Row(Command.LAYOUT, "分屏与布局", null, "分屏 / 自由", false, false, true, false));
-            } else {
-                quick.add(new Row(Command.SPLIT_CARD, "分屏卡片", null, "合并应用", false, false, true, false));
+        // Current window compact action bar (integrates Split/Layout + Slice + Physical/New Window).
+        List<Row> windowActions = new ArrayList<>();
+        if (hasApp) {
+            if (cardCommands && spec.supportsCardCommands) {
+                if (multiMember) {
+                    windowActions.add(new Row(Command.LAYOUT, "分屏与布局", null, "分屏 / 自由", false, false, true, false));
+                } else {
+                    windowActions.add(new Row(Command.SPLIT_CARD, "分屏卡片", null, "合并应用", false, false, true, false));
+                }
             }
-            primaryActions.add(MenuSlotAction.SPLIT_OR_LAYOUT);
+            windowActions.add(new Row(Command.SLICE_WINDOW, "自由拼装", null, "框选局部画面", false, false, true, false));
+            boolean physicalInHero = heroActions.contains(MenuSlotAction.OPEN_ON_PHYSICAL) || this.mode == WorkspaceMode.PC_DESKTOP;
+            if (!physicalInHero && canReturnToPhysical) {
+                windowActions.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "移回物理主屏", false, false, true, false));
+            } else if (!multiMember && cardCommands && spec.supportsCardCommands) {
+                windowActions.add(new Row(Command.NEW_WINDOW, "多开窗口", null, "新建同应用窗", false, false, true, false));
+            } else if (canReturnToPhysical && this.mode != WorkspaceMode.PC_DESKTOP) {
+                windowActions.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "移回物理主屏", false, false, true, false));
+            }
         }
-        if (!primaryActions.contains(MenuSlotAction.APP_COMBINATIONS)) {
-            quick.add(new Row(Command.APP_COMBINATIONS, "应用组合", null, "一键切换", false, false, true, false));
-            primaryActions.add(MenuSlotAction.APP_COMBINATIONS);
-        }
-        if (!primaryActions.contains(MenuSlotAction.APPEARANCE)) {
-            quick.add(appearanceRow());
-            primaryActions.add(MenuSlotAction.APPEARANCE);
-        }
+        this.windowActionRows = Collections.unmodifiableList(windowActions);
 
+        // Stable 2x2 workspace grid: never collapses to 3 asymmetrical tiles when hero cards are customized.
+        List<Row> quick = new ArrayList<>();
+        quick.add(new Row(Command.APP_COMBINATIONS, "应用组合", null, "一键切换名单", false, false, true, false));
+        quick.add(new Row(Command.SCENE_PRESETS, "场景预设", null, "挂机 / 追剧", false, false, true, false));
+        quick.add(new Row(Command.TRANSFER_SHELF, "暂存架", null, "跨窗拖传中转", false, false, true, false));
+        quick.add(appearanceRow());
+        this.quickActionRows = Collections.unmodifiableList(quick);
+
+        // Level-2 "All Workspace Settings" panel rows.
         List<Row> more = new ArrayList<>();
         if (customHeroMode) {
-            more.add(new Row(Command.CUSTOMIZE_MENU, "自定义快捷项", null, "调整顶部大卡与侧栏快捷键", false, false, true, false));
+            more.add(new Row(Command.CUSTOMIZE_MENU, "主菜单顶部大卡", null, "自定义控制中心顶部 2 张大卡", false, false, true, false));
             List<MenuSlotAction> reachable = parallel
                     ? Arrays.asList(
                             MenuSlotAction.WORKSPACE_FULLSCREEN,
                             MenuSlotAction.PIN_PARALLEL_MENUS,
                             MenuSlotAction.OPEN_ON_PHYSICAL,
-                            MenuSlotAction.APP_COMBINATIONS,
-                            MenuSlotAction.APPEARANCE,
                             MenuSlotAction.DOCK_SETTINGS,
                             MenuSlotAction.KEEP_SCREEN_ON,
                             MenuSlotAction.POWER_OVERLAY,
                             MenuSlotAction.SHORTCUTS)
                     : Arrays.asList(
-                            MenuSlotAction.OPEN_ON_PHYSICAL,
+                            MenuSlotAction.WORKSPACE_FULLSCREEN,
                             MenuSlotAction.RAIL_ACTIVITY,
-                            MenuSlotAction.SPLIT_OR_LAYOUT,
+                            MenuSlotAction.OPEN_ON_PHYSICAL,
                             MenuSlotAction.NEW_WINDOW,
-                            MenuSlotAction.APP_COMBINATIONS,
-                            MenuSlotAction.APPEARANCE,
                             MenuSlotAction.DOCK_SETTINGS,
                             MenuSlotAction.KEEP_SCREEN_ON,
                             MenuSlotAction.POWER_OVERLAY,
                             MenuSlotAction.SHORTCUTS);
             for (MenuSlotAction action : reachable) {
-                if (primaryActions.contains(action)) continue;
+                if (heroActions.contains(action)) continue;
                 Row fallback = buildMoreRow(action, hasApp, multiMember, fullscreen, railActive, sdkInt,
                         cardCommands, parallel, canReturnToPhysical, screenOnMode, powerOverlay, parallelMenusPinned);
                 if (fallback != null) more.add(fallback);
@@ -406,13 +429,13 @@ final class StageMenuPresentation {
             more.add(externalDisplayRow());
         } else {
             if (hasApp && canReturnToPhysical) {
-                more.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "将当前应用移回物理主屏继续使用", false, false, true, false));
+                more.add(new Row(Command.OPEN_ON_PHYSICAL, "切回物理原屏", null, "将当前应用移回物理主屏继续使用", false, false, true, false));
             }
             if (hasApp && !multiMember && cardCommands && spec.supportsCardCommands) {
                 more.add(new Row(Command.NEW_WINDOW, "多开同应用窗口", null, "独立新建一个同应用窗口", false, false, true, false));
             }
             more.add(externalDisplayRow());
-            more.add(new Row(Command.DOCK_SETTINGS, "Dock 栏设置", null, "显示、自动隐藏与固定应用", false, false, true, false));
+            more.add(new Row(Command.DOCK_SETTINGS, "底部 Dock 栏", null, "显示、自动隐藏与固定应用", false, false, true, false));
             more.add(floatingHubRow());
             more.add(new Row(Command.KEEP_SCREEN_ON, "息屏策略", null, screenOnLabel(screenOnMode, sdkInt), false, false, true, false));
             more.add(new Row(Command.POWER_OVERLAY, "功耗悬浮胶囊", null, "在角落悬浮显示实时功耗与温度", true, powerOverlay, true, false));
@@ -420,17 +443,15 @@ final class StageMenuPresentation {
         }
         if (sdkInt >= 31) {
             more.add(new Row(Command.NOTIFICATION_ROUTING, "通知跳转", null,
-                    "从通知栏打开工作台中的应用消息", false, false, true, false));
+                    "点系统通知直接回到工作台对应窗口", false, false, true, false));
         }
         this.moreRows = Collections.unmodifiableList(more);
-
-        quick.add(new Row(Command.MORE_SETTINGS, "更多设置", null, moreSummary(more), false, false, true, false));
-        this.quickActionRows = Collections.unmodifiableList(quick);
+        this.moreEntryRow = new Row(Command.MORE_SETTINGS, "全部工作台设置", null, moreSummary(more), false, false, true, false);
     }
 
     private static Row floatingHubRow() {
-        return new Row(Command.FLOATING_HUB_SETTINGS, "悬浮胶囊设置", null,
-                "自定义 1~4 个快捷按钮与贴边细条形态", false, false, true, false);
+        return new Row(Command.FLOATING_HUB_SETTINGS, "悬浮控制胶囊", null,
+                "屏幕边缘 / 侧栏顶部 1~4 个外露快捷按钮", false, false, true, false);
     }
 
     private static boolean containsCommand(List<Row> rows, Command command) {
@@ -441,7 +462,7 @@ final class StageMenuPresentation {
     }
 
     private static Row appearanceRow() {
-        return new Row(Command.APPEARANCE, "背景与输入法", null, "壁纸 / 配色 / 输入法",
+        return new Row(Command.APPEARANCE, "背景与输入", null, "壁纸 · 键盘兼容",
                 false, false, true, false);
     }
 
@@ -510,17 +531,17 @@ final class StageMenuPresentation {
         switch (action) {
             case OPEN_ON_PHYSICAL:
                 if (!hasApp || !canReturnToPhysical) return null;
-                return new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "将当前应用移回物理主屏继续使用",
+                return new Row(Command.OPEN_ON_PHYSICAL, "切回物理原屏", null, "将当前应用移回物理主屏继续使用",
                         false, false, true, false);
             case RAIL_ACTIVITY:
                 boolean editable = PlatformCapabilities.isRailActivityEditable(parallelMode, sdkInt);
-                return new Row(Command.RAIL_ACTIVITY, "侧栏保持活跃", null,
-                        editable ? (railActive ? "实时运行中 · 耗电略增" : "已省电暂停 · 开启后实时渲染") : "当前系统保持实时运行",
+                return new Row(Command.RAIL_ACTIVITY, "应用栏保持活跃", null,
+                        editable ? (railActive ? "实时运行中 · 耗电略增" : "退栏自动暂停 · 开启后实时运行") : "当前系统保持实时运行",
                         true, railActive, editable, false);
             case WORKSPACE_FULLSCREEN:
                 if (!hasApp && !fullscreen) return null;
-                return new Row(Command.WORKSPACE_FULLSCREEN, "沉浸全屏", null,
-                        fullscreen ? "已隐藏顶部状态栏" : "隐藏顶部状态栏全屏显示",
+                return new Row(Command.WORKSPACE_FULLSCREEN, parallelMode ? "沉浸全屏" : "工作台全屏", null,
+                        fullscreen ? "已铺满全屏并隐藏 Dock" : "隐藏状态栏与 Dock 铺满全屏",
                         true, fullscreen, true, false);
             case PIN_PARALLEL_MENUS:
                 return new Row(Command.PIN_PARALLEL_MENUS, "窗口三点常驻", null,
@@ -541,7 +562,7 @@ final class StageMenuPresentation {
             case APPEARANCE:
                 return appearanceRow();
             case DOCK_SETTINGS:
-                return new Row(Command.DOCK_SETTINGS, "Dock 栏设置", null, "显示、自动隐藏与固定应用",
+                return new Row(Command.DOCK_SETTINGS, "底部 Dock 栏", null, "显示、自动隐藏与固定应用",
                         false, false, true, false);
             case KEEP_SCREEN_ON:
                 return new Row(Command.KEEP_SCREEN_ON, "息屏策略", null, screenOnLabel(screenOnMode, sdkInt),
@@ -564,23 +585,25 @@ final class StageMenuPresentation {
             if (row.command == Command.CUSTOMIZE_MENU) continue;
             String shortName;
             switch (row.command) {
-                case OPEN_ON_PHYSICAL: shortName = "原屏"; break;
-                case RAIL_ACTIVITY: shortName = "侧栏"; break;
-                case WORKSPACE_FULLSCREEN: shortName = "全屏"; break;
-                case PIN_PARALLEL_MENUS: shortName = "三点"; break;
                 case DOCK_SETTINGS: shortName = "Dock"; break;
+                case FLOATING_HUB_SETTINGS: shortName = "悬浮胶囊"; break;
+                case EXTERNAL_DISPLAY: shortName = "外屏"; break;
                 case KEEP_SCREEN_ON: shortName = "息屏"; break;
                 case POWER_OVERLAY: shortName = "功耗"; break;
-                case NEW_WINDOW: shortName = "多开"; break;
+                case NOTIFICATION_ROUTING: shortName = "通知"; break;
                 case SHORTCUTS: shortName = "手势"; break;
-                case EXTERNAL_DISPLAY: shortName = "外屏"; break;
+                case WORKSPACE_FULLSCREEN: shortName = "全屏"; break;
+                case RAIL_ACTIVITY: shortName = "活跃"; break;
+                case PIN_PARALLEL_MENUS: shortName = "三点"; break;
+                case NEW_WINDOW: shortName = "多开"; break;
+                case OPEN_ON_PHYSICAL: shortName = "原屏"; break;
                 default: shortName = row.label; break;
             }
-            if (count > 0) sb.append(" / ");
+            if (count > 0) sb.append(" · ");
             sb.append(shortName);
-            if (++count == 3) break;
+            if (++count == 4) break;
         }
-        return count > 0 ? sb.toString() : "自定义快捷项";
+        return count > 0 ? sb.toString() : "外露控件 · 显示 · 手势";
     }
 
     static String screenOnLabel(ScreenOnMode mode, int sdkInt) {
@@ -598,6 +621,7 @@ final class StageMenuPresentation {
     boolean hasApp() { return hasApp; }
     boolean showsBackButton() { return hasApp; }
     boolean showsStageDirectControls() { return mode == WorkspaceMode.STAGE; }
+    boolean customHeroEditable() { return customHeroEditable; }
     boolean supportsTopRail() { return supportsTopRail; }
     RailPosition railPosition() { return railPosition; }
     List<RailPosition> availableRailPositions() { return availableRailPositions; }
@@ -608,33 +632,39 @@ final class StageMenuPresentation {
     AspectOption aspectOption() { return aspectOption; }
     boolean aspectRatioEnabled() { return showsStageDirectControls(); }
     boolean aspectOptionEnabled(AspectOption option) {
-        if (!showsStageDirectControls() || option == null) return false;
-        return !option.fullscreen || hasApp || fullscreen;
+        return showsStageDirectControls() && option != null;
     }
-    String aspectRatioSummary() { return aspectOption.summary; }
+    String aspectRatioSummary() {
+        return fullscreen ? "工作台全屏铺满" : aspectOption.summary;
+    }
     Row modeRow() { return modeRow; }
+
     static Row parallelMenusRow(boolean pinned) {
         return new Row(Command.PIN_PARALLEL_MENUS, "三点常驻", pinned ? "已开" : "关",
-                pinned ? "窗口顶部始终显示" : "随 Dock 显示", true, pinned, true, false);
+                pinned ? "窗口顶部始终显示" : "随 Dock 展开显示", true, pinned, true, false);
     }
 
     static Row railActivityRow(boolean railActive, boolean parallelMode, int sdkInt) {
         if (PlatformCapabilities.isRailActivityEditable(parallelMode, sdkInt)) {
-            return new Row(Command.RAIL_ACTIVITY, "侧栏活跃",
+            return new Row(Command.RAIL_ACTIVITY, "应用栏活跃",
                     railActive ? "实时" : "省电",
-                    railActive ? "实时运行中 · 耗电略增" : "已省电暂停 · 点此实时动",
+                    railActive ? "实时运行中 · 耗电略增" : "退栏自动暂停 · 点击实时动",
                     true, railActive, true, !railActive);
         }
-        return new Row(Command.RAIL_ACTIVITY, "侧栏活跃",
+        return new Row(Command.RAIL_ACTIVITY, "应用栏活跃",
                 "常开", "当前系统保持实时运行",
                 true, railActive, false, false);
     }
 
     static Row fullscreenRow(boolean fullscreen, boolean hasApp, boolean parallelMode) {
+        return fullscreenRow(fullscreen, hasApp, parallelMode, parallelMode ? "沉浸全屏" : "工作台全屏");
+    }
+
+    static Row fullscreenRow(boolean fullscreen, boolean hasApp, boolean parallelMode, String label) {
         String sub = parallelMode
-                ? (fullscreen ? "已隐藏顶部状态栏" : "显示顶部状态栏")
-                : (fullscreen ? "全屏铺满 · 已隐藏 Dock" : "一键隐藏 Dock 全屏");
-        return new Row(Command.WORKSPACE_FULLSCREEN, "沉浸全屏",
+                ? (fullscreen ? "已隐藏顶部状态栏" : "隐藏顶部状态栏全屏")
+                : (fullscreen ? "已铺满全屏 · Dock 已隐藏" : "隐藏状态栏与 Dock 铺满");
+        return new Row(Command.WORKSPACE_FULLSCREEN, label,
                 fullscreen ? "已开" : "关", sub,
                 true, fullscreen, hasApp || fullscreen, false);
     }
@@ -661,7 +691,9 @@ final class StageMenuPresentation {
 
     List<Row> heroRows() { return heroRows; }
     List<Row> modeActionRows() { return modeActionRows; }
+    List<Row> windowActionRows() { return windowActionRows; }
     List<Row> quickActionRows() { return quickActionRows; }
+    Row moreEntryRow() { return moreEntryRow; }
     List<Row> moreRows() { return moreRows; }
 
     static String memorySummary(long availableKb, long totalKb, boolean hasReport) {

@@ -19,10 +19,16 @@ final class ShortcutsPanel {
 
     static void show(Activity activity, View anchor, boolean gesturesEnabled, Consumer<Boolean> setGestures,
                      Consumer<android.app.Dialog> show, Runnable onBack) {
+        show(activity, anchor, gesturesEnabled, setGestures, show, onBack, "全部设置");
+    }
+
+    static void show(Activity activity, View anchor, boolean gesturesEnabled, Consumer<Boolean> setGestures,
+                     Consumer<android.app.Dialog> show, Runnable onBack, String backLabel) {
+        String parentTitle = (backLabel == null || backLabel.isEmpty()) ? "全部设置" : backLabel;
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "手势与快捷键",
                 "触控手势与外接键盘", 480).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
-        if (onBack != null) dialog.backAction("更多设置", onBack);
+        if (onBack != null) dialog.backAction(parentTitle, onBack);
         Context c = dialog.getContext();
 
         LinearLayout toggleGroup = dialog.settingsGroup("手势开关", "全局触控");
@@ -51,7 +57,7 @@ final class ShortcutsPanel {
         shortcutRow(c, keys, "显示 / 隐藏 Dock 栏", new String[]{"Ctrl", "Alt", "D"}, true);
         shortcutRow(c, keys, "添加应用到工作台", new String[]{"Ctrl", "Alt", "N"}, false);
 
-        dialog.action(onBack != null ? "返回更多设置" : "完成", false, () -> {
+        dialog.action(onBack != null ? "返回" + parentTitle : "完成", false, () -> {
             if (onBack != null) dialog.runAfterDismiss(onBack);
             else dialog.dismiss();
         });
@@ -84,11 +90,11 @@ final class ShortcutsPanel {
         capRow.setGravity(Gravity.CENTER_VERTICAL);
         for (int i = 0; i < caps.length; i++) {
             if (i > 0) {
-                TextView plus = WorkbenchUi.text(c, "+", 11, WorkbenchUi.MUTED_READABLE);
+                TextView plus = WorkbenchUi.text(c, "+", 12, WorkbenchUi.MUTED_READABLE);
                 plus.setPadding(WorkbenchUi.dp(c, 4), 0, WorkbenchUi.dp(c, 4), 0);
                 capRow.addView(plus);
             }
-            TextView cap = WorkbenchUi.text(c, caps[i], 11, WorkbenchUi.ACCENT);
+            TextView cap = WorkbenchUi.text(c, caps[i], 12, WorkbenchUi.ACCENT);
             cap.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             cap.setPadding(WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 4), WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 4));
             android.graphics.drawable.GradientDrawable capBg = WorkbenchUi.shape(c, WorkbenchUi.TILE, 7);

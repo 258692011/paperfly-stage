@@ -38,22 +38,36 @@ final class ScenePanel {
     private final WorkspaceDefinition current;
     private final SceneLibrary library;
     private final Host host;
+    private final android.view.View anchor;
+    private final Runnable onBack;
     private final WorkspaceCard[] selected = new WorkspaceCard[3];
     private ScenePreset source;
     private int count, percent;
 
     ScenePanel(Activity activity, Consumer<Dialog> show, Supplier<List<String>> recent,
                WorkspaceDefinition current, SceneLibrary library, Host host) {
+        this(activity, null, show, recent, current, library, host, null);
+    }
+
+    ScenePanel(Activity activity, android.view.View anchor, Consumer<Dialog> show, Supplier<List<String>> recent,
+               WorkspaceDefinition current, SceneLibrary library, Host host, Runnable onBack) {
         this.activity = activity;
+        this.anchor = anchor;
         this.show = show;
         this.recent = recent;
         this.current = current;
         this.library = library;
         this.host = host;
+        this.onBack = onBack;
     }
 
     void display() {
         WorkbenchDialog d = dialog("场景预设", "先选布局，再为每一格选应用。预览不会启动应用。");
+        if (anchor != null) d.anchoredTo(anchor);
+        if (onBack != null) {
+            d.backAction("主菜单", onBack);
+            d.action("返回主菜单", false, () -> d.runAfterDismiss(onBack));
+        }
         for (ScenePreset.Kind kind : ScenePreset.Kind.values()) {
             ScenePreset preset = ScenePreset.template(kind);
             boolean video = kind == ScenePreset.Kind.VIDEO;

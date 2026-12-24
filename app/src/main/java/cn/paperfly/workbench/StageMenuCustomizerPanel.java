@@ -48,14 +48,24 @@ final class StageMenuCustomizerPanel {
     static WorkbenchDialog slotPicker(Activity activity, View anchor, SlotTarget target,
                                       MenuSlots currentSlots, int sdkInt,
                                       Consumer<MenuSlotAction> onSelect) {
+        return slotPicker(activity, anchor, target, currentSlots, sdkInt, onSelect, null);
+    }
+
+    static WorkbenchDialog slotPicker(Activity activity, View anchor, SlotTarget target,
+                                      MenuSlots currentSlots, int sdkInt,
+                                      Consumer<MenuSlotAction> onSelect, Runnable onBack) {
         MenuSlots resolved = currentSlots == null ? MenuSlots.DEFAULT : currentSlots;
         MenuSlotAction current = StageMenuCustomization.currentFor(resolved, target);
         String currentLabel = StageMenuCustomization.labelFor(current, target.isParallel(), false);
         String subtitle = target == SlotTarget.PHONE_SIDE
                 ? "当前：" + currentLabel + " · 显示在手机竖屏左右侧栏菜单键下方"
-                : "当前：" + currentLabel + " · 换下后自动保留在更多设置";
+                : "当前：" + currentLabel + " · 换下后自动保留在全部设置";
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "更换「" + target.label + "」", subtitle, 420).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
+        if (onBack != null) {
+            dialog.backAction("主菜单", onBack);
+            dialog.action("返回主菜单", false, () -> dialog.runAfterDismiss(onBack));
+        }
         populateCandidates(dialog.getContext(), dialog.body,
                 StageMenuCustomization.candidatesFor(target, resolved, sdkInt),
                 action -> dialog.runAfterDismiss(() -> onSelect.accept(action)));
@@ -66,9 +76,18 @@ final class StageMenuCustomizerPanel {
     static WorkbenchDialog editor(Activity activity, View anchor, boolean initialParallelMode,
                                   MenuSlots initialSlots, int sdkInt,
                                   Consumer<MenuSlots> onChange, Runnable onDone) {
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "自定义快捷项",
-                "也可在控制中心长按顶部大卡或侧栏快捷键直接更换", 440).panelSurface();
+        return editor(activity, anchor, initialParallelMode, initialSlots, sdkInt, onChange, onDone, null);
+    }
+
+    static WorkbenchDialog editor(Activity activity, View anchor, boolean initialParallelMode,
+                                  MenuSlots initialSlots, int sdkInt,
+                                  Consumer<MenuSlots> onChange, Runnable onDone, String backLabel) {
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "主菜单顶部大卡",
+                "也可在主菜单长按顶部大卡直接更换", 440).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
+        if (onDone != null && backLabel != null && !backLabel.isEmpty()) {
+            dialog.backAction(backLabel, onDone);
+        }
         Context c = dialog.getContext();
 
         final MenuSlots[] state = {initialSlots == null ? MenuSlots.DEFAULT : initialSlots};
@@ -180,7 +199,7 @@ final class StageMenuCustomizerPanel {
         card.setSelected(selected);
         card.setContentDescription(kicker + "，当前：" + value + (selected ? "，正在编辑" : "，点按切换编辑此槽位"));
 
-        TextView head = WorkbenchUi.text(c, selected ? kicker + " · 正在编辑" : kicker, 10, kickerColor);
+        TextView head = WorkbenchUi.text(c, selected ? kicker + " · 正在编辑" : kicker, 12, kickerColor);
         head.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         head.setMaxLines(1);
         head.setEllipsize(TextUtils.TruncateAt.END);
@@ -211,7 +230,7 @@ final class StageMenuCustomizerPanel {
         for (Candidate candidate : candidates) {
             if (candidate.category != lastCategory) {
                 lastCategory = candidate.category;
-                TextView sec = WorkbenchUi.text(c, candidate.category.label, 11, WorkbenchUi.MUTED);
+                TextView sec = WorkbenchUi.text(c, candidate.category.label, 12, WorkbenchUi.MUTED_READABLE);
                 sec.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                 sec.setPadding(WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 10), 0, WorkbenchUi.dp(c, 4));
                 targetBox.addView(sec);
