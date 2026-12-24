@@ -7,13 +7,16 @@ import static org.junit.Assert.assertTrue;
 
 public final class ShizukuAccessTest {
     @Test public void supportsShellOnEveryAppSdkFromShizuku13() {
+        assertTrue(ShizukuAccess.supported(13, 2000, 29, true));
         assertTrue(ShizukuAccess.supported(13, 2000, 30, true));
         assertTrue(ShizukuAccess.supported(14, 2000, 37, true));
+        assertFalse(ShizukuAccess.supported(12, 2000, 29, true));
         assertFalse(ShizukuAccess.supported(12, 2000, 37, true));
-        assertFalse(ShizukuAccess.supported(13, 2000, 29, true));
+        assertFalse(ShizukuAccess.supported(13, 2000, 28, true));
     }
 
     @Test public void rootRequiresAndroid14OrNewer() {
+        assertFalse(ShizukuAccess.supported(13, 0, 29, true));
         assertFalse(ShizukuAccess.supported(13, 0, 33, true));
         assertTrue(ShizukuAccess.supported(13, 0, 34, true));
     }

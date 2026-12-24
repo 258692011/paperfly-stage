@@ -11,7 +11,9 @@
     <string name="activation_shizuku_needs_permission">请在授权弹窗中允许纸飞工作台2.0连接。</string>
     <string name="activation_shizuku_permission_denied">授权未通过。请在 Shizuku 或兼容管理器的授权管理中允许纸飞工作台2.0，再返回此页。</string>
     <string name="activation_shizuku_unsupported">当前服务不受支持。请检查管理器的版本和启动方式，或使用无线调试连接。</string>
+    <string name="activation_shizuku_unsupported_legacy">当前服务不受支持。请检查管理器的版本（需 Shizuku 13 及以上）和启动方式，或使用电脑 USB 脚本激活。</string>
     <string name="activation_shizuku_unsupported_root_sdk">Android 13 及以下不支持以 Root 启动的 Shizuku 服务，请在管理器中改用无线调试或电脑 ADB 启动。</string>
+    <string name="activation_shizuku_unsupported_root_sdk_legacy">Android 13 及以下不支持以 Root 启动的 Shizuku 服务，请在管理器中改用电脑 ADB 启动，或使用电脑 USB 脚本激活。</string>
     <string name="activation_shizuku_ready">Shizuku 已准备就绪。</string>
     <string name="activation_shizuku_connecting">正在处理连接，请稍候。</string>
     <string name="activation_shizuku_connected">如需改用其他激活方式，可先断开当前连接。</string>
