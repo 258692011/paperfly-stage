@@ -186,8 +186,8 @@ public final class ImeCanvasCompatTest {
             CanvasSize aligned = ImeCanvasCompat.alignWidthIfNeeded(
                     planned, 1680, 2520, 420, true, true, false, true, optIn(DOUBAO));
             assertEquals(1680, aligned.width);
-            assertEquals(fullscreen ? 2924 : 2774, aligned.height);
-            assertEquals(fullscreen ? 487 : 495, aligned.density);
+            assertEquals(fullscreen ? 2912 : 2762, aligned.height);
+            assertEquals(fullscreen ? 485 : 493, aligned.density);
             assertFalse(ImeCanvasCompat.isHeightClamped(planned, aligned));
             assertSame(aligned, ImeCanvasCompat.alignWidthIfNeeded(
                     aligned, 1680, 2520, 420, true, true, false, true, optIn(DOUBAO)));

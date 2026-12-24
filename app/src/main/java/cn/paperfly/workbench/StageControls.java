@@ -6,6 +6,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -81,20 +82,89 @@ final class StageControls extends FrameLayout {
         addView(strip, new LayoutParams(-2, dp(STRIP_HEIGHT_DP), Gravity.CENTER));
     }
 
+    /** Dual pill in phone portrait side rail: fixed menu button + customizable shortcut (auto-orients when wide enough). */
+    @SuppressLint("ViewConstructor")
+    static final class PhoneActionPair extends LinearLayout {
+        private final ImageButton open;
+        private final ImageButton secondary;
+        private WorkbenchIcon.Kind boundIcon;
+        private String boundLabel;
+        private boolean boundActive;
+        private boolean boundEnabled = true;
+        private boolean horizontal;
+
+        PhoneActionPair(Context context, Runnable menu, Runnable secondaryAction, Runnable secondaryLongPress) {
+            super(context);
+            setOrientation(VERTICAL);
+            setGravity(Gravity.CENTER);
+            addActionDivider(this);
+            setClipToOutline(true);
+            setBackground(WorkbenchUi.glass(context, StageLayout.ACTION_BUTTON_DP / 2f));
+            setElevation(WorkbenchUi.dp(context, 4));
+            open = action(context, WorkbenchIcon.Kind.MENU, R.string.stage_menu_description, menu);
+            secondary = action(context, WorkbenchIcon.Kind.PHYSICAL_SCREEN, R.string.stage_physical, secondaryAction);
+            if (secondaryLongPress != null) {
+                secondary.setOnLongClickListener(v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    secondaryLongPress.run();
+                    return true;
+                });
+            }
+            addView(open, new LayoutParams(-1, 0, 1));
+            addView(secondary, new LayoutParams(-1, 0, 1));
+        }
+
+        void setHorizontal(boolean value) {
+            if (horizontal == value) return;
+            horizontal = value;
+            setOrientation(value ? HORIZONTAL : VERTICAL);
+            addActionDivider(this);
+            updateChildOrientation(open, value);
+            updateChildOrientation(secondary, value);
+        }
+
+        private static void updateChildOrientation(View child, boolean horizontal) {
+            LayoutParams lp = (LayoutParams) child.getLayoutParams();
+            int width = horizontal ? 0 : LayoutParams.MATCH_PARENT;
+            int height = horizontal ? LayoutParams.MATCH_PARENT : 0;
+            if (lp.width != width || lp.height != height || lp.weight != 1f) {
+                lp.width = width;
+                lp.height = height;
+                lp.weight = 1f;
+                child.setLayoutParams(lp);
+            }
+        }
+
+        void bindSecondary(WorkbenchIcon.Kind icon, String label, boolean active, boolean enabled) {
+            if (icon == boundIcon && active == boundActive && enabled == boundEnabled
+                    && java.util.Objects.equals(label, boundLabel)) {
+                return;
+            }
+            boundIcon = icon;
+            boundLabel = label;
+            boundActive = active;
+            boundEnabled = enabled;
+            Context c = getContext();
+            int tint = active && enabled ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK;
+            secondary.setImageDrawable(new WorkbenchIcon(icon, tint));
+            Drawable bg = active && enabled
+                    ? new InsetDrawable(WorkbenchUi.touch(c, WorkbenchUi.ACCENT, 15),
+                            WorkbenchUi.dp(c, 5), WorkbenchUi.dp(c, 5), WorkbenchUi.dp(c, 5), WorkbenchUi.dp(c, 5))
+                    : WorkbenchUi.touch(c, 0, 20);
+            secondary.setBackground(bg);
+            secondary.setAlpha(enabled ? 1f : .4f);
+            secondary.setContentDescription(label);
+            secondary.setTooltipText(label);
+        }
+    }
+
     /** Keep both actions inside the rail, including the narrow icon-only layout. */
-    static View phoneActions(Context context, Runnable menu, Runnable physical) {
-        LinearLayout pair = new LinearLayout(context);
-        pair.setOrientation(LinearLayout.VERTICAL);
-        pair.setGravity(Gravity.CENTER);
-        addActionDivider(pair);
-        pair.setClipToOutline(true);
-        pair.setBackground(WorkbenchUi.glass(context, StageLayout.ACTION_BUTTON_DP / 2f));
-        pair.setElevation(WorkbenchUi.dp(context, 4));
-        ImageButton open = action(context, WorkbenchIcon.Kind.MENU, R.string.stage_menu_description, menu);
-        ImageButton move = action(context, WorkbenchIcon.Kind.PHYSICAL_SCREEN, R.string.stage_physical, physical);
-        pair.addView(open, new LinearLayout.LayoutParams(-1, 0, 1));
-        pair.addView(move, new LinearLayout.LayoutParams(-1, 0, 1));
-        return pair;
+    static PhoneActionPair phoneActions(Context context, Runnable menu, Runnable secondary) {
+        return phoneActions(context, menu, secondary, null);
+    }
+
+    static PhoneActionPair phoneActions(Context context, Runnable menu, Runnable secondary, Runnable secondaryLongPress) {
+        return new PhoneActionPair(context, menu, secondary, secondaryLongPress);
     }
 
     static void addActionDivider(LinearLayout pair) {

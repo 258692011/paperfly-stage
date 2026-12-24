@@ -11,7 +11,7 @@ public final class PairingPeerInfoTest {
         byte[] name=guid.getBytes(StandardCharsets.US_ASCII);System.arraycopy(name,0,bytes,1,name.length);return bytes;}
     private void rejected(byte[] bytes){try{PairingPeerInfo.deviceGuid(bytes);fail("Malformed peer identity accepted");}catch(IOException expected){}}
     @Test public void parsesAuthenticatedServerGuid(){
-        try{assertEquals("adb-EXAMPLE000000001-TEST01",PairingPeerInfo.deviceGuid(payload("adb-EXAMPLE000000001-TEST01")));}
+        try{assertEquals("adb-EXAMPLE123456-0XR5OU",PairingPeerInfo.deviceGuid(payload("adb-EXAMPLE123456-0XR5OU")));}
         catch(IOException e){throw new AssertionError(e);}
     }
     @Test public void rejectsKeyTypeAndInvalidPayloadSize(){

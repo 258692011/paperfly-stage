@@ -189,15 +189,6 @@ final class LiveTaskTransaction {
         else apply(transaction);
     }
 
-    boolean supportsTransition() {
-        try {
-            organizer.getClass().getMethod("startNewTransition", int.class, transactionType);
-            return true;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-            return false;
-        }
-    }
-
     void applyTransition(Object transaction) throws ReflectiveOperationException {
         try {
             int transitionType = windowManagerType.getField(LiveCanvasPolicy.taskRevealTransitionField()).getInt(null);

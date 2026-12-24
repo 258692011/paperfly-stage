@@ -5,6 +5,50 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CardSessionTest {
+    @Test public void sameFocusKeepsDraftAndSwapReusesCardUntilFocusActuallyChanges(){
+        WorkspaceDraft d=draft();CardSession s=new CardSession();s.bind(d);
+        s.add(1,"a/.Main");s.add(2,"b/.Main");s.add(3,"c/.Main");
+        s.mergeIntoPrimary(2);s.freeform(1,true);
+        WorkspaceDefinition before=d.snapshot();
+        WorkspaceCard group=s.card(1),side=s.card(3);
+        assertFalse(s.select(1));assertSame(before,d.snapshot());
+        assertTrue(s.select(3));assertSame(side,s.card(3));assertSame(group,s.card(1));
+        assertEquals(1,s.slotOf(2));assertEquals(3,s.primary());
+        assertTrue(s.select(1));assertSame(group,s.card(1));
+        assertTrue(s.select(2));assertNotSame(group,s.card(2));assertEquals(2,s.primary());
+        assertEquals(1,s.representative(2));
+        assertTrue(s.select(1));
+        assertEquals(1,s.card(1).placements.get(group.focusedWindowId).order);
+        assertEquals(0,group.placements.get(group.focusedWindowId).order);
+        WorkspaceDefinition focused=d.snapshot();
+        assertFalse(s.select(1));assertSame(focused,d.snapshot());
+    }
+
+    @Test public void firstActiveSlotCanStillSwapWithUnavailableFirstDraftCard(){
+        WorkspaceDraft d=draft();CardSession s=new CardSession();s.bind(d);
+        s.add(2,"b/.Main");s.add(3,"c/.Main");
+        assertEquals(0,s.slotOf(2));assertTrue(s.select(2));
+        assertEquals("b",d.snapshot().cards.get(0).id);
+        assertEquals("a",d.snapshot().cards.get(1).id);
+        s.add(1,"a/.Main");assertEquals(1,s.slotOf(1));
+        assertEquals(2,s.primary());assertEquals(2,s.slotOf(3));
+    }
+
+    @Test public void missingFocusUsesBindingOrderAndRepresentativeUsesCardOrderAcrossChanges(){
+        AppTarget a=new AppTarget("a/.Main"),b=new AppTarget("b/.Main"),c=new AppTarget("c/.Main");
+        WorkspaceCard group=new WorkspaceCard("split",Arrays.asList(a,b,c),a.id);
+        WorkspaceDefinition saved=new WorkspaceDefinition("saved","test",Collections.singletonList(group),WorkspaceStyle.DEFAULT);
+        WorkspaceDraft d=new WorkspaceDraft(saved);CardSession s=new CardSession();s.bind(d);
+        s.add(30,c);s.add(20,b);
+        assertEquals(30,s.primary());assertEquals(20,s.representative(30));
+        s.add(10,a);assertEquals(10,s.primary());assertEquals(10,s.representative(20));
+        d.replace(saved.withCards(Collections.singletonList(WorkspaceCard.single("solo",b))));
+        assertEquals(20,s.primary());assertEquals(20,s.representative(20));
+        assertEquals(-1,s.slotOf(30));assertEquals(-1,s.representative(30));assertNull(s.card(30));
+        d.replace(saved);assertSame(group,s.card(30));assertEquals(10,s.primary());
+        s.bind(d);assertEquals(-1,s.primary());assertEquals(0,s.size());assertNull(s.card(10));
+    }
+
     @Test public void detachFocusedInstanceReturnsItToFirstRailSlotWithoutChangingSavedRecipe(){
         AppTarget a=new AppTarget("a/.Main"),b=new AppTarget("00000000-0000-0000-0000-000000000001","a/.Main");
         AppTarget c=new AppTarget("c/.Main"),side=new AppTarget("side/.Main");

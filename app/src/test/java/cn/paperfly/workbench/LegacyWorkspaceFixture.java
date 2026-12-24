@@ -4,6 +4,7 @@ import org.json.*;
 public final class LegacyWorkspaceFixture {
  public static JSONObject downgrade(JSONObject root,int version)throws Exception{
   root.put("schemaVersion",version);
+  if(version<32&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("menuSlots");
   if(version<31&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("parallelMenusPinned");
   if(version<30&&root.has("menuPreferences")){
    root.getJSONObject("menuPreferences").remove("parallelDockRight");
@@ -28,6 +29,12 @@ public final class LegacyWorkspaceFixture {
   convert(root.getJSONObject("current"),version);JSONArray saved=root.getJSONArray("saved");for(int i=0;i<saved.length();i++)convert(saved.getJSONObject(i),version);return root;
  }
  private static void convert(JSONObject definition,int version)throws Exception{
+  if(version<32){
+   JSONObject style=definition.getJSONObject("style");
+   style.remove("customPortraitRailDp");style.remove("customLandscapeRailDp");
+   style.remove("customPortraitHorizontalRailDp");style.remove("customLandscapeHorizontalRailDp");
+   if(style.optInt("cardMode",0)==3)style.put("cardMode",0);
+  }
   if(version<31&&definition.has("options"))definition.getJSONObject("options").remove("parallelVisibleCards");
   if(version<27)definition.getJSONObject("style").remove("flatRail");
   if(version<24){JSONObject style=definition.getJSONObject("style");style.remove("bottomRail");style.remove("bottomRailInPhonePortrait");}

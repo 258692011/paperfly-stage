@@ -214,7 +214,7 @@ final class LiveDisplay {
             return createWithConfig(manager, name, width, height, density, surface, flags, refreshRate,
                     ignoreSize, null);
         }
-        if (listening && display != null) listener.bind(display.getDisplay().getDisplayId());
+        if (listening && display != null) listener.bind(display.getDisplay());
         return display == null ? null : new Created(display, ignoreApplied);
     }
 

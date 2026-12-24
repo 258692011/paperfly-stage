@@ -183,10 +183,12 @@ public class WorkspaceRepositoryTest {
 
     @Test public void invalidCardModePreservesTheSourceFile()throws Exception{
         Disk disk=new Disk();disk.document=codec.encode(codec.migrateLegacy("[\"a/.Main\"]"));
-        JSONObject invalid=new JSONObject(disk.document);invalid.getJSONObject("current").getJSONObject("style").put("cardMode",3);
-        disk.document=invalid.toString();String original=disk.document;
-        assertThrows(IOException.class,()->new WorkspaceRepository(disk).load());
-        assertEquals(original,disk.document);assertEquals(0,disk.writes);
+        for(int badMode:new int[]{-1,4}){
+            JSONObject invalid=new JSONObject(disk.document);invalid.getJSONObject("current").getJSONObject("style").put("cardMode",badMode);
+            disk.document=invalid.toString();String original=disk.document;
+            assertThrows(IOException.class,()->new WorkspaceRepository(disk).load());
+            assertEquals(original,disk.document);assertEquals(0,disk.writes);
+        }
     }
 
     @Test public void schemaTenMigrationAddsUndecidedPortraitChoicesAndKeepsRecipes() throws Exception {
@@ -1155,11 +1157,12 @@ public class WorkspaceRepositoryTest {
         JSONObject pinned = developmentFixture(29);
         pinned.getJSONObject("menuPreferences").put("parallelMenusPinned", false)
                 .put("parallelDockRight", true).put("parallelDockHeightPermille", 200);
-        JSONObject layout = developmentFixture(WorkspaceCodec.SCHEMA_VERSION).put("schemaVersion", 28);
+        JSONObject layout = developmentFixture(31).put("schemaVersion", 28);
         JSONObject menu = layout.getJSONObject("menuPreferences");
         menu.remove("parallelDockRight");
         menu.remove("parallelDockHeightPermille");
         menu.remove("parallelMenusPinned");
+        menu.remove("menuSlots");
         layout.getJSONObject("current").getJSONObject("options")
                 .put("parallelVisibleCards", new org.json.JSONArray().put("split"));
         layout.getJSONObject("parallelLayouts").getJSONObject("presets").put("2", "PAIR_TOP_BOTTOM");
@@ -1592,5 +1595,232 @@ public class WorkspaceRepositoryTest {
             assertThrows(IOException.class,()->new WorkspaceRepository(broken).load());
             assertEquals(0,broken.writes);
         }
+    }
+
+    @Test public void persistsCustomRailDimensionsAndMigratesLegacySliderWidth() throws Exception {
+        WorkspaceLibrary base = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceStyle customStyle = base.current.style
+                .withCustomRailDimension(false, true, 128)
+                .withCustomRailDimension(false, false, 236)
+                .withCustomRailDimension(true, true, 84)
+                .withCustomRailDimension(true, false, 132)
+                .withFlatRail(true)
+                .withPrimaryScale(.85f);
+        WorkspaceDefinition savedRecipe = base.current.named("recipe-1", "保留组合")
+                .withStyle(base.current.style.withCardMode(WorkspaceStyle.CARDS_COMPACT));
+        WorkspaceLibrary written = new WorkspaceLibrary(
+                base.current.withStyle(customStyle), Collections.singletonList(savedRecipe));
+        WorkspaceLibrary reopened = codec.decode(codec.encode(written));
+        assertEquals(WorkspaceStyle.CARDS_CUSTOM, reopened.current.style.cardMode);
+        assertEquals(128, reopened.current.style.customPortraitRailDp);
+        assertEquals(236, reopened.current.style.customLandscapeRailDp);
+        assertEquals(84, reopened.current.style.customPortraitHorizontalRailDp);
+        assertEquals(132, reopened.current.style.customLandscapeHorizontalRailDp);
+        assertTrue(reopened.current.style.flatRail);
+        assertEquals(.85f, reopened.current.style.primaryScale, .001f);
+        // Switching back to DEFAULT / COMPACT / ICONS preserves persisted custom values.
+        WorkspaceStyle toggledBack = reopened.current.style
+                .withCardMode(WorkspaceStyle.CARDS_DEFAULT)
+                .withCardMode(WorkspaceStyle.CARDS_ICONS)
+                .withCardMode(WorkspaceStyle.CARDS_CUSTOM);
+        assertEquals(128, toggledBack.customPortraitRailDp);
+        assertEquals(236, toggledBack.customLandscapeRailDp);
+        assertEquals(84, toggledBack.customPortraitHorizontalRailDp);
+        assertEquals(132, toggledBack.customLandscapeHorizontalRailDp);
+        // Saved recipe stays isolated.
+        assertEquals(WorkspaceStyle.CARDS_COMPACT, reopened.saved.get(0).style.cardMode);
+        assertEquals(WorkspaceStyle.DEFAULT_LANDSCAPE_RAIL_DP, reopened.saved.get(0).style.customLandscapeRailDp);
+
+        // Schema 31 migration: legacy slider custom width promotes to CARDS_CUSTOM and restores default baseline.
+        JSONObject legacy31 = developmentFixture(31);
+        JSONObject currentStyle = legacy31.getJSONObject("current").getJSONObject("style");
+        currentStyle.put("portraitRailDp", 142).put("landscapeRailDp", 240).put("maxRailFraction", .35);
+        Disk disk = new Disk();
+        disk.document = legacy31.toString();
+        String original = disk.document;
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(original, disk.document);
+        disk.fail = false;
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        assertEquals(WorkspaceStyle.CARDS_CUSTOM, migrated.current.style.cardMode);
+        assertEquals(142, migrated.current.style.customPortraitRailDp);
+        assertEquals(240, migrated.current.style.customLandscapeRailDp);
+        assertEquals(WorkspaceStyle.DEFAULT_PORTRAIT_RAIL_DP, migrated.current.style.portraitRailDp);
+        assertEquals(WorkspaceStyle.DEFAULT_LANDSCAPE_RAIL_DP, migrated.current.style.landscapeRailDp);
+        assertEquals(WorkspaceStyle.DEFAULT_MAX_RAIL_FRACTION, migrated.current.style.maxRailFraction, .001f);
+        assertEquals(WorkspaceStyle.DEFAULT_HORIZONTAL_RAIL_DP, migrated.current.style.customLandscapeHorizontalRailDp);
+
+        // Reject legacy cardMode=3, unexpected custom fields in v31, corrupt legacy maxRailFraction, out-of-range or wrong types in the current format.
+        JSONObject badLegacyMode = developmentFixture(31);
+        badLegacyMode.getJSONObject("current").getJSONObject("style").put("cardMode", WorkspaceStyle.CARDS_CUSTOM);
+        rejectWithoutWriting(badLegacyMode);
+        JSONObject badLegacyField = developmentFixture(31);
+        badLegacyField.getJSONObject("current").getJSONObject("style").put("customLandscapeRailDp", 200);
+        rejectWithoutWriting(badLegacyField);
+        JSONObject badLegacyFraction = developmentFixture(31);
+        badLegacyFraction.getJSONObject("current").getJSONObject("style")
+                .put("portraitRailDp", 142).put("landscapeRailDp", 240).put("maxRailFraction", 0.9);
+        rejectWithoutWriting(badLegacyFraction);
+        JSONObject badRange = developmentFixture(WorkspaceCodec.SCHEMA_VERSION);
+        badRange.getJSONObject("current").getJSONObject("style").put("customLandscapeRailDp", 39);
+        rejectWithoutWriting(badRange);
+        JSONObject badHorizRange = developmentFixture(WorkspaceCodec.SCHEMA_VERSION);
+        badHorizRange.getJSONObject("current").getJSONObject("style").put("customPortraitHorizontalRailDp", 301);
+        rejectWithoutWriting(badHorizRange);
+        JSONObject badType = developmentFixture(WorkspaceCodec.SCHEMA_VERSION);
+        badType.getJSONObject("current").getJSONObject("style").put("customLandscapeRailDp", "200");
+        rejectWithoutWriting(badType);
+        JSONObject missingField = developmentFixture(WorkspaceCodec.SCHEMA_VERSION);
+        missingField.getJSONObject("current").getJSONObject("style").remove("customLandscapeHorizontalRailDp");
+        rejectWithoutWriting(missingField);
+    }
+
+    @Test public void schema31MigratesMenuSlotsToDefaultAndValidatesSubsequentCustomization() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("saved-menu-slots", "办公组合");
+        WorkspaceLibrary base = seed.withSaved(Collections.singletonList(saved));
+        JSONObject v31 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(codec.encode(base)), 31);
+        assertEquals(31, v31.getInt("schemaVersion"));
+        assertFalse(v31.getJSONObject("menuPreferences").has("menuSlots"));
+
+        Disk disk = new Disk();
+        disk.document = v31.toString();
+        String original = disk.document;
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+
+        // Write failure during schema 31 migration must leave original file untouched and allow retry.
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(original, disk.document);
+
+        disk.fail = false;
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(MenuSlots.DEFAULT, migrated.menuPreferences.slots);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        assertEquals(saved.id, migrated.saved.get(0).id);
+        assertEquals(seed.current.cards.get(0).id, migrated.current.cards.get(0).id);
+
+        // Persisting custom hero slots (including EMPTY) and phone side action round-trips cleanly without mutating saved recipes.
+        MenuSlots custom = new MenuSlots(
+                MenuSlotAction.POWER_OVERLAY,
+                MenuSlotAction.EMPTY,
+                MenuSlotAction.OPEN_ON_PHYSICAL,
+                MenuSlotAction.DOCK_VISIBLE,
+                MenuSlotAction.BACK_APP);
+        repo.setMenuPreferences(migrated.menuPreferences.withSlots(custom));
+        WorkspaceLibrary reopened = new WorkspaceRepository(disk).load();
+        assertEquals(custom, reopened.menuPreferences.slots);
+        assertEquals(saved.id, reopened.saved.get(0).id);
+        assertEquals(2, reopened.saved.get(0).cards.size());
+
+        // Corrupt current documents and premature menuSlots on schema 31 must be rejected without writing.
+        String validDoc = disk.document;
+        JSONObject missingSlots = new JSONObject(validDoc);
+        missingSlots.getJSONObject("menuPreferences").remove("menuSlots");
+        JSONObject wrongType = new JSONObject(validDoc);
+        wrongType.getJSONObject("menuPreferences").put("menuSlots", "OPEN_ON_PHYSICAL");
+        JSONObject unknownAction = new JSONObject(validDoc);
+        unknownAction.getJSONObject("menuPreferences").getJSONObject("menuSlots").put("stageHeroLeft", "NON_EXISTENT");
+        JSONObject duplicateStage = new JSONObject(validDoc);
+        duplicateStage.getJSONObject("menuPreferences").getJSONObject("menuSlots")
+                .put("stageHeroLeft", "RAIL_ACTIVITY").put("stageHeroRight", "RAIL_ACTIVITY");
+        JSONObject invalidModeAction = new JSONObject(validDoc);
+        invalidModeAction.getJSONObject("menuPreferences").getJSONObject("menuSlots")
+                .put("parallelHeroLeft", "RAIL_ACTIVITY");
+        JSONObject invalidPhoneSide = new JSONObject(validDoc);
+        invalidPhoneSide.getJSONObject("menuPreferences").getJSONObject("menuSlots")
+                .put("phoneSideAction", "PIN_PARALLEL_MENUS");
+        JSONObject prematureLegacy = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(validDoc), 31);
+        prematureLegacy.getJSONObject("menuPreferences").put("menuSlots",
+                new JSONObject(validDoc).getJSONObject("menuPreferences").getJSONObject("menuSlots"));
+        JSONObject futureVersion = new JSONObject(validDoc).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
+
+        for (JSONObject bad : Arrays.asList(missingSlots, wrongType, unknownAction, duplicateStage,
+                invalidModeAction, invalidPhoneSide, prematureLegacy, futureVersion)) {
+            rejectWithoutWriting(bad);
+        }
+    }
+
+    private JSONObject railPreview32() throws Exception {
+        JSONObject source = developmentFixture(WorkspaceCodec.SCHEMA_VERSION).put("schemaVersion", 32);
+        source.getJSONObject("menuPreferences").remove("menuSlots");
+        source.getJSONObject("current").getJSONObject("style")
+                .put("cardMode", WorkspaceStyle.CARDS_CUSTOM).put("customPortraitRailDp", 143);
+        source.getJSONArray("saved").getJSONObject(0).getJSONObject("style")
+                .put("cardMode", WorkspaceStyle.CARDS_CUSTOM).put("customLandscapeHorizontalRailDp", 118);
+        return source;
+    }
+
+    private JSONObject menuPreview32() throws Exception {
+        JSONObject source = developmentFixture(31).put("schemaVersion", 32);
+        JSONObject slots = developmentFixture(WorkspaceCodec.SCHEMA_VERSION)
+                .getJSONObject("menuPreferences").getJSONObject("menuSlots");
+        source.getJSONObject("menuPreferences").put("menuSlots",
+                slots.put("phoneSideAction", "EMPTY").put("stageHeroLeft", "DOCK_VISIBLE"));
+        source.getJSONObject("current").getJSONObject("style")
+                .put("portraitRailDp", 143).put("maxRailFraction", .35);
+        return source;
+    }
+
+    @Test public void bothSchema32PreviewsMigrateOnceAndKeepIndependentSettingsAcrossRestart() throws Exception {
+        for (boolean rail : new boolean[]{true, false}) {
+            Disk disk = new Disk();
+            JSONObject source = rail ? railPreview32() : menuPreview32();
+            String original = disk.document = source.toString();
+            WorkspaceRepository repo = new WorkspaceRepository(disk);
+            disk.fail = true;
+            assertThrows(IOException.class, repo::load);
+            assertEquals(original, disk.document);
+            disk.fail = false;
+            WorkspaceLibrary migrated = repo.load();
+            assertEquals(33, new JSONObject(disk.document).getInt("schemaVersion"));
+            assertEquals(WorkspaceStyle.CARDS_CUSTOM, migrated.current.style.cardMode);
+            assertEquals(143, migrated.current.style.customPortraitRailDp);
+            MenuSlots expected = rail ? MenuSlots.DEFAULT : MenuSlots.DEFAULT
+                    .withPhoneSideAction(MenuSlotAction.EMPTY).withStageHero(0, MenuSlotAction.DOCK_VISIBLE);
+            assertEquals(expected, migrated.menuPreferences.slots);
+            assertEquals(rail ? 118 : WorkspaceStyle.DEFAULT_HORIZONTAL_RAIL_DP,
+                    migrated.saved.get(0).style.customLandscapeHorizontalRailDp);
+            assertEquals(1, disk.writes);
+            assertEquals(expected, new WorkspaceRepository(disk).load().menuPreferences.slots);
+            assertEquals(1, disk.writes);
+
+            MenuSlots edited = expected.withParallelHero(0, MenuSlotAction.POWER_OVERLAY);
+            repo.setMenuPreferences(migrated.menuPreferences.withSlots(edited));
+            repo.saveCurrent(migrated.current.withStyle(
+                    migrated.current.style.withCustomRailDimension(true, false, 127)));
+            WorkspaceLibrary reopened = new WorkspaceRepository(disk).load();
+            assertEquals(edited, reopened.menuPreferences.slots);
+            assertEquals(127, reopened.current.style.customLandscapeHorizontalRailDp);
+            assertEquals(143, reopened.current.style.customPortraitRailDp);
+            assertEquals("preset", reopened.saved.get(0).id);
+            assertEquals(rail ? 118 : WorkspaceStyle.DEFAULT_HORIZONTAL_RAIL_DP,
+                    reopened.saved.get(0).style.customLandscapeHorizontalRailDp);
+            for (WorkspaceDefinition definition : Arrays.asList(reopened.current, reopened.saved.get(0))) {
+                assertEquals("split", definition.cards.get(0).id);
+                assertEquals(2, definition.cards.get(0).apps.size());
+                assertEquals("missing/missing.Main", definition.cards.get(0).apps.get(0).component);
+            }
+        }
+    }
+
+    @Test public void ambiguousAndIncompleteSchema32DocumentsAreNeverRewritten() throws Exception {
+        rejectWithoutWriting(developmentFixture(31).put("schemaVersion", 32));
+        rejectWithoutWriting(developmentFixture(WorkspaceCodec.SCHEMA_VERSION).put("schemaVersion", 32));
+        JSONObject incomplete = railPreview32();
+        incomplete.getJSONArray("saved").getJSONObject(0).getJSONObject("style").remove("customPortraitRailDp");
+        rejectWithoutWriting(incomplete);
+        JSONObject mixed = menuPreview32();
+        mixed.getJSONArray("saved").getJSONObject(0).getJSONObject("style").put("customLandscapeRailDp", 200);
+        rejectWithoutWriting(mixed);
+        JSONObject malformed = menuPreview32();
+        malformed.getJSONObject("menuPreferences").getJSONObject("menuSlots").remove("phoneSideAction");
+        rejectWithoutWriting(malformed);
+        JSONObject invalidMode = railPreview32();
+        invalidMode.getJSONObject("current").getJSONObject("style").put("cardMode", 3.5);
+        rejectWithoutWriting(invalidMode);
     }
 }

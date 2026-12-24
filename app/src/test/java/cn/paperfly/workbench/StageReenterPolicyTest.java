@@ -72,27 +72,19 @@ public class StageReenterPolicyTest {
         long windowRevealAt = 20_000_000_000L;
         // Unverifiable frames (zero timestamp, missing helper threshold, or mismatched epoch)
         // must NOT cancel the 350 ms fallback timer early.
-        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(false, false, 0L, windowRevealAt));
-        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(false, false, windowRevealAt + 5_000_000L, 0L));
-        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(false, false, 1_000_000L, 500_000_000_000L));
+        assertFalse(StageReenterPolicy.shouldClearPostReclaimOnFrame(true, 0L, windowRevealAt));
+        assertFalse(StageReenterPolicy.shouldClearPostReclaimOnFrame(true, windowRevealAt + 5_000_000L, 0L));
+        assertFalse(StageReenterPolicy.shouldClearPostReclaimOnFrame(true, 1_000_000L, 500_000_000_000L));
         // Frame before this window's own show() must NOT clear protection.
-        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(false, false, windowRevealAt - 1_000_000L, windowRevealAt));
-        // Verified frame at/after this window's show() clears protection immediately.
-        assertTrue(StageReenterPolicy.canRevealReclaimedFrame(false, false, windowRevealAt, windowRevealAt));
-        assertTrue(StageReenterPolicy.canRevealReclaimedFrame(false, false, windowRevealAt + 8_000_000L, windowRevealAt));
-        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(true, false, windowRevealAt + 8_000_000L, windowRevealAt));
-    }
-
-    @Test
-    public void physicalReturnRequiresBothHostTransitionAndThisDisplaysFrame() {
-        long reveal = 400_000_000L;
-        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(true, false, reveal + 1, reveal));
-        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(true, true, reveal - 1, reveal));
-        assertTrue(StageReenterPolicy.canRevealReclaimedFrame(true, true, reveal, reveal));
-        assertTrue(StageReenterPolicy.canRevealReclaimedFrame(false, false, reveal, reveal));
-        // A cold root or old helper gives no per-display timestamp. Keep the bounded fallback.
-        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(true, true, reveal, 0L));
-        assertFalse(StageReenterPolicy.canRevealReclaimedFrame(true, true, 0L, reveal));
+        assertFalse(StageReenterPolicy.shouldClearPostReclaimOnFrame(true, windowRevealAt - 1_000_000L, windowRevealAt));
+        // Frame between move and deferred reveal (e.g. HyperOS transitionReveal) must NOT clear protection.
+        long moveAt = windowRevealAt - 12_000_000L;
+        long intermediateFrame = moveAt + 4_000_000L;
+        assertFalse(StageReenterPolicy.shouldClearPostReclaimOnFrame(true, intermediateFrame, windowRevealAt));
+        // Verified frame at/after this window's own reveal clears protection immediately.
+        assertTrue(StageReenterPolicy.shouldClearPostReclaimOnFrame(true, windowRevealAt, windowRevealAt));
+        assertTrue(StageReenterPolicy.shouldClearPostReclaimOnFrame(true, windowRevealAt + 8_000_000L, windowRevealAt));
+        assertFalse(StageReenterPolicy.shouldClearPostReclaimOnFrame(false, windowRevealAt + 8_000_000L, windowRevealAt));
     }
 
     @Test
@@ -118,6 +110,14 @@ public class StageReenterPolicyTest {
         assertFalse(StageReenterPolicy.shouldUseOpaqueTexture(true, true, 5, false, true, false, false));
         assertFalse(StageReenterPolicy.shouldUseOpaqueTexture(true, true, 5, false, false, true, false));
         assertFalse(StageReenterPolicy.shouldUseOpaqueTexture(true, true, 5, false, false, false, true));
+        assertFalse(StageReenterPolicy.shouldUseOpaqueTexture(true, true, 5, false, false, false, false, true));
+        assertTrue(StageReenterPolicy.shouldUseOpaqueTexture(true, true, 5, false, false, false, false, false));
+    }
+
+    @Test
+    public void wakePendingBlocksCoverRevealUntilPostWakeFrameArrives() {
+        assertFalse(StageReenterPolicy.canRevealCover(true, true, false, 5, false, false, false, true));
+        assertTrue(StageReenterPolicy.canRevealCover(true, true, false, 5, false, false, false, false));
     }
 
     @Test

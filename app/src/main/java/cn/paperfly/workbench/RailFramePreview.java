@@ -5,12 +5,23 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.SurfaceTexture;
+import android.os.Handler;
+import android.view.PixelCopy;
+import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
+
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 
 /** One in-memory frame, captured before hiding a task can clear its real display buffer. */
 final class RailFramePreview extends View {
     private static final int MAX_BUFFER_EDGE = 512;
+
+    static boolean stationary(long frameNs, long nowNs) {
+        return frameNs > 0 && nowNs - frameNs >= 70_000_000L;
+    }
 
     interface PixelSampler {
         int pixelAt(int x, int y);
@@ -48,8 +59,75 @@ final class RailFramePreview extends View {
         } catch (IllegalStateException unavailable) {
             return null;
         }
-        if (image == null) return null;
+        return fromBitmap(texture, image, canvasWidth, canvasHeight);
+    }
 
+    /** Called on the UI thread while TextureView still owns the checked SurfaceTexture. */
+    static PreviewCopy<Surface, Bitmap> prepare(SurfaceTexture texture, int width, int height,
+            Handler main, Executor worker, Consumer<Bitmap> deliver) {
+        try {
+            PreviewCopy<Surface, Bitmap> copy = new PreviewCopy<>() {
+                @Override Bitmap allocate() {
+                    float scale = Math.min(1f, (float) MAX_BUFFER_EDGE / Math.max(width, height));
+                    return Bitmap.createBitmap(Math.max(1, Math.round(width * scale)),
+                            Math.max(1, Math.round(height * scale)), Bitmap.Config.ARGB_8888);
+                }
+                @Override void request(Surface source, Bitmap image, Consumer<Boolean> complete) {
+                    PixelCopy.request(source, image, result -> complete.accept(result == PixelCopy.SUCCESS), main);
+                }
+                @Override void release(Surface source) { source.release(); }
+                @Override void recycle(Bitmap image) { image.recycle(); }
+                @Override void deliver(Bitmap image) { deliver.accept(image); }
+            };
+            copy.submit(worker, new Surface(texture));
+            return copy;
+        } catch (RuntimeException | OutOfMemoryError unavailable) {
+            return null;
+        }
+    }
+
+    /**
+     * Lightweight asynchronous 16x16 GPU readback used only when a woken window produced zero
+     * post-wake frame callbacks after soft grace, distinguishing a healthy static app whose
+     * texture retained its image from a cleared/blank VirtualDisplay buffer.
+     */
+    static PreviewCopy<Surface, Bitmap> probeReadable(SurfaceTexture texture,
+            Handler main, Executor worker, Consumer<Boolean> deliver) {
+        if (texture == null || main == null || worker == null || deliver == null) return null;
+        try {
+            PreviewCopy<Surface, Bitmap> copy = new PreviewCopy<>() {
+                @Override Bitmap allocate() {
+                    return Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888);
+                }
+                @Override void request(Surface source, Bitmap image, Consumer<Boolean> complete) {
+                    PixelCopy.request(source, image, result -> complete.accept(result == PixelCopy.SUCCESS), main);
+                }
+                @Override void release(Surface source) { source.release(); }
+                @Override void recycle(Bitmap image) { image.recycle(); }
+                @Override void deliver(Bitmap image) {
+                    boolean readable = false;
+                    try {
+                        readable = hasReadablePixels(image.getWidth(), image.getHeight(), image::getPixel);
+                    } finally {
+                        image.recycle();
+                    }
+                    deliver.accept(readable);
+                }
+            };
+            copy.submit(worker, new Surface(texture));
+            return copy;
+        } catch (RuntimeException | OutOfMemoryError unavailable) {
+            return null;
+        }
+    }
+
+    static RailFramePreview fromBitmap(TextureView texture, Bitmap image, int canvasWidth, int canvasHeight) {
+        if (image == null) return null;
+        int width = texture.getWidth(), height = texture.getHeight();
+        if (width <= 0 || height <= 0) {
+            image.recycle();
+            return null;
+        }
         // Stable canvases use the upper-left part of a square TextureView.
         int contentWidth = Math.min(width, canvasWidth);
         int contentHeight = Math.min(height, canvasHeight);

@@ -43,6 +43,9 @@ final class LiveDisplayMirror {
     LiveDisplayMirror(Context context, FrameLayout host) {
         this.host = host;
         this.surfaceView = new SurfaceView(context);
+        // Keep the transparent region in the host draw instead of announcing a fully
+        // transparent rectangle to the compositor before the mirror is attached.
+        this.surfaceView.setWillNotDraw(false);
         this.surfaceView.setClickable(false);
         this.surfaceView.setFocusable(false);
         this.surfaceView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

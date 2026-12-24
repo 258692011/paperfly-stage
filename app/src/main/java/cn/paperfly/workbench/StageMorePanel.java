@@ -9,7 +9,15 @@ import java.util.List;
 /** Level-2 panel for secondary workspace settings kept out of the primary Control Center menu. */
 final class StageMorePanel {
     interface Actions {
+        default void customizeMenu() {}
         void openOnPhysicalDisplay();
+        default void railActivity() {}
+        default void fullscreen() {}
+        default void pinParallelMenus() {}
+        default void split() {}
+        default void freeform() {}
+        default void combinations() {}
+        default void appearance() {}
         void newWindow();
         void dock();
         void keepScreenOn();
@@ -25,8 +33,34 @@ final class StageMorePanel {
         if (anchor != null) dialog.anchoredTo(anchor);
         for (StageMenuPresentation.Row row : rows) {
             switch (row.command) {
+                case CUSTOMIZE_MENU:
+                    dialog.row(WorkbenchIcon.Kind.RENAME, row.label, row.subtitle, true, false, actions::customizeMenu);
+                    break;
                 case OPEN_ON_PHYSICAL:
                     dialog.row(WorkbenchIcon.Kind.PHYSICAL_SCREEN, row.label, row.subtitle, false, false, actions::openOnPhysicalDisplay);
+                    break;
+                case RAIL_ACTIVITY:
+                    android.widget.Switch railSwitch = dialog.switchRow(WorkbenchIcon.Kind.LIVE, row.label, row.subtitle, row.checked,
+                            row.enabled ? actions::railActivity : null);
+                    railSwitch.setEnabled(row.enabled);
+                    break;
+                case WORKSPACE_FULLSCREEN:
+                    dialog.switchRow(WorkbenchIcon.Kind.FULLSCREEN, row.label, row.subtitle, row.checked, actions::fullscreen);
+                    break;
+                case PIN_PARALLEL_MENUS:
+                    dialog.switchRow(WorkbenchIcon.Kind.MORE, row.label, row.subtitle, row.checked, actions::pinParallelMenus);
+                    break;
+                case SPLIT_CARD:
+                    dialog.row(WorkbenchIcon.Kind.SPLIT, row.label, row.subtitle, true, false, actions::split);
+                    break;
+                case LAYOUT:
+                    dialog.row(WorkbenchIcon.Kind.APPS, row.label, row.subtitle, true, false, actions::freeform);
+                    break;
+                case APP_COMBINATIONS:
+                    dialog.row(WorkbenchIcon.Kind.COLLECTION, row.label, row.subtitle, true, false, actions::combinations);
+                    break;
+                case APPEARANCE:
+                    dialog.row(WorkbenchIcon.Kind.APPEARANCE, row.label, row.subtitle, true, false, actions::appearance);
                     break;
                 case NEW_WINDOW:
                     dialog.row(WorkbenchIcon.Kind.PLUS, row.label, row.subtitle, false, false, actions::newWindow);

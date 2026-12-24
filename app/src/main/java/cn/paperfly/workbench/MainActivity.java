@@ -264,7 +264,8 @@ public final class MainActivity extends Activity {
         workspaceLoaded=false;StageActivity.closeForLaunch();renderEntry();reloadLibrary();if(controller!=null)controller.refresh();
     }
     @Override protected void onStart(){
-        super.onStart();if(resumingRetained){resumingRetained=false;active=true;return;}
+        super.onStart();
+        if(resumingRetained){resumingRetained=false;active=true;return;}
         rootActivation.observe(rootChanged);
         shizukuActivation.addListener(shizukuChanged);
         armAutoEntryFallback();active=true;launching=false;recentLoading=false;routingStage=gestureAwaitingFocus;workspaceLoaded=false;updateEnter();if(controller!=null)controller.refresh();reloadLibrary();

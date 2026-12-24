@@ -9,6 +9,7 @@ final class StageReenterPolicy {
     static final int MAX_RECLAIM_HOST_PENDING_ATTEMPTS = 16;
     static final long POST_RECLAIM_OPAQUE_FALLBACK_MS = 350L;
     static final long ZERO_TIMESTAMP_REVEAL_FALLBACK_MS = 450L;
+    static final long EARLY_FRAME_RECOVERY_MS = 2000L;
 
     private StageReenterPolicy() {}
 
@@ -87,12 +88,11 @@ final class StageReenterPolicy {
      * Only a verified post-reclaim frame may cancel the {@link #POST_RECLAIM_OPAQUE_FALLBACK_MS}
      * backing protection early; unverifiable frames keep protection until the fallback expires.
      */
-    static boolean canRevealReclaimedFrame(boolean physicalPreview, boolean enterComplete,
-            long frameTimestampNanos, long postReclaimThresholdNanos) {
-        // A task moving back from display 0 may still belong to the system transition.
-        // Its virtual display can emit timestamped empty buffers until that transition ends.
-        return (!physicalPreview || enterComplete)
-                && isVerifiedPostThresholdFrame(frameTimestampNanos, postReclaimThresholdNanos);
+    static boolean shouldClearPostReclaimOnFrame(
+            boolean postReclaimPending,
+            long frameTimestampNanos,
+            long postReclaimThresholdNanos) {
+        return postReclaimPending && isVerifiedPostThresholdFrame(frameTimestampNanos, postReclaimThresholdNanos);
     }
 
     /**
@@ -107,15 +107,29 @@ final class StageReenterPolicy {
             boolean resizing,
             boolean hasRequestedCanvas,
             boolean surfaceFailed) {
-        return coverVisible && ready && !loadInFlight && frames > 0
+        return canRevealCover(coverVisible, ready, loadInFlight, frames, resizing,
+                hasRequestedCanvas, surfaceFailed, false);
+    }
+
+    static boolean canRevealCover(
+            boolean coverVisible,
+            boolean ready,
+            boolean loadInFlight,
+            int frames,
+            boolean resizing,
+            boolean hasRequestedCanvas,
+            boolean surfaceFailed,
+            boolean wakePending) {
+        return coverVisible && ready && !loadInFlight && !wakePending && frames > 0
                 && !resizing && !hasRequestedCanvas && !surfaceFailed;
     }
 
     /**
      * Keep {@link android.view.TextureView#setOpaque(boolean)} enabled during steady-state
      * rendering for zero blending overhead, while transiently blending over the card's solid
-     * background during open, cover fade-out, Home handoff, and task reclaim so empty
-     * {@code rgba(0,0,0,0)} VirtualDisplay buffers never punch holes to the system wallpaper.
+     * background during open, cover fade-out, Home handoff, task reclaim, and rail/screen-off
+     * wake-up so empty {@code rgba(0,0,0,0)} VirtualDisplay buffers never punch holes to the
+     * system wallpaper.
      */
     static boolean shouldUseOpaqueTexture(
             boolean cropOpaque,
@@ -125,8 +139,21 @@ final class StageReenterPolicy {
             boolean backgroundPrepared,
             boolean reclaimInFlight,
             boolean postReclaimPending) {
+        return shouldUseOpaqueTexture(cropOpaque, ready, frames, coverVisible,
+                backgroundPrepared, reclaimInFlight, postReclaimPending, false);
+    }
+
+    static boolean shouldUseOpaqueTexture(
+            boolean cropOpaque,
+            boolean ready,
+            int frames,
+            boolean coverVisible,
+            boolean backgroundPrepared,
+            boolean reclaimInFlight,
+            boolean postReclaimPending,
+            boolean wakePending) {
         return cropOpaque && ready && frames > 0 && !coverVisible
-                && !backgroundPrepared && !reclaimInFlight && !postReclaimPending;
+                && !backgroundPrepared && !reclaimInFlight && !postReclaimPending && !wakePending;
     }
 
     /**

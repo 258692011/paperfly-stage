@@ -4,6 +4,28 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class StageRefreshRatePolicyTest {
+    @Test public void hiddenContentCannotRenewBoostAndVisibleSamplesStartFresh() {
+        StageRefreshRatePolicy policy = new StageRefreshRatePolicy();
+        policy.setMaxRefreshRate(120);
+        StageRefreshRatePolicy.FrameSample sample = new StageRefreshRatePolicy.FrameSample("game");
+        sample.setVisibility(false,true);
+        assertTrue(sample.visible());
+        policy.observeFrames(sample,0,0,sample.visible());
+        assertTrue(policy.observeFrames(sample,500,60,sample.visible()));
+        sample.setVisibility(false,false);
+        assertFalse(sample.visible());
+        for(int i=2;i<=6;i++)assertFalse(policy.observeFrames(sample,i*500,i*60,sample.visible()));
+        assertEquals(0f,policy.targetRefreshRate(3000,false),0f);
+        sample.setVisibility(true,false);
+        assertFalse(policy.observeFrames(sample,3100,380,sample.visible()));
+        assertTrue(policy.observeFrames(sample,3600,440,sample.visible()));
+        StageRefreshRatePolicy.FrameSample video = new StageRefreshRatePolicy.FrameSample("tv.danmaku.bili");
+        video.setVisibility(false,true);
+        assertFalse(video.visible());
+        video.setVisibility(true,false);
+        assertTrue(video.visible());
+    }
+
     @Test public void onlyKnownVideoClientsOptIn() {
         assertTrue(StageRefreshRatePolicy.isVideoClient("tv.danmaku.bili"));
         assertTrue(StageRefreshRatePolicy.isVideoClient("tv.danmaku.bilibilihd"));
