@@ -17,6 +17,9 @@
   <a href="https://github.com/businiaoyo/paperfly-stage/releases/latest">
     <img src="https://img.shields.io/github/downloads/businiaoyo/paperfly-stage/total?style=flat-square&label=%E7%B4%AF%E8%AE%A1%E4%B8%8B%E8%BD%BD&color=2563eb" alt="累计下载" />
   </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MITNC--1.0-dc2626?style=flat-square" alt="License: MITNC-1.0" />
+  </a>
 </p>
 
 <p>
@@ -230,3 +233,11 @@ python3 scripts/check-architecture.py
 | [`StageLayout.java`](app/src/main/java/cn/paperfly/workbench/StageLayout.java) · [`CardSession.java`](app/src/main/java/cn/paperfly/workbench/CardSession.java) | 工作台几何规则（侧栏 / 手机顶部栏 / 分屏）、卡片归属、焦点与合并拆分 |
 | [`WorkbenchService.java`](app/src/main/java/cn/paperfly/workbench/WorkbenchService.java) | 自有虚拟显示器生命周期管理、任务归属校验与有序输入投递 |
 | [`third_party/libadb-android-bc`](third_party/libadb-android-bc/UPSTREAM.md) | 本机无线 ADB 配对、连接与协议单测（含上游版本与许可说明） |
+
+---
+
+## 许可协议
+
+本项目自有源码与文档采用 **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`），属于 Source-Available 协议（非 OSI 开源定义）。除协议中定义的 Excluded Party（Anthropic 及其关联实体与自动化系统）外，其他个人与组织可按 MIT 条款自由使用、修改、分发与商用。
+
+`third_party/` 与 `app/src/main/assets/` 中的第三方开源组件继续保留并遵循其各自的原始开源许可协议（如 Apache-2.0、BSD-3-Clause、MIT）。
