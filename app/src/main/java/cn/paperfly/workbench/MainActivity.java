@@ -28,6 +28,7 @@ public final class MainActivity extends Activity {
     public static final String EXTRA_SHOW_HOME="show_workbench_home";
     static final String EXTRA_DESKTOP_GESTURE="workbench_desktop_gesture";
     static final String EXTRA_GESTURE_TICKET="workbench_gesture_ticket";
+    static final String EXTRA_URI_TOKEN="workbench_uri_token";
     private static final String AUTHOR_PROFILE="https://space.bilibili.com/3493298314414346";
     private String gestureComponent;
     private boolean resolvingGesture;
@@ -52,6 +53,7 @@ public final class MainActivity extends Activity {
     private int entryGeneration;
     private boolean authorized,workspaceLoaded,shortcutLoaded,resumingRetained;
     private String shortcutId;
+    private String pendingUriToken;
     private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
     private final RootActivation.Listener rootChanged=this::onRootChanged;
     private final Runnable shizukuChanged=this::onShizukuChanged;
@@ -63,6 +65,7 @@ public final class MainActivity extends Activity {
         autoEntryFallback=true;
         waitingForShizukuAtFallback=shizukuActivation.isActivating();
         if(active&&route.pending()&&!waitingForShizukuAtFallback&&rootActivation.activateAutomatically())return;
+        if(!authorized&&!waitingForShizukuAtFallback&&!rootActivation.snapshot().busy)cancelPendingUriToken();
         if(home!=null)renderEntry();
     };
     private void armAutoEntryFallback(){
@@ -77,6 +80,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);shortcutId=getIntent().getStringExtra(WorkspaceShortcuts.EXTRA_ID);
         boolean showHome=getIntent().getBooleanExtra(EXTRA_SHOW_HOME,false);
+        if(saved==null&&!showHome&&shortcutId==null)readUriToken(getIntent());
         if(saved==null&&!showHome&&shortcutId==null){
             if(prepareGestureEntry(getIntent()))routingStage=true;
             else if(resumeRetained()){resumingRetained=true;finish();return;}
@@ -131,6 +135,21 @@ public final class MainActivity extends Activity {
     private void enterWorkspace(){
         if(!active||!authorized||!workspaceLoaded||launching)return;
         route.stayHome();
+        if(pendingUriToken!=null){
+            WorkbenchUriDispatch.Pending pending=WorkbenchUriDispatch.shared().peek(
+                    pendingUriToken,android.os.SystemClock.uptimeMillis());
+            if(pending==null){
+                pendingUriToken=null;
+            }else if(pending.command.action==WorkbenchUriPolicy.Action.WORKSPACE){
+                WorkbenchUriDispatch.Pending consumed=WorkbenchUriDispatch.shared().consume(
+                        pendingUriToken,android.os.SystemClock.uptimeMillis());
+                pendingUriToken=null;
+                if(consumed!=null){
+                    openSet(consumed.command.workspaceId);
+                    return;
+                }
+            }
+        }
         ReloadAppPolicy policy=library.reloadAppPolicy;
         if(policy==ReloadAppPolicy.RESTORE_LAST||library.current.cards.isEmpty()){
             launching=true;updateEnter();startStage();
@@ -210,6 +229,7 @@ public final class MainActivity extends Activity {
     }
     private void recentFailed(String message){
         gestureComponent=null;
+        cancelPendingUriToken();
         launching=false;recentLoading=false;routingStage=false;route.stayHome();
         if(active){Toast.makeText(this,message,Toast.LENGTH_LONG).show();reloadLibrary();updateEnter();}
     }
@@ -233,12 +253,40 @@ public final class MainActivity extends Activity {
             next.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
             gestureComponent=null;
         }
+        String token=pendingUriToken;
+        pendingUriToken=null;
+        if(token!=null&&WorkbenchUriDispatch.shared().peek(token,android.os.SystemClock.uptimeMillis())!=null){
+            next.putExtra(EXTRA_URI_TOKEN,token);
+        }
         return next;
     }
     private boolean resumeRetained(){
         if(!StageActivity.hasRetained())return false;
+        handOffPendingUriToRetainedStage();
         startActivity(stageIntent().addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT|Intent.FLAG_ACTIVITY_SINGLE_TOP));
         return true;
+    }
+    private void readUriToken(Intent intent){
+        cancelPendingUriToken();
+        if(intent==null)return;
+        String token=intent.getStringExtra(EXTRA_URI_TOKEN);
+        if(token==null)return;
+        if(WorkbenchUriDispatch.shared().peek(token,android.os.SystemClock.uptimeMillis())!=null){
+            pendingUriToken=token;
+        }
+    }
+    private void cancelPendingUriToken(){
+        if(pendingUriToken!=null){
+            WorkbenchUriDispatch.shared().cancel(pendingUriToken);
+            pendingUriToken=null;
+        }
+    }
+    private void handOffPendingUriToRetainedStage(){
+        String token=pendingUriToken;
+        pendingUriToken=null;
+        if(token!=null&&WorkbenchUriDispatch.shared().peek(token,android.os.SystemClock.uptimeMillis())!=null){
+            StageActivity.queueUriToken(token);
+        }
     }
     // A shell launch can deliver the intent before Android considers Main visible.
     // Wait for actual window focus before bringing a retained task to the front.
@@ -277,8 +325,11 @@ public final class MainActivity extends Activity {
         super.onNewIntent(intent);setIntent(intent);
         entryGeneration++;recentEntry.cancel();
         shortcutId=intent.getStringExtra(WorkspaceShortcuts.EXTRA_ID);
+        boolean showHome=intent.getBooleanExtra(EXTRA_SHOW_HOME,false);
+        if(!showHome&&shortcutId==null)readUriToken(intent);
+        else cancelPendingUriToken();
         gestureAwaitingFocus=false;gestureComponent=null;resolvingGesture=false;
-        if(!intent.getBooleanExtra(EXTRA_SHOW_HOME,false)&&shortcutId==null){
+        if(!showHome&&shortcutId==null){
             if(prepareGestureEntry(intent)){
                 launching=false;recentLoading=false;
                 route.stayHome();
@@ -295,7 +346,7 @@ public final class MainActivity extends Activity {
                 return;
             }
         }
-        resumingRetained=false;route.launch(intent.getBooleanExtra(EXTRA_SHOW_HOME,false));armAutoEntryFallback();
+        resumingRetained=false;route.launch(showHome);armAutoEntryFallback();
         shortcutLoaded=false;launching=false;recentLoading=false;routingStage=false;
         workspaceLoaded=false;StageActivity.closeForLaunch();renderEntry();reloadLibrary();if(controller!=null)controller.refresh();
     }
@@ -389,6 +440,9 @@ public final class MainActivity extends Activity {
             dialog.row(WorkbenchIcon.Kind.SHORTCUT,"桌面快捷手势",DesktopGestureSettings.summary(library.desktopGestures),
                     true,false,()->showDialog(DesktopGestureSettings.panel(this,library.desktopGestures)));
         }
+        dialog.row(WorkbenchIcon.Kind.SHORTCUT,"外部手势 / URL 调用",
+                "复制 paperfly:// 链接，供第三方手势软件调用",true,false,
+                ()->UrlSchemePanel.show(this,library==null?null:library.saved,this::showDialog));
         dialog.row(WorkbenchIcon.Kind.PLUS,getString(R.string.home_qs_tile_title),
                 QuickSettingsTilePolicy.subtitle(Build.VERSION.SDK_INT),true,false,()->{dialog.dismiss();requestAddQuickSettingsTile();});
         boolean overlayReady=VirtualDisplayDragCatcher.canUseOverlayCatcher(this);
@@ -480,5 +534,5 @@ public final class MainActivity extends Activity {
         .setPositiveButton("检查激活",(d,w)->controller.refresh()).setNeutralButton("复制命令",(d,w)->getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("USB 激活",Activation.COMMAND))).show();}
     private void report(){String details=getSharedPreferences("workspace",MODE_PRIVATE).getString("last_stage_report","尚无窗口记录。");new AlertDialog.Builder(this).setTitle("最近的窗口记录").setMessage(details)
         .setPositiveButton("完成",null).setNeutralButton("设备诊断",(d,w)->controller.diagnose()).show();}
-    @Override protected void onDestroy(){active=false;loadGeneration++;cancelAutoEntryFallback();recentEntry.close();if(activeDialog!=null)activeDialog.dismiss();if(controller!=null)controller.close();if(home!=null)home.close();super.onDestroy();}
+    @Override protected void onDestroy(){cancelPendingUriToken();active=false;loadGeneration++;cancelAutoEntryFallback();recentEntry.close();if(activeDialog!=null)activeDialog.dismiss();if(controller!=null)controller.close();if(home!=null)home.close();super.onDestroy();}
 }

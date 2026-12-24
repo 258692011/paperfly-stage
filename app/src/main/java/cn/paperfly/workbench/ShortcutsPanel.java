@@ -19,6 +19,9 @@ final class ShortcutsPanel {
 
         dialog.switchRow(WorkbenchIcon.Kind.SHORTCUT, "多指手势",
                 "四指或五指横滑切窗、捏合回桌面", gesturesEnabled, toggleGestures);
+        dialog.row(WorkbenchIcon.Kind.SHORTCUT, "外部手势 / URL 调用",
+                "复制 paperfly:// 链接，供第三方手势软件调用", true, false,
+                () -> UrlSchemePanel.show(activity, null, show));
 
         WorkbenchUi.section(box, "触控手势");
         LinearLayout gestures = groupBox(c);

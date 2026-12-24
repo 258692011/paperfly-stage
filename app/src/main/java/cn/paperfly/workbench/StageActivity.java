@@ -87,9 +87,26 @@ public final class StageActivity extends Activity {
     private static java.lang.ref.WeakReference<StageActivity> active=new java.lang.ref.WeakReference<>(null);
     static void holdForPin(){StageActivity current=active.get();if(current==null)return;current.externalPicker=true;
         current.main.postDelayed(()->{if(current.imagePicking||current.ending)return;current.externalPicker=false;if(current.paused)current.leave();},1500);}
+    private static volatile String queuedUriToken;
     static boolean hasRetained(){
         StageActivity current=active.get();
         return current!=null&&!current.ending&&!current.isFinishing();
+    }
+    static boolean isForegroundRetained(){
+        StageActivity current=active.get();
+        return current!=null&&!current.ending&&!current.isFinishing()&&!current.stopped;
+    }
+    static void queueUriToken(String token){
+        if(token==null||token.isEmpty())return;
+        queuedUriToken=token;
+        StageActivity current=active.get();
+        if(current!=null&&!current.ending&&!current.isFinishing()&&!current.paused&&!current.stopped&&current.started){
+            current.main.post(current::consumePendingUriCommand);
+        }
+    }
+    static boolean resumeRetained(android.content.Context from){
+        if(!hasRetained())return false;
+        from.startActivity(new Intent(from,StageActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT|Intent.FLAG_ACTIVITY_SINGLE_TOP));return true;
     }
     static void closeForLaunch(){StageActivity current=active.get();if(current!=null&&!current.ending)current.leave();}
     private final PlayerBrightness playerBrightness=new PlayerBrightness();
@@ -236,6 +253,8 @@ public final class StageActivity extends Activity {
     private final StylusInputPolicy.DispatchGuard stylusGuard = new StylusInputPolicy.DispatchGuard();
     private StageTouchGestures touchGestures;private boolean touchGesturesEnabled=true;
     private final RecentEntry dockRecents=new RecentEntry();
+    private final RecentEntry uriRecents=new RecentEntry();
+    private int uriCommandGeneration;
     private final List<String> recentDockApps=new ArrayList<>();
     private final DockAutoHide dockVisibility=new DockAutoHide(this::dockVisibilityChanged);
     private View dockReveal;
@@ -398,8 +417,11 @@ public final class StageActivity extends Activity {
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);active=new java.lang.ref.WeakReference<>(this);
-        if(state==null&&(getIntent().getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0)
-            receiveGestureEntry(getIntent());
+        if(state==null){
+            if((getIntent().getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0)
+                receiveGestureEntry(getIntent());
+            captureUriTokenFromIntent(getIntent());
+        }
         // Keep a focused host for physical-display navigation; live apps retain input ownership.
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
@@ -1006,7 +1028,10 @@ public final class StageActivity extends Activity {
             if(desktopMode()&&primary()!=null)desktop.raise(desktop.add(primary().windowId));
             applyGestureEntry();
             loadDockRecents();arrange(false);changed();
-            if(windows.isEmpty()&&gestureApp==null)pickApp();}
+            WorkbenchUriDispatch.Pending pendingUri=peekPendingUriCommand();
+            boolean suppressEmptyPicker=gestureApp!=null||(pendingUri!=null&&pendingUri.command.suppressesEmptyColdPicker());
+            if(windows.isEmpty()&&!suppressEmptyPicker)pickApp();
+            main.post(this::consumePendingUriCommand);}
         flushPendingImeCompatResize();
     }
     // Reclaim can span several frames. Position the card before the first draw, but leave
@@ -2915,6 +2940,7 @@ public final class StageActivity extends Activity {
         if(transferController!=null)transferController.setOneStepTheme(current==WorkspaceMode.ONE_STEP);
         keyboard.release(service,session);
         if(transferController!=null)transferController.cancel();
+        uriCommandGeneration++;uriRecents.cancel();
         cancelPresentationTouches();
         railActivityFailed=false;
         railActivity.setViewportOnly(current==WorkspaceMode.SPATIAL_CANVAS||current==WorkspaceMode.PC_DESKTOP);
@@ -7422,6 +7448,7 @@ public final class StageActivity extends Activity {
         if(activeDialog instanceof SliceEditor)activeDialog.dismiss();
         scrollLink.clear();
         if(transferController!=null)transferController.cancel();
+        uriCommandGeneration++;uriRecents.cancel();
         // The system lock UI can pause us before its open result arrives.
         oneStepReplacement=null;
         cancelParallelSelection();
@@ -7679,7 +7706,159 @@ public final class StageActivity extends Activity {
             scheduleLoads();scheduleMemory(MemorySamplingPolicy.Trigger.OPEN,false);
             loadDockRecents();
             if(!deferFocusAndRail)syncRailActivity();
+            main.post(this::consumePendingUriCommand);
         }
+    }
+    private void captureUriTokenFromIntent(Intent intent){
+        if(intent==null)return;
+        String token=intent.getStringExtra(MainActivity.EXTRA_URI_TOKEN);
+        if(token==null||token.isEmpty())return;
+        if(WorkbenchUriDispatch.shared().peek(token,SystemClock.uptimeMillis())!=null){
+            queuedUriToken=token;
+        }
+    }
+    private WorkbenchUriDispatch.Pending peekPendingUriCommand(){
+        String token=queuedUriToken;
+        if(token==null)return null;
+        WorkbenchUriDispatch.Pending pending=WorkbenchUriDispatch.shared().peek(token,SystemClock.uptimeMillis());
+        if(pending==null&&token.equals(queuedUriToken))queuedUriToken=null;
+        return pending;
+    }
+    private WorkbenchUriDispatch.Pending takePendingUriCommand(){
+        String token=queuedUriToken;
+        if(token==null)return null;
+        WorkbenchUriDispatch.Pending pending=WorkbenchUriDispatch.shared().consume(token,SystemClock.uptimeMillis());
+        if(token.equals(queuedUriToken))queuedUriToken=null;
+        return pending;
+    }
+    private void consumePendingUriCommand(){
+        if(ending||paused||stopped||!started||switchingDefinition)return;
+        WorkbenchUriDispatch.Pending pending=takePendingUriCommand();
+        if(pending==null)return;
+        executeUriCommand(pending);
+    }
+    private void executeUriCommand(WorkbenchUriDispatch.Pending pending){
+        if(ending||pending==null||pending.command==null)return;
+        WorkbenchUriPolicy.Command command=pending.command;
+        final int generation=++uriCommandGeneration;
+        uriRecents.cancel();
+        switch(command.action){
+            case OPEN:
+                break;
+            case OPEN_CURRENT: {
+                String verified=resolveLauncherComponentFromRaw(pending.resolvedComponent);
+                if(verified!=null){
+                    addApp(verified);
+                }else if(!pending.allowDeferredCurrentLookup){
+                    notice("未能确认当前应用，已返回工作台");
+                }else{
+                    uriRecents.load(components->{
+                        if(generation!=uriCommandGeneration||ending||paused||stopped||!started||switchingDefinition||isDestroyed())return;
+                        String picked=resolveLauncherComponentFromRaw(
+                                WorkbenchUriPolicy.pickCurrentComponent(components,pending.referrerPackage));
+                        if(picked==null){
+                            notice("未检测到可带入的前台应用");
+                        }else{
+                            addApp(picked);
+                        }
+                    },message->{
+                        if(generation==uriCommandGeneration&&!ending&&!paused&&!stopped&&!isDestroyed()){
+                            notice(message==null?"未能读取当前应用":message);
+                        }
+                    });
+                }
+                break;
+            }
+            case FULLSCREEN: {
+                boolean target=command.fullscreenState==WorkbenchUriPolicy.FullscreenState.ON
+                        ||(command.fullscreenState==WorkbenchUriPolicy.FullscreenState.TOGGLE&&!presentation.workspaceFullscreen());
+                setFullscreen(target);
+                break;
+            }
+            case ADD_APP:
+                pickApp();
+                break;
+            case OPEN_APP:
+                openAppByPackage(command.packageName);
+                break;
+            case SHELF:
+                if(transferController!=null)transferController.showShelf();
+                break;
+            case MENU:
+                windowMenu();
+                break;
+            case MODE:
+                if(command.mode==null)showModePicker(null);
+                else switchWorkspaceMode(command.mode);
+                break;
+            case WORKSPACE:
+                if(persistence!=null){
+                    final String targetId=command.workspaceId;
+                    persistence.library(loaded->{
+                        if(generation!=uriCommandGeneration||ending||paused||stopped||!started||switchingDefinition||isDestroyed())return;
+                        boolean exists=false;
+                        if(loaded!=null&&loaded.saved!=null){
+                            for(WorkspaceDefinition item:loaded.saved){
+                                if(item!=null&&targetId.equals(item.id)){exists=true;break;}
+                            }
+                        }
+                        if(!exists){
+                            notice("这个工作台组合已删除");
+                            return;
+                        }
+                        persistence.activate(targetId,definition->{
+                            if(ending||switchingDefinition||isDestroyed())return;
+                            applyDefinition(definition);
+                        },message->{
+                            if(!ending&&!isDestroyed()){
+                                notice(message==null?"这个工作台组合已删除":message);
+                            }
+                        });
+                    },message->{
+                        if(generation==uriCommandGeneration&&!ending&&!isDestroyed()){
+                            notice(message==null?"无法读取工作台组合":message);
+                        }
+                    });
+                }
+                break;
+            case HOME:
+                returnHome();
+                break;
+        }
+    }
+    private String resolveLauncherComponentFromRaw(String rawComponent){
+        if(rawComponent==null||rawComponent.isEmpty())return null;
+        ComponentName cn=ComponentName.unflattenFromString(rawComponent);
+        if(cn==null)return null;
+        return resolveLauncherComponent(cn.getPackageName(),cn);
+    }
+    /** Resolves strictly to a public ACTION_MAIN/CATEGORY_LAUNCHER entry for packageName. */
+    private String resolveLauncherComponent(String packageName,ComponentName preferred){
+        if(!WorkbenchUriPolicy.isValidPackageName(packageName)
+                ||TaskTerminationPolicy.isProtectedWorkbenchPackage(packageName))return null;
+        PackageManager pm=getPackageManager();
+        try{
+            Intent query=AppLaunchEntries.launcherIntent().setPackage(packageName);
+            android.content.pm.ActivityInfo fallback=null;
+            for(android.content.pm.ResolveInfo ri:pm.queryIntentActivities(query,0)){
+                android.content.pm.ActivityInfo info=ri.activityInfo;
+                if(!AppLaunchEntries.isPublicEntry(info)||!packageName.equals(info.packageName))continue;
+                if(preferred!=null&&preferred.equals(AppLaunchEntries.component(info))){
+                    return AppLaunchEntries.component(info).flattenToString();
+                }
+                if(fallback==null)fallback=info;
+            }
+            if(fallback!=null)return AppLaunchEntries.component(fallback).flattenToString();
+        }catch(RuntimeException ignored){}
+        return null;
+    }
+    private void openAppByPackage(String packageName){
+        String component=resolveLauncherComponent(packageName,null);
+        if(component==null){
+            notice("未找到可打开的应用："+packageName);
+            return;
+        }
+        addApp(component);
     }
     private int[] openStageDisplays(){
         int count=0;
@@ -7910,13 +8089,14 @@ public final class StageActivity extends Activity {
         if(desktopController!=null)desktopController.clearVeilsImmediate();
         if(externalPresenter!=null)externalPresenter.close();
         if(externalDisplay!=null)externalDisplay.close();
-        releaseAllDisplayMirrors();main.removeCallbacks(relaxRefreshRate);main.removeCallbacks(flushPendingImeCompat);main.removeCallbacks(transferEdgeScrollTick);unregisterDefaultImeObserver();unregisterScreenOffUnlockReceiver();if(rotationController!=null)rotationController.onDestroy();if(transferController!=null)transferController.destroy();if(oneStepController!=null)oneStepController.release();if(touchLayer!=null)touchLayer.close();if(imeLayer!=null)imeLayer.close();if(backGesture!=null)backGesture.close();if(active.get()==this)active.clear();BridgeState.remove(bridgeListener);if(!ending)release();ending=true;worker.shutdown();sampler.shutdown();icons.shutdownNow();background.close();dockRecents.close();dockVisibility.close();if(dockCatalog!=null)dockCatalog.close();if(packageEvents!=null)packageEvents.close();super.onDestroy();}
+        releaseAllDisplayMirrors();main.removeCallbacks(relaxRefreshRate);main.removeCallbacks(flushPendingImeCompat);main.removeCallbacks(transferEdgeScrollTick);unregisterDefaultImeObserver();unregisterScreenOffUnlockReceiver();if(rotationController!=null)rotationController.onDestroy();if(transferController!=null)transferController.destroy();if(oneStepController!=null)oneStepController.release();if(touchLayer!=null)touchLayer.close();if(imeLayer!=null)imeLayer.close();if(backGesture!=null)backGesture.close();if(active.get()==this){active.clear();WorkbenchUriDispatch.shared().cancel(queuedUriToken);queuedUriToken=null;}BridgeState.remove(bridgeListener);if(!ending)release();ending=true;uriCommandGeneration++;worker.shutdown();sampler.shutdown();icons.shutdownNow();background.close();dockRecents.close();uriRecents.close();dockVisibility.close();if(dockCatalog!=null)dockCatalog.close();if(packageEvents!=null)packageEvents.close();super.onDestroy();}
     @Override public void onConfigurationChanged(Configuration config){
         discardPreparedFrame();
         if(board!=null)board.cancel();
         if(desktopController!=null)desktopController.cancel();
         if(activeDialog instanceof SliceEditor)activeDialog.dismiss();
         if(transferController!=null)transferController.cancel();
+        uriCommandGeneration++;uriRecents.cancel();
         deactivateAllDisplayMirrors();
         liveReflow=false;dismissDockInteraction();
         for(AppWindow w:windows){w.cancelTouch();w.pendingPhysicalReturn=false;}
@@ -9648,6 +9828,7 @@ public final class StageActivity extends Activity {
     }
     private void applyDefinition(WorkspaceDefinition definition){
         if(ending||switchingDefinition)return;
+        uriCommandGeneration++;uriRecents.cancel();
         if(sceneDiagnostics!=null)sceneDiagnostics.flush();
         hyperResize.cancel();
         scrollLink.clear();
