@@ -65,10 +65,31 @@ final class CardSession {
         return window==null||window.slot<0?-1:window.representative;
     }
     int primary(){ensure();return primaryId;}
+    /** Keep the saved alias and window ID. A clone with the same package belongs to another user. */
+    AppTarget entryMember(AppTarget incoming){
+        AppTarget fallback=null;
+        for(WorkspaceCard card:draft.snapshot().cards)for(AppTarget member:card.apps){
+            if(member.userId!=incoming.userId||!member.packageName.equals(incoming.packageName))continue;
+            if(!member.additionalInstance())return member;
+            if(fallback==null)fallback=member;
+        }
+        return fallback!=null?fallback:incoming;
+    }
+    /** Choose the first card before any surfaces or lazy-load requests are created. */
+    void preparePrimary(AppTarget incoming){
+        AppTarget member=entryMember(incoming);
+        draft.addInstance(member);
+        for(WorkspaceCard card:draft.snapshot().cards)if(card.apps.contains(member)){
+            select(card,member.id);
+            return;
+        }
+    }
     boolean select(int id){
         WorkspaceCard card=card(id);if(card==null)return false;
+        return select(card,bindings.get(id));
+    }
+    private boolean select(WorkspaceCard card,String selected){
         WorkspaceDefinition current=draft.snapshot();
-        String selected=bindings.get(id);
         boolean focusChanged=!card.focusedWindowId.equals(selected);
         // A missing card may precede the first active slot in the draft.
         if(!focusChanged&&current.cards.get(0)==card)return false;

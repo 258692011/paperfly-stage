@@ -2,6 +2,8 @@ package cn.paperfly.workbench;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ResolveInfo;
 import android.hardware.display.DisplayManager;
 import android.os.*;
 import android.system.ErrnoException;
@@ -9,12 +11,16 @@ import android.system.Os;
 import android.system.OsConstants;
 import android.util.DisplayMetrics;
 import android.view.Display;
+import cn.paperfly.workbench.model.AppTarget;
 import cn.paperfly.workbench.model.DesktopGestures;
 
 import java.io.FileDescriptor;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -42,6 +48,8 @@ final class DesktopGestureMonitor extends Binder implements DisplayManager.Displ
         }
     };
     private final DisplayManager displays;
+    private final Context context;
+    private final GestureEntry entry = new GestureEntry();
     private final IBinder owner;
     private final DesktopGestures enabled;
     private final DesktopTouchPanel panel;
@@ -67,6 +75,7 @@ final class DesktopGestureMonitor extends Binder implements DisplayManager.Displ
                           Consumer<DesktopGestureMonitor> ownerDied,
                           Function<CornerEntryPolicy.Target, HotReturnResult> hotReturn) throws Exception {
         this.ownerDied = ownerDied;
+        this.context = context;
         this.hotReturn = hotReturn;
         this.owner = owner;
         this.enabled = enabled;
@@ -258,6 +267,28 @@ final class DesktopGestureMonitor extends Binder implements DisplayManager.Displ
         return MessageQueue.OnFileDescriptorEventListener.EVENT_INPUT;
     }
 
+    String takeEntry(String ticket, IBinder caller) {
+        if (closed || !owner.equals(caller)) return null;
+        AppTarget target = entry.take(ticket, SystemClock.elapsedRealtime());
+        return target == null ? null : target.component;
+    }
+
+    private String launchComponent(CornerEntryPolicy.Target expected) {
+        if (expected.desktop()) return null;
+        try {
+            String pkg = expected.packageName();
+            for (ResolveInfo match : context.getPackageManager().queryIntentActivities(
+                    AppLaunchEntries.launcherIntent().setPackage(pkg), 0)) {
+                if (AppLaunchEntries.isPublicEntry(match.activityInfo) && pkg.equals(match.activityInfo.packageName)) {
+                    return AppLaunchEntries.component(match.activityInfo).flattenToString();
+                }
+            }
+        } catch (RuntimeException | LinkageError unavailable) {
+            // Apps without an accessible launcher keep the normal entry route.
+        }
+        return null;
+    }
+
     private void enter() {
         CornerEntryPolicy.Target expected = target;
         CornerWindowGuard observer = guard;
@@ -275,6 +306,7 @@ final class DesktopGestureMonitor extends Binder implements DisplayManager.Displ
                             ? hotReturn.apply(expected)
                             : HotReturnResult.FALLBACK_UNMOVED;
                     if (outcome == HotReturnResult.HANDLED) return;
+                    String component = launchComponent(expected);
                     Display currentDisplay = displays.getDisplay(0);
                     if (outcome == HotReturnResult.FALLBACK_MOVED) {
                         if (closed || currentDisplay == null
@@ -288,10 +320,17 @@ final class DesktopGestureMonitor extends Binder implements DisplayManager.Displ
                             || closed) {
                         return;
                     }
-                    WorkbenchService.runWithTimeout(2, "/system/bin/am", "start", "--user", "0",
+                    ArrayList<String> command = new ArrayList<>(Arrays.asList(
+                            "/system/bin/am", "start", "--user", "0",
                             "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
                             "--ez", MainActivity.EXTRA_DESKTOP_GESTURE, "true",
-                            "-n", BuildConfig.APPLICATION_ID + "/cn.paperfly.workbench.MainActivity");
+                            "-n", BuildConfig.APPLICATION_ID + "/cn.paperfly.workbench.MainActivity"));
+                    // The owner may be frozen until am start. Let it pull this entry once awake.
+                    String ticket = entry.prepare(component, SystemClock.elapsedRealtime());
+                    if (ticket != null) Collections.addAll(command, "-f",
+                            Integer.toString(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                            "--es", MainActivity.EXTRA_GESTURE_TICKET, ticket);
+                    WorkbenchService.runWithTimeout(2, command.toArray(new String[0]));
                 }
             } catch (Exception ignored) {
                 // A failed launch must not leave the next desktop visit disabled.

@@ -221,6 +221,13 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         }
     }
 
+    @Override public String takeGestureEntry(String ticket, IBinder owner) {
+        checkCaller();
+        synchronized (gestureLock) {
+            return gestures == null ? null : gestures.takeEntry(ticket, owner);
+        }
+    }
+
     // Reject legacy edge-hold requests without leaving the previous listener active.
     @Override public boolean configureDesktopGestures(boolean three, boolean edge, IBinder owner) {
         if (edge) {

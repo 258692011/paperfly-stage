@@ -28,6 +28,20 @@ final class DesktopGestureSettings {
             new LinkedBlockingQueue<>());
     private static volatile DesktopGestures active = DesktopGestures.OFF;
 
+    static void takeEntry(String ticket, java.util.function.Consumer<String> result) {
+        WORKER.execute(() -> {
+            IWorkbenchService service = BridgeState.readyFrom(BridgeSource.SHELL) ? BridgeState.service() : null;
+            String component = null;
+            try {
+                if (service != null) component = service.takeGestureEntry(ticket, OWNER);
+            } catch (Exception | LinkageError ignored) {
+                // A disconnected or older helper can still follow the ordinary launcher route.
+            }
+            String target = component;
+            MAIN.post(() -> result.accept(target));
+        });
+    }
+
     static void attached(Context context) {
         Context app = context.getApplicationContext();
         MAIN.post(() -> WorkspacePersistence.get(app).library(library -> {
@@ -144,7 +158,7 @@ final class DesktopGestureSettings {
         Context c = dialog.getContext();
         ScopeButtons corner = scope(dialog, "右下角内滑", "从导航条上方向屏幕中心斜滑", mode.cornerScope, connected);
         ScopeButtons pinch = scope(dialog, "四指捏合", "张开四指，同时向内收拢约三分之一", mode.pinchScope, connected);
-        TextView warning = WorkbenchUi.text(c, "全局手势适用于桌面和普通全屏应用。锁屏、弹出键盘或检测到受保护窗口时暂停，不保存触摸轨迹。", 13, WorkbenchUi.MUTED);
+        TextView warning = WorkbenchUi.text(c, "全局手势在普通全屏应用中会将当前应用带到工作台主位，在桌面上沿用原来的启动方式。锁屏、弹出键盘或检测到受保护窗口时暂停，不保存触摸轨迹。", 13, WorkbenchUi.MUTED);
         int pad = WorkbenchUi.dp(c, 8);
         warning.setPadding(pad, pad, pad, pad);
         warning.setLineSpacing(WorkbenchUi.dp(c, 3), 1f);
