@@ -13093,7 +13093,7 @@ public final class StageActivity extends Activity {
             }
 
             @Override public TransferPolicy.DropTarget openLauncherTarget(TransferPolicy.DropTarget icon){
-                if(!oneStepMode()||ending||paused||stopped||switchingDefinition||service==null
+                if(!oneStepMode()||oneStepController==null||ending||paused||stopped||switchingDefinition||service==null
                         ||icon.launcherComponent==null||!icon.launcherComponent.startsWith(icon.packageName+"/"))return null;
                 AppWindow w=oneStepLaunchTarget(icon.launcherComponent,icon.userId,oneStepController.sideSlotCount());
                 return w==null?null:buildDropTarget(w);

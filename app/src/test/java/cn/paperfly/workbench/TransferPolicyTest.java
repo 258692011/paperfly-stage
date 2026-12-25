@@ -37,6 +37,8 @@ public class TransferPolicyTest {
                         "org.notes", "org.notes.Receive", "保存", TransferPayload.ACTION_SEND)));
         assertEquals(2, options.size());
         assertEquals(TransferPolicy.ActionOption.Kind.PASTE_TEXT, options.get(0).kind);
+        assertTrue(options.get(0).subtitle.contains("打开 笔记"));
+        assertTrue(options.get(0).subtitle.contains("输入焦点"));
         assertEquals(TransferPolicy.ActionOption.Kind.LAUNCH_COMPONENT, options.get(1).kind);
         assertEquals("org.notes.Receive", options.get(1).activityClass);
         assertTrue(options.get(1).subtitle.contains("打开 笔记"));
