@@ -58,12 +58,12 @@ final class WorkbenchDialog extends Dialog {
         bottomScrollFade=new View(c);
         bottomScrollFade.setBackground(new android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x00101217,0xd8101217}));
+                new int[]{0x00111318,0xa8111318}));
         bottomScrollFade.setClickable(false);
         bottomScrollFade.setFocusable(false);
         bottomScrollFade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         bottomScrollFade.setVisibility(View.GONE);
-        scrollContainer.addView(bottomScrollFade,new FrameLayout.LayoutParams(-1,dp(22),Gravity.BOTTOM));
+        scrollContainer.addView(bottomScrollFade,new FrameLayout.LayoutParams(-1,dp(16),Gravity.BOTTOM));
         scrollView.setOnScrollChangeListener((v,sx,sy,osx,osy)->updateScrollFade());
         body.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->scrollView.post(this::updateScrollFade));
         scrollView.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->scrollView.post(this::updateScrollFade));
@@ -97,9 +97,10 @@ final class WorkbenchDialog extends Dialog {
     WorkbenchDialog customSurface(android.graphics.drawable.Drawable background){panel.setBackground(background);return this;}
     WorkbenchDialog menuSurface(){
         Context c=getContext();
-        panel.setBackground(WorkbenchUi.menuPanel(c,24));
+        panel.setBackground(WorkbenchUi.menuPanel(c,26));
         panel.setPadding(dp(14),dp(13),dp(14),dp(13));
         heading.setVisibility(View.GONE);
+        scrollView.setVerticalScrollBarEnabled(false);
         footer.setPadding(0,dp(10),0,0);
         return this;
     }

@@ -179,7 +179,7 @@ final class StageMenuPresentation {
 
     static final class Row {
         private static final int ON_ACCENT = WorkbenchUi.ON_ACCENT;
-        static final int WARN_BORDER = 0x70f5b85c;
+        static final int WARN_BORDER = 0x5cf5b85c;
 
         final Command command;
         final String label;
@@ -378,8 +378,6 @@ final class StageMenuPresentation {
                 windowActions.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "移回物理主屏", false, false, true, false));
             } else if (!multiMember && cardCommands && spec.supportsCardCommands) {
                 windowActions.add(new Row(Command.NEW_WINDOW, "多开窗口", null, "新建同应用窗", false, false, true, false));
-            } else if (canReturnToPhysical && this.mode != WorkspaceMode.PC_DESKTOP) {
-                windowActions.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "移回物理主屏", false, false, true, false));
             }
         }
         this.windowActionRows = Collections.unmodifiableList(windowActions);

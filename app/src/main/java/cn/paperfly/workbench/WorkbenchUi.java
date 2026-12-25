@@ -48,10 +48,10 @@ final class WorkbenchUi {
         return glass(c,radius,0xf7181b21,0xfc111318,RIM,0x16ffffff);
     }
     static Drawable menuPanel(Context c,float radius){
-        return glass(c,radius,0xf7161920,0xfb101217,RIM,0x18ffffff);
+        return glass(c,radius,0xe9171a20,0xf2101318,0x3affffff,0x1effffff);
     }
     static GradientDrawable segmentedTrack(Context c,float radius){
-        GradientDrawable background=shape(c,0x4c000000,radius);
+        GradientDrawable background=shape(c,0x3a000000,radius);
         background.setStroke(Math.max(1,dp(c,.75f)),0x18ffffff);
         return background;
     }

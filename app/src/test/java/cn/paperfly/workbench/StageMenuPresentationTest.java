@@ -258,10 +258,18 @@ public final class StageMenuPresentationTest {
         StageMenuPresentation multi = new StageMenuPresentation(true, true, false, false);
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.LAYOUT,
-                StageMenuPresentation.Command.SLICE_WINDOW,
-                StageMenuPresentation.Command.OPEN_ON_PHYSICAL), commands(multi.windowActionRows()));
+                StageMenuPresentation.Command.SLICE_WINDOW), commands(multi.windowActionRows()));
         assertEquals("分屏与布局", row(multi, StageMenuPresentation.Command.LAYOUT).label);
         assertFalse(commands(multi.moreRows()).contains(StageMenuPresentation.Command.NEW_WINDOW));
+
+        MenuSlots noPhysicalHero = MenuSlots.DEFAULT.withStageHero(0, MenuSlotAction.WORKSPACE_FULLSCREEN);
+        StageMenuPresentation multiWithoutHeroPhysical = new StageMenuPresentation(
+                true, true, false, false, PlatformCapabilities.ANDROID_11, true, WorkspaceMode.STAGE, false,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, noPhysicalHero, true);
+        assertEquals(Arrays.asList(
+                StageMenuPresentation.Command.LAYOUT,
+                StageMenuPresentation.Command.SLICE_WINDOW,
+                StageMenuPresentation.Command.OPEN_ON_PHYSICAL), commands(multiWithoutHeroPhysical.windowActionRows()));
 
         // Even when hero cards are customized to APPEARANCE + APP_COMBINATIONS, the 2x2 workspace grid remains stable.
         MenuSlots custom = MenuSlots.DEFAULT
