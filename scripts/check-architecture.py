@@ -30,7 +30,7 @@ pure_java = {
     'AdbEndpointCatalog.java', 'AdbPrerequisites.java', 'RootActivationPolicy.java',
     'DockModel.java', 'MultitouchGesture.java', 'BridgeSource.java', 'ShizukuAccess.java',
     'InputFocusGate.java', 'LiveKeyCoordinator.java', 'LiveLaunchPolicy.java', 'AppLockPolicy.java',
-    'CrossAppLaunchPolicy.java', 'AppCapabilitySignals.java', 'AppCapabilityProfiler.java',
+    'CrossAppLaunchPolicy.java', 'ExternalTaskActivationPolicy.java', 'NotificationRoutes.java', 'AppCapabilitySignals.java', 'AppCapabilityProfiler.java',
     'ViewportPlanner.java', 'AppSearchIndex.java', 'AppPickerLayout.java', 'RotationHysteresisPolicy.java',
     'AppOrientationPolicy.java', 'LiveTouchQueue.java', 'LiveTouchTracker.java',
     'ActivityProbePolicy.java', 'PowerMonitorPolicy.java', 'StageReclaimPolicy.java',

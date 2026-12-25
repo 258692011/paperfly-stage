@@ -7,4 +7,6 @@ oneway interface IStageSession {
     void onPlayerBrightness(int displayId, float brightness) = 2;
     // A directly reclaimed task bypasses the launcher. Select this session's exact window.
     void onGestureReturn(int displayId) = 3;
+    // An owned side/inactive window was externally activated (e.g. system notification tap).
+    void onExternalWindowActivated(int displayId, String windowId, boolean resumed, long frameAfterNanos) = 4;
 }
