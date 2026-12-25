@@ -348,4 +348,98 @@ public class StagePresentationTest {
         assertEquals(1f / 3f, presentation.parallelFraction(ParallelLayout.Preset.FOUR_RIGHT_MAIN, ParallelLayout.Axis.ROWS), 0.0001f);
         assertEquals(2f / 3f, presentation.parallelFraction(ParallelLayout.Preset.FOUR_RIGHT_MAIN, ParallelLayout.Axis.SECOND_ROWS), 0.0001f);
     }
+
+    @Test public void stageTemporaryEnlargeHidesDockIsTransientAndClearsOnModeSwitch() {
+        StagePresentation p = new StagePresentation();
+        assertFalse(p.stageEnlarged());
+        assertTrue(p.showsDock());
+        assertFalse(p.immersive());
+
+        // Enter temporary enlarge: hides Dock without entering immersive system-bar fullscreen.
+        assertTrue(p.setStageEnlarged(true));
+        assertFalse(p.setStageEnlarged(true));
+        assertTrue(p.stageEnlarged());
+        assertFalse(p.showsDock());
+        assertFalse(p.immersive());
+
+        // Enlarged primary card uses 0dp corners while side cards stay rounded.
+        assertEquals(0, StagePresentation.cardCornerRadiusDp(WorkspaceMode.STAGE, false, true, false, true));
+        assertEquals(0, StagePresentation.cardCornerRadiusDp(WorkspaceMode.STAGE, false, true, true, true));
+        assertEquals(14, StagePresentation.cardCornerRadiusDp(WorkspaceMode.STAGE, false, false, false, true));
+
+        // Card swap while enlarged requests primary canvas adaptation.
+        p.deferPrimaryCanvas(true, false);
+        assertFalse(p.takePrimaryCanvasRequest());
+        p.deferPrimaryCanvas(false, false);
+        assertTrue(p.takePrimaryCanvasRequest());
+        assertFalse(p.takePrimaryCanvasRequest());
+
+        // Orthogonal to workspaceFullscreen: toggling fullscreen preserves stageEnlarged.
+        assertTrue(p.setWorkspaceFullscreen(true));
+        assertTrue(p.stageEnlarged());
+        assertFalse(p.showsDock());
+        assertTrue(p.setWorkspaceFullscreen(false));
+        assertTrue(p.stageEnlarged());
+        assertFalse(p.showsDock());
+
+        // Exiting stageEnlarged restores Dock availability.
+        assertTrue(p.setStageEnlarged(false));
+        assertFalse(p.setStageEnlarged(false));
+        assertFalse(p.stageEnlarged());
+        assertTrue(p.showsDock());
+
+        // Switching workspace mode clears stageEnlarged and ignores enlarge requests in non-STAGE modes.
+        assertTrue(p.setStageEnlarged(true));
+        assertTrue(p.setWorkspaceMode(WorkspaceMode.PARALLEL));
+        assertFalse(p.stageEnlarged());
+        assertFalse(p.setStageEnlarged(true));
+        assertTrue(p.setWorkspaceMode(WorkspaceMode.STAGE));
+        assertFalse(p.stageEnlarged());
+        assertTrue(p.showsDock());
+
+        // Fresh presentation never restores transient stageEnlarged.
+        assertFalse(new StagePresentation().stageEnlarged());
+    }
+
+    @Test public void dockShortcutExitsStageEnlargeWithoutMutatingPersistedDockPreference() {
+        WorkspaceOptions[] initialDockConfigs = new WorkspaceOptions[]{
+                WorkspaceOptions.DEFAULT.visible(true).autoHide(false),
+                WorkspaceOptions.DEFAULT.visible(true).autoHide(true),
+                WorkspaceOptions.DEFAULT.visible(false).autoHide(false)
+        };
+        for (WorkspaceOptions options : initialDockConfigs) {
+            WorkspaceDefinition def = new WorkspaceDefinition(
+                    WorkspaceDefinition.CURRENT_ID, "当前",
+                    java.util.Collections.singletonList(WorkspaceCard.single("c1", new AppTarget("a/.Main"))),
+                    WorkspaceStyle.DEFAULT, options);
+            WorkspaceDraft draft = new WorkspaceDraft(def);
+            StagePresentation p = new StagePresentation();
+            assertEquals(StagePresentation.DockShortcutOutcome.TOGGLE_PERSISTED_DOCK, p.dockShortcutOutcome());
+
+            assertTrue(p.setStageEnlarged(true));
+            assertEquals(StagePresentation.DockShortcutOutcome.EXIT_STAGE_ENLARGE, p.dockShortcutOutcome());
+            assertFalse(p.showsDock());
+            StageLayout enlargedLayout = new StageLayout(2400, 1600, 2f, false, 2, WorkspaceStyle.DEFAULT, true, true);
+            assertFalse(enlargedLayout.reservesDockCanvas(options.dockVisible, options.dockAutoHide));
+
+            // Exiting temporary enlarge via Ctrl+Alt+D never calls draft.options(...) and restores Dock availability.
+            assertTrue(p.setStageEnlarged(false));
+            assertEquals(StagePresentation.DockShortcutOutcome.TOGGLE_PERSISTED_DOCK, p.dockShortcutOutcome());
+            assertTrue(p.showsDock());
+            assertSame(options, draft.snapshot().options);
+            StageLayout restoredLayout = new StageLayout(2400, 1600, 2f, false, 2, WorkspaceStyle.DEFAULT, true, false);
+            assertEquals(options.dockVisible, restoredLayout.reservesDockCanvas(options.dockVisible, options.dockAutoHide));
+        }
+
+        // Even when workspaceFullscreen is also active, stageEnlarged still takes EXIT_STAGE_ENLARGE first.
+        StagePresentation combined = new StagePresentation();
+        combined.setWorkspaceFullscreen(true);
+        combined.setStageEnlarged(true);
+        assertEquals(StagePresentation.DockShortcutOutcome.EXIT_STAGE_ENLARGE, combined.dockShortcutOutcome());
+
+        // Floating-controls modes continue toggling floating controls instead of persisted Dock.
+        StagePresentation parallel = new StagePresentation();
+        parallel.setWorkspaceMode(WorkspaceMode.PARALLEL);
+        assertEquals(StagePresentation.DockShortcutOutcome.TOGGLE_FLOATING_CONTROLS, parallel.dockShortcutOutcome());
+    }
 }

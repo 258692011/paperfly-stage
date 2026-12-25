@@ -4,6 +4,21 @@ import org.json.*;
 public final class LegacyWorkspaceFixture {
  public static JSONObject downgrade(JSONObject root,int version)throws Exception{
   root.put("schemaVersion",version);
+  if(version<43&&root.has("menuPreferences")){
+   JSONObject menu=root.getJSONObject("menuPreferences");
+   if(menu.has("floatingHub")){
+    JSONObject hub=menu.getJSONObject("floatingHub");
+    if(hub.has("actions")){
+     JSONArray raw=hub.getJSONArray("actions"),filtered=new JSONArray();
+     for(int i=0;i<raw.length();i++){
+      String act=raw.getString(i);
+      if(!"ENLARGE".equals(act))filtered.put(act);
+     }
+     if(filtered.length()==0)filtered.put("MENU");
+     hub.put("actions",filtered);
+    }
+   }
+  }
   if(version<42&&root.has("menuPreferences")){
    JSONObject menu=root.getJSONObject("menuPreferences");
    if(menu.has("floatingHub"))menu.getJSONObject("floatingHub").remove("placement");

@@ -2491,4 +2491,60 @@ public class WorkspaceRepositoryTest {
         JSONObject future = new JSONObject(valid42.toString()).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
         rejectWithoutWriting(future);
     }
+
+    @Test public void schema42MigratesFloatingHubEnlargeActionAndRejectsOlderSchemaUse() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("saved-enlarge", "工作台组合");
+        JSONObject v42 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(seed.withSaved(Collections.singletonList(saved)))), 42);
+        assertEquals(42, v42.getInt("schemaVersion"));
+
+        Disk disk = new Disk();
+        disk.document = v42.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(v42.toString(), disk.document);
+        disk.fail = false;
+
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        assertEquals(cn.paperfly.workbench.model.FloatingHubConfig.DEFAULT, migrated.menuPreferences.floatingHub);
+        assertEquals(1, migrated.saved.size());
+        assertEquals("saved-enlarge", migrated.saved.get(0).id);
+
+        cn.paperfly.workbench.model.FloatingHubConfig withEnlarge = migrated.menuPreferences.floatingHub
+                .toggleAction(cn.paperfly.workbench.model.FloatingHubConfig.Action.ENLARGE);
+        assertTrue(withEnlarge.contains(cn.paperfly.workbench.model.FloatingHubConfig.Action.ENLARGE));
+
+        String beforeFail = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(migrated.menuPreferences.withFloatingHub(withEnlarge)));
+        assertEquals(beforeFail, disk.document);
+        disk.fail = false;
+
+        repo.setMenuPreferences(migrated.menuPreferences.withFloatingHub(withEnlarge));
+        Disk fresh = new Disk();
+        fresh.document = disk.document;
+        WorkspaceLibrary reloaded = new WorkspaceRepository(fresh).load();
+        assertEquals(withEnlarge, reloaded.menuPreferences.floatingHub);
+        assertTrue(reloaded.menuPreferences.floatingHub.contains(cn.paperfly.workbench.model.FloatingHubConfig.Action.ENLARGE));
+        assertEquals("saved-enlarge", reloaded.saved.get(0).id);
+
+        // Downgrading a v43 document containing ENLARGE to v42 strips the new action cleanly.
+        JSONObject downgraded42 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(disk.document), 42);
+        org.json.JSONArray downgradedActions = downgraded42.getJSONObject("menuPreferences")
+                .getJSONObject("floatingHub").getJSONArray("actions");
+        for (int i = 0; i < downgradedActions.length(); i++) {
+            assertNotEquals("ENLARGE", downgradedActions.getString(i));
+        }
+
+        // Schema 42 must reject the v43 ENLARGE action cleanly without overwriting disk.
+        JSONObject badV42 = new JSONObject(disk.document);
+        badV42.put("schemaVersion", 42);
+        rejectWithoutWriting(badV42);
+
+        JSONObject future = new JSONObject(disk.document).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
+        rejectWithoutWriting(future);
+    }
 }

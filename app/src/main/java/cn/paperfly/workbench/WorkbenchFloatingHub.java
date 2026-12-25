@@ -267,6 +267,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
             case DOCK: return WorkbenchIcon.Kind.DOCK;
             case SWITCH_MODE: return WorkbenchIcon.Kind.MULTITASK;
             case OPEN_ON_PHYSICAL: return WorkbenchIcon.Kind.PHYSICAL_SCREEN;
+            case ENLARGE: return WorkbenchIcon.Kind.ENLARGE;
             case ADD_APP: return WorkbenchIcon.Kind.PLUS;
             case FULLSCREEN: return WorkbenchIcon.Kind.FULLSCREEN;
             case RAIL_ACTIVE: return WorkbenchIcon.Kind.LIVE;

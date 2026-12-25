@@ -54,7 +54,8 @@ public final class WorkspaceCodec {
     private static final int FLOATING_HUB_RAIL_ACTIVE = 40;
     private static final int HYPER_LANDSCAPE_VERTICAL = 41;
     private static final int FLOATING_HUB_PLACEMENT = 42;
-    public static final int SCHEMA_VERSION = FLOATING_HUB_PLACEMENT;
+    private static final int FLOATING_HUB_ENLARGE_ACTION = 43;
+    public static final int SCHEMA_VERSION = FLOATING_HUB_ENLARGE_ACTION;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -505,6 +506,9 @@ public final class WorkspaceCodec {
             FloatingHubConfig.Action action = FloatingHubConfig.Action.valueOf(name);
             if (version < FLOATING_HUB_RAIL_ACTIVE && action == FloatingHubConfig.Action.RAIL_ACTIVE) {
                 throw new IllegalArgumentException("Unexpected floatingHub action for schema version");
+            }
+            if (version < FLOATING_HUB_ENLARGE_ACTION && action == FloatingHubConfig.Action.ENLARGE) {
+                throw new IllegalArgumentException("Unexpected floatingHub action for schema " + version + ": " + name);
             }
             actions.add(action);
         }

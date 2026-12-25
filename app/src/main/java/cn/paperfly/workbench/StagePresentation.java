@@ -11,11 +11,13 @@ import java.util.Map;
 /** Transient presentation only. Never changes card ownership, focus, order or saved configuration. */
 final class StagePresentation {
     private boolean workspaceFullscreen;
+    private boolean stageEnlarged;
     private boolean primaryCanvasRequested;
     private WorkspaceMode workspaceMode=WorkspaceMode.DEFAULT;
     private boolean parallelControlsVisible;
     private boolean parallelMenusPinned = cn.paperfly.workbench.model.MenuPreferences.DEFAULT.parallelMenusPinned;
     enum WindowMenus { HIDDEN, PINNED, WITH_DOCK }
+    enum DockShortcutOutcome { TOGGLE_FLOATING_CONTROLS, EXIT_STAGE_ENLARGE, TOGGLE_PERSISTED_DOCK }
     private boolean parallelEdgeHidden;
     private int parallelPairAxis=ParallelLayout.PAIR_AUTO;
     private final ParallelLayout.Preset[] parallelPresets=new ParallelLayout.Preset[5];
@@ -32,6 +34,14 @@ final class StagePresentation {
     }
 
     boolean workspaceFullscreen() { return workspaceFullscreen; }
+    boolean stageEnlarged() { return workspaceMode == WorkspaceMode.STAGE && stageEnlarged; }
+    boolean setStageEnlarged(boolean value) {
+        boolean resolved = workspaceMode == WorkspaceMode.STAGE && value;
+        if (stageEnlarged == resolved) return false;
+        stageEnlarged = resolved;
+        clearPrimaryCanvasRequest();
+        return true;
+    }
     static boolean parkBackgroundSurfaces(String manufacturer,String device,int sdk) {
         // ZUXOS can freeze the host while its virtual displays still write to its buffers.
         return LiveCanvasPolicy.lenovoY700Gen4OnApi36(manufacturer,device,sdk);
@@ -60,7 +70,12 @@ final class StagePresentation {
     }
     boolean immersive() { return workspaceFullscreen || workspaceMode == WorkspaceMode.PC_DESKTOP; }
     boolean dockSupportedByMode() { return workspaceMode != WorkspaceMode.ONE_STEP; }
-    boolean showsDock() { return !workspaceFullscreen && dockSupportedByMode(); }
+    boolean showsDock() { return !workspaceFullscreen && !stageEnlarged() && dockSupportedByMode(); }
+    DockShortcutOutcome dockShortcutOutcome() {
+        if (usesFloatingControls()) return DockShortcutOutcome.TOGGLE_FLOATING_CONTROLS;
+        if (stageEnlarged()) return DockShortcutOutcome.EXIT_STAGE_ENLARGE;
+        return DockShortcutOutcome.TOGGLE_PERSISTED_DOCK;
+    }
     WorkspaceMode workspaceMode() { return workspaceMode; }
     WorkspaceModeSpec modeSpec() { return WorkspaceModeSpec.of(workspaceMode); }
     boolean parallelMode() { return workspaceMode==WorkspaceMode.PARALLEL; }
@@ -184,6 +199,7 @@ final class StagePresentation {
         if(workspaceMode==resolved)return false;
         workspaceMode=resolved;
         parallelControlsVisible=false;
+        stageEnlarged=false;
         clearPrimaryCanvasRequest();
         return true;
     }
@@ -306,8 +322,12 @@ final class StagePresentation {
         return cardCornerRadiusDp(WorkspaceMode.fromParallelFlag(parallelMode), immersive, primaryCard, localImeVisible);
     }
     static int cardCornerRadiusDp(WorkspaceMode mode, boolean immersive, boolean primaryCard, boolean localImeVisible) {
+        return cardCornerRadiusDp(mode, immersive, primaryCard, localImeVisible, false);
+    }
+    static int cardCornerRadiusDp(WorkspaceMode mode, boolean immersive, boolean primaryCard,
+                                  boolean localImeVisible, boolean stageEnlarged) {
         WorkspaceMode resolved = mode == null ? WorkspaceMode.DEFAULT : mode;
-        if (resolved == WorkspaceMode.STAGE && immersive && primaryCard) return 0;
+        if (resolved == WorkspaceMode.STAGE && (immersive || stageEnlarged) && primaryCard) return 0;
         if (resolved == WorkspaceMode.ONE_STEP) return 0;
         // Local virtual displays have no navigation-bar bottom inset; a large 18dp corner shaves
         // the bottom-left and bottom-right keys of docked keyboards.
@@ -326,7 +346,7 @@ final class StagePresentation {
         deferPrimaryCanvas(wasPrimary, false);
     }
     void deferPrimaryCanvas(boolean wasPrimary, boolean hasStaleCanvas) {
-        if((workspaceFullscreen||hasStaleCanvas)&&!wasPrimary)primaryCanvasRequested=true;
+        if((workspaceFullscreen||stageEnlarged()||hasStaleCanvas)&&!wasPrimary)primaryCanvasRequested=true;
     }
     boolean takePrimaryCanvasRequest() {
         boolean requested=primaryCanvasRequested;
