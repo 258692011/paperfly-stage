@@ -47,22 +47,22 @@ final class CapsuleDropOverlay extends View {
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
 
         scrimPaint.setStyle(Paint.Style.FILL);
-        scrimPaint.setColor(0x28080b10);
+        scrimPaint.setColor(0x34080b10);
 
         idleFillPaint.setStyle(Paint.Style.FILL);
-        idleFillPaint.setColor(0x20ffffff);
+        idleFillPaint.setColor(0x9814171d);
 
         idleStrokePaint.setStyle(Paint.Style.STROKE);
         idleStrokePaint.setStrokeWidth(1.25f * density);
-        idleStrokePaint.setColor(0x58ffffff);
+        idleStrokePaint.setColor(0x78ffffff);
         idleStrokePaint.setPathEffect(new DashPathEffect(new float[]{6f * density, 5f * density}, 0f));
 
         activeFillPaint.setStyle(Paint.Style.FILL);
-        activeFillPaint.setColor(0x3a5ce0a0);
+        activeFillPaint.setColor(0xc8163a2c);
 
         activeStrokePaint.setStyle(Paint.Style.STROKE);
         activeStrokePaint.setStrokeWidth(2f * density);
-        activeStrokePaint.setColor(0xd85ce0a0);
+        activeStrokePaint.setColor(0xff5ce0a0);
 
         pillBgPaint.setStyle(Paint.Style.FILL);
         pillBgPaint.setColor(0xe614171d);
@@ -200,9 +200,9 @@ final class CapsuleDropOverlay extends View {
         canvas.drawRoundRect(rect, radius, radius, active ? activeFillPaint : idleFillPaint);
         canvas.drawRoundRect(rect, radius, radius, active ? activeStrokePaint : idleStrokePaint);
 
-        zoneTextPaint.setColor(active ? WorkbenchUi.INK : 0xbbffffff);
-        float cy = rect.centerY();
-        canvas.drawText("自由", rect.centerX(), cy - zoneLineHeight * 0.2f, zoneTextPaint);
-        canvas.drawText("贴边", rect.centerX(), cy + zoneLineHeight * 0.85f, zoneTextPaint);
+        zoneTextPaint.setColor(active ? WorkbenchUi.INK : 0xe0f2f4f7);
+        float cy = rect.centerY() + zoneBaselineOffset;
+        canvas.drawText("自由", rect.centerX(), cy - zoneLineHeight * 0.52f, zoneTextPaint);
+        canvas.drawText("贴边", rect.centerX(), cy + zoneLineHeight * 0.52f, zoneTextPaint);
     }
 }
