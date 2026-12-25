@@ -132,8 +132,18 @@ final class StageLayout {
     float dockInset;
     // Auto-hide keeps the reveal button beside the cards without resizing the app canvas.
     int dockRevealWidth;
+    // Vertical side-rail control bar slot:
+    //  TOP    = default/legacy top-of-rail control bar (reserves topControlReservePx or base top inset)
+    //  BOTTOM = bottom-of-rail control bar (releases top space, reserves bottomControlReservePx)
+    //  NONE   = detached floating hub (releases both top and bottom rail control reserves)
+    static final int RAIL_CONTROL_TOP = 0;
+    static final int RAIL_CONTROL_BOTTOM = 1;
+    static final int RAIL_CONTROL_NONE = -1;
+    int railControlSlot = RAIL_CONTROL_TOP;
     // Actual top-of-rail control capsule height (+ fullscreen cutout) so vertical capsules never overlap side cards.
     int topControlReservePx;
+    // Actual bottom-of-rail control capsule height (+ Dock lift or cutout) when the capsule is docked at the rail bottom.
+    int bottomControlReservePx;
     float railAspectRatio;
     float railReferenceHeight;
 
@@ -310,16 +320,28 @@ final class StageLayout {
     private int actionPairSpace() { return actionPairHeight() + actionPairInset() + dp(PAIR_INSET_DP); }
 
     float railTop() {
-        if (sideActionPair && !fullscreen) return actionPairSpace();
         if (bottomRail()) return railBottom() - horizontalRailHeight();
         if (topRail()) return dp(horizontalEdgeDp());
+        if (railControlSlot != RAIL_CONTROL_TOP) {
+            return fullscreen ? dp(4) : dp(phoneLandscape() || phonePortraitSideRail() ? 0 : 8);
+        }
+        if (sideActionPair && !fullscreen) return Math.max(actionPairSpace(), topControlReservePx);
         float base = dp(phoneLandscape() || phonePortraitSideRail() ? 48 : 56);
         return Math.max(base, topControlReservePx);
     }
     float railBottom() {
-        if (sideActionPair && fullscreen) return height - actionPairSpace();
         if (bottomRail()) return height - dockInset - dp(horizontalEdgeDp());
-        return topRail() ? railTop() + horizontalRailHeight() : height - dp(phoneLandscape() || phonePortraitSideRail() ? 0 : 8);
+        if (topRail()) return railTop() + horizontalRailHeight();
+        if (railControlSlot == RAIL_CONTROL_BOTTOM) {
+            int base = dp(phoneLandscape() || phonePortraitSideRail() ? 48 : 56);
+            int reserve = Math.max(base, bottomControlReservePx);
+            return Math.max(railTop() + dp(60), height - reserve);
+        }
+        if (railControlSlot == RAIL_CONTROL_NONE) {
+            return height - dp(phoneLandscape() || phonePortraitSideRail() ? 0 : 8);
+        }
+        if (sideActionPair && fullscreen) return height - actionPairSpace();
+        return height - dp(phoneLandscape() || phonePortraitSideRail() ? 0 : 8);
     }
     float menuHandleTop(float presentedRailBottom, int touchHeight, int safeTop) {
         // Only a top strip displaces the menu. Keep the whole touch target off the app's bottom edge.

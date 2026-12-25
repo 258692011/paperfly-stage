@@ -53,7 +53,8 @@ public final class WorkspaceCodec {
     private static final int FLOATING_HUB_SWITCH_MODE_BEHAVIOR = 39;
     private static final int FLOATING_HUB_RAIL_ACTIVE = 40;
     private static final int HYPER_LANDSCAPE_VERTICAL = 41;
-    public static final int SCHEMA_VERSION = HYPER_LANDSCAPE_VERTICAL;
+    private static final int FLOATING_HUB_PLACEMENT = 42;
+    public static final int SCHEMA_VERSION = FLOATING_HUB_PLACEMENT;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -535,8 +536,17 @@ public final class WorkspaceCodec {
             }
             switchModeBehavior = FloatingHubConfig.DEFAULT_SWITCH_MODE_BEHAVIOR;
         }
+        FloatingHubConfig.Placement placement;
+        if (version >= FLOATING_HUB_PLACEMENT) {
+            placement = FloatingHubConfig.Placement.valueOf(requiredString(hub, "placement"));
+        } else {
+            if (hub.has("placement")) {
+                throw new IllegalArgumentException("Unexpected floatingHub placement");
+            }
+            placement = FloatingHubConfig.DEFAULT_PLACEMENT;
+        }
         FloatingHubConfig parsed = new FloatingHubConfig(
-                actions, idleStyle, dockedRight, verticalFraction, quickSwitchModes, switchModeBehavior);
+                actions, idleStyle, dockedRight, verticalFraction, quickSwitchModes, switchModeBehavior, placement);
         if (version < FLOATING_HUB_DEFAULT_ADD_APP
                 && parsed.actions.size() == 2
                 && parsed.actions.get(0) == FloatingHubConfig.Action.MENU
@@ -561,7 +571,8 @@ public final class WorkspaceCodec {
                 .put("dockedRight", preferences.floatingHub.dockedRight)
                 .put("verticalFraction", (double) preferences.floatingHub.verticalFraction)
                 .put("quickSwitchModes", hubQuickModes)
-                .put("switchModeBehavior", preferences.floatingHub.switchModeBehavior.name());
+                .put("switchModeBehavior", preferences.floatingHub.switchModeBehavior.name())
+                .put("placement", preferences.floatingHub.placement.name());
         JSONArray sectionOrder = new JSONArray();
         for (AppPickerPreferences.Section section : preferences.appPicker.sectionOrder) {
             sectionOrder.put(section.name());

@@ -88,6 +88,14 @@ public final class StageSettingsSpecTest {
         assertEquals("浮钮呼出 · 1 固定", StageSettingsSpec.dockSummary(
                 WorkspaceOptions.DEFAULT.pin("com.a/.Main", true), true));
         assertEquals("3 键 · 贴边细条", StageSettingsSpec.floatingHubSummary(FloatingHubConfig.DEFAULT));
+        assertEquals("侧栏 / 左侧边缘", StageSettingsSpec.floatingHubWhereTag(FloatingHubConfig.DEFAULT));
+        FloatingHubConfig bottomRight = FloatingHubConfig.DEFAULT.withPlacement(FloatingHubConfig.Placement.BOTTOM_RIGHT);
+        assertEquals("屏幕右下角", StageSettingsSpec.floatingHubWhereTag(bottomRight));
+        assertEquals("3 键 · 右下角", StageSettingsSpec.floatingHubSummary(bottomRight));
+        FloatingHubConfig freeRight = FloatingHubConfig.DEFAULT.withPlacementAndPosition(
+                FloatingHubConfig.Placement.FREE_EDGE, true, 0.5f);
+        assertEquals("右侧自由贴边", StageSettingsSpec.floatingHubWhereTag(freeRight));
+        assertEquals("3 键 · 自由贴边", StageSettingsSpec.floatingHubSummary(freeRight));
         assertEquals("多指手势已开", StageSettingsSpec.gesturesSummary(true));
         assertEquals("多指手势已关", StageSettingsSpec.gesturesSummary(false));
         assertTrue(StageSettingsSpec.buildMoreSections(Collections.emptyList(), null).isEmpty());
