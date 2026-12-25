@@ -2031,7 +2031,16 @@ public class WorkspaceRepositoryTest {
             rejectWithoutWriting(badBehaviorNull);
         }
 
-        // Current schema (v39) must reject JSONObject.NULL for non-nullable menu fields without overwriting.
+        // v33-v39 must reject floatingHub.actions containing RAIL_ACTIVE (introduced in v40).
+        for (int ver = 33; ver <= 39; ver++) {
+            JSONObject oldDoc = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(current.toString()), ver);
+            JSONObject badAction = new JSONObject(oldDoc.toString());
+            badAction.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                    .put("actions", new org.json.JSONArray().put("MENU").put("RAIL_ACTIVE"));
+            rejectWithoutWriting(badAction);
+        }
+
+        // Current schema (v40) must reject JSONObject.NULL for non-nullable menu fields without overwriting.
         for (String key : Arrays.asList("notificationTargets", "floatingHub", "appPicker", "deepPressDrag")) {
             JSONObject badNull = new JSONObject(current.toString());
             badNull.getJSONObject("menuPreferences").put(key, JSONObject.NULL);
@@ -2276,6 +2285,70 @@ public class WorkspaceRepositoryTest {
         rejectWithoutWriting(unknown);
 
         JSONObject future = new JSONObject(valid39.toString()).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
+        rejectWithoutWriting(future);
+    }
+
+    @Test public void schema39MigratesAndPersistsFloatingHubRailActiveAction() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("saved-rail-active", "常驻组合");
+        JSONObject v39 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(seed.withSaved(Collections.singletonList(saved)))), 39);
+        assertEquals(39, v39.getInt("schemaVersion"));
+
+        Disk disk = new Disk();
+        disk.document = v39.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(v39.toString(), disk.document);
+        disk.fail = false;
+
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(cn.paperfly.workbench.model.FloatingHubConfig.DEFAULT, migrated.menuPreferences.floatingHub);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        assertEquals(1, migrated.saved.size());
+        assertEquals("saved-rail-active", migrated.saved.get(0).id);
+
+        cn.paperfly.workbench.model.FloatingHubConfig withRail = migrated.menuPreferences.floatingHub
+                .toggleAction(cn.paperfly.workbench.model.FloatingHubConfig.Action.RAIL_ACTIVE);
+        assertTrue(withRail.contains(cn.paperfly.workbench.model.FloatingHubConfig.Action.RAIL_ACTIVE));
+        String beforeFail = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(migrated.menuPreferences.withFloatingHub(withRail)));
+        assertEquals(beforeFail, disk.document);
+        disk.fail = false;
+
+        repo.setMenuPreferences(migrated.menuPreferences.withFloatingHub(withRail));
+        Disk fresh = new Disk();
+        fresh.document = disk.document;
+        WorkspaceLibrary reloaded = new WorkspaceRepository(fresh).load();
+        assertEquals(withRail, reloaded.menuPreferences.floatingHub);
+        assertTrue(reloaded.menuPreferences.floatingHub.contains(
+                cn.paperfly.workbench.model.FloatingHubConfig.Action.RAIL_ACTIVE));
+        assertEquals("saved-rail-active", reloaded.saved.get(0).id);
+
+        // Downgrading a v40 document containing RAIL_ACTIVE to v39 strips the new action cleanly.
+        JSONObject downgraded39 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(disk.document), 39);
+        org.json.JSONArray downgradedActions = downgraded39.getJSONObject("menuPreferences")
+                .getJSONObject("floatingHub").getJSONArray("actions");
+        for (int i = 0; i < downgradedActions.length(); i++) {
+            assertNotEquals("RAIL_ACTIVE", downgradedActions.getString(i));
+        }
+
+        // Corruption and future schema protection on v40.
+        JSONObject valid40 = new JSONObject(disk.document);
+        JSONObject unknownAction = new JSONObject(valid40.toString());
+        unknownAction.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                .put("actions", new org.json.JSONArray().put("MENU").put("NO_SUCH_ACTION"));
+        rejectWithoutWriting(unknownAction);
+
+        JSONObject tooMany = new JSONObject(valid40.toString());
+        tooMany.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                .put("actions", new org.json.JSONArray()
+                        .put("MENU").put("SWITCH_MODE").put("ADD_APP").put("RAIL_ACTIVE").put("FULLSCREEN"));
+        rejectWithoutWriting(tooMany);
+
+        JSONObject future = new JSONObject(valid40.toString()).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
         rejectWithoutWriting(future);
     }
 }

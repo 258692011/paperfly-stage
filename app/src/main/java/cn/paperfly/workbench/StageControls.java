@@ -47,6 +47,9 @@ final class StageControls extends FrameLayout {
     private boolean verticalLayout;
     private int lastAvailableWidthPx;
     private String currentAppName = "";
+    private boolean railActiveOn;
+    private boolean railActiveEditable = true;
+    private String railActiveDescription = FloatingHubConfig.Action.RAIL_ACTIVE.label;
 
     StageControls(Context c, BiConsumer<FloatingHubConfig.Action, View> onAction,
                   Consumer<View> onOpenEditor) {
@@ -282,6 +285,41 @@ final class StageControls extends FrameLayout {
                 });
             }
             strip.addView(btn, new LinearLayout.LayoutParams(btnW, btnH));
+        }
+        applyRailActiveStateToButton();
+    }
+
+    void setRailActiveState(boolean active, boolean editable, String description) {
+        String resolvedDesc = description == null || description.isEmpty()
+                ? FloatingHubConfig.Action.RAIL_ACTIVE.label : description;
+        if (railActiveOn == active && railActiveEditable == editable
+                && java.util.Objects.equals(railActiveDescription, resolvedDesc)) {
+            return;
+        }
+        railActiveOn = active;
+        railActiveEditable = editable;
+        railActiveDescription = resolvedDesc;
+        applyRailActiveStateToButton();
+    }
+
+    private void applyRailActiveStateToButton() {
+        Context c = getContext();
+        boolean highlighted = railActiveEditable && railActiveOn;
+        int tint = highlighted ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK;
+        int fill = highlighted ? WorkbenchUi.ACCENT : 0;
+        for (int i = 0; i < strip.getChildCount(); i++) {
+            View child = strip.getChildAt(i);
+            if (child.getTag() != FloatingHubConfig.Action.RAIL_ACTIVE || !(child instanceof FrameLayout)) continue;
+            FrameLayout btn = (FrameLayout) child;
+            btn.setBackground(verticalLayout
+                    ? WorkbenchUi.touch(c, fill, BUTTON_RADIUS_DP)
+                    : insetChrome(WorkbenchUi.touch(c, fill, BUTTON_RADIUS_DP), 2, 9));
+            btn.setAlpha(railActiveEditable ? 1f : 0.45f);
+            btn.setContentDescription(railActiveDescription);
+            btn.setTooltipText(railActiveDescription);
+            if (btn.getChildCount() > 0 && btn.getChildAt(0) instanceof ImageView) {
+                ((ImageView) btn.getChildAt(0)).setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.LIVE, tint));
+            }
         }
     }
 
