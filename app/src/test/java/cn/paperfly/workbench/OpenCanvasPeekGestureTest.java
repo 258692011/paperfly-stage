@@ -57,7 +57,7 @@ public final class OpenCanvasPeekGestureTest {
     @Test public void oneMotionPathTracksTheSeamAndPreservesBothCanvasSizes() {
         OpenCanvasSession session = new OpenCanvasSession();
         session.sync(Arrays.asList("a","b"));
-        session.setExpanded(0,true);
+        session.applyExpandedCount(1);
         for (boolean portrait : new boolean[]{false,true}) {
             OpenCanvasLayout base = session.layout(portrait ? 1600 : 2400, portrait ? 2400 : 1600, 2f);
             OpenCanvasLayout target = base.focusedOn(1);
@@ -74,6 +74,29 @@ public final class OpenCanvasPeekGestureTest {
             }
             assertEquals(0, session.focusedSlot());
         }
+    }
+
+    @Test public void panoramicTrioPeekTracksSeamOnCompactPhoneWithZeroCanvasResize() {
+        OpenCanvasSession session = new OpenCanvasSession();
+        session.sync(Arrays.asList("a", "b", "c"));
+        OpenCanvasLayout base = session.layout(1080, 2400, 2.625f);
+        OpenCanvasLayout targetRight = base.focusedOn(1);
+        gesture.begin(base.peekEdge(1), 1040, 1200, 0);
+        gesture.setPath(base.screenBounds(1), targetRight.screenBounds(1));
+        gesture.move(700, 1200, 220);
+        assertTrue(gesture.dragging());
+        assertTrue(gesture.commit());
+        for (int i = 0; i < 3; i++) {
+            assertEquals(base.canvasPane(i).width(), targetRight.canvasPane(i).width(), 0f);
+            assertEquals(base.canvasPane(i).height(), targetRight.canvasPane(i).height(), 0f);
+        }
+
+        OpenCanvasLayout targetBottom = base.focusedOn(2);
+        gesture.begin(base.peekEdge(2), 540, 2360, 0);
+        gesture.setPath(base.screenBounds(2), targetBottom.screenBounds(2));
+        gesture.move(540, 1600, 220);
+        assertTrue(gesture.dragging());
+        assertTrue(gesture.commit());
     }
 
     @Test public void verticalTravelLeavesTheRightPaneFixedInTheTwoExpandedLayout() {

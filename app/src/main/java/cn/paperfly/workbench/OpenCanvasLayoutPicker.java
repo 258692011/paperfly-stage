@@ -12,43 +12,73 @@ import android.widget.TextView;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
-/** Anchored panoramic view & layout picker for authentic ColorOS 17 Open Canvas (全景虚拟屏). */
+/** Anchored panoramic view & layout picker for Open Canvas (全景虚拟屏). */
 final class OpenCanvasLayoutPicker {
     private OpenCanvasLayoutPicker() {}
 
-    static void show(Activity activity, View anchor, int slotCount, int expandedCount,
-                     OpenCanvasPair pair, boolean stacked, boolean overviewActive,
+    static void show(Activity activity, View anchor, int occupiedCount, boolean panoramicTrio,
+                     boolean compactPhone, int expandedCount, OpenCanvasPair pair,
+                     boolean stacked, boolean overviewActive,
                      Consumer<WorkbenchDialog> showDialog,
-                     Runnable onToggleOverview, Consumer<OpenCanvasPair.Axis> onAxis,
+                     Runnable onToggleOverview,
+                     Runnable onSelectPanoramicTrio,
+                     Consumer<OpenCanvasPair.Axis> onAxis,
                      Consumer<OpenCanvasSession.SplitRatio> onSelectSplitRatio,
                      IntConsumer onSelectExpandedCount) {
-        if (slotCount < 2) return;
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "全景虚拟屏",
-                slotCount == 2 ? "拖动分隔条调整比例，继续拖动可将一侧推出屏幕，轻点露边切回"
-                        : "拖动分隔条调节或进入虚拟屏，支持四指捏合总览与顶条拖动换位", 390)
+        if (occupiedCount < 1) return;
+        String subtitle = occupiedCount == 1
+                ? "默认三格全景姿态，轻点右侧或底部空位加号即可添入应用"
+                : compactPhone
+                ? "手机端默认大窗露边切换，轻点或拖拉露边即可切窗，支持四指捏合总览"
+                : occupiedCount == 2
+                ? "默认三格全景骨架，也可切换双窗分屏并拖动分隔条调整比例"
+                : "默认三大窗全景，平板可按需切换品字、左二右一或三列并排";
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "全景虚拟屏", subtitle, 390)
                 .menuSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         Context c = dialog.getContext();
 
         dialog.row(WorkbenchIcon.Kind.OPEN_CANVAS,
                 overviewActive ? "退出全景总览" : "全景总览（四指捏合）",
-                overviewActive ? "返回当前聚焦窗口" : "缩放虚拟画布，一览全部运行窗口",
+                overviewActive ? "返回当前聚焦窗口" : "缩放虚拟画布，一览全部格位与空槽",
                 false, false, onToggleOverview);
         dialog.divider();
 
-        if (slotCount == 2) {
-            LinearLayout axes = new LinearLayout(c);
-            axes.setOrientation(LinearLayout.HORIZONTAL);
-            addAxis(dialog, axes, "自动", OpenCanvasPair.Axis.AUTO, pair.axis(), onAxis);
-            addAxis(dialog, axes, "左右分屏", OpenCanvasPair.Axis.SIDE_BY_SIDE, pair.axis(), onAxis);
-            addAxis(dialog, axes, "上下分屏", OpenCanvasPair.Axis.STACKED, pair.axis(), onAxis);
-            dialog.body.addView(axes, new LinearLayout.LayoutParams(-1, -2));
-            boolean is55 = expandedCount == 0 && pair.split() == .5f;
-            boolean is73 = expandedCount == 0 && pair.split() == .7f;
-            boolean is37 = expandedCount == 0 && pair.split() == .3f;
-            boolean isFull2 = expandedCount == 2;
+        if (occupiedCount == 1) {
+            addOption(dialog, c, "全景三格（大窗 + 空位）",
+                    "主窗保持完整视野，右侧与底部空位点 + 添加第 2、3 个应用", true,
+                    new SchematicPreview(c, SchematicPreview.Kind.THREE_FULL, true), false,
+                    onSelectPanoramicTrio);
+        } else if (occupiedCount == 2) {
+            boolean isTrio = panoramicTrio;
+            boolean isFull2 = !panoramicTrio && expandedCount == 2;
+            boolean is55 = !panoramicTrio && expandedCount == 0 && pair.split() == .5f;
+            boolean is73 = !panoramicTrio && expandedCount == 0 && pair.split() == .7f;
+            boolean is37 = !panoramicTrio && expandedCount == 0 && pair.split() == .3f;
 
-            addOption(dialog, c, "5:5 等分", stacked ? "上下各占一半" : "左右各占一半", is55,
+            addOption(dialog, c, "全景三格（含第 3 格 +）",
+                    "双大窗左右露边切换，底部保留第 3 格加号空位", isTrio,
+                    new SchematicPreview(c, SchematicPreview.Kind.THREE_FULL, isTrio), false,
+                    onSelectPanoramicTrio);
+            addOption(dialog, c, "双大窗虚拟屏",
+                    "仅保留两个大窗互露边，不显示底部第 3 格空位", isFull2,
+                    new SchematicPreview(c, SchematicPreview.Kind.TWO_FULL, isFull2, stacked), true,
+                    () -> onSelectExpandedCount.accept(2));
+
+            if (!compactPhone) {
+                LinearLayout axes = new LinearLayout(c);
+                axes.setOrientation(LinearLayout.HORIZONTAL);
+                OpenCanvasPair.Axis activeAxis = panoramicTrio ? null : pair.axis();
+                addAxis(dialog, axes, "自动", OpenCanvasPair.Axis.AUTO, activeAxis, onAxis);
+                addAxis(dialog, axes, "左右分屏", OpenCanvasPair.Axis.SIDE_BY_SIDE, activeAxis, onAxis);
+                addAxis(dialog, axes, "上下分屏", OpenCanvasPair.Axis.STACKED, activeAxis, onAxis);
+                LinearLayout.LayoutParams axesLp = new LinearLayout.LayoutParams(-1, -2);
+                axesLp.topMargin = WorkbenchUi.dp(c, 10);
+                dialog.body.addView(axes, axesLp);
+            }
+
+            addOption(dialog, c, stacked ? "5:5 上下等分" : "5:5 左右等分",
+                    stacked ? "上下各占一半" : "左右各占一半", is55,
                     new SchematicPreview(c, SchematicPreview.Kind.TWO_55, is55, stacked), true,
                     () -> onSelectSplitRatio.accept(OpenCanvasSession.SplitRatio.EQUAL));
             addOption(dialog, c, stacked ? "7:3 上大下小" : "7:3 左大右小",
@@ -59,27 +89,31 @@ final class OpenCanvasLayoutPicker {
                     stacked ? "继续上拉可展开下窗" : "继续左拉可展开右窗", is37,
                     new SchematicPreview(c, SchematicPreview.Kind.TWO_37, is37, stacked), true,
                     () -> onSelectSplitRatio.accept(OpenCanvasSession.SplitRatio.LEFT_NARROW));
-            addOption(dialog, c, "双大窗虚拟屏", "两个应用都展开，轻点露边切换", isFull2,
-                    new SchematicPreview(c, SchematicPreview.Kind.TWO_FULL, isFull2, stacked), true,
-                    () -> onSelectExpandedCount.accept(2));
         } else {
-            boolean isCols3 = expandedCount == 0;
-            boolean isTStack = expandedCount == 1;
-            boolean isLeft2Right1 = expandedCount == 2;
-            boolean isAll3Full = expandedCount == 3;
+            boolean isAll3Full = panoramicTrio || expandedCount == OpenCanvasSession.MAX_VISIBLE;
+            if (compactPhone) {
+                addOption(dialog, c, "三大窗全景",
+                        "手机端默认三大窗 2D 露边切换，每个应用保持 1:1 完整可读", true,
+                        new SchematicPreview(c, SchematicPreview.Kind.THREE_FULL, true), false,
+                        onSelectPanoramicTrio);
+            } else {
+                boolean isTStack = !isAll3Full && expandedCount == 1;
+                boolean isLeft2Right1 = !isAll3Full && expandedCount == 2;
+                boolean isCols3 = !isAll3Full && expandedCount == 0;
 
-            addOption(dialog, c, "三列并排（1:1:1）", "三窗同屏等分，拖动分割线不挤压对侧直接放大", isCols3,
-                    new SchematicPreview(c, SchematicPreview.Kind.THREE_COLS, isCols3), false,
-                    () -> onSelectExpandedCount.accept(0));
-            addOption(dialog, c, "品字 2+1（上二下一）", "上方双半屏并排，下方满宽大窗，上下露边切换", isTStack,
-                    new SchematicPreview(c, SchematicPreview.Kind.THREE_TSTACK, isTStack), true,
-                    () -> onSelectExpandedCount.accept(1));
-            addOption(dialog, c, "左二右一（2D 画布）", "左列双大窗上下叠放、右列半屏；聚焦右窗一览三窗", isLeft2Right1,
-                    new SchematicPreview(c, SchematicPreview.Kind.THREE_L2R1, isLeft2Right1), true,
-                    () -> onSelectExpandedCount.accept(2));
-            addOption(dialog, c, "三大窗全景", "三应用均全屏大窗，任意焦点其余两窗同时露边", isAll3Full,
-                    new SchematicPreview(c, SchematicPreview.Kind.THREE_FULL, isAll3Full), true,
-                    () -> onSelectExpandedCount.accept(3));
+                addOption(dialog, c, "三大窗全景", "默认全景姿态，三应用均完整大窗，其余两窗同时露边", isAll3Full,
+                        new SchematicPreview(c, SchematicPreview.Kind.THREE_FULL, isAll3Full), false,
+                        onSelectPanoramicTrio);
+                addOption(dialog, c, "品字 2+1（上二下一）", "上方双半屏并排，下方满宽大窗，上下露边切换", isTStack,
+                        new SchematicPreview(c, SchematicPreview.Kind.THREE_TSTACK, isTStack), true,
+                        () -> onSelectExpandedCount.accept(1));
+                addOption(dialog, c, "左二右一（2D 画布）", "左列双大窗上下叠放、右列半屏；聚焦右窗一览三窗", isLeft2Right1,
+                        new SchematicPreview(c, SchematicPreview.Kind.THREE_L2R1, isLeft2Right1), true,
+                        () -> onSelectExpandedCount.accept(2));
+                addOption(dialog, c, "三列并排（1:1:1）", "平板三窗同屏等分，拖动分割线不挤压对侧直接放大", isCols3,
+                        new SchematicPreview(c, SchematicPreview.Kind.THREE_COLS, isCols3), true,
+                        () -> onSelectExpandedCount.accept(0));
+            }
         }
         showDialog.accept(dialog);
     }

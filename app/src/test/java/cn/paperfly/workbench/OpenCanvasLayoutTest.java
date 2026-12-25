@@ -259,4 +259,218 @@ public final class OpenCanvasLayoutTest {
             assertEquals(-1, empty.slotAt(10f, 10f));
         }
     }
+
+    @Test public void compactPhonePortraitUsesCrispOneToOnePanoramicTrioWithSafePeekStrips() {
+        int pw = 1080, ph = 2400;
+        float pd = 2.625f;
+        OpenCanvasSession session = new OpenCanvasSession();
+        session.sync(java.util.Collections.singletonList("a"));
+        OpenCanvasLayout oneApp = session.layout(pw, ph, pd);
+        assertTrue(oneApp.isCompactPhone());
+        assertTrue(oneApp.isTrioPanoramic());
+        assertEquals(3, oneApp.slotCount());
+        assertEquals(0, oneApp.dividerCount());
+
+        // Main window renders 1:1 with its logical canvas and leaves comfortable side/bottom peeks.
+        assertEquals(oneApp.canvasPane(0).width(), oneApp.screenBounds(0).width(), 0.01f);
+        assertEquals(oneApp.canvasPane(0).height(), oneApp.screenBounds(0).height(), 0.01f);
+        assertEquals(OpenCanvasLayout.PeekEdge.RIGHT, oneApp.peekEdge(1));
+        assertEquals(OpenCanvasLayout.PeekEdge.BOTTOM, oneApp.peekEdge(2));
+        float rightPeekDp = oneApp.visibleSlice(1).width() / pd;
+        float bottomPeekDp = oneApp.visibleSlice(2).height() / pd;
+        assertTrue("Expected >= 40dp side peek, got " + rightPeekDp, rightPeekDp >= 40f);
+        assertTrue("Expected >= 48dp bottom peek, got " + bottomPeekDp, bottomPeekDp >= 48f);
+
+        // Adding 2nd and 3rd apps NEVER resizes existing windows' logical canvas.
+        session.sync(java.util.Arrays.asList("a", "b", "c"));
+        OpenCanvasLayout f0 = session.layout(pw, ph, pd);
+        OpenCanvasLayout f1 = f0.focusedOn(1);
+        OpenCanvasLayout f2 = f0.focusedOn(2);
+        for (int i = 0; i < 3; i++) {
+            assertEquals(oneApp.canvasPane(0).width(), f0.canvasPane(i).width(), 0.01f);
+            assertEquals(oneApp.canvasPane(0).height(), f0.canvasPane(i).height(), 0.01f);
+            assertEquals(f0.canvasPane(i).width(), f1.canvasPane(i).width(), 0.01f);
+            assertEquals(f0.canvasPane(i).height(), f2.canvasPane(i).height(), 0.01f);
+        }
+        assertEquals(f0.canvasPane(0).width(), f0.screenBounds(0).width(), 0.01f);
+        assertEquals(f1.canvasPane(1).width(), f1.screenBounds(1).width(), 0.01f);
+        assertEquals(f2.canvasPane(2).width(), f2.screenBounds(2).width(), 0.01f);
+        assertEquals(f2.canvasPane(2).height(), f2.screenBounds(2).height(), 0.01f);
+        assertEquals(OpenCanvasLayout.PeekEdge.TOP, f2.peekEdge(0));
+        assertEquals(OpenCanvasLayout.PeekEdge.TOP, f2.peekEdge(1));
+
+        // Compact phone never degrades to 3 equal rows even if shrinkAll() is invoked,
+        // and dragging SEAM_EXPANDED translates windows at exact 1:1 width & height without squishing!
+        session.shrinkAll();
+        OpenCanvasLayout guarded = session.layout(pw, ph, pd);
+        assertTrue(guarded.isTrioPanoramic());
+        assertTrue(session.isPanoramicTrio());
+        assertEquals(guarded, session.layout(pw, ph, pd));
+        OpenCanvasLayout.DividerDragResult scratch = new OpenCanvasLayout.DividerDragResult();
+        for (float frac : new float[]{0.80f, 0.50f, 0.20f}) {
+            OpenCanvasLayout.DividerDragOutcome drag = guarded.resolveDividerDrag(0, pw * frac);
+            guarded.resolveDividerDragInto(0, pw * frac, scratch);
+            assertEquals(drag.action, scratch.action);
+            assertEquals(drag.targetSlot, scratch.targetSlot);
+            for (int i = 0; i < 3; i++) {
+                assertEquals(guarded.screenBounds(i).width(), drag.previewRects[i].width(), 0.01f);
+                assertEquals(guarded.screenBounds(i).height(), drag.previewRects[i].height(), 0.01f);
+                assertEquals(drag.previewRects[i].left, scratch.left[i], 0.01f);
+                assertEquals(drag.previewRects[i].right, scratch.right[i], 0.01f);
+            }
+        }
+        OpenCanvasLayout.DividerDragOutcome dragMid = guarded.resolveDividerDrag(0, pw * 0.50f);
+        assertEquals(OpenCanvasLayout.DragAction.FOCUS_SLOT, dragMid.action);
+        assertEquals(1, dragMid.targetSlot);
+    }
+
+    @Test public void dockDropTargetsPhoneBottomEmptySlotOnceDockHides() {
+        int pw = 1080, ph = 2400;
+        float pd = 2.625f;
+        OpenCanvasSession session = new OpenCanvasSession();
+        session.sync(java.util.Collections.singletonList("a"));
+        OpenCanvasLayout layout = session.layout(pw, ph, pd);
+        StageLayout.Bounds bottomSlice = layout.visibleSlice(2);
+        float dropX = (bottomSlice.left + bottomSlice.right) * 0.5f;
+        float dropY = (bottomSlice.top + bottomSlice.bottom) * 0.5f;
+        // While finger is still inside visible Dock, drop is rejected; once Dock hides, bottom slot 2 hits.
+        assertEquals(-1, layout.dockDropSlot(dropX, dropY, true));
+        int slot = layout.dockDropSlot(dropX, dropY, false);
+        assertEquals(2, slot);
+        assertTrue(session.isSlotEmpty(slot));
+        session.sync(java.util.Arrays.asList("a", "b"), "b");
+        assertTrue(session.placeInSlot("b", slot));
+        assertEquals("a", session.cardAtSlot(0));
+        assertNull(session.cardAtSlot(1));
+        assertEquals("b", session.cardAtSlot(2));
+    }
+
+    @Test public void foldingTabletThreeColumnToCompactPhoneUnifiesSessionAndPreservesEmptySlots() {
+        OpenCanvasSession session = new OpenCanvasSession();
+        session.sync(java.util.Arrays.asList("a", "b", "c"));
+        assertTrue(session.shrinkAll());
+        assertFalse(session.isPanoramicTrio());
+        assertEquals("三列并排", session.layoutSummary());
+
+        // Fold to compact portrait phone: session immediately unifies to 3-slot panoramic pose.
+        OpenCanvasLayout phoneLayout = session.layout(1080, 2400, 2.625f);
+        assertTrue(phoneLayout.isTrioPanoramic());
+        assertTrue(session.isPanoramicTrio());
+        assertEquals(3, session.expandedCount());
+        assertEquals("三大窗全景", session.layoutSummary());
+        StageLayout.Bounds canvasA = phoneLayout.canvasPane(0);
+        StageLayout.Bounds canvasC = phoneLayout.canvasPane(2);
+
+        // Closing middle app "b" keeps sparse panoramic skeleton [a, null, c] with zero resize!
+        session.sync(java.util.Arrays.asList("a", "c"));
+        assertTrue(session.isPanoramicTrio());
+        assertEquals("a", session.cardAtSlot(0));
+        assertNull(session.cardAtSlot(1));
+        assertEquals("c", session.cardAtSlot(2));
+        assertEquals("全景三格（2/3）", session.layoutSummary());
+        OpenCanvasLayout afterClose = session.layout(1080, 2400, 2.625f);
+        assertEquals(canvasA.width(), afterClose.canvasPane(0).width(), 0.01f);
+        assertEquals(canvasA.height(), afterClose.canvasPane(0).height(), 0.01f);
+        assertEquals(canvasC.width(), afterClose.canvasPane(2).width(), 0.01f);
+        assertEquals(canvasC.height(), afterClose.canvasPane(2).height(), 0.01f);
+
+        // Adding "d" back into empty slot 1 preserves "a" and "c" canvases untouched.
+        session.sync(java.util.Arrays.asList("a", "c", "d"), "d");
+        assertTrue(session.placeInSlot("d", 1));
+        assertEquals("d", session.cardAtSlot(1));
+        assertEquals(1, session.focusedSlot());
+        OpenCanvasLayout afterAdd = session.layout(1080, 2400, 2.625f);
+        assertEquals(canvasA.width(), afterAdd.canvasPane(0).width(), 0.01f);
+        assertEquals(canvasC.height(), afterAdd.canvasPane(2).height(), 0.01f);
+
+        // Folding to compact phone while in Overview preserves overview state cleanly.
+        assertTrue(session.shrinkAll());
+        assertTrue(session.setOverview(true));
+        OpenCanvasLayout foldedOverview = session.layout(1080, 2400, 2.625f);
+        assertTrue(session.isPanoramicTrio());
+        assertTrue(session.isOverview());
+        assertTrue(foldedOverview.isOverview());
+    }
+
+    @Test public void compactPhoneLandscapeUsesOneToOnePanoramicTrioAndLocksPairAxis() {
+        int lw = 2400, lh = 1080;
+        float pd = 2.625f;
+        OpenCanvasSession session = new OpenCanvasSession();
+        session.sync(java.util.Arrays.asList("a", "b", "c"));
+        OpenCanvasLayout land = session.layout(lw, lh, pd);
+        assertTrue(land.isCompactPhone());
+        assertTrue(land.isTrioPanoramic());
+        assertEquals(land.canvasPane(0).width(), land.screenBounds(0).width(), 0.01f);
+        assertEquals(land.canvasPane(0).height(), land.screenBounds(0).height(), 0.01f);
+        assertTrue(land.visibleSlice(1).width() / pd >= 40f);
+        assertTrue(land.visibleSlice(2).height() / pd >= 42f);
+        OpenCanvasLayout.DividerDragOutcome landDrag = land.resolveDividerDrag(0, lw * 0.50f);
+        assertEquals(OpenCanvasLayout.DragAction.FOCUS_SLOT, landDrag.action);
+        for (int i = 0; i < 3; i++) {
+            assertEquals(land.screenBounds(i).width(), landDrag.previewRects[i].width(), 0.01f);
+            assertEquals(land.screenBounds(i).height(), landDrag.previewRects[i].height(), 0.01f);
+        }
+
+        // Compact phone pair splits follow orientation axis (no stacked splits on short landscape,
+        // no side-by-side splits on narrow portrait).
+        OpenCanvasSession two = new OpenCanvasSession();
+        two.sync(java.util.Arrays.asList("a", "b"));
+        two.setPairAxis(OpenCanvasPair.Axis.STACKED);
+        assertTrue(two.layout(lw, lh, pd).divider(0).verticalBar);
+        two.setPairAxis(OpenCanvasPair.Axis.SIDE_BY_SIDE);
+        assertFalse(two.layout(lh, lw, pd).divider(0).verticalBar);
+    }
+
+    @Test public void emptySlotsSuppressDividersTargetOccupiedTopAndFitInOverview() {
+        OpenCanvasSession session = new OpenCanvasSession();
+        // 0 apps -> 3 empty panoramic slots, 0 dividers, Slot 0 hero + right/bottom peeks.
+        OpenCanvasLayout zero = session.layout(1080, 2400, 2.625f);
+        assertEquals(3, zero.slotCount());
+        assertEquals(0, zero.dividerCount());
+        assertEquals(OpenCanvasLayout.PeekEdge.NONE, zero.peekEdge(0));
+        assertEquals(OpenCanvasLayout.PeekEdge.RIGHT, zero.peekEdge(1));
+        assertEquals(OpenCanvasLayout.PeekEdge.BOTTOM, zero.peekEdge(2));
+
+        // 2 sparse apps: Slot 0 empty, Slot 1 & Slot 2 occupied.
+        session.sync(java.util.Arrays.asList("a", "b"));
+        session.swapSlots(0, 2); // slots = [null, "b", "a"], focus = 2 ("a")
+        OpenCanvasLayout focusBottom = session.layout(W, H, D);
+        assertTrue(focusBottom.isSlotEmpty(0));
+        assertTrue(focusBottom.isSlotOccupied(1));
+        assertTrue(focusBottom.isSlotOccupied(2));
+        assertEquals(1, focusBottom.dividerCount());
+        assertEquals(1, focusBottom.divider(0).firstSlot);
+        assertEquals(2, focusBottom.divider(0).secondSlot);
+
+        // Overview shows all 3 slots (including empty Slot 0) inside screen bounds.
+        assertTrue(session.setOverview(true));
+        OpenCanvasLayout ov = session.layout(W, H, D);
+        assertEquals(3, ov.slotCount());
+        assertEquals(0, ov.dividerCount());
+        for (int i = 0; i < 3; i++) {
+            StageLayout.Bounds b = ov.screenBounds(i);
+            assertTrue(b.left >= 0f && b.right <= W);
+            assertTrue(b.top >= 0f && b.bottom <= H);
+        }
+    }
+
+    @Test public void tabletDefaultsToPanoramicTrioAndKeepsZeroResizeFromOneToThreeApps() {
+        OpenCanvasSession session = new OpenCanvasSession();
+        session.sync(java.util.Collections.singletonList("a"));
+        OpenCanvasLayout one = session.layout(W, H, D);
+        assertFalse(one.isCompactPhone());
+        assertTrue(one.isTrioPanoramic());
+        assertEquals(W, one.canvasPane(0).width(), 0.01f);
+        assertEquals(H, one.canvasPane(0).height(), 0.01f);
+
+        session.sync(java.util.Arrays.asList("a", "b"));
+        OpenCanvasLayout two = session.layout(W, H, D);
+        assertEquals(one.canvasPane(0).width(), two.canvasPane(0).width(), 0.01f);
+        assertEquals(one.canvasPane(0).height(), two.canvasPane(0).height(), 0.01f);
+
+        session.sync(java.util.Arrays.asList("a", "b", "c"));
+        OpenCanvasLayout three = session.layout(W, H, D);
+        assertEquals(one.canvasPane(0).width(), three.canvasPane(0).width(), 0.01f);
+        assertEquals(one.canvasPane(0).height(), three.canvasPane(0).height(), 0.01f);
+    }
 }

@@ -82,7 +82,7 @@ final class OpenCanvasModeController implements StageModeController {
 
     boolean handlePinch(MotionEvent event, boolean enabled) {
         int action = event.getActionMasked();
-        if (!enabled || openCanvas.size() < 2 || action == MotionEvent.ACTION_CANCEL) {
+        if (!enabled || !openCanvas.canOverview() || action == MotionEvent.ACTION_CANCEL) {
             boolean claimed = openCanvasPinch.isActive();
             if (claimed) resetPinch();
             return claimed && action == MotionEvent.ACTION_CANCEL;
@@ -113,6 +113,7 @@ final class OpenCanvasModeController implements StageModeController {
 
     boolean handlesPeek(int slot, boolean down) {
         if (!down) return openCanvasPeekSlot == slot;
+        if (openCanvas.isSlotEmpty(slot)) return false;
         OpenCanvasLayout base = layout();
         return base.isPeeking(slot) || base.isThumbnail(slot);
     }
@@ -147,10 +148,9 @@ final class OpenCanvasModeController implements StageModeController {
         lastWheelEventMs = now;
         wheelAccum += delta;
         if (Math.abs(wheelAccum) < 0.40f) return true;
-        int current = openCanvas.focusedSlot();
-        int next = wheelAccum > 0f ? current + 1 : current - 1;
+        int next = openCanvas.stepOccupiedSlot(wheelAccum > 0f ? 1 : -1);
         wheelAccum = 0f;
-        if (next < 0 || next >= openCanvas.size()) return false;
+        if (next < 0) return false;
         lastWheelSwitchMs = now;
         host.focusSlot(next);
         return true;

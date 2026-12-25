@@ -238,6 +238,14 @@ public final class StageActivity extends Activity {
     private final float[] openCanvasRights=new float[OpenCanvasSession.MAX_VISIBLE];
     private final float[] openCanvasBottoms=new float[OpenCanvasSession.MAX_VISIBLE];
     private final OpenCanvasLayout.PeekEdge[] openCanvasPeeks=new OpenCanvasLayout.PeekEdge[OpenCanvasSession.MAX_VISIBLE];
+    private final String[] openCanvasSlotIds=new String[OpenCanvasSession.MAX_VISIBLE];
+    private final String[] openCanvasSlotNames=new String[OpenCanvasSession.MAX_VISIBLE];
+    private final StageMotion[] openCanvasEmptyX=new StageMotion[]{new StageMotion(0),new StageMotion(0),new StageMotion(0)};
+    private final StageMotion[] openCanvasEmptyY=new StageMotion[]{new StageMotion(0),new StageMotion(0),new StageMotion(0)};
+    private final StageMotion[] openCanvasEmptyW=new StageMotion[]{new StageMotion(0),new StageMotion(0),new StageMotion(0)};
+    private final StageMotion[] openCanvasEmptyH=new StageMotion[]{new StageMotion(0),new StageMotion(0),new StageMotion(0)};
+    private final OpenCanvasPeekGesture.Path[] openCanvasEmptyPeek=new OpenCanvasPeekGesture.Path[OpenCanvasSession.MAX_VISIBLE];
+    private final OpenCanvasLayout.DividerDragResult openCanvasDragOutcome=new OpenCanvasLayout.DividerDragResult();
     private final int[] controlLocation=new int[2];
     private AppPanel appPanel;
     private android.app.Dialog activeDialog,memoryDialog,stageMenuDialog;
@@ -715,6 +723,17 @@ public final class StageActivity extends Activity {
                     StageLayout.Bounds from=new StageLayout.Bounds(x,y,x+(float)item.width.value,y+(float)item.height.value);
                     item.peekPath=new OpenCanvasPeekGesture.Path(from,windowTarget(item,null,target));
                 }
+                int slotCount=Math.min(OpenCanvasSession.MAX_VISIBLE,target.slotCount());
+                for(int i=0;i<OpenCanvasSession.MAX_VISIBLE;i++){
+                    if(i<slotCount&&openCanvas.isSlotEmpty(i)){
+                        StageLayout.Bounds from=Float.isFinite(openCanvasLefts[i])
+                                ?new StageLayout.Bounds(openCanvasLefts[i],openCanvasTops[i],openCanvasRights[i],openCanvasBottoms[i])
+                                :target.screenBounds(i);
+                        openCanvasEmptyPeek[i]=new OpenCanvasPeekGesture.Path(from,target.screenBounds(i));
+                    }else{
+                        openCanvasEmptyPeek[i]=null;
+                    }
+                }
                 return new StageLayout.Bounds(openCanvasLefts[slot],openCanvasTops[slot],
                         openCanvasRights[slot],openCanvasBottoms[slot]);
             }
@@ -723,10 +742,17 @@ public final class StageActivity extends Activity {
                     if(item.peekPath!=null&&openCanvasSlot(item)>=0)
                         item.peekPath.apply(item.x,item.y,item.width,item.height,progress,rate);
                 }
+                for(int i=0;i<OpenCanvasSession.MAX_VISIBLE;i++){
+                    if(openCanvasEmptyPeek[i]!=null){
+                        openCanvasEmptyPeek[i].apply(openCanvasEmptyX[i],openCanvasEmptyY[i],
+                                openCanvasEmptyW[i],openCanvasEmptyH[i],progress,rate);
+                    }
+                }
                 applyOpenCanvasFrame();
             }
             public void endPeek(){
                 for(AppWindow item:windows)item.peekPath=null;
+                java.util.Arrays.fill(openCanvasEmptyPeek,null);
             }
             public void focusSlot(int slot){focusOpenCanvasSlot(slot,true);}
             public void arrange(){StageActivity.this.arrange(true);}
@@ -740,6 +766,7 @@ public final class StageActivity extends Activity {
         registerModeController(canvasController);
         openCanvasOverlay=new OpenCanvasOverlay(this,new OpenCanvasOverlay.Actions(){
             public void openWindowMenu(String cardId,View anchor){showOpenCanvasWindowMenu(cardId,anchor);}
+            public void onEmptySlotTap(int slot){pickAppForOpenCanvasSlot(slot);}
             public void selectOverviewSlot(int slot){selectOpenCanvasOverviewSlot(slot);}
             public void closeSlot(String cardId){closeParallelCard(cardId);}
             public void exitOverview(){setOpenCanvasOverview(false);}
@@ -755,14 +782,25 @@ public final class StageActivity extends Activity {
             }
             public void onDividerDragMove(int dividerIndex,float localCoord){
                 if(openCanvasDragBase==null)return;
-                OpenCanvasLayout.DividerDragOutcome outcome=openCanvasDragBase.resolveDividerDrag(dividerIndex,localCoord);
+                openCanvasDragBase.resolveDividerDragInto(dividerIndex,localCoord,openCanvasDragOutcome);
                 for(AppWindow item:windows){
                     int slot=openCanvasSlot(item);
-                    if(slot<0||slot>=outcome.previewRects.length)continue;
-                    StageLayout.Bounds b=openCanvasMemberBounds(item,outcome.previewRects[slot]);
+                    if(slot<0||slot>=openCanvasDragOutcome.count)continue;
+                    StageLayout.Bounds b=openCanvasMemberBounds(item,
+                            openCanvasDragOutcome.left[slot],openCanvasDragOutcome.top[slot],
+                            openCanvasDragOutcome.right[slot],openCanvasDragOutcome.bottom[slot]);
                     item.x.snap(b.left);item.y.snap(b.top);item.width.snap(b.width());item.height.snap(b.height());
                 }
-                openCanvasOverlay.setDragFeedback(dividerIndex,outcome.dividerCoord,outcome.hintText,outcome.highlighted());
+                for(int i=0;i<openCanvasDragOutcome.count&&i<OpenCanvasSession.MAX_VISIBLE;i++){
+                    if(openCanvas.isSlotEmpty(i)){
+                        float l=openCanvasDragOutcome.left[i],t=openCanvasDragOutcome.top[i];
+                        openCanvasEmptyX[i].snap(l);openCanvasEmptyY[i].snap(t);
+                        openCanvasEmptyW[i].snap(openCanvasDragOutcome.right[i]-l);
+                        openCanvasEmptyH[i].snap(openCanvasDragOutcome.bottom[i]-t);
+                    }
+                }
+                openCanvasOverlay.setDragFeedback(dividerIndex,openCanvasDragOutcome.dividerCoord,
+                        openCanvasDragOutcome.hintText,openCanvasDragOutcome.highlighted());
                 applyOpenCanvasFrame();
             }
             public void onDividerDragEnd(int dividerIndex,float localCoord,boolean commit){
@@ -770,19 +808,19 @@ public final class StageActivity extends Activity {
                 openCanvasDragBase=null;
                 syncHostRefreshRate(false);
                 if(!commit||base==null||base!=canvasController.layout()){arrange(true);return;}
-                OpenCanvasLayout.DividerDragOutcome outcome=base.resolveDividerDrag(dividerIndex,localCoord);
-                switch(outcome.action){
+                base.resolveDividerDragInto(dividerIndex,localCoord,openCanvasDragOutcome);
+                switch(openCanvasDragOutcome.action){
                     case EXPAND_SLOT:
-                        setOpenCanvasSlotExpanded(outcome.targetSlot,true);
+                        setOpenCanvasSlotExpanded(openCanvasDragOutcome.targetSlot,true);
                         break;
                     case SHRINK_SLOT:
-                        setOpenCanvasSlotExpanded(outcome.targetSlot,false);
+                        setOpenCanvasSlotExpanded(openCanvasDragOutcome.targetSlot,false);
                         break;
                     case FOCUS_SLOT:
-                        focusOpenCanvasSlot(outcome.targetSlot,true);
+                        focusOpenCanvasSlot(openCanvasDragOutcome.targetSlot,true);
                         break;
                     case SET_PAIR_POSITION:
-                        if(openCanvas.setDividerPosition(outcome.pairPosition)){
+                        if(openCanvas.setDividerPosition(openCanvasDragOutcome.pairPosition)){
                             if(openCanvas.expandedCount()>0){
                                 scrollLink.clear();
                                 activateOpenCanvasFocus();
@@ -821,8 +859,17 @@ public final class StageActivity extends Activity {
                 }
                 int target=openCanvasDragBase.slotAt(lx,ly);
                 if(target==slot)target=-1;
-                List<String> names=visibleCardNames(openCanvas.visibleCardIds());
-                String hint=target>=0&&target<names.size()?"松手与「"+names.get(target)+"」交换位置":null;
+                String hint=null;
+                if(target>=0){
+                    String targetCardId=openCanvas.cardAtSlot(target);
+                    if(targetCardId==null){
+                        hint="松手移至空位";
+                    }else{
+                        syncCardNames();
+                        String targetName=cardNames.getOrDefault(targetCardId,targetCardId);
+                        hint="松手与「"+targetName+"」交换位置";
+                    }
+                }
                 openCanvasOverlay.setGrabberDropTarget(target,hint);
                 applyOpenCanvasFrame();
             }
@@ -1169,18 +1216,36 @@ public final class StageActivity extends Activity {
         }
         addApp(component,userId,null,hyperInsertIndexAfter(anchorWindowId));
     }
+    private void addAppForOpenCanvasSlot(String component,int userId,int targetSlot){
+        if(!openCanvasMode()||targetSlot<0||targetSlot>=openCanvas.displaySlotCount()){
+            addApp(component,userId,null);return;
+        }
+        AppTarget requested=new AppTarget(component,userId);
+        for(AppWindow w:windows){
+            if(w.userId==userId&&w.packageName.equals(requested.packageName)){
+                selectOpenCanvasWindowToSlot(w,targetSlot);return;
+            }
+        }
+        AppWindow added=addTarget(requested,false,true,-1);
+        if(added!=null)selectOpenCanvasWindowToSlot(added,targetSlot);
+    }
     private void addAppsBatch(List<AppTarget> targets){
-        addAppsBatch(targets,null);
+        addAppsBatch(targets,null,-1);
     }
     private void addAppsBatch(List<AppTarget> targets,String hyperInsertAfterId){
+        addAppsBatch(targets,hyperInsertAfterId,-1);
+    }
+    private void addAppsBatch(List<AppTarget> targets,String hyperInsertAfterId,int openCanvasTargetSlot){
         if(ending||targets==null||targets.isEmpty())return;
         if(targets.size()==1){
             AppTarget single=targets.get(0);
             if(hyperInsertAfterId!=null&&hyperMode())addAppAfterHyperWindow(single.component,single.userId,hyperInsertAfterId);
+            else if(openCanvasTargetSlot>=0&&openCanvasMode())addAppForOpenCanvasSlot(single.component,single.userId,openCanvasTargetSlot);
             else addApp(single.component,single.userId,null);
             return;
         }
         AppWindow firstAdded=null;
+        List<AppWindow> createdWindows=new ArrayList<>();
         List<String> createdIds=new ArrayList<>();
         Set<String> seen=new HashSet<>();
         for(AppWindow w:windows)seen.add(w.userId+":"+w.packageName);
@@ -1190,8 +1255,10 @@ public final class StageActivity extends Activity {
                 if(target==null)continue;
                 String pkgKey=target.userId+":"+target.packageName;
                 if(!seen.add(pkgKey))continue;
-                AppWindow created=addTarget(new AppTarget(target.component,target.userId),false,false);
+                boolean deferForOpenCanvas=openCanvasMode()&&openCanvasTargetSlot>=0;
+                AppWindow created=addTarget(new AppTarget(target.component,target.userId),false,deferForOpenCanvas);
                 if(created!=null){
+                    createdWindows.add(created);
                     createdIds.add(created.windowId);
                     if(firstAdded==null)firstAdded=created;
                 }
@@ -1214,6 +1281,24 @@ public final class StageActivity extends Activity {
                         stageDensity(),presentation.workspaceFullscreen());
             }
         }
+        if(openCanvasMode()&&openCanvasTargetSlot>=0&&!createdWindows.isEmpty()){
+            syncOpenCanvas();
+            for(int i=0;i<createdWindows.size();i++){
+                WorkspaceCard card=slots.card(createdWindows.get(i).id);
+                if(card==null)continue;
+                int existing=openCanvas.indexOf(card.id);
+                if(i==0&&openCanvasTargetSlot<openCanvas.displaySlotCount()
+                        &&(openCanvas.isSlotEmpty(openCanvasTargetSlot)||existing==openCanvasTargetSlot)){
+                    openCanvas.placeInSlot(card.id,openCanvasTargetSlot);
+                }else if(existing<0){
+                    int empty=openCanvas.firstEmptySlot();
+                    if(empty>=0)openCanvas.placeInSlot(card.id,empty);
+                }
+            }
+            WorkspaceCard firstCard=slots.card(firstAdded.id);
+            if(firstCard!=null)openCanvas.focusCard(firstCard.id);
+            layoutDirty=true;
+        }
         arrange(true);
         changed();
         if(firstAdded==null)return;
@@ -1227,7 +1312,9 @@ public final class StageActivity extends Activity {
             }
         }else if(openCanvasMode()){
             WorkspaceCard card=slots.card(firstAdded.id);
-            if(card!=null&&!openCanvas.needsReplacementTarget(card.id)){
+            if(card!=null&&openCanvas.indexOf(card.id)>=0){
+                selectOpenCanvasWindow(firstAdded,null);
+            }else if(card!=null&&!openCanvas.needsReplacementTarget(card.id)){
                 selectFromPicker(firstAdded,null);
             }else{
                 scheduleLoads();
@@ -1486,23 +1573,29 @@ public final class StageActivity extends Activity {
     }
     private void showOpenCanvasWindowMenu(String cardId,View anchor){
         AppWindow w=parallelWindowForCard(cardId);if(w==null)return;
+        openCanvas.enforceCompactPhone(isOpenCanvasCompactPhone());
         int slot=openCanvas.indexOf(cardId);
         boolean multi=openCanvas.size()>=2&&slot>=0;
-        boolean expanded=multi&&openCanvas.isExpanded(slot);
+        boolean inTrio=openCanvas.isPanoramicTrio();
         boolean restores=openCanvas.restoresExpansion(cardId);
-        AppWindow peer=multi&&openCanvas.size()==2?otherTile(cardId,openCanvas.visibleCardIds()):null;
+        boolean canShrinkNonTrio=!inTrio&&multi&&openCanvas.isExpanded(slot);
+        boolean canEnlarge=!inTrio&&multi&&!openCanvas.isExpanded(slot);
+        boolean enlarged=restores||canShrinkNonTrio;
+        boolean canOverview=openCanvas.canOverview();
+        AppWindow peer=openCanvas.isPairMode()?otherTile(cardId,openCanvas.visibleCardIds()):null;
         boolean canScroll=peer!=null&&scrollNeighbors(w,peer);
         boolean canSlice=w.ready&&!w.activityPaused;
         boolean canPhysical=PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)&&w.display>0&&w.ready&&!w.removed&&!w.closing;
         WindowActionSpec spec=WindowActionSpec.build(WorkspaceMode.OPEN_CANVAS,slot==openCanvas.focusedSlot(),false,
-                restores||expanded,multi,w.region!=null,canSlice,canPhysical,true,false,multi,multi,false,
+                enlarged,canEnlarge,w.region!=null,canSlice,canPhysical,true,false,canOverview,multi,false,
                 canScroll,canScroll&&scrollLink.matches(w,peer));
         WorkbenchDialog d=WindowActionMenu.create(this,anchor,cardName(w),w.badge.icon.getDrawable(),spec,null,
                 new WindowActionMenu.Callbacks(){
             @Override public void toggleEnlarge(){
                 if(ending||paused||switchingDefinition||!openCanvasMode())return;
                 if(restores){restoreTemporaryLayout();return;}
-                if(expanded){setOpenCanvasSlotExpanded(openCanvas.indexOf(cardId),false);return;}
+                if(canShrinkNonTrio){setOpenCanvasSlotExpanded(openCanvas.indexOf(cardId),false);return;}
+                if(!canEnlarge)return;
                 AppWindow before=inputTarget();
                 if(openCanvas.expandTemporarily(cardId,before==null?null:before.windowId)){
                     activateOpenCanvasFocus();
@@ -3082,6 +3175,7 @@ public final class StageActivity extends Activity {
             }
         openCanvasFocus=null;
         cancelOpenCanvasPeek();
+        resetOpenCanvasEmptyMotion();
         openCanvas.clear();
         if(openCanvasOverlay!=null)openCanvasOverlay.hide();
         if(activeModeController!=null)activeModeController.syncWindows();
@@ -3111,7 +3205,7 @@ public final class StageActivity extends Activity {
                 openCanvas.focusCard(slots.card(cur.id).id);
                 openCanvasFocus=cur;
             }
-            notice("全景虚拟屏：轻点或拉动露边切换应用");
+            notice("全景虚拟屏：轻点或拉动露边切换，点 + 添入应用");
         }else if(current==WorkspaceMode.PC_DESKTOP){
             AppWindow chosen=primary();
             if(chosen!=null)desktop.raise(desktop.add(chosen.windowId));
@@ -4404,7 +4498,10 @@ public final class StageActivity extends Activity {
     }
     private boolean openCanvasMode(){return presentation.openCanvasMode();}
     private boolean floatingControlsMode(){return presentation.usesFloatingControls();}
-    private void syncOpenCanvas(){openCanvas.sync(slots.activeCardIds());}
+    private void syncOpenCanvas(){
+        openCanvas.sync(slots.activeCardIds());
+        openCanvas.enforceCompactPhone(isOpenCanvasCompactPhone());
+    }
     private int openCanvasSlot(AppWindow w){
         WorkspaceCard card=w==null?null:slots.card(w.id);
         return card==null?-1:openCanvas.indexOf(card.id);
@@ -4412,7 +4509,19 @@ public final class StageActivity extends Activity {
     private void relayoutOpenCanvasSwap(){
         // A pair trades places at its existing sizes. Crossing two panes in
         // flight exposes the wallpaper on both sides of the seam.
-        liveReflow=true;layoutDirty=true;relayout(openCanvas.size()!=2);
+        liveReflow=true;layoutDirty=true;relayout(!openCanvas.isPairMode());
+    }
+    private void resetOpenCanvasEmptyMotion(){
+        for(int i=0;i<OpenCanvasSession.MAX_VISIBLE;i++){
+            openCanvasEmptyW[i].snap(0);
+            openCanvasEmptyH[i].snap(0);
+            openCanvasEmptyPeek[i]=null;
+        }
+    }
+    private boolean isOpenCanvasCompactPhone(){
+        int w=scene!=null&&scene.getWidth()>0?scene.getWidth():stageBounds().width();
+        int h=scene!=null&&scene.getHeight()>0?scene.getHeight():stageBounds().height();
+        return OpenCanvasLayout.isCompactPhone(w,h,stageDensity());
     }
     private void setOpenCanvasSlotExpanded(int slot,boolean expanded){
         if(!openCanvasMode())return;
@@ -4452,7 +4561,7 @@ public final class StageActivity extends Activity {
         return preferred==null?first:preferred;
     }
     private void focusOpenCanvasSlot(int slot,boolean animate){
-        if(!openCanvasMode()||slot<0||slot>=openCanvas.size())return;
+        if(!openCanvasMode()||slot<0||slot>=openCanvas.displaySlotCount()||openCanvas.isSlotEmpty(slot))return;
         openCanvas.setOverview(false);
         openCanvas.focusSlot(slot);
         activateOpenCanvasFocus();
@@ -4483,18 +4592,52 @@ public final class StageActivity extends Activity {
     }
     private void toggleOpenCanvasOverview(){
         if(!openCanvasMode())return;
-        if(openCanvas.size()<2){
-            notice("至少需要 2 个应用才能使用全景总览");
+        if(!openCanvas.canOverview()){
+            notice("请先添加应用再使用全景总览");
             return;
         }
         setOpenCanvasOverview(!openCanvas.isOverview());
+    }
+    private void pickAppForOpenCanvasSlot(int slot){
+        if(ending||paused||!openCanvasMode())return;
+        if(slot<0||slot>=openCanvas.displaySlotCount())return;
+        if(!openCanvas.isSlotEmpty(slot)){
+            focusOpenCanvasSlot(slot,true);
+            return;
+        }
+        pickApp(null,null,null,slot);
+    }
+    private void selectOpenCanvasWindowToSlot(AppWindow w,int targetSlot){
+        if(ending||w==null||w.removed||w.closing||!openCanvasMode())return;
+        syncOpenCanvas();
+        WorkspaceCard card=slots.card(w.id);
+        if(card==null)return;
+        if(targetSlot<0||targetSlot>=openCanvas.displaySlotCount()){
+            selectOpenCanvasWindow(w,null);return;
+        }
+        boolean membershipChanged=openCanvas.placeInSlot(card.id,targetSlot);
+        setFloatingControlsVisible(false);
+        focusOpenCanvasWindow(w);
+        ensureCardLoading(w,true);
+        if(membershipChanged||layoutDirty){
+            liveReflow=true;
+            layoutDirty=true;
+            relayout(true);
+        }else{
+            arrange(true);
+        }
+        focusCurrent();
+        refreshDock();
+        saveState();
+        if(appPanel!=null)appPanel.refresh();
+        syncRailActivity();
     }
     private void selectOpenCanvasWindow(AppWindow w,String targetCardId){
         if(ending||w==null||w.removed||w.closing||!openCanvasMode())return;
         syncOpenCanvas();
         WorkspaceCard card=slots.card(w.id);
         if(card==null)return;
-        boolean swappingPair=targetCardId!=null&&openCanvas.size()==2&&openCanvas.indexOf(card.id)>=0;
+        boolean swappingPair=targetCardId!=null&&openCanvas.isPairMode()&&openCanvas.indexOf(card.id)>=0;
         boolean membershipChanged;
         if(targetCardId!=null){
             if(openCanvas.indexOf(targetCardId)<0)return;
@@ -4830,6 +4973,26 @@ public final class StageActivity extends Activity {
             w.badge.setTranslationZ(dp(20));
             if(!floatingControlsMode())w.badge.describe(cardName(w),card.apps.size());
         }
+        if(openCanvasActive&&ocLayout!=null){
+            int ocCount=Math.min(OpenCanvasSession.MAX_VISIBLE,ocLayout.slotCount());
+            for(int i=0;i<OpenCanvasSession.MAX_VISIBLE;i++){
+                if(i<ocCount&&openCanvas.isSlotEmpty(i)){
+                    StageLayout.Bounds to=ocLayout.screenBounds(i);
+                    if(!animate||openCanvasEmptyW[i].value<=0){
+                        openCanvasEmptyX[i].snap(to.left);openCanvasEmptyY[i].snap(to.top);
+                        openCanvasEmptyW[i].snap(to.width());openCanvasEmptyH[i].snap(to.height());
+                    }else{
+                        openCanvasEmptyX[i].target(to.left);openCanvasEmptyY[i].target(to.top);
+                        openCanvasEmptyW[i].target(to.width());openCanvasEmptyH[i].target(to.height());
+                        moving|=openCanvasEmptyX[i].moving()||openCanvasEmptyY[i].moving()
+                                ||openCanvasEmptyW[i].moving()||openCanvasEmptyH[i].moving();
+                    }
+                }else{
+                    openCanvasEmptyW[i].snap(0);
+                    openCanvasEmptyH[i].snap(0);
+                }
+            }
+        }
         updateTitle();
         syncAppRequestedOrientation();
         syncSystemGestureExclusion();
@@ -4865,6 +5028,15 @@ public final class StageActivity extends Activity {
             boolean swiping=w.sweep.step(motionFrame)|w.sweepY.step(motionFrame);windowMoving|=swiping;moving|=windowMoving;
             if(w.railDragging&&!windowMoving&&!railDragArmed)w.railDragging=false;
             if(w.closing&&(!swiping||closingCardExited(w))){if(finished==null)finished=new ArrayList<>();finished.add(w);}
+        }
+        if(openCanvasMode()){
+            int ocCount=Math.min(OpenCanvasSession.MAX_VISIBLE,openCanvas.displaySlotCount());
+            for(int i=0;i<ocCount;i++){
+                if(openCanvas.isSlotEmpty(i)&&openCanvasEmptyW[i].value>0){
+                    moving|=openCanvasEmptyX[i].step(motionFrame)|openCanvasEmptyY[i].step(motionFrame)
+                            |openCanvasEmptyW[i].step(motionFrame)|openCanvasEmptyH[i].step(motionFrame);
+                }
+            }
         }
         moving|=stepFullscreenChrome(dt);
         if(!moving)finishFullscreenContent();
@@ -5167,16 +5339,27 @@ public final class StageActivity extends Activity {
     private void applyOpenCanvasFrame(){
         backdropHost.scene.setRailOverMirror(false);
         OpenCanvasLayout ocLayout=canvasController.layout();
-        int count=openCanvas.size();
-        for(int i=0;i<count;i++){
+        int count=Math.min(OpenCanvasSession.MAX_VISIBLE,ocLayout.slotCount());
+        syncCardNames();
+        for(int i=0;i<OpenCanvasSession.MAX_VISIBLE;i++){
             openCanvasLefts[i]=Float.POSITIVE_INFINITY;
             openCanvasTops[i]=Float.POSITIVE_INFINITY;
             openCanvasRights[i]=Float.NEGATIVE_INFINITY;
             openCanvasBottoms[i]=Float.NEGATIVE_INFINITY;
-            openCanvasPeeks[i]=ocLayout.peekEdge(i);
+            if(i<count){
+                openCanvasPeeks[i]=ocLayout.peekEdge(i);
+                String cid=openCanvas.cardAtSlot(i);
+                openCanvasSlotIds[i]=cid;
+                openCanvasSlotNames[i]=cid==null?null:cardNames.getOrDefault(cid,cid);
+            }else{
+                openCanvasPeeks[i]=OpenCanvasLayout.PeekEdge.NONE;
+                openCanvasSlotIds[i]=null;
+                openCanvasSlotNames[i]=null;
+            }
         }
         int focusedSlot=openCanvas.focusedSlot();
-        boolean pairDrag=count==2&&openCanvasOverlay.isDividerDragging();
+        boolean pairMode=openCanvas.isPairMode();
+        boolean pairDrag=pairMode&&openCanvasOverlay.isDividerDragging();
         for(AppWindow w:windows){
             w.syncContentCrop(false,0f,0f);
             w.badge.setVisibility(View.INVISIBLE);
@@ -5184,7 +5367,7 @@ public final class StageActivity extends Activity {
             int slot=openCanvasSlot(w);
             w.parallelHidden=slot<0;
             w.refreshSample.setVisibility(!w.parallelHidden,false);
-            w.syncPairPreview(slot>=0&&count==2&&(pairDrag||w.requestedCanvas!=null||w.pairPreview&&frameMoving));
+            w.syncPairPreview(slot>=0&&pairMode&&(pairDrag||w.requestedCanvas!=null||w.pairPreview&&frameMoving));
             w.setImportantForAccessibility(w.parallelHidden?View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS:View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             if(w.parallelHidden){
                 w.setAlpha(0f);
@@ -5208,7 +5391,12 @@ public final class StageActivity extends Activity {
             }
         }
         for(int i=0;i<count;i++){
-            if(!Float.isFinite(openCanvasLefts[i])){
+            if(openCanvasSlotIds[i]==null&&openCanvasEmptyW[i].value>0&&openCanvasEmptyH[i].value>0){
+                float l=(float)openCanvasEmptyX[i].value,t=(float)openCanvasEmptyY[i].value;
+                openCanvasLefts[i]=l;openCanvasTops[i]=t;
+                openCanvasRights[i]=l+(float)openCanvasEmptyW[i].value;
+                openCanvasBottoms[i]=t+(float)openCanvasEmptyH[i].value;
+            }else if(!Float.isFinite(openCanvasLefts[i])){
                 StageLayout.Bounds fallback=ocLayout.screenBounds(i);
                 openCanvasLefts[i]=fallback.left;openCanvasTops[i]=fallback.top;
                 openCanvasRights[i]=fallback.right;openCanvasBottoms[i]=fallback.bottom;
@@ -5220,9 +5408,8 @@ public final class StageActivity extends Activity {
         parallelDividers.update(null,.5f,.5f,.5f);
         parallelWindowControls.update(null,java.util.Collections.emptyList(),java.util.Collections.emptyList(),StagePresentation.WindowMenus.HIDDEN,-1);
         if(openCanvasOverlay!=null){
-            List<String> ids=openCanvas.visibleCardIds();
             openCanvasOverlay.render(ocLayout,count,openCanvasLefts,openCanvasTops,openCanvasRights,openCanvasBottoms,
-                    openCanvasPeeks,ids,visibleCardNames(ids),
+                    openCanvasPeeks,openCanvasSlotIds,openCanvasSlotNames,
                     focusedSlot,openCanvas.isOverview(),openCanvas.layoutSummary(),
                     lastFrameNanos==0&&!canvasController.peekDragging()&&!openCanvasOverlay.isDividerDragging()&&!openCanvasOverlay.isGrabberDragging());
         }
@@ -6174,7 +6361,7 @@ public final class StageActivity extends Activity {
         String currentCardId=w!=null&&slots.card(w.id)!=null?slots.card(w.id).id:null;
         WorkspaceMode mode=workspaceMode();
         WorkspaceModeSpec spec=modeSpec();
-        boolean showPairAxis=(parallelMode()&&parallelTiles.size()>=2)||(openCanvasMode()&&openCanvas.size()>=2);
+        boolean showPairAxis=(parallelMode()&&parallelTiles.size()>=2)||(openCanvasMode()&&openCanvas.canOverview());
         StageChromePolicy.GlobalControl ctrl=globalControl();
         View anchor=externalStageActive()?null
                 :explicitAnchor!=null?explicitAnchor
@@ -6963,9 +7150,12 @@ public final class StageActivity extends Activity {
     }
     private AppWindow byId(int id){for(AppWindow w:windows)if(w.id==id)return w;return null;}
     private void pickApp(){pickApp(null);}
-    private void pickApp(String targetCardId){pickApp(targetCardId,null,null);}
-    private void pickApp(String targetCardId,AppWindow hyperTarget){pickApp(targetCardId,hyperTarget,null);}
+    private void pickApp(String targetCardId){pickApp(targetCardId,null,null,-1);}
+    private void pickApp(String targetCardId,AppWindow hyperTarget){pickApp(targetCardId,hyperTarget,null,-1);}
     private void pickApp(String targetCardId,AppWindow hyperTarget,String hyperInsertAfterId){
+        pickApp(targetCardId,hyperTarget,hyperInsertAfterId,-1);
+    }
+    private void pickApp(String targetCardId,AppWindow hyperTarget,String hyperInsertAfterId,int openCanvasTargetSlot){
         if(ending)return;if(appPanel!=null&&appPanel.isShowing())return;
         if(splitDivider!=null)splitDivider.cancel();
         dismissDockInteraction();
@@ -6982,6 +7172,7 @@ public final class StageActivity extends Activity {
             public void add(String component,int userId){
                 if(hyperTarget!=null)replaceHyperWindow(hyperTarget,new AppTarget(component,userId));
                 else if(hyperInsertAfterId!=null&&hyperMode())addAppAfterHyperWindow(component,userId,hyperInsertAfterId);
+                else if(openCanvasTargetSlot>=0&&openCanvasMode())addAppForOpenCanvasSlot(component,userId,openCanvasTargetSlot);
                 else addApp(component,userId,targetCardId);
             }
             public boolean supportsClones(){return true;}
@@ -6991,6 +7182,7 @@ public final class StageActivity extends Activity {
                 AppWindow w=byId(id);
                 if(w==null)return;
                 if(hyperInsertAfterId!=null&&hyperMode())selectAfterHyperWindow(w,hyperInsertAfterId);
+                else if(openCanvasTargetSlot>=0&&openCanvasMode())selectOpenCanvasWindowToSlot(w,openCanvasTargetSlot);
                 else selectFromPicker(w,targetCardId);
             }
         }).forWorkbench(this::recentAppsForPicker)
@@ -7000,7 +7192,7 @@ public final class StageActivity extends Activity {
                     saveMenuPreferences();
                 })
                 .withSavedCombinations(savedWorkspaces,this::openCombinationFromPicker)
-                .withBatchAdd(targets->addAppsBatch(targets,hyperInsertAfterId));
+                .withBatchAdd(targets->addAppsBatch(targets,hyperInsertAfterId,openCanvasTargetSlot));
         if(hyperTarget!=null)appPanel.replacingWindow(hyperTarget.name,draft.targets());
         else if(targetCardId!=null){
             for(AppWindow w:windows)if(slots.card(w.id).id.equals(targetCardId)){appPanel.replacing(cardName(w));break;}
@@ -8935,7 +9127,7 @@ public final class StageActivity extends Activity {
             // Wait for matching pixels when changing layout, including Open Canvas expansion.
             // Focus changes and overview only transform existing panes and skip this batch.
             boolean canvasReflow=openCanvasMode()&&!fullscreenToggle&&openCanvasSlot(w)>=0;
-            pairResize=canvasReflow&&multiple&&openCanvas.size()==2;
+            pairResize=canvasReflow&&multiple&&openCanvas.isPairMode();
             this.sceneResize=sceneResize||canvasReflow||hyperMode()&&!fullscreenToggle&&!resizeVeil.covering(w.id);
             awaitFrame=WindowCanvasPolicy.awaitFrame(fullscreenToggle,this.sceneResize,w.ready,w.requestedCanvas!=null,w.activeSurface!=null);
             legacyFullscreen=fullscreenToggle&&awaitFrame&&w.bufferEdge==0&&PlatformCapabilities.usesLegacyFullscreenSurfaceReattach(android.os.Build.VERSION.SDK_INT);
@@ -10490,13 +10682,12 @@ public final class StageActivity extends Activity {
         OpenCanvasLayout cur=canvasController.layout();
         if(dividerIndex<0||dividerIndex>=cur.dividerCount())return;
         OpenCanvasLayout.DividerSpec dSpec=cur.divider(dividerIndex);
-        List<String> ids=openCanvas.visibleCardIds();
-        if(dSpec.firstSlot<0||dSpec.secondSlot<0||dSpec.firstSlot>=ids.size()||dSpec.secondSlot>=ids.size())return;
-        String idA=ids.get(dSpec.firstSlot),idB=ids.get(dSpec.secondSlot);
+        String idA=openCanvas.cardAtSlot(dSpec.firstSlot),idB=openCanvas.cardAtSlot(dSpec.secondSlot);
+        if(idA==null||idB==null)return;
         AppWindow wA=parallelWindowForCard(idA),wB=parallelWindowForCard(idB);
         if(wA==null||wB==null)return;
         boolean canScroll=scrollNeighbors(wA,wB);
-        boolean canReset=openCanvas.size()==2&&openCanvas.expandedCount()==0;
+        boolean canReset=openCanvas.isPairMode()&&openCanvas.expandedCount()==0;
         DividerActionSpec spec=DividerActionSpec.build(WorkspaceMode.OPEN_CANVAS,dSpec.verticalBar,true,
                 canScroll,canScroll&&scrollLink.matches(wA,wB),canReset,false,false,false);
         DividerActionMenu.Pane pA=new DividerActionMenu.Pane(cardName(wA),wA.badge.icon.getDrawable(),wA.region!=null,
@@ -10593,7 +10784,7 @@ public final class StageActivity extends Activity {
                 &&Math.abs(memberIndex(a,first)-memberIndex(b,first))==1;
         if(first==second||first.apps.size()!=1||second.apps.size()!=1)return false;
         if(parallelMode())return parallelTiles.size()==2&&parallelTiles.indexOf(first.id)>=0&&parallelTiles.indexOf(second.id)>=0;
-        return openCanvasMode()&&openCanvas.size()==2&&!openCanvas.isOverview()&&openCanvas.expandedCount()==0
+        return openCanvasMode()&&openCanvas.isPairMode()&&!openCanvas.isOverview()&&openCanvas.expandedCount()==0
                 &&openCanvasSlot(a)>=0&&openCanvasSlot(b)>=0;
     }
 
@@ -10644,7 +10835,7 @@ public final class StageActivity extends Activity {
         if(desktopMode())desktopController.showTaskbar(!showDock);
         if(!showDock)dismissDockInteraction();
         updateDockHold();
-        boolean showLayoutBtn=desktopMode()||spatialMode()||(parallel?parallelTiles.size()>=2:(hyperMode()?!windows.isEmpty():openCanvasMode()&&openCanvas.size()>=2));
+        boolean showLayoutBtn=desktopMode()||spatialMode()||(parallel?parallelTiles.size()>=2:(hyperMode()?!windows.isEmpty():openCanvasMode()&&openCanvas.canOverview()));
         dock.showParallelActions(floating,showLayoutBtn,!useTileButtons());
         if(floating){
             dock.setRevealed(showDock);
@@ -11024,24 +11215,32 @@ public final class StageActivity extends Activity {
         }
         if(openCanvasMode()){
             if(!hitsControl(dock,rawX,rawY))dock.setDragHidden(true);
-            if(sy>scene.getHeight()-dp(72)){dockDragOverlay.setDropTarget(null,null);return;}
             OpenCanvasLayout ocLayout=canvasController.layout();
-            int slot=ocLayout.slotAt(sx,sy);
+            boolean dockStillCovering=!dock.isDragHidden()&&hitsControl(dock,rawX,rawY);
+            boolean insideScene=sx>=0f&&sx<scene.getWidth()&&sy>=0f&&sy<scene.getHeight();
+            if(dockStillCovering||!insideScene){dockDragOverlay.setDropTarget(null,null);return;}
+            int slot=ocLayout.dockDropSlot(sx,sy,false);
+            AppWindow dragged=byId(activeDockDragItem.id);
+            int draggedSlot=dragged==null?-1:openCanvasSlot(dragged);
             if(openCanvas.size()<OpenCanvasSession.MAX_VISIBLE){
-                AppWindow dragged=byId(activeDockDragItem.id);
-                if(dragged!=null&&openCanvasSlot(dragged)>=0&&slot>=0&&slot!=openCanvasSlot(dragged)){
-                    dockDragOverlay.setDropTarget(ocLayout.visibleSlice(slot),"交换位置");
-                }else if(dragged==null||openCanvasSlot(dragged)<0){
-                    dockDragOverlay.setDropTarget(new StageLayout.Bounds(dp(12),dp(12),scene.getWidth()-dp(12),scene.getHeight()-dp(12)),"加入全景虚拟屏");
+                if(draggedSlot>=0&&slot>=0&&slot!=draggedSlot){
+                    dockDragOverlay.setDropTarget(ocLayout.visibleSlice(slot),
+                            openCanvas.isSlotEmpty(slot)?"移至空位":"交换位置");
+                }else if(draggedSlot<0){
+                    if(slot>=0&&openCanvas.isSlotEmpty(slot)){
+                        dockDragOverlay.setDropTarget(ocLayout.visibleSlice(slot),"放入此空位");
+                    }else{
+                        dockDragOverlay.setDropTarget(new StageLayout.Bounds(dp(12),dp(12),scene.getWidth()-dp(12),scene.getHeight()-dp(12)),"加入全景虚拟屏");
+                    }
                 }else{
                     dockDragOverlay.setDropTarget(null,null);
                 }
             }else if(slot>=0){
-                List<String> names=visibleCardNames(openCanvas.visibleCardIds());
-                String targetName=slot<names.size()?names.get(slot):"此窗口";
-                AppWindow dragged=byId(activeDockDragItem.id);
-                if(dragged!=null&&openCanvasSlot(dragged)==slot)dockDragOverlay.setDropTarget(null,null);
-                else dockDragOverlay.setDropTarget(ocLayout.visibleSlice(slot),(dragged!=null&&openCanvasSlot(dragged)>=0?"与 ":"替换 ")+targetName+(dragged!=null&&openCanvasSlot(dragged)>=0?" 交换":""));
+                String targetCardId=openCanvas.cardAtSlot(slot);
+                syncCardNames();
+                String targetName=targetCardId!=null?cardNames.getOrDefault(targetCardId,targetCardId):"此窗口";
+                if(draggedSlot==slot)dockDragOverlay.setDropTarget(null,null);
+                else dockDragOverlay.setDropTarget(ocLayout.visibleSlice(slot),(draggedSlot>=0?"与 ":"替换 ")+targetName+(draggedSlot>=0?" 交换":""));
             }else{
                 dockDragOverlay.setDropTarget(null,null);
             }
@@ -11148,16 +11347,30 @@ public final class StageActivity extends Activity {
             return;
         }
         if(openCanvasMode()){
+            boolean dockStillCovering=!dock.isDragHidden()&&hitsControl(dock,rawX,rawY);
+            boolean insideScene=sx>=0f&&sx<scene.getWidth()&&sy>=0f&&sy<scene.getHeight();
             dock.setDragHidden(false);
             dockDragging=false;
             updateDockHold();
-            if(!commit||item==null||sy>scene.getHeight()-dp(72)){dockDragOverlay.cancelBack();return;}
+            if(!commit||item==null||dockStillCovering||!insideScene){dockDragOverlay.cancelBack();return;}
             OpenCanvasLayout ocLayout=canvasController.layout();
-            int slot=ocLayout.slotAt(sx,sy);
-            List<String> visibleIds=openCanvas.visibleCardIds();
-            String targetCardId=slot>=0&&slot<visibleIds.size()?visibleIds.get(slot):null;
+            int slot=ocLayout.dockDropSlot(sx,sy,false);
             AppWindow source=byId(item.id);
             WorkspaceCard sourceCard=source==null?null:slots.card(source.id);
+            if(slot>=0&&openCanvas.isSlotEmpty(slot)){
+                if(item.id>=0&&(sourceCard==null||source.closing||source.removed)){
+                    dockDragOverlay.cancelBack();return;
+                }
+                if(source==null){
+                    if(dockCatalog.get(item.component,this::refreshDock).unavailable){dockDragOverlay.cancelBack();return;}
+                    source=addTarget(new AppTarget(item.component),false,true,-1);
+                }
+                if(source==null){dockDragOverlay.cancelBack();return;}
+                dockDragOverlay.commitTo(ocLayout.visibleSlice(slot));
+                selectOpenCanvasWindowToSlot(source,slot);
+                return;
+            }
+            String targetCardId=slot>=0?openCanvas.cardAtSlot(slot):null;
             targetCardId=openCanvas.dropTarget(sourceCard==null?null:sourceCard.id,targetCardId);
             if((item.id>=0&&(sourceCard==null||source.closing||source.removed))||!openCanvas.acceptsDrop(sourceCard==null?null:sourceCard.id,targetCardId)){
                 dockDragOverlay.cancelBack();return;
@@ -11381,6 +11594,9 @@ public final class StageActivity extends Activity {
             d.row(WorkbenchIcon.Kind.SPLIT,"双窗排列",null,true,false,this::showParallelPairLayout);
         d.row(WorkbenchIcon.Kind.CLOSE,"关闭此窗口","仅移出这个应用，其他窗口保留",false,true,()->remove(w));showWorkbenchDialog(d);
     }
+    private StageLayout.Bounds openCanvasMemberBounds(AppWindow w,float left,float top,float right,float bottom){
+        return openCanvasMemberBounds(w,new StageLayout.Bounds(left,top,right,bottom));
+    }
     private StageLayout.Bounds openCanvasMemberBounds(AppWindow w,StageLayout.Bounds slotBounds){
         WorkspaceCard card=slots.card(w.id);
         StageLayout.Bounds pane=ParallelLayout.member(slotBounds,memberIndex(w,card),card,dp(ParallelLayout.MEMBER_GUTTER_DP));
@@ -11395,16 +11611,21 @@ public final class StageActivity extends Activity {
         liveReflow=true;layoutDirty=true;relayout(animate);
         // Dismissal restored host focus while overview was still active. An
         // unchanged canvas (e.g. Auto to Left/Right) has no resize callback.
-        if(fromOverview&&openCanvas.size()==2&&!resizing)focusCurrent();
+        if(fromOverview&&!resizing)focusCurrent();
     }
     private void showOpenCanvasLayoutPicker(View anchor){
         int count=openCanvas.size();
-        if(!openCanvasMode()||count<2)return;
+        if(!openCanvasMode()||count<1)return;
         OpenCanvasPair pair=openCanvas.pair();
         boolean overview=openCanvas.isOverview();
-        OpenCanvasLayoutPicker.show(this,anchor,count,openCanvas.expandedCount(),pair,
-                pair.stacked(scene.getWidth(),scene.getHeight()),overview,this::showWorkbenchDialog,
+        boolean compactPhone=isOpenCanvasCompactPhone();
+        boolean stacked=compactPhone?scene.getHeight()>scene.getWidth():pair.stacked(scene.getWidth(),scene.getHeight());
+        OpenCanvasLayoutPicker.show(this,anchor,count,openCanvas.isPanoramicTrio(),compactPhone,
+                openCanvas.expandedCount(),pair,stacked,overview,this::showWorkbenchDialog,
                 this::toggleOpenCanvasOverview,
+                ()->{
+                    if(openCanvasMode()&&openCanvas.enterPanoramicTrio())applyOpenCanvasArrangement(true,overview);
+                },
                 axis->{
                     // Snapping both panes together avoids uncovering opposite corners.
                     if(openCanvasMode()&&openCanvas.setPairAxis(axis))applyOpenCanvasArrangement(false,overview);

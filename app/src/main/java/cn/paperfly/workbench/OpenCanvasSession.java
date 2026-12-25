@@ -1,22 +1,25 @@
 package cn.paperfly.workbench;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
 /**
- * Session state for up to three live cards. Pairs share one divider on either axis
- * and remember the expanded extent of each card. Three-card arrangements:
- *   * 3 apps, 0 expanded: 3-column equal split (1/3 | 1/3 | 1/3) at 1.0x with two dividers.
- *   * 3 apps, 1 expanded: 2+1 T-stack (2 HALF on top row + 1 FULL on bottom row at ~0.908x).
- *   * 3 apps, 2 expanded: 2D canvas (2 FULL stacked on left + 1 HALF on right; focusing left zooms
- *     to ~0.920x with bottom & right peeks; focusing right zooms out to show all 3 live!).
- *   * 3 apps, 3 expanded: 3 FULL 2D canvas (2 on top + 1 on bottom; whichever is focused, the other
- *     two BOTH peek simultaneously for 1-tap switching!).
- * - Supports 4-finger Panoramic Overview without resizing any VirtualDisplay.
+ * Session state for up to three live cards in Open Canvas (全景虚拟屏).
+ *
+ * Defaults to the signature 3-slot 2D panoramic skeleton (panoramicTrio = true:
+ * Top-Left, Top-Right, Bottom) where every slot holds a full panoramic canvas
+ * and unoccupied slots render as interactive "+" cards, avoiding cramped equal splits
+ * on phones and giving an immediate panoramic posture on tablets as well.
+ *
+ * Users on wide screens (or 2-app phone stacked splits) can still manually switch to:
+ *   * 2-app pair splits (5:5 / 7:3 / 3:7 / single expanded / pure 2-full without bottom "+");
+ *   * 3-app tablet arrangements (3-column equal split, 2+1 T-stack, 2D Left-2-Right-1, 3-full).
  */
 final class OpenCanvasSession {
     static final int MAX_VISIBLE = 3;
+
     enum SplitRatio {
         LEFT_NARROW(.3f), EQUAL(.5f), LEFT_WIDE(.7f);
 
@@ -26,104 +29,217 @@ final class OpenCanvasSession {
     }
 
     private List<String> available = Collections.emptyList();
-    private final List<String> visible = new ArrayList<>(MAX_VISIBLE);
-    private final boolean[] expanded = new boolean[MAX_VISIBLE];
+    private final String[] slots = new String[MAX_VISIBLE];
+    private final boolean[] expanded = new boolean[]{true, true, true};
+    private boolean panoramicTrio = true;
     private int focusedSlot = 0;
     private boolean overview = false;
     private OpenCanvasPair pair = OpenCanvasPair.DEFAULT;
     private record Expansion(String target, String focus, String member) {}
     private Expansion expansion;
+    private List<String> visibleSnapshot = Collections.emptyList();
+    private OpenCanvasLayout restingLayout;
 
     void sync(List<String> orderedCardIds) {
         sync(orderedCardIds, null);
     }
 
-    // A picker replacement is registered before its first layout. Do not let the
-    // auto-fill pass turn it into an already-visible card (a swap).
-    void sync(List<String> orderedCardIds, String pendingReplacementId) {
+    // A picker replacement or explicit slot placement is registered before its first layout.
+    // Do not let the auto-fill pass turn it into an already-visible card prematurely.
+    void sync(List<String> orderedCardIds, String pendingPlacementId) {
         if (orderedCardIds == null) orderedCardIds = Collections.emptyList();
         if (available.equals(orderedCardIds)) {
-            clampFocus();
+            clampState();
             return;
         }
         String previousFocusedId = focusedCardId();
-        List<String> prevVisible = new ArrayList<>(visible);
-        boolean[] prevExpanded = expanded.clone();
+        List<String> prevVisible = collectOccupied();
+        int prevOccupiedCount = prevVisible.size();
         List<String> previouslyAvailable = available;
         available = new ArrayList<>(orderedCardIds);
-        visible.retainAll(available);
-        for (String cardId : available) {
-            if (visible.size() == MAX_VISIBLE) break;
-            if (!cardId.equals(pendingReplacementId) && !previouslyAvailable.contains(cardId) && !visible.contains(cardId)) {
-                visible.add(cardId);
-            }
-        }
-        if (visible.isEmpty() && !available.isEmpty()) {
-            for (String cardId : available) {
-                if (visible.size() == MAX_VISIBLE) break;
-                visible.add(cardId);
-            }
-        }
+
+        // Remove cards no longer present in workspace, preserving surviving cards' slot indices.
         for (int i = 0; i < MAX_VISIBLE; i++) {
-            if (i < visible.size()) {
-                int oldIdx = prevVisible.indexOf(visible.get(i));
-                expanded[i] = oldIdx >= 0 && oldIdx < MAX_VISIBLE && prevExpanded[oldIdx];
-            } else {
-                expanded[i] = false;
+            if (slots[i] != null && !available.contains(slots[i])) {
+                slots[i] = null;
+                if (!panoramicTrio) expanded[i] = false;
             }
         }
+        if (!panoramicTrio) {
+            packOccupiedSlots(previousFocusedId);
+        }
+
+        // Auto-fill newly added cards into empty slots.
+        for (String cardId : available) {
+            if (size() == MAX_VISIBLE) break;
+            if (!cardId.equals(pendingPlacementId)
+                    && !previouslyAvailable.contains(cardId)
+                    && indexOf(cardId) < 0) {
+                int empty = firstEmptySlot();
+                if (empty >= 0) {
+                    slots[empty] = cardId;
+                    expanded[empty] = panoramicTrio;
+                }
+            }
+        }
+
+        // Initial entry: if no slots are occupied yet, populate up to 3 cards from available.
+        if (size() == 0 && !available.isEmpty()) {
+            int filled = 0;
+            for (String cardId : available) {
+                if (filled == MAX_VISIBLE) break;
+                if (cardId.equals(pendingPlacementId)) continue;
+                slots[filled] = cardId;
+                expanded[filled] = true;
+                filled++;
+            }
+            if (filled > 0) {
+                panoramicTrio = true;
+                Arrays.fill(expanded, true);
+            }
+        }
+
+        int newOccupiedCount = size();
+        // Dropping below 2 apps restores the 3-slot panoramic skeleton with "+" placeholders.
+        // Growing from a 2-app non-trio pair to 3 apps enters the panoramic 3-slot pose rather than
+        // dropping into an unusable 3-way equal split.
+        if (newOccupiedCount < 2) {
+            panoramicTrio = true;
+            Arrays.fill(expanded, true);
+        } else if (!panoramicTrio && prevOccupiedCount == 2 && newOccupiedCount == MAX_VISIBLE) {
+            panoramicTrio = true;
+            Arrays.fill(expanded, true);
+        }
+
         if (previousFocusedId != null) {
-            int restored = visible.indexOf(previousFocusedId);
+            int restored = indexOf(previousFocusedId);
             if (restored >= 0) focusedSlot = restored;
         }
-        if (!prevVisible.equals(visible)) pair = OpenCanvasPair.DEFAULT.withAxis(pair.axis());
-        if (expansion != null && (size() < 2 || indexOf(expansion.target) < 0)) expansion = null;
-        clampFocus();
+        List<String> nextVisible = collectOccupied();
+        if (!prevVisible.equals(nextVisible)) pair = OpenCanvasPair.DEFAULT.withAxis(pair.axis());
+        if (expansion != null && (newOccupiedCount < 2 || indexOf(expansion.target) < 0)) expansion = null;
+        clampState();
+        invalidateVisibleSnapshot();
     }
 
     void clear() {
         available = Collections.emptyList();
-        visible.clear();
-        for (int i = 0; i < MAX_VISIBLE; i++) expanded[i] = false;
+        Arrays.fill(slots, null);
+        Arrays.fill(expanded, true);
+        panoramicTrio = true;
         focusedSlot = 0;
         overview = false;
         pair = OpenCanvasPair.DEFAULT;
         expansion = null;
+        restingLayout = null;
+        invalidateVisibleSnapshot();
     }
 
-    int size() { return visible.size(); }
+    /** Number of live occupied cards (0..3). */
+    int size() {
+        int count = 0;
+        for (int i = 0; i < MAX_VISIBLE; i++) {
+            if (slots[i] != null) count++;
+        }
+        return count;
+    }
 
-    int indexOf(String cardId) { return cardId == null ? -1 : visible.indexOf(cardId); }
+    /** True when showing the default 3-slot 2D panoramic skeleton (occupied + "+" empty slots). */
+    boolean isPanoramicTrio() { return panoramicTrio; }
 
-    private List<String> visibleSnapshot = Collections.emptyList();
+    /** True when explicitly in pure 2-app pair layout (without the 3rd "+" panoramic slot). */
+    boolean isPairMode() { return !panoramicTrio && size() == 2; }
 
+    /** Total visual slot count rendered by OpenCanvasLayout (always 3 in panoramicTrio, else size()). */
+    int displaySlotCount() { return panoramicTrio ? MAX_VISIBLE : size(); }
+
+    /** Card ID occupying visual slot {@code slot}, or {@code null} if empty ("+"). */
+    String cardAtSlot(int slot) {
+        return slot >= 0 && slot < displaySlotCount() ? slots[slot] : null;
+    }
+
+    boolean isSlotEmpty(int slot) {
+        return slot >= 0 && slot < displaySlotCount() && slots[slot] == null;
+    }
+
+    int firstEmptySlot() {
+        for (int i = 0; i < MAX_VISIBLE; i++) {
+            if (slots[i] == null) return i;
+        }
+        return -1;
+    }
+
+    /** Visual slot index of {@code cardId} (0..displaySlotCount()-1), or -1 if not visible. */
+    int indexOf(String cardId) {
+        if (cardId == null) return -1;
+        int limit = displaySlotCount();
+        for (int i = 0; i < limit; i++) {
+            if (cardId.equals(slots[i])) return i;
+        }
+        return -1;
+    }
+
+    /** Ordered list of currently visible live card IDs (never contains null). */
     List<String> visibleCardIds() {
-        if (!visible.equals(visibleSnapshot)) {
-            visibleSnapshot = Collections.unmodifiableList(new ArrayList<>(visible));
+        if (visibleSnapshot == null) {
+            visibleSnapshot = Collections.unmodifiableList(collectOccupied());
         }
         return visibleSnapshot;
     }
 
-    private OpenCanvasLayout restingLayout;
+    boolean[] occupiedSlotsSnapshot() {
+        int count = displaySlotCount();
+        boolean[] occ = new boolean[count];
+        for (int i = 0; i < count; i++) occ[i] = slots[i] != null;
+        return occ;
+    }
 
     OpenCanvasLayout layout(int width, int height, float density) {
+        enforceCompactPhone(OpenCanvasLayout.isCompactPhone(width, height, density));
         if (restingLayout == null || !restingLayout.matches(width, height, density, this)) {
-            restingLayout = new OpenCanvasLayout(width, height, density, size(), focusedSlot(),
-                    isOverview(), expanded, pair);
+            int count = displaySlotCount();
+            boolean[] exp = new boolean[count];
+            boolean[] occ = new boolean[count];
+            for (int i = 0; i < count; i++) {
+                exp[i] = panoramicTrio || expanded[i];
+                occ[i] = slots[i] != null;
+            }
+            restingLayout = new OpenCanvasLayout(width, height, density, count, focusedSlot(),
+                    isOverview(), exp, occ, panoramicTrio, pair);
         }
         return restingLayout;
     }
 
-    int focusedSlot() { return visible.isEmpty() ? -1 : focusedSlot; }
-
-    String focusedCardId() {
-        return focusedSlot >= 0 && focusedSlot < visible.size() ? visible.get(focusedSlot) : null;
+    /**
+     * When the viewport enters compact phone dimensions while holding 3 slots in a tablet-only
+     * narrow split (3-column, 2+1, or Left-2-Right-1), unify session state with the rendered
+     * 3-slot panoramic pose so menus, summaries, overview, and subsequent closes stay consistent.
+     */
+    boolean enforceCompactPhone(boolean compactPhone) {
+        if (!compactPhone || panoramicTrio || size() < MAX_VISIBLE) return false;
+        panoramicTrio = true;
+        Arrays.fill(expanded, true);
+        expansion = null;
+        clampState();
+        return true;
     }
 
-    boolean isOverview() { return overview && visible.size() >= 2; }
+    int focusedSlot() {
+        return displaySlotCount() == 0 ? -1 : focusedSlot;
+    }
+
+    String focusedCardId() {
+        return focusedSlot >= 0 && focusedSlot < displaySlotCount() ? slots[focusedSlot] : null;
+    }
+
+    boolean canOverview() {
+        return panoramicTrio ? size() >= 1 : size() >= 2;
+    }
+
+    boolean isOverview() { return overview && canOverview(); }
 
     boolean setOverview(boolean enabled) {
-        boolean next = enabled && visible.size() >= 2;
+        boolean next = enabled && canOverview();
         if (overview == next) return false;
         overview = next;
         return true;
@@ -132,19 +248,39 @@ final class OpenCanvasSession {
     boolean toggleOverview() { return setOverview(!isOverview()); }
 
     boolean isExpanded(int slot) {
-        return slot >= 0 && slot < visible.size() && expanded[slot];
+        if (slot < 0 || slot >= displaySlotCount()) return false;
+        return panoramicTrio || expanded[slot];
     }
 
     int expandedCount() {
+        if (panoramicTrio) return MAX_VISIBLE;
         int n = 0;
-        for (int i = 0; i < visible.size(); i++) if (expanded[i]) n++;
+        int limit = displaySlotCount();
+        for (int i = 0; i < limit; i++) if (expanded[i]) n++;
         return n;
     }
 
     boolean[] expandedSnapshot() {
-        boolean[] copy = new boolean[visible.size()];
-        for (int i = 0; i < copy.length; i++) copy[i] = expanded[i];
+        int count = displaySlotCount();
+        boolean[] copy = new boolean[count];
+        for (int i = 0; i < count; i++) copy[i] = panoramicTrio || expanded[i];
         return copy;
+    }
+
+    /** Switches back into the default 3-slot 2D panoramic skeleton (with "+" empty slots when < 3 apps). */
+    boolean enterPanoramicTrio() {
+        boolean changed = !panoramicTrio || overview;
+        for (int i = 0; i < MAX_VISIBLE; i++) {
+            if (!expanded[i]) {
+                expanded[i] = true;
+                changed = true;
+            }
+        }
+        panoramicTrio = true;
+        overview = false;
+        if (changed) expansion = null;
+        clampState();
+        return changed;
     }
 
     // Remember just the change made by the window menu. Never replay a list of
@@ -176,32 +312,61 @@ final class OpenCanvasSession {
     }
 
     boolean setExpanded(int slot, boolean value) {
-        if (slot < 0 || slot >= visible.size()) return false;
-        if (expanded[slot] == value) return false;
+        if (slot < 0 || slot >= displaySlotCount() || slots[slot] == null) return false;
+        if (panoramicTrio && value) return false;
+        if (!panoramicTrio && expanded[slot] == value) return false;
         expansion = null;
+        if (panoramicTrio && !value) {
+            if (size() < 2) return false;
+            String targetId = slots[slot];
+            String focusedId = focusedCardId();
+            panoramicTrio = false;
+            packOccupiedSlots(focusedId);
+            int count = size();
+            for (int i = 0; i < count; i++) expanded[i] = true;
+            for (int i = count; i < MAX_VISIBLE; i++) expanded[i] = false;
+            int packedTarget = indexOf(targetId);
+            if (packedTarget >= 0) expanded[packedTarget] = false;
+            overview = false;
+            clampState();
+            return true;
+        }
         expanded[slot] = value;
         if (value) {
             overview = false;
             focusedSlot = slot;
+            if (size() == MAX_VISIBLE && expandedCount() == MAX_VISIBLE) {
+                panoramicTrio = true;
+            }
         }
-        clampFocus();
+        clampState();
         return true;
     }
 
     boolean toggleExpanded(int slot) {
-        if (slot < 0 || slot >= visible.size()) return false;
-        return setExpanded(slot, !expanded[slot]);
+        if (slot < 0 || slot >= displaySlotCount() || slots[slot] == null) return false;
+        return setExpanded(slot, !isExpanded(slot));
     }
 
-    /** Preset: set exact expanded count (0..visible.size()), prioritizing focusedSlot first. */
+    /** Preset: set exact expanded count (0..size()), prioritizing focusedSlot first. */
     boolean applyExpandedCount(int targetCount) {
-        int count = visible.size();
+        int count = size();
         if (count < 2) return false;
         int clamped = Math.max(0, Math.min(count, targetCount));
-        boolean[] next = new boolean[count];
+        if (count == MAX_VISIBLE && clamped == MAX_VISIBLE) {
+            return enterPanoramicTrio();
+        }
+        String focusedId = focusedCardId();
+        boolean wasPanoramic = panoramicTrio;
+        boolean wasOverview = overview;
+        boolean[] prevExpanded = expanded.clone();
+        panoramicTrio = false;
+        packOccupiedSlots(focusedId);
+        int packedFocus = focusedSlot;
+        boolean[] next = new boolean[MAX_VISIBLE];
         int remaining = clamped;
-        if (remaining > 0 && focusedSlot >= 0 && focusedSlot < count) {
-            next[focusedSlot] = true;
+        if (remaining > 0 && packedFocus >= 0 && packedFocus < count) {
+            next[packedFocus] = true;
             remaining--;
         }
         for (int i = 0; i < count && remaining > 0; i++) {
@@ -210,8 +375,8 @@ final class OpenCanvasSession {
                 remaining--;
             }
         }
-        boolean changed = false;
-        for (int i = 0; i < count; i++) {
+        boolean changed = wasPanoramic || wasOverview;
+        for (int i = 0; i < MAX_VISIBLE; i++) {
             if (expanded[i] != next[i]) {
                 expanded[i] = next[i];
                 changed = true;
@@ -221,23 +386,36 @@ final class OpenCanvasSession {
             pair = pair.at(.5f);
             changed = true;
         }
-        if (overview) {
-            overview = false;
-            changed = true;
-        }
+        overview = false;
         if (changed) expansion = null;
-        clampFocus();
-        return changed;
+        clampState();
+        return changed || !Arrays.equals(prevExpanded, expanded);
     }
 
-    boolean expandAll() { return applyExpandedCount(visible.size()); }
+    boolean expandAll() {
+        return size() == MAX_VISIBLE ? enterPanoramicTrio() : applyExpandedCount(size());
+    }
 
     boolean shrinkAll() { return applyExpandedCount(0); }
 
     OpenCanvasPair pair() { return pair; }
 
     boolean setPairAxis(OpenCanvasPair.Axis axis) {
-        if (size() != 2 || axis == null || pair.axis() == axis) return false;
+        if (size() != 2 || axis == null) return false;
+        if (panoramicTrio) {
+            String focusedId = focusedCardId();
+            panoramicTrio = false;
+            packOccupiedSlots(focusedId);
+            expanded[0] = false;
+            expanded[1] = false;
+            expanded[2] = false;
+            pair = pair.withAxis(axis);
+            overview = false;
+            expansion = null;
+            clampState();
+            return true;
+        }
+        if (pair.axis() == axis) return false;
         pair = pair.withAxis(axis);
         overview = false;
         return true;
@@ -251,9 +429,19 @@ final class OpenCanvasSession {
     boolean setDividerPosition(float position) {
         if (size() != 2 || !Float.isFinite(position)) return false;
         position = Math.max(OpenCanvasPair.MIN_PEEK, Math.min(1f - OpenCanvasPair.MIN_PEEK, position));
+        boolean exitedTrio = false;
+        if (panoramicTrio) {
+            String focusedId = focusedCardId();
+            panoramicTrio = false;
+            packOccupiedSlots(focusedId);
+            expanded[0] = false;
+            expanded[1] = false;
+            expanded[2] = false;
+            exitedTrio = true;
+        }
         OpenCanvasPair next = pair.at(position);
         int large = position > OpenCanvasPair.MAX_SPLIT ? 0 : position < OpenCanvasPair.MIN_SPLIT ? 1 : -1;
-        boolean changed = overview || !next.equals(pair);
+        boolean changed = exitedTrio || overview || !next.equals(pair);
         if (large < 0) {
             changed |= expanded[0] || expanded[1];
             expanded[0] = expanded[1] = false;
@@ -267,11 +455,18 @@ final class OpenCanvasSession {
             overview = false;
             expansion = null;
         }
+        clampState();
         return changed;
     }
 
     String layoutSummary() {
-        int count = visible.size();
+        int count = size();
+        if (panoramicTrio) {
+            if (count == 0) return "全景空画布";
+            if (count == 1) return "全景三格（1/3）";
+            if (count == 2) return "全景三格（2/3）";
+            return "三大窗全景";
+        }
         if (count <= 1) return "单窗全景";
         int expCount = expandedCount();
         if (count == 2) {
@@ -298,15 +493,16 @@ final class OpenCanvasSession {
     }
 
     boolean acceptsDrop(String sourceId, String targetId) {
-        return CardPlacement.acceptsDrop(visible, MAX_VISIBLE, sourceId, targetId);
+        return CardPlacement.acceptsDrop(visibleCardIds(), MAX_VISIBLE, sourceId, targetId);
     }
 
     boolean needsReplacementTarget(String cardId) {
-        return CardPlacement.needsTarget(visible, MAX_VISIBLE, cardId);
+        return CardPlacement.needsTarget(visibleCardIds(), MAX_VISIBLE, cardId);
     }
 
     boolean focusSlot(int slot) {
-        if (slot < 0 || slot >= visible.size()) return false;
+        if (slot < 0 || slot >= displaySlotCount()) return false;
+        if (size() > 0 && slots[slot] == null) return false;
         boolean changed = focusedSlot != slot;
         focusedSlot = slot;
         return changed;
@@ -318,59 +514,142 @@ final class OpenCanvasSession {
     }
 
     boolean selectFromOverview(int slot) {
-        if (slot < 0 || slot >= visible.size()) return false;
+        if (slot < 0 || slot >= displaySlotCount() || slots[slot] == null) return false;
         boolean wasOverview = overview;
         overview = false;
         boolean focusChanged = focusSlot(slot);
         return wasOverview || focusChanged;
     }
 
+    /** Returns the adjacent occupied slot in {@code direction} (+1 or -1), or -1 if none. */
+    int stepOccupiedSlot(int direction) {
+        if (size() < 2 || direction == 0) return -1;
+        int limit = displaySlotCount();
+        int step = direction > 0 ? 1 : -1;
+        for (int i = focusedSlot + step; i >= 0 && i < limit; i += step) {
+            if (slots[i] != null) return i;
+        }
+        return -1;
+    }
+
     boolean cycleFocus(boolean reverse) {
-        int count = visible.size();
-        if (count < 2) return false;
-        int next = (focusedSlot + (reverse ? count - 1 : 1)) % count;
+        if (size() < 2) return false;
+        int limit = displaySlotCount();
+        int step = reverse ? limit - 1 : 1;
+        for (int offset = 1; offset < limit; offset++) {
+            int candidate = (focusedSlot + offset * step) % limit;
+            if (slots[candidate] != null) {
+                overview = false;
+                return focusSlot(candidate);
+            }
+        }
+        return false;
+    }
+
+    /** Places {@code cardId} directly into visual slot {@code targetSlot} (empty or occupied). */
+    boolean placeInSlot(String cardId, int targetSlot) {
+        if (cardId == null || !available.contains(cardId)
+                || targetSlot < 0 || targetSlot >= displaySlotCount()) {
+            return false;
+        }
+        int existing = indexOf(cardId);
+        if (existing == targetSlot) {
+            overview = false;
+            focusedSlot = targetSlot;
+            return false;
+        }
+        if (existing >= 0) {
+            boolean swapped = swapSlots(existing, targetSlot);
+            overview = false;
+            focusedSlot = targetSlot;
+            return swapped;
+        }
+        boolean wasPair = !panoramicTrio && size() == 2;
+        slots[targetSlot] = cardId;
+        if (panoramicTrio || (wasPair && size() == MAX_VISIBLE)) {
+            panoramicTrio = true;
+            Arrays.fill(expanded, true);
+        }
         overview = false;
-        return focusSlot(next);
+        expansion = null;
+        focusedSlot = targetSlot;
+        clampState();
+        invalidateVisibleSnapshot();
+        return true;
     }
 
     boolean reveal(String cardId, String preferredId) {
-        String fallback = indexOf(preferredId) >= 0 ? preferredId : focusedCardId();
-        return select(CardPlacement.select(visible, MAX_VISIBLE, cardId, fallback, false));
+        if (cardId == null || !available.contains(cardId)) return false;
+        int existing = indexOf(cardId);
+        if (existing >= 0) {
+            overview = false;
+            focusedSlot = existing;
+            return false;
+        }
+        int empty = firstEmptySlot();
+        if (empty >= 0) {
+            boolean wasPair = !panoramicTrio && size() == 2;
+            slots[empty] = cardId;
+            if (panoramicTrio || (wasPair && size() == MAX_VISIBLE)) {
+                panoramicTrio = true;
+                Arrays.fill(expanded, true);
+            } else {
+                expanded[empty] = false;
+            }
+            overview = false;
+            expansion = null;
+            focusedSlot = empty;
+            pair = OpenCanvasPair.DEFAULT.withAxis(pair.axis());
+            clampState();
+            invalidateVisibleSnapshot();
+            return true;
+        }
+        int target = indexOf(preferredId);
+        if (target < 0) target = focusedSlot;
+        return target >= 0 && target < displaySlotCount() && replaceSlot(cardId, slots[target]);
     }
 
     boolean replaceSlot(String cardId, String targetCardId) {
-        return select(CardPlacement.select(visible, MAX_VISIBLE, cardId, targetCardId, true));
-    }
-
-    private boolean select(CardPlacement placement) {
-        if (placement == null) return false;
-        if (placement.action() == CardPlacement.Action.SWAP) {
-            if (!swapSlots(indexOf(placement.source()), indexOf(placement.target()))) return false;
-        } else if (!placement.apply(available, visible, MAX_VISIBLE)) {
+        if (cardId == null || targetCardId == null || !available.contains(cardId)) return false;
+        int targetSlot = indexOf(targetCardId);
+        if (targetSlot < 0) return false;
+        int sourceSlot = indexOf(cardId);
+        if (sourceSlot == targetSlot) {
+            overview = false;
+            focusedSlot = targetSlot;
             return false;
         }
-        overview = false;
-        focusedSlot = indexOf(placement.source());
-        if (placement.action() != CardPlacement.Action.FOCUS) expansion = null;
-        if (placement.action() == CardPlacement.Action.APPEND) {
-            expanded[focusedSlot] = false;
-            pair = OpenCanvasPair.DEFAULT.withAxis(pair.axis());
+        if (sourceSlot >= 0) {
+            boolean swapped = swapSlots(sourceSlot, targetSlot);
+            overview = false;
+            focusedSlot = targetSlot;
+            return swapped;
         }
-        return placement.action() != CardPlacement.Action.FOCUS;
+        slots[targetSlot] = cardId;
+        overview = false;
+        expansion = null;
+        focusedSlot = targetSlot;
+        clampState();
+        invalidateVisibleSnapshot();
+        return true;
     }
 
     boolean swapSlots(int firstSlot, int secondSlot) {
-        if (firstSlot < 0 || secondSlot < 0 || firstSlot >= visible.size()
-                || secondSlot >= visible.size() || firstSlot == secondSlot) {
+        int limit = displaySlotCount();
+        if (firstSlot < 0 || secondSlot < 0 || firstSlot >= limit
+                || secondSlot >= limit || firstSlot == secondSlot) {
             return false;
         }
+        if (slots[firstSlot] == null && slots[secondSlot] == null) return false;
         expansion = null;
-        Collections.swap(visible, firstSlot, secondSlot);
-        // In 2-app mode, preserve each app's own expanded size as it moves left <-> right (matches OPPO 14c).
-        // In 3-app 2D topologies (1-expanded / 2-expanded), slot geometry is grouped by expanded[],
-        // so keeping expanded[] anchored to the slot lets dragging a window onto a different-sized slot
-        // genuinely swap their visual positions!
-        if (visible.size() == 2) {
+        String tmpCard = slots[firstSlot];
+        slots[firstSlot] = slots[secondSlot];
+        slots[secondSlot] = tmpCard;
+
+        // In 2-app non-trio mode, preserve each app's own expanded size as it moves left <-> right (OPPO 14c).
+        // In 3-app 2D topologies (panoramicTrio or 1/2-expanded), expanded[] stays anchored to the slot so
+        // dragging a window onto a different slot genuinely moves it into that slot's geometry!
+        if (isPairMode()) {
             pair = pair.swapped();
             boolean tmp = expanded[firstSlot];
             expanded[firstSlot] = expanded[secondSlot];
@@ -378,24 +657,73 @@ final class OpenCanvasSession {
         }
         if (focusedSlot == firstSlot) focusedSlot = secondSlot;
         else if (focusedSlot == secondSlot) focusedSlot = firstSlot;
-        clampFocus();
+        clampState();
+        invalidateVisibleSnapshot();
         return true;
     }
 
     boolean swapWithNeighbor(int slot) {
-        if (visible.size() < 2 || slot < 0 || slot >= visible.size()) return false;
-        int neighbor = slot + 1 < visible.size() ? slot + 1 : slot - 1;
-        return swapSlots(slot, neighbor);
+        int limit = displaySlotCount();
+        if (size() < 2 || slot < 0 || slot >= limit || slots[slot] == null) return false;
+        // Prefer swapping with another occupied slot so "与邻窗交换位置" always trades with a live app.
+        for (int offset = 1; offset < limit; offset++) {
+            int next = (slot + offset) % limit;
+            if (slots[next] != null) return swapSlots(slot, next);
+        }
+        return false;
     }
 
-    private void clampFocus() {
-        if (visible.isEmpty()) {
+    private void packOccupiedSlots(String preferredFocusId) {
+        String[] packed = new String[MAX_VISIBLE];
+        boolean[] packedExp = new boolean[MAX_VISIBLE];
+        int write = 0;
+        for (int i = 0; i < MAX_VISIBLE; i++) {
+            if (slots[i] != null) {
+                packed[write] = slots[i];
+                packedExp[write] = expanded[i];
+                write++;
+            }
+        }
+        System.arraycopy(packed, 0, slots, 0, MAX_VISIBLE);
+        System.arraycopy(packedExp, 0, expanded, 0, MAX_VISIBLE);
+        if (preferredFocusId != null) {
+            int idx = indexOf(preferredFocusId);
+            if (idx >= 0) focusedSlot = idx;
+        }
+        invalidateVisibleSnapshot();
+    }
+
+    private List<String> collectOccupied() {
+        List<String> list = new ArrayList<>(MAX_VISIBLE);
+        for (int i = 0; i < MAX_VISIBLE; i++) {
+            if (slots[i] != null) list.add(slots[i]);
+        }
+        return list;
+    }
+
+    private void invalidateVisibleSnapshot() {
+        visibleSnapshot = null;
+    }
+
+    private void clampState() {
+        int limit = displaySlotCount();
+        if (limit == 0) {
             focusedSlot = 0;
             overview = false;
             return;
         }
         if (focusedSlot < 0) focusedSlot = 0;
-        if (focusedSlot >= visible.size()) focusedSlot = visible.size() - 1;
-        if (visible.size() < 2) overview = false;
+        if (focusedSlot >= limit) focusedSlot = limit - 1;
+        if (size() > 0 && slots[focusedSlot] == null) {
+            for (int i = 0; i < limit; i++) {
+                if (slots[i] != null) {
+                    focusedSlot = i;
+                    break;
+                }
+            }
+        } else if (size() == 0) {
+            focusedSlot = 0;
+        }
+        if (!canOverview()) overview = false;
     }
 }

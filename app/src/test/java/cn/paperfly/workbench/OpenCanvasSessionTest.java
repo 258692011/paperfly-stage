@@ -40,7 +40,7 @@ public final class OpenCanvasSessionTest {
     @Test public void restoreOnlyUndoesTheMenuExpansionAndRespectsMoreRecentEdits() {
         OpenCanvasSession s = new OpenCanvasSession();
         s.sync(Arrays.asList("a", "b", "c", "d"));
-        s.setExpanded(0, true);
+        s.applyExpandedCount(1);
         assertTrue(s.expandTemporarily("c", null));
         s.sync(Arrays.asList("a", "c", "d"));
         assertTrue(s.restoreExpansion());
@@ -65,14 +65,19 @@ public final class OpenCanvasSessionTest {
     }
 
     @Test
-    public void syncPopulatesUpToThreeSlotsAndPreservesExpandedState() {
+    public void syncPopulatesUpToThreeSlotsInPanoramicPoseAndPreservesManualExpandedState() {
         OpenCanvasSession session = new OpenCanvasSession();
         session.sync(Arrays.asList("a", "b", "c", "d"));
         assertEquals(Arrays.asList("a", "b", "c"), session.visibleCardIds());
         assertEquals(0, session.focusedSlot());
+        assertTrue(session.isPanoramicTrio());
+        assertEquals(3, session.expandedCount());
+        assertEquals("三大窗全景", session.layoutSummary());
+
+        // Switching to manual 3-column and expanding slot 1 forms 2+1 T-stack.
+        assertTrue(session.shrinkAll());
         assertEquals(0, session.expandedCount());
         assertEquals("三列并排", session.layoutSummary());
-
         assertTrue(session.setExpanded(1, true));
         assertTrue(session.isExpanded(1));
         assertEquals(1, session.focusedSlot());
@@ -91,6 +96,11 @@ public final class OpenCanvasSessionTest {
     public void presetsAndCustomSplitSurviveExpansion() {
         OpenCanvasSession session = new OpenCanvasSession();
         session.sync(Arrays.asList("a", "b"));
+        assertTrue(session.isPanoramicTrio());
+        assertEquals("全景三格（2/3）", session.layoutSummary());
+
+        assertTrue(session.setSplitRatio(OpenCanvasSession.SplitRatio.EQUAL));
+        assertFalse(session.isPanoramicTrio());
         assertEquals(OpenCanvasSession.SplitRatio.EQUAL.fraction, session.pair().split(), .0001f);
         assertEquals("5:5 等分", session.layoutSummary());
 
@@ -202,7 +212,7 @@ public final class OpenCanvasSessionTest {
     public void swapSlotsPreservesSizeInTwoAppAndSwapsPositionsInThreeApp2D() {
         OpenCanvasSession two = new OpenCanvasSession();
         two.sync(Arrays.asList("a", "b"));
-        two.setExpanded(0, true);
+        two.applyExpandedCount(1);
         assertTrue(two.swapSlots(0, 1));
         assertEquals(Arrays.asList("b", "a"), two.visibleCardIds());
         assertFalse(two.isExpanded(0));
@@ -211,7 +221,7 @@ public final class OpenCanvasSessionTest {
 
         OpenCanvasSession three = new OpenCanvasSession();
         three.sync(Arrays.asList("a", "b", "c"));
-        three.setExpanded(0, true);
+        three.applyExpandedCount(1);
         assertTrue(three.swapSlots(0, 2));
         assertEquals(Arrays.asList("c", "b", "a"), three.visibleCardIds());
         // In 3-app 2D mode, slot 0 stays the expanded slot so "c" genuinely moves into the expanded position!
@@ -221,10 +231,18 @@ public final class OpenCanvasSessionTest {
     }
 
     @Test
-    public void overviewRequiresAtLeastTwoWindowsAndClearsOnSelect() {
+    public void overviewSupportsSingleAppInPanoramicTrioAndClearsOnSelect() {
         OpenCanvasSession session = new OpenCanvasSession();
-        session.sync(Collections.singletonList("a"));
         assertFalse(session.setOverview(true));
+
+        session.sync(Collections.singletonList("a"));
+        assertTrue(session.canOverview());
+        assertTrue(session.setOverview(true));
+        assertTrue(session.isOverview());
+        assertFalse(session.selectFromOverview(1)); // empty "+" slot cannot be focused
+        assertTrue(session.selectFromOverview(0));
+        assertFalse(session.isOverview());
+        assertEquals(0, session.focusedSlot());
 
         session.sync(Arrays.asList("a", "b"));
         assertTrue(session.setOverview(true));
@@ -239,7 +257,7 @@ public final class OpenCanvasSessionTest {
             OpenCanvasSession s=new OpenCanvasSession();
             java.util.List<String> ids=new java.util.ArrayList<>(Arrays.asList("A","B","D").subList(0,count));
             s.sync(ids);
-            if(count>1)s.setExpanded(0,true);
+            if(count>1)s.applyExpandedCount(1);
             ids.add("C");
             s.sync(ids,"C");
             s.sync(ids);
@@ -248,7 +266,7 @@ public final class OpenCanvasSessionTest {
             assertEquals(count,s.size());
             assertEquals(-1,s.indexOf("A"));
             assertEquals(0,s.indexOf("C"));
-            assertEquals(count>1,s.isExpanded(0));
+            assertTrue(s.isExpanded(0));
             assertTrue(s.acceptsInput("C"));
             assertFalse(s.acceptsInput("A"));
         }
@@ -268,11 +286,136 @@ public final class OpenCanvasSessionTest {
         assertTrue(s.acceptsInput("B"));
         s.swapSlots(0,2);
         assertTrue(s.acceptsInput("B"));
+        s.shrinkAll();
         s.setExpanded(1,true);
         assertFalse(s.acceptsInput("B"));
         assertTrue(s.acceptsInput("C"));
         s.setOverview(true);
         assertFalse(s.acceptsInput("C"));
+    }
+
+    @Test public void defaultPanoramicSkeletonTracksEmptySlotsAndDirectPlacement() {
+        OpenCanvasSession s = new OpenCanvasSession();
+        assertTrue(s.isPanoramicTrio());
+        assertEquals(3, s.displaySlotCount());
+        assertEquals(0, s.size());
+        assertEquals("全景空画布", s.layoutSummary());
+        assertTrue(s.isSlotEmpty(0) && s.isSlotEmpty(1) && s.isSlotEmpty(2));
+
+        s.sync(Collections.singletonList("a"));
+        assertEquals(1, s.size());
+        assertEquals("a", s.cardAtSlot(0));
+        assertNull(s.cardAtSlot(1));
+        assertNull(s.cardAtSlot(2));
+        assertEquals("全景三格（1/3）", s.layoutSummary());
+
+        // Tapping bottom "+" (slot 2) places "b" directly into slot 2 without shifting slot 0.
+        s.sync(Arrays.asList("a", "b"), "b");
+        assertTrue(s.placeInSlot("b", 2));
+        assertEquals(2, s.size());
+        assertEquals("a", s.cardAtSlot(0));
+        assertNull(s.cardAtSlot(1));
+        assertEquals("b", s.cardAtSlot(2));
+        assertEquals(2, s.indexOf("b"));
+        assertEquals(2, s.focusedSlot());
+        assertEquals("全景三格（2/3）", s.layoutSummary());
+
+        // Empty slot 1 cannot be focused and is skipped by focus cycling / wheel stepping.
+        assertFalse(s.focusSlot(1));
+        assertEquals(0, s.stepOccupiedSlot(-1));
+        assertEquals(-1, s.stepOccupiedSlot(1));
+        assertTrue(s.cycleFocus(false));
+        assertEquals(0, s.focusedSlot());
+        assertEquals(2, s.stepOccupiedSlot(1));
+
+        // Tapping right "+" (slot 1) fills the 3rd slot.
+        s.sync(Arrays.asList("a", "b", "c"), "c");
+        assertTrue(s.placeInSlot("c", 1));
+        assertEquals(3, s.size());
+        assertEquals("c", s.cardAtSlot(1));
+        assertEquals("三大窗全景", s.layoutSummary());
+
+        // Closing slot 1 leaves slot 0 ("a") and slot 2 ("b") anchored in place.
+        s.sync(Arrays.asList("a", "b"));
+        assertEquals("a", s.cardAtSlot(0));
+        assertNull(s.cardAtSlot(1));
+        assertEquals("b", s.cardAtSlot(2));
+        assertEquals(0, s.focusedSlot());
+    }
+
+    @Test public void swappingCardIntoEmptySlotAndGrowingFromPairRestoresPanoramicPose() {
+        OpenCanvasSession s = new OpenCanvasSession();
+        s.sync(Collections.singletonList("a"));
+        assertTrue(s.swapSlots(0, 1));
+        assertNull(s.cardAtSlot(0));
+        assertEquals("a", s.cardAtSlot(1));
+        assertEquals(1, s.focusedSlot());
+
+        // Switch 2 apps to manual 5:5 split, then adding a 3rd app enters panoramic trio (never 3 equal strips).
+        s.sync(Arrays.asList("a", "b"));
+        assertTrue(s.setSplitRatio(OpenCanvasSession.SplitRatio.EQUAL));
+        assertTrue(s.isPairMode());
+        s.sync(Arrays.asList("a", "b", "c"));
+        assertTrue(s.isPanoramicTrio());
+        assertEquals(3, s.expandedCount());
+        assertEquals("三大窗全景", s.layoutSummary());
+
+        // Dropping back to 1 app from a manual 2-app pair restores the panoramic 3-slot skeleton.
+        s.sync(Arrays.asList("a", "b"));
+        assertTrue(s.setSplitRatio(OpenCanvasSession.SplitRatio.EQUAL));
+        assertTrue(s.isPairMode());
+        s.sync(Collections.singletonList("a"));
+        assertTrue(s.isPanoramicTrio());
+        assertEquals(3, s.displaySlotCount());
+        assertEquals("全景三格（1/3）", s.layoutSummary());
+    }
+
+    @Test public void enterPanoramicTrioReturnsFromManualLayoutsCleanly() {
+        OpenCanvasSession s = new OpenCanvasSession();
+        s.sync(Arrays.asList("a", "b"));
+        assertTrue(s.setSplitRatio(OpenCanvasSession.SplitRatio.LEFT_WIDE));
+        assertFalse(s.isPanoramicTrio());
+        assertTrue(s.enterPanoramicTrio());
+        assertTrue(s.isPanoramicTrio());
+        assertEquals(3, s.displaySlotCount());
+        assertTrue(s.isSlotEmpty(2));
+
+        s.sync(Arrays.asList("a", "b", "c"));
+        assertTrue(s.shrinkAll());
+        assertFalse(s.isPanoramicTrio());
+        assertEquals("三列并排", s.layoutSummary());
+        assertTrue(s.enterPanoramicTrio());
+        assertTrue(s.isPanoramicTrio());
+        assertEquals("三大窗全景", s.layoutSummary());
+    }
+
+    @Test public void batchAddFromEmptyCanvasKeepsPrimaryAtTappedSlot() {
+        // Batch-adding A, B after tapping Slot 0 on an empty canvas keeps A in Slot 0 and B in Slot 1.
+        OpenCanvasSession s0 = new OpenCanvasSession();
+        s0.sync(Collections.singletonList("a"), "a");
+        s0.sync(Arrays.asList("a", "b"), "b");
+        assertEquals(0, s0.indexOf("a"));
+        assertEquals(-1, s0.indexOf("b"));
+        assertFalse(s0.placeInSlot("a", 0)); // already at target slot 0, stays in place
+        int empty0 = s0.firstEmptySlot();
+        assertEquals(1, empty0);
+        assertTrue(s0.placeInSlot("b", empty0));
+        assertEquals("a", s0.cardAtSlot(0));
+        assertEquals("b", s0.cardAtSlot(1));
+        assertNull(s0.cardAtSlot(2));
+
+        // Batch-adding A, B after tapping Slot 2 on an empty canvas moves A to Slot 2 and puts B in Slot 0.
+        OpenCanvasSession s2 = new OpenCanvasSession();
+        s2.sync(Collections.singletonList("a"), "a");
+        s2.sync(Arrays.asList("a", "b"), "b");
+        assertTrue(s2.isSlotEmpty(2));
+        assertTrue(s2.placeInSlot("a", 2));
+        int empty2 = s2.firstEmptySlot();
+        assertEquals(0, empty2);
+        assertTrue(s2.placeInSlot("b", empty2));
+        assertEquals("b", s2.cardAtSlot(0));
+        assertNull(s2.cardAtSlot(1));
+        assertEquals("a", s2.cardAtSlot(2));
     }
 
     @Test public void cachedGeometryTracksViewportAndSessionState() {
