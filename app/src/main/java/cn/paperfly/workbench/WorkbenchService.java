@@ -38,6 +38,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     private static final Pattern USER = Pattern.compile("\\buserId=(\\d+)\\b");
     private static final Pattern RECT = Pattern.compile(
             "\\bbounds=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]");
+    private final TrackpadGestureGuard trackpadGuard;
     private final Context gestureContext;
     private final Object gestureLock = new Object();
     private DesktopGestureMonitor gestures;
@@ -56,6 +57,8 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     WorkbenchService(int ownerUid, Context serviceContext, boolean legacyWindows) {
         this.ownerUid = ownerUid;
         gestureContext = legacyWindows ? serviceContext : null;
+        trackpadGuard = gestureContext != null && ownerUid < 100000 && android.os.Process.myUid() == 2000
+                ? new TrackpadGestureGuard(gestureContext, this) : null;
         // Physical-window commands and recovery journals belong to the standalone ADB helper.
         stageEngine = legacyWindows ? new StageEngine() : null;
         recentTasks = new RecentTaskAccess(serviceContext,ownerUid);
@@ -174,8 +177,17 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         }
     };
 
-    synchronized void recoverLocal() { if (stageEngine != null) stageEngine.recover(); }
+    @Override public int trackpadGestures(int displayId, IBinder token) {
+        checkCaller();
+        return trackpadGuard == null ? ThreeFingerLease.UNAVAILABLE : trackpadGuard.request(displayId, token);
+    }
+
+    synchronized void recoverLocal() {
+        if (trackpadGuard != null) trackpadGuard.recover();
+        if (stageEngine != null) stageEngine.recover();
+    }
     synchronized void cleanupLocal() {
+        if (trackpadGuard != null) trackpadGuard.release();
         LiveStageCleanup.cleanupTerminal(Build.VERSION.SDK_INT, cleanupBackend);
     }
     private void detachSession() {
@@ -184,6 +196,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         liveEngine.setScreenOnListener(null);
         session = null;
         sessionDeath = null;
+        if (trackpadGuard != null) trackpadGuard.release();
     }
     private void attachSession(IBinder token) throws RemoteException {
         if (token == null) throw new SecurityException("Missing stage session");
@@ -418,7 +431,10 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         checkCaller();
         if (token == null || !token.equals(session)) return "会话已结束";
         long identity = Binder.clearCallingIdentity();
-        try { return LiveStageCleanup.closeSession(cleanupBackend); }
+        try {
+            if (trackpadGuard != null) trackpadGuard.release();
+            return LiveStageCleanup.closeSession(cleanupBackend);
+        }
         finally { Binder.restoreCallingIdentity(identity); }
     }
 
@@ -595,6 +611,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         checkCaller();
         if (token == null || (session != null && !token.equals(session)))
             throw new SecurityException("工作台会话已结束");
+        if (!presented && trackpadGuard != null) trackpadGuard.release();
         if (session == null) {
             Bundle result = new Bundle();
             result.putBoolean("success", true);

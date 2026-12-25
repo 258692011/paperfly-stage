@@ -55,5 +55,7 @@ interface IWorkbenchService {
     boolean setGlobalPinchGesture(boolean three, boolean corner, boolean globalCorner, IBinder owner) = 47;
     String takeGestureEntry(String ticket, IBinder owner) = 48;
     Bundle inspectLiveContent(int displayId, String windowId, int x, int y, IBinder session) = 49;
+    // -1 inspects, 0 releases, a positive ID requests a temporary pause for an external touchpad.
+    int trackpadGestures(int displayId, IBinder session) = 50;
     void destroy() = 16777114;
 }

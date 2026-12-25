@@ -15,6 +15,7 @@ public class TrackpadPreferencesTest {
         assertSame(Preset.MAC, config.preset);
         assertFalse(config.tutorialSeen);
         assertFalse(config.pure);
+        assertFalse(config.dragPriority);
         assertSame(Action.NEXT, config.action(SwipeDirection.LEFT));
         assertSame(Action.PREVIOUS, config.action(SwipeDirection.RIGHT));
         assertSame(Action.FULLSCREEN, config.action(SwipeDirection.UP));
@@ -38,11 +39,33 @@ public class TrackpadPreferencesTest {
         assertFalse(original.pure);
     }
 
+    @Test public void migrationNeverGrantsConsentAndChangesPreserveTheExplicitChoice() throws Exception {
+        TrackpadConfig chosen = TrackpadConfig.DEFAULT.with(Option.DRAG_PRIORITY, true)
+                .withPreset(Preset.CLASSIC).withAction(SwipeDirection.UP, Action.BACK).with(Option.PURE, true);
+        JSONObject raw = new JSONObject(TrackpadPreferences.encode(chosen));
+        assertTrue(TrackpadPreferences.decode(raw.toString()).dragPriority);
+        raw.put("version", 1);
+        assertFalse(TrackpadPreferences.decode(raw.toString()).dragPriority);
+        raw.remove("dragPriority");
+        TrackpadConfig legacy = TrackpadPreferences.decode(raw.toString());
+        assertFalse(legacy.dragPriority);
+        assertTrue(legacy.pure);
+        assertSame(Preset.CLASSIC, legacy.preset);
+        assertSame(Action.BACK, legacy.action(SwipeDirection.UP));
+        JSONObject migrated = new JSONObject(TrackpadPreferences.encode(legacy));
+        assertEquals(2, migrated.getInt("version"));
+        assertFalse(migrated.getBoolean("dragPriority"));
+        assertFalse(TrackpadPreferences.decode(TrackpadPreferences.encode(
+                chosen.with(Option.DRAG_PRIORITY, false))).dragPriority);
+    }
+
     @Test public void damagedAndFutureValuesCannotBecomeWritableDefaults() throws Exception {
         String encoded = TrackpadPreferences.encode(TrackpadConfig.DEFAULT);
         assertNull(TrackpadPreferences.decode("{"));
         assertNull(TrackpadPreferences.decode("{}"));
-        assertNull(TrackpadPreferences.decode(new JSONObject(encoded).put("version", 2).toString()));
+        assertNull(TrackpadPreferences.decode(new JSONObject(encoded).put("version", 3).toString()));
+        assertNull(TrackpadPreferences.decode(new JSONObject(encoded).put("dragPriority", "true").toString()));
+        assertNull(TrackpadPreferences.decode(new JSONObject(encoded).put("dragPriority", (Object)null).toString()));
         assertNull(TrackpadPreferences.decode(new JSONObject(encoded).put("pure", "false").toString()));
         assertNull(TrackpadPreferences.decode(new JSONObject(encoded).put("LEFT", "FUTURE").toString()));
     }

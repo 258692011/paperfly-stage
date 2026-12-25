@@ -19,13 +19,14 @@ final class TrackpadPanel {
     private final Context context;
     private final Consumer<TrackpadConfig> apply;
     private final TextView description;
+    private final LinearLayout priorityRow;
     private final TextView[] presets = new TextView[Preset.values().length];
     private final TextView[] directions = new TextView[SwipeDirection.values().length];
     private final TextView[] actions = new TextView[Action.values().length];
     private SwipeDirection selected = SwipeDirection.LEFT;
     private TrackpadConfig config;
 
-    TrackpadPanel(Activity activity, TrackpadConfig initial, boolean conflict,
+    TrackpadPanel(Activity activity, TrackpadConfig initial, boolean conflict, boolean canPause,
                   Consumer<TrackpadConfig> apply, Runnable tutorial, Runnable back) {
         config = initial;
         this.apply = apply;
@@ -39,9 +40,17 @@ final class TrackpadPanel {
         }
         description = note(mode, WorkbenchUi.MUTED_READABLE);
         description.setMinLines(2);
-        TextView warning = note(mode, conflict ? 0xffffce91 : WorkbenchUi.MUTED_READABLE);
-        warning.setText((conflict ? "检测到系统三指快捷手势。" : "若三指操作被系统拦截，")
-                + "可选「系统兼容」，或在系统设置中搜索「三指」调整快捷手势。");
+        priorityRow = WorkbenchUi.column(context);
+        mode.addView(priorityRow);
+        if (canPause || config.dragPriority) {
+            toggle(priorityRow, "三指拖移优先", "使用外屏触控板时暂停手机的全部三指快捷手势，离开后恢复",
+                    Option.DRAG_PRIORITY, config.dragPriority, true);
+        }
+        if (!canPause) {
+            TextView warning = note(priorityRow, conflict ? 0xffffce91 : WorkbenchUi.MUTED_READABLE);
+            warning.setText((conflict ? "检测到系统三指快捷手势，当前无法自动暂停。" : "若三指操作被系统拦截，")
+                    + "可用单指双击，第二下按住拖移。");
+        }
         toggle(mode, "纯触控板", "收起控制台，留出更大的操作区域", Option.PURE, config.pure, false);
 
         LinearLayout shortcuts = dialog.settingsGroup("轻扫快捷操作", "先选方向，再选动作");
@@ -79,6 +88,7 @@ final class TrackpadPanel {
 
     private void refresh() {
         for (Preset p : Preset.values()) highlight(presets[p.ordinal()], p == config.preset);
+        priorityRow.setVisibility(config.preset == Preset.MAC ? android.view.View.VISIBLE : android.view.View.GONE);
         String fingers = config.preset == Preset.CLASSIC ? "三指" : "四指";
         String drag = config.preset == Preset.MAC
                 ? "对准标题栏、侧栏卡片或文字三指拖移，350 毫秒内可续拖。" : "单指双击，第二下按住并拖移。";

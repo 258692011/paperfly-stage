@@ -1127,7 +1127,13 @@ public final class StageActivity extends Activity {
         IWorkbenchService connected=BridgeState.service();
         if(connected==null||started&&service.asBinder()!=connected.asBinder()){
             notice("服务已断开 · 返回 App 后重新激活");
-            if(started){Toast.makeText(this,"连接已断开，应用已交还系统，请重新激活",Toast.LENGTH_LONG).show();leave();}
+            if(started){
+                String message=externalPresenter!=null&&externalPresenter.mayNeedGestureRecovery()
+                        ?"连接中断，系统三指手势可能仍暂停，请用 USB 或无线调试重新激活以恢复"
+                        :"连接已断开，应用已交还系统，请重新激活";
+                Toast.makeText(this,message,Toast.LENGTH_LONG).show();
+                leave();
+            }
             return;
         }
         if(service!=connected){
@@ -2565,6 +2571,7 @@ public final class StageActivity extends Activity {
                     if(ending||switchingDefinition)return;
                     if(w.removed){if(result.getBoolean("success"))worker.execute(()->{try{remote.closeLiveWindow(result.getInt("displayId"),session);}catch(Exception ignored){}});scheduleLoads();return;}
                     if(result.getBoolean("success")){
+                        if(externalPresenter!=null)externalPresenter.onSessionReady();
                         if(!rebind)w.openedIgnoreRestrictions=ignoreRestrictions;
                         int openedDisplay=result.getInt("displayId");if(w.display!=openedDisplay){
                             focusGate.invalidate();
@@ -7802,6 +7809,7 @@ public final class StageActivity extends Activity {
         else if((parallelMode()&&!parallelTiles.allPinned()&&parallelTiles.needsReplacementTarget(null))
                 ||(openCanvasMode()&&openCanvas.size()==OpenCanvasSession.MAX_VISIBLE))appPanel.replacingAny();
         AppPanel panel=appPanel;activeDialog=panel;
+        if(externalPresenter!=null)externalPresenter.syncDragPriority();
         persistence.library(library->{
             if(ending||isFinishing()||isDestroyed())return;
             savedWorkspaces=library.saved;
@@ -7819,6 +7827,7 @@ public final class StageActivity extends Activity {
     }
     private void focusCurrent(){if(externalPicker||railPresentationBlocked())return;if(activeDialog!=null&&activeDialog.isShowing())focusPicker();else focusInputTarget();}
     private void recoverAfterDialog(){
+        if(externalPresenter!=null)externalPresenter.syncDragPriority();
         if(presentation.immersive())WindowCompat.setSystemBarsVisible(getWindow(),false);
         updateDockHold();
         syncParallelEdgeGesture();
@@ -8211,6 +8220,10 @@ public final class StageActivity extends Activity {
         if(resetAny)finishSplitPreview();
         updateTitle();
         refreshDock();
+        // A failed handoff can leave the original session attached with no new open callback.
+        if(externalPresenter!=null&&ownership!=null&&ownership.status==LiveStageCleanup.OwnershipStatus.VERIFIED_ACTIVE){
+            externalPresenter.onSessionReady();
+        }
     }
     // Switching focus does not necessarily change the set of windows requesting screen-on.
     private void syncFocusedScreenOn(){
@@ -8274,6 +8287,7 @@ public final class StageActivity extends Activity {
     }
     private void release(){release(null);}
     private void release(Runnable afterClose){
+        if(externalPresenter!=null)externalPresenter.onSessionReset();
         clearNotifications();
         hyperResize.cancel();
         scrollLink.clear();
@@ -8538,7 +8552,7 @@ public final class StageActivity extends Activity {
         }
     }
     @Override protected void onPause(){
-        if(externalPresenter!=null)externalPresenter.cancelInput();
+        if(externalPresenter!=null)externalPresenter.onPause();
         gestureApp=null;
         gestureWindow=null;
         if(pendingNotification!=null&&!pendingNotification.onHostPaused())finishNotification(null);
@@ -11047,6 +11061,7 @@ public final class StageActivity extends Activity {
         }
         dialogNavGeneration++;
         activeDialog=dialog;syncParallelEdgeGesture();
+        if(externalPresenter!=null)externalPresenter.syncDragPriority();
         dialog.setOnDismissListener(d->{
             if(activeDialog==dialog)activeDialog=null;
             if(notificationSettings!=null&&notificationSettings.dialog==dialog)notificationSettings=null;
@@ -11214,6 +11229,7 @@ public final class StageActivity extends Activity {
         emphasis=null;
         presentation.setStageEnlarged(false);
         switchingDefinition=true;
+        if(externalPresenter!=null)externalPresenter.onSessionReset();
         clearNotifications();
         board.cancel();
         desktopController.cancel();

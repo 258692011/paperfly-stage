@@ -16,19 +16,19 @@ public final class TrackpadConfig {
         Action(String label) { this.label = label; }
     }
 
-    public enum Option { INERTIA, PINCH, SMART_ZOOM, HAPTICS, PURE, TUTORIAL_SEEN }
+    public enum Option { INERTIA, PINCH, SMART_ZOOM, HAPTICS, PURE, TUTORIAL_SEEN, DRAG_PRIORITY }
 
     public static final TrackpadConfig DEFAULT = new TrackpadConfig(Preset.MAC);
     public final Preset preset;
-    public final boolean inertia, pinch, smartZoom, haptics, pure, tutorialSeen;
+    public final boolean inertia, pinch, smartZoom, haptics, pure, tutorialSeen, dragPriority;
     private final Action[] actions;
 
     public TrackpadConfig(Preset preset) {
-        this(preset, true, true, true, true, false, false, null);
+        this(preset, true, true, true, true, false, false, false, null);
     }
 
     public TrackpadConfig(Preset preset, boolean inertia, boolean pinch, boolean smartZoom,
-                          boolean haptics, boolean pure, boolean tutorialSeen, Action[] actions) {
+                          boolean haptics, boolean pure, boolean tutorialSeen, boolean dragPriority, Action[] actions) {
         this.preset = preset;
         this.inertia = inertia;
         this.pinch = pinch;
@@ -36,6 +36,7 @@ public final class TrackpadConfig {
         this.haptics = haptics;
         this.pure = pure;
         this.tutorialSeen = tutorialSeen;
+        this.dragPriority = dragPriority;
         this.actions = actions == null
                 ? new Action[] { Action.NEXT, Action.PREVIOUS, Action.FULLSCREEN, Action.MENU }
                 : actions.clone();
@@ -44,19 +45,20 @@ public final class TrackpadConfig {
     public Action action(SwipeDirection direction) { return actions[direction.ordinal()]; }
 
     public TrackpadConfig withPreset(Preset value) {
-        return new TrackpadConfig(value, inertia, pinch, smartZoom, haptics, pure, tutorialSeen, actions);
+        return new TrackpadConfig(value, inertia, pinch, smartZoom, haptics, pure, tutorialSeen, dragPriority, actions);
     }
 
     public TrackpadConfig withAction(SwipeDirection direction, Action value) {
         Action[] updated = actions.clone();
         updated[direction.ordinal()] = value;
-        return new TrackpadConfig(preset, inertia, pinch, smartZoom, haptics, pure, tutorialSeen, updated);
+        return new TrackpadConfig(preset, inertia, pinch, smartZoom, haptics, pure, tutorialSeen, dragPriority, updated);
     }
 
     public TrackpadConfig with(Option key, boolean value) {
         return new TrackpadConfig(preset, key == Option.INERTIA ? value : inertia,
                 key == Option.PINCH ? value : pinch, key == Option.SMART_ZOOM ? value : smartZoom,
                 key == Option.HAPTICS ? value : haptics, key == Option.PURE ? value : pure,
-                key == Option.TUTORIAL_SEEN ? value : tutorialSeen, actions);
+                key == Option.TUTORIAL_SEEN ? value : tutorialSeen,
+                key == Option.DRAG_PRIORITY ? value : dragPriority, actions);
     }
 }

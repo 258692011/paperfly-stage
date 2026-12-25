@@ -76,7 +76,8 @@ final class StageExternalPresenter {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExternalDisplayPreferences prefs;
     private final Executor worker;
-    private boolean gestureConflict;
+    private final TrackpadPriority priority;
+    private boolean resumed, gestureConflict, canPauseGestures;
     private int conflictGeneration;
     private WorkbenchDialog trackpadDialog;
     private ExternalDisplayMonitor monitor;
@@ -109,6 +110,12 @@ final class StageExternalPresenter {
         this.backdropHost = backdropHost;
         this.host = host;
         this.prefs = new ExternalDisplayPreferences(activity);
+        this.priority = new TrackpadPriority(worker, main::post,
+                action -> main.postDelayed(action, 40L), this::requestGestures, state -> {
+            if (host.isForeground()) host.notice(state == ThreeFingerLease.RESTORE_PENDING
+                    ? "系统三指手势尚未恢复，请重新激活工作台后检查"
+                    : "无法暂停系统三指手势，可单指双击后按住拖移");
+        });
         this.monitor = new ExternalDisplayMonitor(activity, host::ownedLiveDisplayIds, this::onDisplaysChanged);
     }
 
@@ -122,36 +129,73 @@ final class StageExternalPresenter {
         if (companionDeck != null) companionDeck.cancelInput();
     }
 
+    private int requestGestures(int display) {
+        try {
+            IWorkbenchService remote = BridgeState.service();
+            if (remote != null) return remote.trackpadGestures(display, host.stageSession());
+        } catch (android.os.RemoteException | RuntimeException unavailable) {
+            // An older helper may not implement this transaction.
+        }
+        return ThreeFingerLease.UNAVAILABLE;
+    }
+
     private void detectGestureConflict() {
         int token = ++conflictGeneration;
         worker.execute(() -> {
-            boolean detected;
-            try {
-                android.content.ContentResolver resolver = activity.getContentResolver();
-                detected = false;
-                if (android.provider.Settings.System.getInt(resolver, "enable_three_gesture", 1) != 0) {
-                    for (String key : new String[] {"three_gesture_down", "three_gesture_long_press",
-                            "three_gesture_horizontal_ltr", "three_gesture_horizontal_rtl", "three_gesture_up"}) {
-                        String action = android.provider.Settings.System.getString(resolver, key);
-                        if (action != null && !action.isEmpty() && !"none".equals(action) && !"0".equals(action)) {
-                            detected = true;
-                            break;
-                        }
-                    }
+            int status = requestGestures(ThreeFingerLease.INSPECT);
+            boolean supported = status == ThreeFingerLease.ENABLED || status == ThreeFingerLease.PAUSED;
+            boolean detected = supported;
+            if (status == ThreeFingerLease.UNAVAILABLE) {
+                try {
+                    android.content.ContentResolver resolver = activity.getContentResolver();
+                    detected = android.provider.Settings.System.getInt(resolver, ThreeFingerLease.MASTER, 1) != 0
+                            && ThreeFingerLease.hasAction(key -> android.provider.Settings.System.getString(resolver, key));
+                } catch (RuntimeException unavailable) {
+                    // Private OEM setting. Keep the single-finger fallback.
                 }
-            } catch (RuntimeException unavailable) {
-                return; // Unlisted OEM settings may be private. The guide still offers compatibility mode.
             }
             boolean conflict = detected;
             main.post(() -> {
                 if (token != conflictGeneration || !host.isAlive() || monitor == null) return;
                 gestureConflict = conflict;
-                if (companionDeck != null) companionDeck.configureTrackpad(prefs.trackpad(), conflict);
+                canPauseGestures = supported;
+                if (companionDeck != null) companionDeck.configureTrackpad(prefs.trackpad(), conflict, supported);
             });
         });
     }
 
+    void onSessionReset() {
+        priority.detachSession();
+    }
+
+    void onSessionReady() {
+        if (!priority.attachSession()) return;
+        if (connectedDisplay != null && !canPauseGestures) detectGestureConflict();
+        syncDragPriority();
+    }
+
+    boolean mayNeedGestureRecovery() {
+        return priority.requested() && canPauseGestures;
+    }
+
+    void syncDragPriority() {
+        if (companionDeck == null && !priority.requested()) return;
+        int display = isActive() && connectedDisplay != null ? connectedDisplay.displayId : 0;
+        // Shared input focus normally belongs to the external app while the phone pad is in use.
+        priority.update(display, prefs.trackpad(), resumed && host.isForeground(),
+                companionDeck != null && companionDeck.touchpadVisible(),
+                privacyCurtainEnabled || host.modalOpen());
+    }
+
+    void onPause() {
+        resumed = false;
+        syncDragPriority();
+        cancelInput();
+    }
+
     void onResume() {
+        resumed = true;
+        syncDragPriority();
         if (monitor != null) monitor.refresh();
         if (connectedDisplay != null) detectGestureConflict();
         if (resumeOnStart) {
@@ -200,6 +244,8 @@ final class StageExternalPresenter {
     }
 
     void close() {
+        resumed = false;
+        onSessionReset();
         if (trackpadDialog != null && trackpadDialog.isShowing()) trackpadDialog.dismiss();
         trackpadDialog = null;
         dismissPromptBanner();
@@ -323,6 +369,7 @@ final class StageExternalPresenter {
         cancelInput();
         privacyCurtainEnabled = enabled;
         presentation.setPrivacyCurtain(privacyCurtainEnabled);
+        syncDragPriority();
         if (companionDeck != null) companionDeck.updatePrivacyCurtain(privacyCurtainEnabled);
         if (settingsDialog != null && settingsDialog.isShowing()) {
             ExternalDisplayPanel.syncPrivacyCurtain(settingsDialog, privacyCurtainEnabled);
@@ -343,7 +390,7 @@ final class StageExternalPresenter {
 
     private void saveTrackpad(TrackpadConfig config) {
         if (!prefs.setTrackpad(config)) host.notice("已保留无法读取的手势设置，本次调整仅在当前会话生效");
-        if (companionDeck != null) companionDeck.configureTrackpad(config, gestureConflict);
+        if (companionDeck != null) companionDeck.configureTrackpad(config, gestureConflict, canPauseGestures);
     }
 
     private void showTrackpad(boolean local, Runnable back) {
@@ -352,10 +399,10 @@ final class StageExternalPresenter {
         Runnable tutorial = companionDeck == null ? null : () -> {
             if (companionDeck != null) {
                 companionDeck.configureTrackpad(prefs.trackpad().with(TrackpadConfig.Option.TUTORIAL_SEEN, false),
-                        gestureConflict);
+                        gestureConflict, canPauseGestures);
             }
         };
-        trackpadDialog = new TrackpadPanel(activity, prefs.trackpad(), gestureConflict,
+        trackpadDialog = new TrackpadPanel(activity, prefs.trackpad(), gestureConflict, canPauseGestures,
                 this::saveTrackpad, tutorial, back).dialog();
         host.showDialog(trackpadDialog, local);
     }
@@ -489,7 +536,7 @@ final class StageExternalPresenter {
         ExternalDisplayPolicy.DisplayInfo next = ExternalDisplayPolicy.choosePreferredDisplay(displays, preferredId);
         ExternalDisplayPolicy.DisplayInfo previous = connectedDisplay;
         connectedDisplay = next;
-        if (next != null && previous == null && activity.hasWindowFocus()) detectGestureConflict();
+        if (next != null && previous == null && resumed) detectGestureConflict();
         if (next == null) {
             conflictGeneration++;
             if (trackpadDialog != null && trackpadDialog.isShowing()) trackpadDialog.dismiss();
@@ -710,7 +757,7 @@ final class StageExternalPresenter {
         deck.updateActiveApp(host.activeAppName(), prefs.appScalePreset(host.activeAppPackage()));
         deck.updatePrivacyCurtain(privacyCurtainEnabled);
         companionDeck = deck;
-        deck.configureTrackpad(prefs.trackpad(), gestureConflict);
+        deck.configureTrackpad(prefs.trackpad(), gestureConflict, canPauseGestures);
         localRoot.addView(deck, new FrameLayout.LayoutParams(-1, -1));
 
         WorkspaceMode desiredMode = prefs.externalWorkspaceMode();
@@ -766,9 +813,11 @@ final class StageExternalPresenter {
         applyLocalImeEditing(false);
         applyBlackoutBrightness(false);
         if (companionDeck != null) {
-            companionDeck.releaseSession();
-            if (localRoot != null) localRoot.removeView(companionDeck);
+            CompanionDeckView deck = companionDeck;
             companionDeck = null;
+            syncDragPriority();
+            deck.releaseSession();
+            if (localRoot != null) localRoot.removeView(deck);
         }
         ExternalStagePresentation pres = presentation;
         presentation = null;
@@ -847,12 +896,15 @@ final class StageExternalPresenter {
             }
             @Override public void onDragInterrupted() {
                 if (host.isForeground() && isActive()) {
-                    host.notice("三指操作被中断，可检查系统三指快捷手势，或用单指双击后拖移");
+                    host.notice(canPauseGestures && !prefs.trackpad().dragPriority
+                            ? "三指操作被中断，可在「触控板手势」中开启「三指拖移优先」"
+                            : "三指操作被中断，可检查系统三指快捷手势，或用单指双击后拖移");
                 }
             }
             @Override public void onCancelSyntheticInput() {
                 if (presentation != null) presentation.cancelSyntheticInput();
             }
+            @Override public void onTouchpadVisibilityChanged() { syncDragPriority(); }
             @Override public void onTrackpadSettings() {
                 showTrackpad(true, () -> showPanel(true));
             }

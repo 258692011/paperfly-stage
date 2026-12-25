@@ -3,7 +3,6 @@ package cn.paperfly.workbench.external;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
 import android.view.Gravity;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -77,7 +76,7 @@ final class TrackpadGuide extends FrameLayout {
         return drag + "  ·  双指滚动  ·  " + swipe;
     }
 
-    void bind(TrackpadConfig config, boolean conflict) {
+    void bind(TrackpadConfig config, boolean conflict, boolean canPause) {
         preset.setText(config.preset.label);
         drag.setText(config.preset == TrackpadConfig.Preset.MAC
                 ? "光标对准标题栏、侧栏卡片或文字，三指滑动拖移或选字。抬手后 350 毫秒内可续拖，轻点放下。"
@@ -89,12 +88,14 @@ final class TrackpadGuide extends FrameLayout {
                 + "   → " + config.action(SwipeDirection.RIGHT).label
                 + "\n" + count + " ↑ " + config.action(SwipeDirection.UP).label
                 + "   ↓ " + config.action(SwipeDirection.DOWN).label);
-        boolean xiaomi = "Xiaomi".equalsIgnoreCase(Build.MANUFACTURER)
-                || "Redmi".equalsIgnoreCase(Build.BRAND) || "POCO".equalsIgnoreCase(Build.BRAND);
-        warning.setVisibility((conflict || xiaomi) && config.preset != TrackpadConfig.Preset.COMPATIBLE
-                ? VISIBLE : GONE);
-        warning.setText((conflict ? "检测到系统三指快捷手势。" : "")
-                + "若被系统拦截，可在手势设置中选择「系统兼容」，用单指双击拖移。");
+        warning.setVisibility(conflict && config.preset != TrackpadConfig.Preset.COMPATIBLE ? VISIBLE : GONE);
+        if (canPause && config.preset == TrackpadConfig.Preset.MAC) {
+            warning.setText(config.dragPriority
+                    ? "已开启「三指拖移优先」。使用触控板时暂停手机三指快捷手势，离开后恢复。"
+                    : "手机三指快捷手势可能打断拖移。可在下方「手势设置」开启「三指拖移优先」。");
+        } else {
+            warning.setText("检测到系统三指快捷手势。若被拦截，可选「系统兼容」，用单指双击拖移。");
+        }
     }
 
     private TextView line(LinearLayout parent, String name) {

@@ -54,6 +54,7 @@ public final class CompanionDeckView extends FrameLayout {
         void onCancelSyntheticInput();
         void onDragInterrupted();
         void onTrackpadSettings();
+        void onTouchpadVisibilityChanged();
         void onPinch(float x, float y, float scale, int phase);
         void onSmartZoom(float x, float y);
         void onShortcutSwipe(SwipeDirection direction);
@@ -109,7 +110,7 @@ public final class CompanionDeckView extends FrameLayout {
     private TrackpadGuide guide;
     private TrackpadConfig config;
     private boolean pure;
-    private boolean gestureConflict, interruptionReported;
+    private boolean gestureConflict, canPauseGestures, interruptionReported;
     private boolean frameRequested;
     private long wakeTime = Long.MAX_VALUE;
     private final ColorDrawable shade = new ColorDrawable(0xB3000000);
@@ -266,12 +267,14 @@ public final class CompanionDeckView extends FrameLayout {
         if (rootInsets != null) applyInsets(rootInsets);
         requestApplyInsets();
         armDim();
+        actions.onTouchpadVisibilityChanged();
     }
 
     @Override protected void onDetachedFromWindow() {
         cancelInput();
         removeCallbacks(dim);
         super.onDetachedFromWindow();
+        actions.onTouchpadVisibilityChanged();
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
@@ -317,7 +320,7 @@ public final class CompanionDeckView extends FrameLayout {
                 : HapticFeedbackConstants.CLOCK_TICK);
     }
 
-    public void configureTrackpad(TrackpadConfig next, boolean conflict) {
+    public void configureTrackpad(TrackpadConfig next, boolean conflict, boolean canPause) {
         boolean initial = config == null;
         if (initial || config.preset != next.preset || config.inertia != next.inertia
                 || config.pinch != next.pinch || config.smartZoom != next.smartZoom) {
@@ -326,18 +329,20 @@ public final class CompanionDeckView extends FrameLayout {
         }
         config = next;
         gestureConflict = conflict;
+        canPauseGestures = canPause;
         if (pure != next.pure) {
             pure = next.pure;
             selectTab(ExternalDisplayPolicy.DeckTab.TOUCHPAD);
         }
         touchpadHint.setText(TrackpadGuide.hint(next));
         if (!next.tutorialSeen || guide != null) showGuide();
+        actions.onTouchpadVisibilityChanged();
     }
 
     private void showGuide() {
         if (config == null) return;
         if (guide != null) {
-            guide.bind(config, gestureConflict);
+            guide.bind(config, gestureConflict, canPauseGestures);
             return;
         }
         cancelInput();
@@ -348,12 +353,13 @@ public final class CompanionDeckView extends FrameLayout {
             dismissTrackpadGuide();
             actions.onTrackpadSettings();
         });
-        guide.bind(config, gestureConflict);
+        guide.bind(config, gestureConflict, canPauseGestures);
         guide.setPadding(mainColumn.getPaddingLeft(), mainColumn.getPaddingTop(),
                 mainColumn.getPaddingRight(), mainColumn.getPaddingBottom());
         mainColumn.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         pureOverlay.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         addView(guide, new LayoutParams(-1, -1));
+        actions.onTouchpadVisibilityChanged();
     }
 
     public boolean dismissTrackpadGuide() {
@@ -363,6 +369,7 @@ public final class CompanionDeckView extends FrameLayout {
         removeView(guide);
         guide = null;
         if (!config.tutorialSeen) actions.onTutorialSeen();
+        actions.onTouchpadVisibilityChanged();
         armDim();
         return true;
     }
@@ -454,6 +461,11 @@ public final class CompanionDeckView extends FrameLayout {
         }
     }
 
+    public boolean touchpadVisible() {
+        return isAttachedToWindow() && guide == null
+                && (blackoutActive || activeTab == ExternalDisplayPolicy.DeckTab.TOUCHPAD);
+    }
+
     public boolean isBlackout() {
         return blackoutActive;
     }
@@ -465,6 +477,7 @@ public final class CompanionDeckView extends FrameLayout {
         if (enabled) clearLocalImeFocus();
         blackoutOverlay.setVisibility(enabled ? VISIBLE : GONE);
         actions.onBlackoutChanged(enabled);
+        actions.onTouchpadVisibilityChanged();
         armDim();
     }
 
@@ -511,6 +524,7 @@ public final class CompanionDeckView extends FrameLayout {
             entry.getValue().setBackground(rounded(selected ? ACCENT : BG_SURFACE, selected ? 0x55FFFFFF : STROKE_SUBTLE, 18));
             entry.getValue().setTextColor(selected ? ON_ACCENT : MUTED);
         }
+        if (config != null) actions.onTouchpadVisibilityChanged();
     }
 
     private LinearLayout buildTouchpadTab(Context context) {
