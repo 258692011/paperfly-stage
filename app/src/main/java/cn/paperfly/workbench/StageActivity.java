@@ -4536,6 +4536,15 @@ public final class StageActivity extends Activity {
         if(ending||target==null)return;
         applyAppearance(style,target);
     }
+    private void quickSwitchWorkspaceMode(){
+        if(ending)return;
+        FloatingHubConfig cfg=floatingHubConfig!=null?floatingHubConfig:FloatingHubConfig.DEFAULT;
+        WorkspaceMode current=WorkspaceModeSpec.resolveAvailable(workspaceMode());
+        WorkspaceMode target=WorkspaceModeSpec.nextQuickSwitchMode(cfg,current);
+        if(target==null||target==current)return;
+        switchWorkspaceMode(target);
+        notice("已切换至 "+WorkspaceModeSpec.of(target).label);
+    }
     private boolean iconRail(){return style.cardMode==WorkspaceStyle.CARDS_ICONS;}
     private boolean railHidden(){return style.railHidden;}
     private boolean topRail(){return !oneStepMode()&&layout().topRail();}
@@ -6078,7 +6087,7 @@ public final class StageActivity extends Activity {
                 else dockVisibility.reveal();
                 break;
             case SWITCH_MODE:
-                showModePicker(anchor);
+                quickSwitchWorkspaceMode();
                 break;
             case OPEN_ON_PHYSICAL: {
                 AppWindow target=inputTarget();

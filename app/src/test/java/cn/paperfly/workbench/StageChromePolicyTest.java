@@ -157,6 +157,62 @@ public final class StageChromePolicyTest {
     }
 
     @Test
+    public void floatingHubQuickSwitchModesCycleAndValidateBounds() {
+        FloatingHubConfig def = FloatingHubConfig.DEFAULT;
+        assertEquals(Arrays.asList(WorkspaceMode.STAGE, WorkspaceMode.PARALLEL), def.quickSwitchModes);
+
+        // Default A <-> B round-trip
+        assertEquals(WorkspaceMode.PARALLEL, def.nextQuickSwitchMode(WorkspaceMode.STAGE));
+        assertEquals(WorkspaceMode.STAGE, def.nextQuickSwitchMode(WorkspaceMode.PARALLEL));
+        // Outside current cycle jumps to first configured mode
+        assertEquals(WorkspaceMode.STAGE, def.nextQuickSwitchMode(WorkspaceMode.PC_DESKTOP));
+        assertEquals(WorkspaceMode.STAGE, def.nextQuickSwitchMode(null));
+
+        // Cannot drop below 2 modes
+        assertSame(def, def.toggleQuickSwitchMode(WorkspaceMode.STAGE));
+
+        // Add third mode, then drop PARALLEL to form STAGE <-> WORKBENCH_WINDOWS
+        FloatingHubConfig three = def.toggleQuickSwitchMode(WorkspaceMode.WORKBENCH_WINDOWS);
+        assertEquals(Arrays.asList(WorkspaceMode.STAGE, WorkspaceMode.PARALLEL, WorkspaceMode.WORKBENCH_WINDOWS),
+                three.quickSwitchModes);
+        assertEquals(WorkspaceMode.WORKBENCH_WINDOWS, three.nextQuickSwitchMode(WorkspaceMode.PARALLEL));
+        assertEquals(WorkspaceMode.STAGE, three.nextQuickSwitchMode(WorkspaceMode.WORKBENCH_WINDOWS));
+
+        FloatingHubConfig customPair = three.toggleQuickSwitchMode(WorkspaceMode.PARALLEL);
+        assertEquals(Arrays.asList(WorkspaceMode.STAGE, WorkspaceMode.WORKBENCH_WINDOWS), customPair.quickSwitchModes);
+        assertEquals(WorkspaceMode.WORKBENCH_WINDOWS,
+                WorkspaceModeSpec.nextQuickSwitchMode(customPair, WorkspaceMode.STAGE));
+        assertEquals(WorkspaceMode.STAGE,
+                WorkspaceModeSpec.nextQuickSwitchMode(customPair, WorkspaceMode.WORKBENCH_WINDOWS));
+        assertEquals(WorkspaceMode.STAGE,
+                WorkspaceModeSpec.nextQuickSwitchMode(customPair, WorkspaceMode.ONE_STEP));
+
+        // Other mutators preserve quickSwitchModes
+        FloatingHubConfig moved = customPair
+                .toggleAction(Action.DOCK)
+                .withIdleStyle(IdleStyle.TRANSLUCENT_CAPSULE)
+                .withPosition(true, 0.5f);
+        assertEquals(customPair.quickSwitchModes, moved.quickSwitchModes);
+
+        // Chain formatting: 2 modes use <->, 3+ use ->
+        assertEquals("台前调度 ↔ 连排分屏",
+                WorkspaceModeSpec.formatQuickSwitchChain(customPair.quickSwitchModes));
+        assertEquals("台前调度 → 多任务 → 连排分屏",
+                WorkspaceModeSpec.formatQuickSwitchChain(three.quickSwitchModes));
+
+        // Validation guards
+        assertThrows(IllegalArgumentException.class, () ->
+                new FloatingHubConfig(FloatingHubConfig.DEFAULT_ACTIONS, IdleStyle.EDGE_BAR, false, 0.3f,
+                        Collections.singletonList(WorkspaceMode.STAGE)));
+        assertThrows(IllegalArgumentException.class, () ->
+                new FloatingHubConfig(FloatingHubConfig.DEFAULT_ACTIONS, IdleStyle.EDGE_BAR, false, 0.3f,
+                        Arrays.asList(WorkspaceMode.STAGE, WorkspaceMode.STAGE)));
+        assertThrows(IllegalArgumentException.class, () ->
+                new FloatingHubConfig(FloatingHubConfig.DEFAULT_ACTIONS, IdleStyle.EDGE_BAR, false, 0.3f,
+                        Arrays.asList(WorkspaceMode.STAGE, null)));
+    }
+
+    @Test
     public void windowAndDividerActionSpecsMatchModeCapabilities() {
         WindowActionSpec parallelPinned = WindowActionSpec.build(
                 WorkspaceMode.PARALLEL, true, true, false, true,
