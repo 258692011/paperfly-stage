@@ -4,6 +4,8 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.text.TextUtils;
+import android.text.TextPaint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.View;
@@ -20,8 +22,8 @@ final class TransferDragOverlay extends View {
     private final Paint grabStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pillBg = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pillStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint subTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint subTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeBg = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeText = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -30,7 +32,12 @@ final class TransferDragOverlay extends View {
     private final RectF grabRect = new RectF();
     private final RectF pillRect = new RectF();
     private final RectF thumbRect = new RectF();
-    private final RectF targetTagRect = new RectF();
+    private final Paint keyline = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final WorkbenchIcon trayIcon = new WorkbenchIcon(WorkbenchIcon.Kind.COLLECTION, WorkbenchUi.INK);
+    private final WorkbenchIcon trayActive = new WorkbenchIcon(WorkbenchIcon.Kind.CHECK, WorkbenchUi.ON_ACCENT);
+    private String title = "", detail = "", badge = "";
+    private float pillWidth;
+
 
     private boolean active;
     private boolean showShelf;
@@ -53,39 +60,42 @@ final class TransferDragOverlay extends View {
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
 
+        keyline.setColor(0xA0101318);
+        keyline.setStyle(Paint.Style.STROKE);
+        keyline.setStrokeWidth(dp(4));
         targetFill.setStyle(Paint.Style.FILL);
-        targetFill.setColor(0x2856C8FF);
+        targetFill.setColor(0x22FFFFFF);
 
         targetStroke.setStyle(Paint.Style.STROKE);
         targetStroke.setStrokeWidth(dp(2.5f));
-        targetStroke.setColor(0xE67AD8FF);
+        targetStroke.setColor(WorkbenchUi.ACCENT);
 
         grabFill.setStyle(Paint.Style.FILL);
-        grabFill.setColor(0x2E42B8FF);
+        grabFill.setColor(0x16FFFFFF);
 
         grabStroke.setStyle(Paint.Style.STROKE);
         grabStroke.setStrokeWidth(dp(2.2f));
-        grabStroke.setColor(0xF57AD8FF);
+        grabStroke.setColor(WorkbenchUi.ACCENT);
 
         pillBg.setStyle(Paint.Style.FILL);
-        pillBg.setColor(0xEE181C24);
+        pillBg.setColor(0xF7181B20);
 
         pillStroke.setStyle(Paint.Style.STROKE);
         pillStroke.setStrokeWidth(dp(1.2f));
         pillStroke.setColor(0x66FFFFFF);
 
         textPaint.setColor(0xFFFFFFFF);
-        textPaint.setTextSize(dp(13.5f));
+        textPaint.setTextSize(dp(15f));
         textPaint.setTypeface(Typeface.DEFAULT_BOLD);
 
-        subTextPaint.setColor(0xB8DDE6F2);
-        subTextPaint.setTextSize(dp(11f));
+        subTextPaint.setColor(WorkbenchUi.MUTED_READABLE);
+        subTextPaint.setTextSize(dp(12f));
 
         badgeBg.setStyle(Paint.Style.FILL);
-        badgeBg.setColor(0xFF42B8FF);
+        badgeBg.setColor(WorkbenchUi.ACCENT);
 
         badgeText.setColor(0xFF0A141E);
-        badgeText.setTextSize(dp(11.5f));
+        badgeText.setTextSize(dp(13f));
         badgeText.setTypeface(Typeface.DEFAULT_BOLD);
         badgeText.setTextAlign(Paint.Align.CENTER);
     }
@@ -101,11 +111,11 @@ final class TransferDragOverlay extends View {
             badgeBg.setColor(OneStepCraftUi.ONESTEP_GREEN);
             badgeText.setColor(0xFFFFFFFF);
         } else {
-            targetFill.setColor(0x2856C8FF);
-            targetStroke.setColor(0xE67AD8FF);
-            grabFill.setColor(0x2E42B8FF);
-            grabStroke.setColor(0xF57AD8FF);
-            badgeBg.setColor(0xFF42B8FF);
+            targetFill.setColor(0x22FFFFFF);
+            targetStroke.setColor(WorkbenchUi.ACCENT);
+            grabFill.setColor(0x16FFFFFF);
+            grabStroke.setColor(WorkbenchUi.ACCENT);
+            badgeBg.setColor(WorkbenchUi.ACCENT);
             badgeText.setColor(0xFF0A141E);
         }
         if (active || showShelf) invalidate();
@@ -122,10 +132,8 @@ final class TransferDragOverlay extends View {
         this.active = true;
         this.fingerX = x;
         this.fingerY = y;
-        this.summary = summary == null ? "" : summary;
-        this.subLabel = subLabel == null ? "" : subLabel;
-        this.count = count;
-        this.thumbnail = thumbnail;
+        this.hoveredTarget = null;
+        updateContent(summary, subLabel, count, thumbnail);
         if (getVisibility() != VISIBLE) setVisibility(VISIBLE);
         invalidate();
     }
@@ -134,7 +142,10 @@ final class TransferDragOverlay extends View {
         if (!active) return;
         this.fingerX = x;
         this.fingerY = y;
+        boolean changed = !TextUtils.equals(hovered == null ? null : hovered.label,
+                hoveredTarget == null ? null : hoveredTarget.label);
         this.hoveredTarget = hovered;
+        if (changed) measureContent();
         invalidate();
     }
 
@@ -143,6 +154,8 @@ final class TransferDragOverlay extends View {
         this.subLabel = subLabel == null ? "" : subLabel;
         this.count = count;
         this.thumbnail = thumbnail;
+        badge = count > 1 ? String.valueOf(count) : "";
+        measureContent();
         if (active) invalidate();
     }
 
@@ -171,104 +184,84 @@ final class TransferDragOverlay extends View {
         this.summary = "";
         this.subLabel = "";
         this.count = 0;
+        title = detail = badge = "";
         if (getVisibility() != GONE) setVisibility(GONE);
+    }
+
+    @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+        super.onSizeChanged(w, h, oldW, oldH);
+        if (active) measureContent();
+    }
+
+    private void measureContent() {
+        float fixed = dp(thumbnail == null ? 28 : 78);
+        float available = Math.max(1, Math.min(dp(212), getWidth() - dp(24) - fixed));
+        String status = hoveredTarget == null ? subLabel : "松手选择操作 · " + hoveredTarget.label;
+        title = TextUtils.ellipsize(summary, textPaint, available, TextUtils.TruncateAt.END).toString();
+        detail = TextUtils.ellipsize(status, subTextPaint, available, TextUtils.TruncateAt.END).toString();
+        pillWidth = fixed + Math.min(available, Math.max(dp(96),
+                Math.max(textPaint.measureText(title), subTextPaint.measureText(detail))));
     }
 
     @Override protected void onDraw(Canvas canvas) {
         boolean deposit = showShelf && active && TransferShelf.atEdge(fingerX, fingerY, getWidth(), density);
-        if (showShelf) {
-            float cx = getWidth() * .5f;
-            float halfWidth = Math.min(dp(76), getWidth() * .36f);
-            shelfRect.set(cx - halfWidth, dp(3), cx + halfWidth, dp(44));
-            canvas.drawRoundRect(shelfRect, dp(16), dp(16), deposit ? badgeBg : pillBg);
-            canvas.drawRoundRect(shelfRect, dp(16), dp(16), targetStroke);
-            Paint paint = deposit ? badgeText : textPaint;
-            String hint = deposit ? "松手暂存" : "拖到这里暂存";
-            float left = deposit ? cx : cx - paint.measureText(hint) * .5f;
-            canvas.drawText(hint, left, shelfRect.centerY() - (paint.ascent() + paint.descent()) * .5f, paint);
-        }
-        if (!active || deposit) return;
-        float rTarget = oneStepTheme ? dp(2f) : dp(18f);
-        if (hasGrabHighlight && grabRect.width() > 4f && grabRect.height() > 4f) {
-            float rGrab = oneStepTheme ? dp(4f) : dp(12f);
-            canvas.drawRoundRect(grabRect, rGrab, rGrab, grabFill);
-            canvas.drawRoundRect(grabRect, rGrab, rGrab, grabStroke);
-        }
-        if (hoveredTarget != null) {
-            float inset = dp(3f);
-            targetRect.set(hoveredTarget.left + inset, hoveredTarget.top + inset,
-                    hoveredTarget.right - inset, hoveredTarget.bottom - inset);
-            if (targetRect.width() > 4f && targetRect.height() > 4f) {
-                canvas.drawRoundRect(targetRect, rTarget, rTarget, targetFill);
-                canvas.drawRoundRect(targetRect, rTarget, rTarget, targetStroke);
-
-                String tag = "松手传到 " + hoveredTarget.label;
-                float tagW = Math.min(targetRect.width() - dp(16f), textPaint.measureText(tag) + dp(22f));
-                float tagH = dp(30f);
-                float cx = targetRect.centerX();
-                float top = Math.max(dp(12f), targetRect.top + dp(12f));
-                targetTagRect.set(cx - tagW * 0.5f, top, cx + tagW * 0.5f, top + tagH);
-                canvas.drawRoundRect(targetTagRect, tagH * 0.5f, tagH * 0.5f, badgeBg);
-                Paint.FontMetrics fm = badgeText.getFontMetrics();
-                float baseline = targetTagRect.centerY() - (fm.ascent + fm.descent) * 0.5f;
-                canvas.drawText(tag, targetTagRect.centerX(), baseline, badgeText);
+        if (active && !deposit) {
+            if (hasGrabHighlight) outline(canvas, grabRect, oneStepTheme ? 4 : 10, grabFill, grabStroke);
+            if (hoveredTarget != null) {
+                float inset = dp(3);
+                targetRect.set(hoveredTarget.left + inset, hoveredTarget.top + inset,
+                        hoveredTarget.right - inset, hoveredTarget.bottom - inset);
+                if (targetRect.width() > 4 && targetRect.height() > 4)
+                    outline(canvas, targetRect, oneStepTheme ? 2 : 16, targetFill, targetStroke);
             }
         }
+        if (showShelf) {
+            float center = getWidth() * .5f;
+            float half = Math.min(dp(76), getWidth() * .36f);
+            shelfRect.set(center - half, dp(3), center + half, dp(44));
+            canvas.drawRoundRect(shelfRect, dp(21), dp(21), deposit ? badgeBg : pillBg);
+            canvas.drawRoundRect(shelfRect, dp(21), dp(21), pillStroke);
+            WorkbenchIcon icon = deposit ? trayActive : trayIcon;
+            int x = Math.round(center - dp(42)), y = Math.round(shelfRect.centerY() - dp(10));
+            icon.setBounds(x, y, x + Math.round(dp(20)), y + Math.round(dp(20)));
+            icon.draw(canvas);
+            badgeText.setColor(deposit ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK);
+            canvas.drawText(deposit ? "松手暂存" : "拖入暂存", center + dp(12),
+                    shelfRect.centerY() + dp(5), badgeText);
+        }
+        if (!active || deposit) return;
+        float half = pillWidth * .5f;
+        float cx = Math.max(half + dp(12), Math.min(getWidth() - half - dp(12), fingerX));
+        // Leave the top app strip clear as the pointer approaches it, without flipping sides.
+        float clearance = Math.min(dp(158), getHeight() * .43f);
+        float cy = Math.max(clearance, fingerY - dp(66));
 
-        boolean hasThumb = thumbnail != null && !thumbnail.isRecycled();
-        float padH = dp(12f);
-        float padV = dp(9f);
-        float thumbSize = hasThumb ? dp(36f) : 0f;
-        float thumbGap = hasThumb ? dp(10f) : 0f;
-        float titleW = textPaint.measureText(summary);
-        float subW = subLabel.isEmpty() ? 0f : subTextPaint.measureText(subLabel);
-        float contentW = Math.min(dp(200f), Math.max(dp(72f), Math.max(titleW, subW)));
-        float pillW = padH * 2f + thumbSize + thumbGap + contentW;
-        float pillH = Math.max(dp(44f), padV * 2f + (hasThumb ? thumbSize : dp(30f)));
-
-        float cx = Math.max(pillW * 0.5f + dp(8f), Math.min(getWidth() - pillW * 0.5f - dp(8f), fingerX));
-        float cy = Math.max(pillH * 0.5f + dp(showShelf ? 50f : 12f), fingerY - dp(48f));
-        pillRect.set(cx - pillW * 0.5f, cy - pillH * 0.5f, cx + pillW * 0.5f, cy + pillH * 0.5f);
-        float radius = dp(16f);
-        canvas.drawRoundRect(pillRect, radius, radius, pillBg);
-        canvas.drawRoundRect(pillRect, radius, radius, pillStroke);
-
-        float textLeft = pillRect.left + padH;
-        if (hasThumb) {
-            float tTop = pillRect.centerY() - thumbSize * 0.5f;
-            thumbRect.set(textLeft, tTop, textLeft + thumbSize, tTop + thumbSize);
+        pillRect.set(cx - half, cy - dp(30), cx + half, cy + dp(30));
+        canvas.drawRoundRect(pillRect, dp(18), dp(18), pillBg);
+        canvas.drawRoundRect(pillRect, dp(18), dp(18), hoveredTarget == null ? pillStroke : targetStroke);
+        float left = pillRect.left + dp(14);
+        if (thumbnail != null && !thumbnail.isRecycled()) {
+            float scale = dp(40) / Math.max(thumbnail.getWidth(), thumbnail.getHeight());
+            float hw = thumbnail.getWidth() * scale / 2, hh = thumbnail.getHeight() * scale / 2;
+            thumbRect.set(left + dp(20) - hw, cy - hh, left + dp(20) + hw, cy + hh);
             canvas.drawBitmap(thumbnail, null, thumbRect, bitmapPaint);
-            textLeft += thumbSize + thumbGap;
+            left += dp(50);
         }
-        float maxTextW = pillRect.right - padH - textLeft;
-        String clippedTitle = ellipsize(summary, textPaint, maxTextW);
-        if (subLabel.isEmpty()) {
-            Paint.FontMetrics fm = textPaint.getFontMetrics();
-            canvas.drawText(clippedTitle, textLeft, pillRect.centerY() - (fm.ascent + fm.descent) * 0.5f, textPaint);
-        } else {
-            canvas.drawText(clippedTitle, textLeft, pillRect.centerY() - dp(3f), textPaint);
-            String clippedSub = ellipsize(subLabel, subTextPaint, maxTextW);
-            canvas.drawText(clippedSub, textLeft, pillRect.centerY() + dp(12f), subTextPaint);
-        }
-
+        canvas.drawText(title, left, cy + dp(detail.isEmpty() ? 5 : -2), textPaint);
+        if (!detail.isEmpty()) canvas.drawText(detail, left, cy + dp(16), subTextPaint);
         if (count > 1) {
-            float cr = dp(11f);
-            float bx = pillRect.right - dp(4f);
-            float by = pillRect.top + dp(4f);
-            canvas.drawCircle(bx, by, cr, badgeBg);
-            Paint.FontMetrics fm = badgeText.getFontMetrics();
-            canvas.drawText(String.valueOf(count), bx, by - (fm.ascent + fm.descent) * 0.5f, badgeText);
+            float bx = pillRect.right - dp(4), by = pillRect.top + dp(4);
+            canvas.drawCircle(bx, by, dp(12), badgeBg);
+            badgeText.setColor(oneStepTheme ? WorkbenchUi.INK : WorkbenchUi.ON_ACCENT);
+            canvas.drawText(badge, bx, by + dp(5), badgeText);
         }
     }
 
-    private static String ellipsize(String text, Paint paint, float maxWidth) {
-        if (text == null || text.isEmpty() || maxWidth <= 0f) return "";
-        if (paint.measureText(text) <= maxWidth) return text;
-        int end = text.length();
-        while (end > 1 && paint.measureText(text, 0, end) + paint.measureText("…") > maxWidth) {
-            end--;
-        }
-        return text.substring(0, end) + "…";
+    private void outline(Canvas canvas, RectF rect, int radius, Paint fill, Paint stroke) {
+        float r = dp(radius);
+        canvas.drawRoundRect(rect, r, r, fill);
+        canvas.drawRoundRect(rect, r, r, keyline);
+        canvas.drawRoundRect(rect, r, r, stroke);
     }
 
     private float dp(float v) {

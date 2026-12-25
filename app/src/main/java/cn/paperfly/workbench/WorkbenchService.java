@@ -449,6 +449,17 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         }
     }
 
+    @Override public boolean canGrabLiveContent(int displayId, String windowId, IBinder token) {
+        checkCaller();
+        if (token == null || !token.equals(session)) return false;
+        long identity = Binder.clearCallingIdentity();
+        try {
+            return liveEngine.canGrabContent(displayId, windowId) && token.equals(session);
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
     @Override public Bundle inspectLiveContent(int displayId, String windowId, int x, int y, IBinder token) {
         checkCaller();
         if (token == null || !token.equals(session)) return new Bundle();

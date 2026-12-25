@@ -1619,6 +1619,22 @@ final class LiveWindowEngine {
         }
     }
 
+    boolean canGrabContent(int id, String windowId) {
+        Window source;
+        synchronized (this) {
+            source = windows.get(id);
+            if (id <= 0 || windowId == null || source == null || !windowId.equals(source.windowId)
+                    || !canPresentInput(id) || !source.active || !source.surfaceAttached || source.displaySecure
+                    || secureWindowWatcher.protectionKind(id) != SecureWindowPolicy.KIND_NONE) return false;
+        }
+        if (LiveSecureWindowWatcher.checkDisplaySecurity(id)
+                != SecureWindowPolicy.DisplaySecurityState.VERIFIED_CLEAR) return false;
+        synchronized (this) {
+            return windows.get(id) == source && canPresentInput(id) && source.active && source.surfaceAttached
+                    && !source.displaySecure && secureWindowWatcher.protectionKind(id) == SecureWindowPolicy.KIND_NONE;
+        }
+    }
+
     Bundle inspectContent(int id, String windowId, int x, int y) {
         Bundle blocked = new Bundle();
         blocked.putBoolean(LiveContentInspector.KEY_OK, false);

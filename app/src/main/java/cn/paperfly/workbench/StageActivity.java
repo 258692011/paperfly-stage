@@ -12989,7 +12989,7 @@ public final class StageActivity extends Activity {
             @Override public int[] sourceCanvasSize(int displayId){
                 for(AppWindow w:windows){
                     if(!w.removed&&!w.closing&&w.display==displayId){
-                        return new int[]{Math.max(1,w.canvasWidth),Math.max(1,w.canvasHeight)};
+                        return new int[]{Math.max(1,w.canvasWidth),Math.max(1,w.canvasHeight),w.canvasDensity};
                     }
                 }
                 return null;
@@ -13362,7 +13362,7 @@ public final class StageActivity extends Activity {
                     if(remote==null||expectedDisplay<=0){main.post(()->onBitmap.accept(null));return;}
                     try{
                         // Re-verify live display ownership and non-secure state in the privileged service before copy.
-                        if(remote.liveSliceBounds(expectedDisplay,windowId,session)==null){
+                        if(!remote.canGrabLiveContent(expectedDisplay,windowId,session)){
                             main.post(()->onBitmap.accept(null));
                             return;
                         }
@@ -13425,7 +13425,7 @@ public final class StageActivity extends Activity {
                 worker.execute(()->{
                     boolean ok=false;
                     try{
-                        ok=remote.liveSliceBounds(displayId,windowId,session)!=null;
+                        ok=remote.canGrabLiveContent(displayId,windowId,session);
                     }catch(Throwable ignored){
                         ok=false;
                     }

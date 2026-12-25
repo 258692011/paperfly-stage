@@ -136,6 +136,7 @@ final class ContentGrabPolicy {
 
     static final class GrabResult {
         final boolean avoided;
+        final boolean bubbleCapture;
         final PrimaryKind primaryKind;
         final String primaryText;
         final RectInt primaryBounds;
@@ -148,6 +149,14 @@ final class ContentGrabPolicy {
         GrabResult(boolean avoided, PrimaryKind primaryKind, String primaryText,
                    RectInt primaryBounds, RectInt imageBounds, List<TextSegment> segments,
                    String detectedUrl, String detectedAddress, String detectedPhone) {
+            this(avoided, primaryKind, primaryText, primaryBounds, imageBounds, segments,
+                    detectedUrl, detectedAddress, detectedPhone, false);
+        }
+
+        private GrabResult(boolean avoided, PrimaryKind primaryKind, String primaryText,
+                           RectInt primaryBounds, RectInt imageBounds, List<TextSegment> segments,
+                           String detectedUrl, String detectedAddress, String detectedPhone, boolean bubbleCapture) {
+            this.bubbleCapture = bubbleCapture;
             this.avoided = avoided;
             this.primaryKind = Objects.requireNonNull(primaryKind, "primaryKind");
             this.primaryText = primaryText == null ? "" : primaryText;
@@ -236,6 +245,13 @@ final class ContentGrabPolicy {
     };
 
     private ContentGrabPolicy() {}
+
+    static GrabResult fromBubble(RectInt bounds, String text) {
+        String url = extractFirstUrl(text), address = detectAddress(text), phone = extractFirstPhone(text);
+        return new GrabResult(false, text.isEmpty() ? PrimaryKind.IMAGE : PrimaryKind.TEXT,
+                text, bounds, bounds, buildSegments(null, text, Collections.emptyList(), url, address, phone),
+                url, address, phone, true);
+    }
 
     /** Strict package ownership verification for inspected accessibility roots. */
     static boolean matchesExpectedPackage(String nodePackage, String expectedPackage) {

@@ -18,7 +18,7 @@ interface TransferSceneAdapter {
     /** Returns the screen bounds (in scene coordinates) of the source window, or null if absent. */
     RectF sourceWindowBounds(String windowId);
 
-    /** Returns the live canvas pixel size (width, height) of the source display, or null if absent. */
+    /** Returns the live canvas metrics (width, height, densityDpi) of the source display, or null if absent. */
     int[] sourceCanvasSize(int displayId);
 
     /** Collects all drop targets currently available in the active workspace mode (topmost last). */
