@@ -6740,13 +6740,14 @@ public final class StageActivity extends Activity {
                 if(presentation.stageEnlarged()){
                     presentation.setStageEnlarged(false);
                     if(updated==style){
-                        liveReflow=true;layoutDirty=true;applyingStyleLayout=true;
-                        try{relayout(true);}finally{applyingStyleLayout=false;}
-                        focusCurrent();
+                        relayoutAfterStageEnlargeChange();
                         return;
                     }
+                    deactivateAllDisplayMirrors();
+                    styleResizeFillPending=true;
                 }
                 applyStyle(updated);
+                if(!canvasSettling())styleResizeFillPending=false;
             }
             public void applyCardMode(int cardMode){
                 if(ending||draft==null)return;
@@ -6754,13 +6755,14 @@ public final class StageActivity extends Activity {
                 if(presentation.stageEnlarged()){
                     presentation.setStageEnlarged(false);
                     if(updated==style){
-                        liveReflow=true;layoutDirty=true;applyingStyleLayout=true;
-                        try{relayout(true);}finally{applyingStyleLayout=false;}
-                        focusCurrent();
+                        relayoutAfterStageEnlargeChange();
                         return;
                     }
+                    deactivateAllDisplayMirrors();
+                    styleResizeFillPending=true;
                 }
                 applyStyle(updated);
+                if(!canvasSettling())styleResizeFillPending=false;
             }
             public void applyFlatRail(boolean flatRail){
                 if(ending||draft==null)return;
@@ -6768,13 +6770,14 @@ public final class StageActivity extends Activity {
                 if(presentation.stageEnlarged()){
                     presentation.setStageEnlarged(false);
                     if(updated==style){
-                        liveReflow=true;layoutDirty=true;applyingStyleLayout=true;
-                        try{relayout(true);}finally{applyingStyleLayout=false;}
-                        focusCurrent();
+                        relayoutAfterStageEnlargeChange();
                         return;
                     }
+                    deactivateAllDisplayMirrors();
+                    styleResizeFillPending=true;
                 }
                 applyStyle(updated);
+                if(!canvasSettling())styleResizeFillPending=false;
             }
             public void previewCustomRailDimension(boolean horizontal,boolean portrait,int dp){
                 if(ending||draft==null)return;
@@ -6796,13 +6799,14 @@ public final class StageActivity extends Activity {
                 if(presentation.stageEnlarged()){
                     presentation.setStageEnlarged(false);
                     if(updated==style){
-                        liveReflow=true;layoutDirty=true;applyingStyleLayout=true;
-                        try{relayout(true);}finally{applyingStyleLayout=false;}
-                        focusCurrent();
+                        relayoutAfterStageEnlargeChange();
                         return;
                     }
+                    deactivateAllDisplayMirrors();
+                    styleResizeFillPending=true;
                 }
                 applyStyle(updated);
+                if(!canvasSettling())styleResizeFillPending=false;
             }
             public void previewPrimaryScale(float scale){
                 if(ending||draft==null)return;
@@ -7159,10 +7163,16 @@ public final class StageActivity extends Activity {
             WorkspaceCard card=slots.card(current.id);
             if(card!=null)fullscreenContentCard=card.id;
         }
+        relayoutAfterStageEnlargeChange();
+    }
+    private void relayoutAfterStageEnlargeChange(){
+        deactivateAllDisplayMirrors();
+        styleResizeFillPending=true;
         liveReflow=true;
         layoutDirty=true;
         applyingStyleLayout=true;
         try{relayout(true);}finally{applyingStyleLayout=false;}
+        if(!canvasSettling())styleResizeFillPending=false;
         focusCurrent();
     }
     private void restoreStageTemporaryLayout(){
