@@ -23,7 +23,9 @@ import cn.paperfly.workbench.external.ExternalDisplayPolicy;
 import cn.paperfly.workbench.external.ExternalDisplayPreferences;
 import cn.paperfly.workbench.external.ExternalInputRelay;
 import cn.paperfly.workbench.external.ExternalStagePresentation;
-import cn.paperfly.workbench.external.TrackpadEngine;
+import cn.paperfly.workbench.model.TrackpadConfig;
+import cn.paperfly.workbench.model.TrackpadConfig.SwipeDirection;
+import java.util.concurrent.Executor;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.List;
 import java.util.Set;
@@ -55,6 +57,8 @@ final class StageExternalPresenter {
         void onCycleWindow(boolean reverse);
         void onToggleFullscreen();
         void onOpenMenu();
+        void onShelf();
+        boolean modalOpen();
         void onPickApp();
         void onOpenCombinations();
         void onOpenAppearance();
@@ -70,6 +74,10 @@ final class StageExternalPresenter {
     private final Host host;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExternalDisplayPreferences prefs;
+    private final Executor worker;
+    private boolean screenshotConflict;
+    private int conflictGeneration;
+    private WorkbenchDialog trackpadDialog;
     private ExternalDisplayMonitor monitor;
     private ExternalInputRelay inputRelay;
     private ExternalStagePresentation presentation;
@@ -92,7 +100,8 @@ final class StageExternalPresenter {
     private WorkspaceMode phoneModeBeforeExternal;
     private float savedWindowBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
 
-    StageExternalPresenter(Activity activity, FrameLayout localRoot, InsetBackdropHost backdropHost, Host host) {
+    StageExternalPresenter(Activity activity, FrameLayout localRoot, InsetBackdropHost backdropHost, Executor worker, Host host) {
+        this.worker = worker;
         this.activity = activity;
         this.localRoot = localRoot;
         this.backdropHost = backdropHost;
@@ -105,8 +114,34 @@ final class StageExternalPresenter {
         if (monitor != null) monitor.start();
     }
 
+    boolean connected() { return connectedDisplay != null; }
+
+    void cancelInput() {
+        if (companionDeck != null) companionDeck.cancelInput();
+    }
+
+    private void detectScreenshotConflict() {
+        int token = ++conflictGeneration;
+        worker.execute(() -> {
+            boolean detected;
+            try {
+                android.content.ContentResolver resolver = activity.getContentResolver();
+                detected = "screen_shot".equals(android.provider.Settings.System.getString(resolver, "three_gesture_down"))
+                        || "partial_screen_shot".equals(android.provider.Settings.System.getString(resolver, "three_gesture_long_press"));
+            } catch (RuntimeException unavailable) {
+                return; // Unlisted OEM settings may be private. The guide still offers compatibility mode.
+            }
+            main.post(() -> {
+                if (token != conflictGeneration || !host.isAlive() || monitor == null) return;
+                screenshotConflict = detected;
+                if (companionDeck != null) companionDeck.configureTrackpad(prefs.trackpad(), detected);
+            });
+        });
+    }
+
     void onResume() {
         if (monitor != null) monitor.refresh();
+        if (connectedDisplay != null) detectScreenshotConflict();
         if (resumeOnStart) {
             resumeOnStart = false;
             if (connectedDisplay != null && mode == ExternalDisplayPolicy.Mode.EXTENDED) {
@@ -153,6 +188,8 @@ final class StageExternalPresenter {
     }
 
     void close() {
+        if (trackpadDialog != null && trackpadDialog.isShowing()) trackpadDialog.dismiss();
+        trackpadDialog = null;
         dismissPromptBanner();
         if (settingsDialog != null && settingsDialog.isShowing()) {
             try { settingsDialog.dismiss(); } catch (RuntimeException ignored) {}
@@ -234,6 +271,7 @@ final class StageExternalPresenter {
     }
 
     boolean handleBack() {
+        if (companionDeck != null && companionDeck.dismissTrackpadGuide()) return true;
         if (companionDeck != null && companionDeck.isBlackout()) {
             companionDeck.setBlackout(false);
             return true;
@@ -269,6 +307,7 @@ final class StageExternalPresenter {
     void setPrivacyCurtain(boolean enabled) {
         if (presentation == null) return;
         if (privacyCurtainEnabled == enabled && presentation.isPrivacyCurtainEnabled() == enabled) return;
+        cancelInput();
         privacyCurtainEnabled = enabled;
         presentation.setPrivacyCurtain(privacyCurtainEnabled);
         if (companionDeck != null) companionDeck.updatePrivacyCurtain(privacyCurtainEnabled);
@@ -289,12 +328,32 @@ final class StageExternalPresenter {
         });
     }
 
+    private void saveTrackpad(TrackpadConfig config) {
+        if (!prefs.setTrackpad(config)) host.notice("已保留无法读取的手势设置，本次调整仅在当前会话生效");
+        if (companionDeck != null) companionDeck.configureTrackpad(config, screenshotConflict);
+    }
+
+    private void showTrackpad(boolean local, Runnable back) {
+        if (!host.isForeground() || host.modalOpen() || (trackpadDialog != null && trackpadDialog.isShowing())) return;
+        cancelInput();
+        Runnable tutorial = companionDeck == null ? null : () -> {
+            if (companionDeck != null) {
+                companionDeck.configureTrackpad(prefs.trackpad().with(TrackpadConfig.Option.TUTORIAL_SEEN, false),
+                        screenshotConflict);
+            }
+        };
+        trackpadDialog = new TrackpadPanel(activity, prefs.trackpad(), screenshotConflict,
+                this::saveTrackpad, tutorial, back).dialog();
+        host.showDialog(trackpadDialog, local);
+    }
+
     void showPanel(boolean preferLocalPhone) {
         showPanel(preferLocalPhone, null, null);
     }
 
     void showPanel(boolean preferLocalPhone, View anchor, Runnable onBack) {
         if (monitor != null) monitor.refresh();
+        cancelInput();
         settingsPreferLocalPhone = preferLocalPhone;
         settingsAnchor = anchor;
         settingsOnBack = onBack;
@@ -305,6 +364,10 @@ final class StageExternalPresenter {
         WorkbenchDialog dialog = ExternalDisplayPanel.create(
                 activity, anchor, connectedDisplay, mode, prefs, appName, prefs.appScalePreset(targetPkg), privacyOn,
                 new ExternalDisplayPanel.Actions() {
+                    @Override public void onTrackpad() {
+                        showTrackpad(preferLocalPhone, () -> showPanel(preferLocalPhone, anchor, onBack));
+                    }
+
                     @Override public void onSelectMode(ExternalDisplayPolicy.Mode selectedMode) {
                         prefs.setPreferredMode(selectedMode);
                         if (selectedMode == ExternalDisplayPolicy.Mode.EXTENDED) {
@@ -408,7 +471,10 @@ final class StageExternalPresenter {
         ExternalDisplayPolicy.DisplayInfo next = ExternalDisplayPolicy.choosePreferredDisplay(displays, preferredId);
         ExternalDisplayPolicy.DisplayInfo previous = connectedDisplay;
         connectedDisplay = next;
+        if (next != null && previous == null && activity.hasWindowFocus()) detectScreenshotConflict();
         if (next == null) {
+            conflictGeneration++;
+            if (trackpadDialog != null && trackpadDialog.isShowing()) trackpadDialog.dismiss();
             dismissPromptBanner();
             if (settingsDialog != null && settingsDialog.isShowing()) settingsDialog.dismiss();
             promptedDisplayId = -1;
@@ -588,6 +654,8 @@ final class StageExternalPresenter {
                         main.post(() -> host.onStageMetricsChanged(true));
                     }
 
+                    @Override public void onNativePress() { cancelInput(); }
+
                     @Override public void onPresentationClosed() {
                         if (host.isAlive() && presentation != null) {
                             main.post(() -> exitExtendedMode(true, true));
@@ -624,6 +692,7 @@ final class StageExternalPresenter {
         deck.updateActiveApp(host.activeAppName(), prefs.appScalePreset(host.activeAppPackage()));
         deck.updatePrivacyCurtain(privacyCurtainEnabled);
         companionDeck = deck;
+        deck.configureTrackpad(prefs.trackpad(), screenshotConflict);
         localRoot.addView(deck, new FrameLayout.LayoutParams(-1, -1));
 
         WorkspaceMode desiredMode = prefs.externalWorkspaceMode();
@@ -639,6 +708,7 @@ final class StageExternalPresenter {
 
     private void applyMetrics(ExternalDisplayPolicy.DisplayInfo info) {
         if (!isActive() || info == null) return;
+        cancelInput();
         windowWidth = info.width;
         windowHeight = info.height;
         lastSignalWidth = info.signalWidth;
@@ -752,12 +822,35 @@ final class StageExternalPresenter {
             @Override public void onScroll(float x, float y, float hScroll, float vScroll) {
                 if (presentation != null) presentation.dispatchSyntheticScroll(x, y, hScroll, vScroll);
             }
-            @Override public void onThreeFingerSwipe(TrackpadEngine.SwipeDirection direction) {
-                switch (direction) {
-                    case LEFT: host.onCycleWindow(false); break;
-                    case RIGHT: host.onCycleWindow(true); break;
-                    case UP: host.onToggleFullscreen(); break;
-                    case DOWN: host.onOpenMenu(); break;
+            @Override public void onPureChanged(boolean pure) {
+                saveTrackpad(prefs.trackpad().with(TrackpadConfig.Option.PURE, pure));
+            }
+            @Override public void onTutorialSeen() {
+                saveTrackpad(prefs.trackpad().with(TrackpadConfig.Option.TUTORIAL_SEEN, true));
+            }
+            @Override public void onCancelSyntheticInput() {
+                if (presentation != null) presentation.cancelSyntheticInput();
+            }
+            @Override public void onTrackpadSettings() {
+                showTrackpad(true, () -> showPanel(true));
+            }
+            @Override public void onPinch(float x, float y, float scale, int phase) {
+                if (presentation != null) presentation.dispatchSyntheticPinch(x, y, scale, phase);
+            }
+            @Override public void onSmartZoom(float x, float y) {
+                if (presentation != null) presentation.dispatchSmartZoom(x, y);
+            }
+            @Override public void onShortcutSwipe(SwipeDirection direction) {
+                if (!isActive() || privacyCurtainEnabled || !host.isForeground() || host.modalOpen()) return;
+                switch (prefs.trackpad().action(direction)) {
+                    case NEXT: host.onCycleWindow(false); break;
+                    case PREVIOUS: host.onCycleWindow(true); break;
+                    case FULLSCREEN: host.onToggleFullscreen(); break;
+                    case MENU: host.onOpenMenu(); break;
+                    case BACK: host.onBackApp(); break;
+                    case PICK: host.onPickApp(); break;
+                    case SHELF: host.onShelf(); break;
+                    case NONE: break;
                 }
             }
             @Override public void onRelayText(String text, boolean appendEnter) {
@@ -768,18 +861,37 @@ final class StageExternalPresenter {
                 ensureInputRelay();
                 inputRelay.sendVirtualKey(keyCode, metaState);
             }
-            @Override public void onBackApp() { host.onBackApp(); }
-            @Override public void onCycleWindow(boolean reverse) { host.onCycleWindow(reverse); }
-            @Override public void onToggleFullscreen() { host.onToggleFullscreen(); }
+            @Override public void onBackApp() {
+                if (privacyCurtainEnabled) return;
+                cancelInput();
+                host.onBackApp();
+            }
+            @Override public void onCycleWindow(boolean reverse) {
+                if (privacyCurtainEnabled || host.modalOpen()) return;
+                cancelInput();
+                host.onCycleWindow(reverse);
+            }
+            @Override public void onToggleFullscreen() {
+                if (privacyCurtainEnabled || host.modalOpen()) return;
+                cancelInput();
+                host.onToggleFullscreen();
+            }
             @Override public void onSelectWorkspaceMode(WorkspaceMode targetMode) {
                 host.switchWorkspaceMode(targetMode);
                 if (companionDeck != null) companionDeck.updateWorkspaceMode(host.currentWorkspaceMode());
             }
-            @Override public void onOpenMenu() { host.onOpenMenu(); }
+            @Override public void onOpenMenu() {
+                if (privacyCurtainEnabled || host.modalOpen()) return;
+                cancelInput();
+                host.onOpenMenu();
+            }
             @Override public void onPickApp() { host.onPickApp(); }
             @Override public void onOpenCombinations() { host.onOpenCombinations(); }
             @Override public void onOpenAppearance() { host.onOpenAppearance(); }
-            @Override public void onOpenExternalSettings() { showPanel(true); }
+            @Override public void onOpenExternalSettings() {
+                if (!host.modalOpen()) showPanel(true);
+                else host.notice("请先关闭大屏上的面板");
+            }
             @Override public void onChangeScale(ExternalDisplayPolicy.DisplayScale scale) {
                 prefs.setDisplayScale(scale);
                 if (connectedDisplay != null) {

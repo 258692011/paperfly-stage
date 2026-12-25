@@ -1,6 +1,7 @@
 package cn.paperfly.workbench;
 
 import org.junit.Test;
+import cn.paperfly.workbench.external.ExternalPointerTarget.Shape;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -56,6 +57,20 @@ public final class DesktopModeControllerTest {
         controller.endVeilSync();
         controller.clearVeilsImmediate();
         assertFalse(controller.hasActiveVeil());
+    }
+
+    @Test public void pointerMatchesAllFourEdgesAndAllFourCorners() {
+        int left = DesktopSession.EDGE_LEFT, right = DesktopSession.EDGE_RIGHT;
+        int top = DesktopSession.EDGE_TOP, bottom = DesktopSession.EDGE_BOTTOM;
+        assertEquals(Shape.HORIZONTAL, DesktopModeController.resizePointer(left));
+        assertEquals(Shape.HORIZONTAL, DesktopModeController.resizePointer(right));
+        assertEquals(Shape.VERTICAL, DesktopModeController.resizePointer(top));
+        assertEquals(Shape.VERTICAL, DesktopModeController.resizePointer(bottom));
+        assertEquals(Shape.DIAGONAL_UP, DesktopModeController.resizePointer(top | right));
+        assertEquals(Shape.DIAGONAL_UP, DesktopModeController.resizePointer(bottom | left));
+        assertEquals(Shape.DIAGONAL_DOWN, DesktopModeController.resizePointer(top | left));
+        assertEquals(Shape.DIAGONAL_DOWN, DesktopModeController.resizePointer(bottom | right));
+        assertEquals(Shape.ARROW, DesktopModeController.resizePointer(DesktopSession.EDGE_NONE));
     }
 
     @Test public void resizeMaskCoversAllEightEdgesWhileProtectingTitleButtonsAndMaximizedState() {

@@ -7,6 +7,8 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import cn.paperfly.workbench.external.ExternalPointerTarget.Shape;
 import android.view.View;
 
 /**
@@ -22,6 +24,13 @@ public final class ExternalCursorOverlay extends View {
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path arrow = new Path();
+    private final Path hand = new Path();
+    private final Path grab = new Path();
+    private final Path fist = new Path();
+    private final Path resize = new Path();
+    private final ExternalPointerHit hit;
+    private Shape hover = Shape.ARROW;
+    private long hideAt;
     private final Handler main = new Handler(Looper.getMainLooper());
     private float cursorX = 960f;
     private float cursorY = 540f;
@@ -30,10 +39,17 @@ public final class ExternalCursorOverlay extends View {
     private boolean dragging;
     private boolean pulseActive;
     private boolean secondaryPulse;
-    private final Runnable hideIdle = () -> {
-        if (!dragging) {
-            visible = false;
-            invalidate();
+    private final Runnable hideIdle = new Runnable() {
+        @Override public void run() {
+            if (!dragging && SystemClock.uptimeMillis() < hideAt) {
+                main.postAtTime(this, hideAt);
+                return;
+            }
+            hideAt = 0;
+            if (!dragging) {
+                visible = false;
+                invalidate();
+            }
         }
     };
     private final Runnable clearPulse = () -> {
@@ -42,7 +58,12 @@ public final class ExternalCursorOverlay extends View {
     };
 
     public ExternalCursorOverlay(Context context) {
+        this(context, new ExternalPointerHit());
+    }
+
+    ExternalCursorOverlay(Context context, ExternalPointerHit hit) {
         super(context);
+        this.hit = hit;
         setClickable(false);
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -61,18 +82,18 @@ public final class ExternalCursorOverlay extends View {
         shadowPaint.setStrokeJoin(Paint.Join.ROUND);
 
         ringPaint.setStyle(Paint.Style.STROKE);
-        rebuildArrow(scale);
+        buildPointers();
     }
 
     public void setDensityScale(float uiDensity) {
         float next = Math.max(1.0f, Math.min(2.6f, uiDensity));
         if (Math.abs(next - scale) < 0.05f) return;
         scale = next;
-        rebuildArrow(scale);
         invalidate();
     }
 
     public void updatePosition(float x, float y, boolean dragging) {
+        if (dragging && !this.dragging) hover = hit.at(x, y);
         this.cursorX = x;
         this.cursorY = y;
         this.dragging = dragging;
@@ -92,44 +113,96 @@ public final class ExternalCursorOverlay extends View {
     }
 
     private void scheduleAutoHide() {
-        main.removeCallbacks(hideIdle);
-        if (!dragging) main.postDelayed(hideIdle, AUTO_HIDE_MS);
+        if (dragging) return;
+        boolean schedule = hideAt == 0;
+        hideAt = SystemClock.uptimeMillis() + AUTO_HIDE_MS;
+        if (schedule) main.postAtTime(hideIdle, hideAt);
     }
 
-    private void rebuildArrow(float s) {
+    void cancelDrag() {
+        updatePosition(cursorX, cursorY, false);
+    }
+
+    private static void fingers(Path path, float index, float middle, float ring, float pinky) {
+        path.moveTo(-6, 9);
+        path.lineTo(-12, 0);
+        path.cubicTo(-14, -4, -10, -5, -7, -1);
+        path.lineTo(-7, index);
+        path.cubicTo(-7, index - 3, -3, index - 3, -3, index);
+        path.lineTo(-3, -2);
+        path.lineTo(-3, middle);
+        path.cubicTo(-3, middle - 3, 1, middle - 3, 1, middle);
+        path.lineTo(1, -2);
+        path.lineTo(1, ring);
+        path.cubicTo(1, ring - 3, 5, ring - 3, 5, ring);
+        path.lineTo(5, -2);
+        path.lineTo(5, pinky);
+        path.cubicTo(5, pinky - 3, 9, pinky - 3, 9, pinky);
+        path.quadTo(9, 5, 5, 9);
+        path.close();
+    }
+
+    private void buildPointers() {
+        fingers(hand, -11, -4, -3, -2);
+        fingers(grab, -9, -11, -9, -6);
+        fingers(fist, -4, -5, -4, -3);
+        resize.moveTo(-12, 0);
+        resize.lineTo(-5, -6);
+        resize.lineTo(-5, -2);
+        resize.lineTo(5, -2);
+        resize.lineTo(5, -6);
+        resize.lineTo(12, 0);
+        resize.lineTo(5, 6);
+        resize.lineTo(5, 2);
+        resize.lineTo(-5, 2);
+        resize.lineTo(-5, 6);
+        resize.close();
         arrow.rewind();
         // Crisp 24px-base macOS-inspired desktop pointer tip at (0, 0).
         arrow.moveTo(0f, 0f);
-        arrow.lineTo(0f, 18.5f * s);
-        arrow.lineTo(4.4f * s, 14.4f * s);
-        arrow.lineTo(7.8f * s, 21.0f * s);
-        arrow.lineTo(10.4f * s, 19.7f * s);
-        arrow.lineTo(7.1f * s, 13.3f * s);
-        arrow.lineTo(13.2f * s, 13.3f * s);
+        arrow.lineTo(0f, 18.5f);
+        arrow.lineTo(4.4f, 14.4f);
+        arrow.lineTo(7.8f, 21.0f);
+        arrow.lineTo(10.4f, 19.7f);
+        arrow.lineTo(7.1f, 13.3f);
+        arrow.lineTo(13.2f, 13.3f);
         arrow.close();
-        strokePaint.setStrokeWidth(1.55f * s);
-        shadowPaint.setStrokeWidth(3.2f * s);
-        ringPaint.setStrokeWidth(2.0f * s);
+        strokePaint.setStrokeWidth(1.55f);
+        shadowPaint.setStrokeWidth(3.2f);
+        ringPaint.setStrokeWidth(2.0f);
     }
 
     @Override protected void onDraw(Canvas canvas) {
         if (!visible) return;
         int save = canvas.save();
         canvas.translate(cursorX, cursorY);
-        if (dragging) {
-            ringPaint.setColor(0xCCE7EEFB);
-            canvas.drawCircle(0f, 0f, 10f * scale, ringPaint);
-        } else if (pulseActive) {
+        canvas.scale(scale, scale);
+        if (!dragging) hover = hit.at(cursorX, cursorY);
+        if (!dragging && pulseActive) {
             ringPaint.setColor(secondaryPulse ? 0xCC9CC2FF : 0xCCFFFFFF);
-            canvas.drawCircle(0f, 0f, 11.5f * scale, ringPaint);
+            canvas.drawCircle(0f, 0f, 11.5f, ringPaint);
         }
-        canvas.drawPath(arrow, shadowPaint);
-        canvas.drawPath(arrow, fillPaint);
-        canvas.drawPath(arrow, strokePaint);
+        Path glyph;
+        switch (hover) {
+            case HORIZONTAL: glyph = resize; break;
+            case VERTICAL: glyph = resize; canvas.rotate(90); break;
+            case DIAGONAL_UP: glyph = resize; canvas.rotate(-45); break;
+            case DIAGONAL_DOWN: glyph = resize; canvas.rotate(45); break;
+            case HAND:
+                glyph = dragging ? fist : hand;
+                if (!dragging) canvas.translate(5, 13);
+                break;
+            case GRAB: glyph = dragging ? fist : grab; break;
+            default: glyph = dragging ? fist : arrow; break;
+        }
+        canvas.drawPath(glyph, shadowPaint);
+        canvas.drawPath(glyph, fillPaint);
+        canvas.drawPath(glyph, strokePaint);
         canvas.restoreToCount(save);
     }
 
     @Override protected void onDetachedFromWindow() {
+        hideAt = 0;
         main.removeCallbacks(hideIdle);
         main.removeCallbacks(clearPulse);
         super.onDetachedFromWindow();

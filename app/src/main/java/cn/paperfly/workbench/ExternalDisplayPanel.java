@@ -20,6 +20,7 @@ import java.util.List;
  */
 final class ExternalDisplayPanel {
     interface Actions {
+        void onTrackpad();
         void onSelectMode(ExternalDisplayPolicy.Mode mode);
         void onSelectDefaultWorkspaceMode(WorkspaceMode mode);
         void onSelectScale(ExternalDisplayPolicy.DisplayScale scale);
@@ -107,6 +108,11 @@ final class ExternalDisplayPanel {
         statusDetail.setLineSpacing(0f, 1.2f);
         statusCard.addView(statusDetail);
         dialog.body.addView(statusCard);
+
+        LinearLayout gestures = dialog.settingsGroup("伴侣触控板", "手势");
+        dialog.settingsRow(gestures, WorkbenchIcon.Kind.SHORTCUT, "触控板手势",
+                "三指拖移、捏合缩放、轻扫快捷操作与纯触控板",
+                prefs.trackpad().preset.label, true, true, false, true, actions::onTrackpad);
 
         // Group 1: Projection & Default Mode
         LinearLayout modeGroup = dialog.settingsGroup("投屏与默认模式", "外接显示");

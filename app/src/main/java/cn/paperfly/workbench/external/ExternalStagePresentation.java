@@ -35,6 +35,7 @@ public final class ExternalStagePresentation extends Presentation {
         boolean dispatchExternalKey(KeyEvent event);
         void onPresentationSizeChanged(int width, int height);
         void onPresentationClosed();
+        void onNativePress();
     }
 
     private final HostCallbacks callbacks;
@@ -49,6 +50,8 @@ public final class ExternalStagePresentation extends Presentation {
     private View attachedStage;
     private final MotionEvent.PointerProperties[] ptrProps = new MotionEvent.PointerProperties[] { new MotionEvent.PointerProperties() };
     private final MotionEvent.PointerCoords[] ptrCoords = new MotionEvent.PointerCoords[] { new MotionEvent.PointerCoords() };
+    private final ExternalPointerHit pointerHit = new ExternalPointerHit();
+    private final ExternalPinch pinch = new ExternalPinch();
     private final Matrix inverseViewportMatrix = new Matrix();
 
     private long activeDragDownTime;
@@ -107,7 +110,7 @@ public final class ExternalStagePresentation extends Presentation {
         root.addView(stageSlot, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        cursorOverlay = new ExternalCursorOverlay(getContext());
+        cursorOverlay = new ExternalCursorOverlay(getContext(), pointerHit);
         cursorOverlay.setDensityScale(uiDensity);
         cursorOverlay.setTranslationZ(200f * uiDensity);
         stageSlot.addView(cursorOverlay, new FrameLayout.LayoutParams(
@@ -133,6 +136,7 @@ public final class ExternalStagePresentation extends Presentation {
 
     public void setPrivacyCurtain(boolean enabled) {
         if (privacyEnabled == enabled) return;
+        if (enabled) cancelSyntheticInput();
         privacyEnabled = enabled;
         if (root != null) applyPrivacyCurtainInternal(enabled);
     }
@@ -173,6 +177,10 @@ public final class ExternalStagePresentation extends Presentation {
     }
 
     public void applyViewport(ExternalDisplayPolicy.ViewportSpec spec) {
+        if (viewportSpec != null && spec != null
+                && (spec.stageWidth != viewportSpec.stageWidth || spec.stageHeight != viewportSpec.stageHeight)) {
+            cancelSyntheticInput();
+        }
         viewportSpec = spec;
         if (stageSlot != null && spec != null) applyViewportInternal(spec);
     }
@@ -236,7 +244,9 @@ public final class ExternalStagePresentation extends Presentation {
     }
 
     public void attachStageView(View stageView) {
+        if (attachedStage != stageView) cancelSyntheticInput();
         attachedStage = stageView;
+        pointerHit.stage = stageView;
         if (stageSlot != null) mountStageInternal(stageView);
     }
 
@@ -250,9 +260,11 @@ public final class ExternalStagePresentation extends Presentation {
     }
 
     public View detachStageView() {
-        cancelDragIfNeeded();
+        cancelSyntheticInput();
         View view = attachedStage;
         attachedStage = null;
+        pointerHit.stage = null;
+        pointerHit.app = null;
         if (view != null && view.getParent() == stageSlot && stageSlot != null) {
             stageSlot.removeView(view);
         }
@@ -267,8 +279,31 @@ public final class ExternalStagePresentation extends Presentation {
         if (cursorOverlay != null) cursorOverlay.updatePosition(x, y, dragActive);
     }
 
+    public void dispatchSyntheticPinch(float x, float y, float scale, int phase) {
+        if (attachedStage == null || privacyEnabled || dragging) return;
+        switch (phase) {
+            case 0:
+                pointerHit.at(x, y);
+                pinch.start(pointerHit, false);
+                if (cursorOverlay != null) cursorOverlay.updatePosition(x, y, false);
+                break;
+            case 1: pinch.move(scale); break;
+            case 2: pinch.finish(); break;
+            default: pinch.cancel(); break;
+        }
+    }
+
+    public void dispatchSmartZoom(float x, float y) {
+        if (attachedStage == null || privacyEnabled || dragging) return;
+        pointerHit.at(x, y);
+        // Send a bounded pinch, never two taps that could activate unrelated app actions.
+        pinch.start(pointerHit, true);
+        if (cursorOverlay != null) cursorOverlay.updatePosition(x, y, false);
+    }
+
     public void dispatchSyntheticClick(float x, float y) {
-        if (attachedStage == null) return;
+        if (attachedStage == null || privacyEnabled || dragging) return;
+        pinch.cancel();
         if (cursorOverlay != null) {
             cursorOverlay.updatePosition(x, y, false);
             cursorOverlay.pulseClick(false);
@@ -279,8 +314,8 @@ public final class ExternalStagePresentation extends Presentation {
     }
 
     public void dispatchSyntheticDragStart(float x, float y) {
-        if (attachedStage == null) return;
-        cancelDragIfNeeded();
+        if (attachedStage == null || privacyEnabled) return;
+        cancelSyntheticInput();
         dragging = true;
         activeDragDownTime = SystemClock.uptimeMillis();
         if (cursorOverlay != null) cursorOverlay.updatePosition(x, y, true);
@@ -304,7 +339,8 @@ public final class ExternalStagePresentation extends Presentation {
     }
 
     public void dispatchSyntheticSecondaryClick(float x, float y) {
-        if (attachedStage == null) return;
+        if (attachedStage == null || privacyEnabled || dragging) return;
+        pinch.cancel();
         if (cursorOverlay != null) {
             cursorOverlay.updatePosition(x, y, false);
             cursorOverlay.pulseClick(true);
@@ -318,7 +354,8 @@ public final class ExternalStagePresentation extends Presentation {
     }
 
     public void dispatchSyntheticScroll(float x, float y, float hScroll, float vScroll) {
-        if (attachedStage == null || privacyEnabled) return;
+        if (attachedStage == null || privacyEnabled || dragging) return;
+        pinch.cancel();
         if (cursorOverlay != null) cursorOverlay.updatePosition(x, y, dragging);
         long now = SystemClock.uptimeMillis();
         ptrProps[0].clear();
@@ -333,9 +370,8 @@ public final class ExternalStagePresentation extends Presentation {
                 now, now, MotionEvent.ACTION_SCROLL, 1, ptrProps, ptrCoords,
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0);
         try {
-            if (callbacks == null || !callbacks.dispatchExternalGenericMotion(scroll)) {
-                attachedStage.dispatchGenericMotionEvent(scroll);
-            }
+            if (callbacks != null) callbacks.dispatchExternalGenericMotion(scroll);
+            else attachedStage.dispatchGenericMotionEvent(scroll);
         } finally {
             scroll.recycle();
         }
@@ -355,7 +391,7 @@ public final class ExternalStagePresentation extends Presentation {
     }
 
     @Override protected void onStop() {
-        cancelDragIfNeeded();
+        cancelSyntheticInput();
         super.onStop();
         if (!closingExplicitly && callbacks != null) callbacks.onPresentationClosed();
     }
@@ -375,6 +411,10 @@ public final class ExternalStagePresentation extends Presentation {
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         if (privacyEnabled) return true;
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            if (callbacks != null) callbacks.onNativePress();
+            cancelSyntheticInput();
+        }
         if (callbacks != null && attachedStage != null) {
             return dispatchNativeMotionToStage(event, false);
         }
@@ -394,9 +434,11 @@ public final class ExternalStagePresentation extends Presentation {
         }
     }
 
-    private void cancelDragIfNeeded() {
+    public void cancelSyntheticInput() {
+        pinch.cancel();
         if (!dragging) return;
         dragging = false;
+        if (cursorOverlay != null) cursorOverlay.cancelDrag();
         if (attachedStage != null) {
             dispatchTouchEventToStage(activeDragDownTime, SystemClock.uptimeMillis(),
                     MotionEvent.ACTION_CANCEL, 0f, 0f, InputDevice.SOURCE_TOUCHSCREEN, 0);
@@ -419,9 +461,8 @@ public final class ExternalStagePresentation extends Presentation {
                 downTime, eventTime, action, 1, ptrProps, ptrCoords,
                 0, buttonState, 1f, 1f, 0, 0, source, 0);
         try {
-            if (callbacks == null || !callbacks.dispatchExternalTouch(event)) {
-                attachedStage.dispatchTouchEvent(event);
-            }
+            if (callbacks != null) callbacks.dispatchExternalTouch(event);
+            else if (attachedStage != null) attachedStage.dispatchTouchEvent(event);
         } finally {
             event.recycle();
         }

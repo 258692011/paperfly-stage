@@ -1,6 +1,8 @@
 package cn.paperfly.workbench.external;
 
 import android.content.Context;
+import cn.paperfly.workbench.data.TrackpadPreferences;
+import cn.paperfly.workbench.model.TrackpadConfig;
 import android.content.SharedPreferences;
 import cn.paperfly.workbench.model.WorkspaceMode;
 
@@ -17,7 +19,31 @@ public final class ExternalDisplayPreferences {
     private static final String KEY_EXTERNAL_WORKSPACE_MODE = "external_workspace_mode";
     private static final String KEY_APP_SCALE_PREFIX = "app_scale_";
 
+    private static final String KEY_TRACKPAD = "trackpad";
     private final SharedPreferences prefs;
+    private boolean protectedTrackpad;
+    private TrackpadConfig trackpad;
+
+    public TrackpadConfig trackpad() {
+        if (trackpad == null) {
+            try {
+                trackpad = TrackpadPreferences.decode(prefs.getString(KEY_TRACKPAD, null));
+            } catch (ClassCastException ignored) {
+                // A non-string value also belongs to an unknown or damaged format.
+            }
+            protectedTrackpad = trackpad == null;
+            if (protectedTrackpad) trackpad = TrackpadConfig.DEFAULT;
+        }
+        return trackpad;
+    }
+
+    public boolean setTrackpad(TrackpadConfig value) {
+        trackpad();
+        trackpad = value;
+        if (protectedTrackpad) return false;
+        prefs.edit().putString(KEY_TRACKPAD, TrackpadPreferences.encode(value)).apply();
+        return true;
+    }
 
     public ExternalDisplayPreferences(Context context) {
         this.prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);

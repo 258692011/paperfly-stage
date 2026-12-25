@@ -90,6 +90,7 @@ final class StageMenu {
         void keepScreenOn();
         void powerOverlay();
         void shortcuts();
+        default boolean hasExternalDisplay() { return false; }
         default void externalDisplay() {}
         void back();
         void fullscreen();
@@ -571,6 +572,10 @@ final class StageMenu {
             secondaryCol = d.body;
         }
 
+        if (actions.hasExternalDisplay()) {
+            d.settingsRow(primaryCol, WorkbenchIcon.Kind.DISPLAY, "外接显示器",
+                    "扩展大屏与触控板手势", "已连接", true, true, false, true, actions::externalDisplay);
+        }
         modeStrip(d, primaryCol, presentation.modeRow(), resolved, twoColumn, actions::switchMode);
 
         final DirectStyleBinding[] directHolder = new DirectStyleBinding[1];
