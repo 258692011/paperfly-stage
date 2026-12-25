@@ -6104,7 +6104,12 @@ public final class StageActivity extends Activity {
                 else dockVisibility.reveal();
                 break;
             case SWITCH_MODE:
-                quickSwitchWorkspaceMode();
+                if(floatingHubConfig!=null
+                        &&floatingHubConfig.switchModeBehavior==FloatingHubConfig.SwitchModeBehavior.PICKER_MENU){
+                    showModePicker(anchor);
+                }else{
+                    quickSwitchWorkspaceMode();
+                }
                 break;
             case OPEN_ON_PHYSICAL: {
                 AppWindow target=inputTarget();

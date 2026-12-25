@@ -669,7 +669,8 @@ final class WorkbenchFloatingHub extends FrameLayout {
             btn.addView(iv, new LayoutParams(dp(18), dp(18), Gravity.CENTER));
             btn.setOnClickListener(v -> {
                 if (!isCapsuleInteractive()) return;
-                if (config.idleStyle == FloatingHubConfig.IdleStyle.EDGE_BAR && expanded) {
+                if (config.idleStyle == FloatingHubConfig.IdleStyle.EDGE_BAR && expanded
+                        && StageChromePolicy.shouldCollapseHubOnAction(act)) {
                     setExpanded(false);
                 }
                 listener.onAction(act, anchorView());

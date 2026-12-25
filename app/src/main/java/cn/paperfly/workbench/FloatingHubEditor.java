@@ -66,9 +66,15 @@ final class FloatingHubEditor {
         LinearLayout chipGrid = WorkbenchUi.column(c);
         actionGroup.addView(chipGrid, new LinearLayout.LayoutParams(-1, -2));
 
-        // Quick mode switch cycle editor inside group card
-        LinearLayout modeGroup = dialog.settingsGroup("模式一键切换", "点一下直接切");
+        // Mode switch behavior & quick-switch cycle editor inside group card
+        LinearLayout modeGroup = dialog.settingsGroup("切换模式方式", "一键切换 / 弹出菜单");
         modeGroup.setPadding(dp(c, 10), dp(c, 10), dp(c, 10), dp(c, 10));
+        LinearLayout behaviorRow = new LinearLayout(c);
+        behaviorRow.setBaselineAligned(false);
+        LinearLayout.LayoutParams behaviorRowLp = new LinearLayout.LayoutParams(-1, -2);
+        behaviorRowLp.bottomMargin = dp(c, 10);
+        modeGroup.addView(behaviorRow, behaviorRowLp);
+
         TextView modeChainLabel = WorkbenchUi.text(c, "", 13, WorkbenchUi.INK);
         modeChainLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         modeChainLabel.setPadding(dp(c, 2), 0, dp(c, 2), dp(c, 2));
@@ -93,17 +99,30 @@ final class FloatingHubEditor {
             FloatingHubConfig cfg = current.get();
             countLabel.setText("已选 " + cfg.actions.size() + " / " + FloatingHubConfig.MAX_ACTIONS + " 项（默认 3 项）");
             boolean hasSwitchAction = cfg.contains(FloatingHubConfig.Action.SWITCH_MODE);
+            boolean quickSwitch = cfg.switchModeBehavior == FloatingHubConfig.SwitchModeBehavior.QUICK_SWITCH;
+            modeChainLabel.setVisibility(quickSwitch ? View.VISIBLE : View.GONE);
+            modeChipGrid.setVisibility(quickSwitch ? View.VISIBLE : View.GONE);
             modeChainLabel.setText(WorkspaceModeSpec.formatQuickSwitchChain(cfg.quickSwitchModes));
-            if (minModeWarning[0]) {
+            if (!quickSwitch) {
+                modeHintLabel.setText(hasSwitchAction
+                        ? "点一下「切换模式」按钮将弹出完整模式选择菜单"
+                        : "在上方勾选「切换模式」按钮后，点一下即可弹出模式选择菜单");
+                modeHintLabel.setTextColor(WorkbenchUi.MUTED_READABLE);
+                modeHintLabel.setPadding(dp(c, 2), 0, dp(c, 2), 0);
+            } else if (minModeWarning[0]) {
                 modeHintLabel.setText("至少保留 2 种模式用于一键切换，请先多选一个再取消");
                 modeHintLabel.setTextColor(WorkbenchUi.SCOPE_INK);
+                modeHintLabel.setPadding(dp(c, 2), 0, dp(c, 2), dp(c, 8));
             } else if (!hasSwitchAction) {
                 modeHintLabel.setText("在上方勾选「切换模式」按钮后，点一下即可按此顺序直切");
                 modeHintLabel.setTextColor(WorkbenchUi.MUTED_READABLE);
+                modeHintLabel.setPadding(dp(c, 2), 0, dp(c, 2), dp(c, 8));
             } else {
                 modeHintLabel.setText("点击增减常用模式（至少 2 项），2 项时 A ↔ B 直接互切");
                 modeHintLabel.setTextColor(WorkbenchUi.MUTED_READABLE);
+                modeHintLabel.setPadding(dp(c, 2), 0, dp(c, 2), dp(c, 8));
             }
+            behaviorRow.setAlpha(hasSwitchAction ? 1f : 0.65f);
             modeChipGrid.setAlpha(hasSwitchAction ? 1f : 0.65f);
             previewCapsule.removeAllViews();
             List<FloatingHubConfig.Action> previewActions = cfg.verticalOrderedActions();
@@ -186,6 +205,43 @@ final class FloatingHubEditor {
                 line.addView(new View(c), spacerLp);
             }
             chipGrid.addView(line, lineLp);
+        }
+
+        FloatingHubConfig.SwitchModeBehavior[] behaviors = FloatingHubConfig.SwitchModeBehavior.values();
+        for (int i = 0; i < behaviors.length; i++) {
+            FloatingHubConfig.SwitchModeBehavior behaviorOption = behaviors[i];
+            LinearLayout card = WorkbenchUi.column(c);
+            card.setPadding(dp(c, 12), dp(c, 11), dp(c, 12), dp(c, 11));
+            card.setFocusable(true);
+            TextView title = WorkbenchUi.text(c, behaviorOption.label, 13, WorkbenchUi.INK);
+            title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            card.addView(title);
+            TextView detail = WorkbenchUi.text(c, behaviorOption.detail, 12, WorkbenchUi.MUTED_READABLE);
+            detail.setPadding(0, dp(c, 4), 0, 0);
+            detail.setMaxLines(2);
+            detail.setLineSpacing(0f, 1.2f);
+            card.addView(detail);
+            syncHooks.add(() -> {
+                boolean selected = current.get().switchModeBehavior == behaviorOption;
+                card.setBackground(WorkbenchUi.touchBorder(c,
+                        selected ? WorkbenchUi.ACCENT : WorkbenchUi.TILE,
+                        selected ? 0x66ffffff : WorkbenchUi.LINE, 12));
+                title.setTextColor(selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK);
+                detail.setTextColor(selected ? 0xc0121418 : WorkbenchUi.MUTED_READABLE);
+                card.setContentDescription(behaviorOption.label + "，" + (selected ? "已选" : "未选"));
+            });
+            card.setOnClickListener(v -> {
+                FloatingHubConfig prev = current.get();
+                FloatingHubConfig next = prev.withSwitchModeBehavior(behaviorOption);
+                if (!next.equals(prev)) {
+                    minModeWarning[0] = false;
+                    onChange.accept(next);
+                    refresh.run();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            if (i > 0) lp.leftMargin = dp(c, 8);
+            behaviorRow.addView(card, lp);
         }
 
         List<WorkspaceModeSpec> availableModes = WorkspaceModeSpec.availableSpecs();

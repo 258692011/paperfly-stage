@@ -213,6 +213,34 @@ public final class StageChromePolicyTest {
     }
 
     @Test
+    public void floatingHubSwitchModeBehaviorAndCollapsePolicy() {
+        FloatingHubConfig def = FloatingHubConfig.DEFAULT;
+        assertEquals(FloatingHubConfig.SwitchModeBehavior.QUICK_SWITCH, def.switchModeBehavior);
+
+        FloatingHubConfig picker = def.withSwitchModeBehavior(FloatingHubConfig.SwitchModeBehavior.PICKER_MENU);
+        assertEquals(FloatingHubConfig.SwitchModeBehavior.PICKER_MENU, picker.switchModeBehavior);
+        assertSame(picker, picker.withSwitchModeBehavior(FloatingHubConfig.SwitchModeBehavior.PICKER_MENU));
+        assertNotEquals(def, picker);
+
+        // Other mutators preserve switchModeBehavior
+        FloatingHubConfig preserved = picker
+                .toggleAction(Action.DOCK)
+                .toggleQuickSwitchMode(WorkspaceMode.WORKBENCH_WINDOWS)
+                .withIdleStyle(IdleStyle.TRANSLUCENT_CAPSULE)
+                .withPosition(true, 0.45f);
+        assertEquals(FloatingHubConfig.SwitchModeBehavior.PICKER_MENU, preserved.switchModeBehavior);
+
+        assertThrows(NullPointerException.class, () -> def.withSwitchModeBehavior(null));
+
+        // Mode switch keeps the expanded floating hub open; other actions collapse it.
+        assertFalse(StageChromePolicy.shouldCollapseHubOnAction(Action.SWITCH_MODE));
+        assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.MENU));
+        assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.ADD_APP));
+        assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.DOCK));
+        assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.FULLSCREEN));
+    }
+
+    @Test
     public void windowAndDividerActionSpecsMatchModeCapabilities() {
         WindowActionSpec parallelPinned = WindowActionSpec.build(
                 WorkspaceMode.PARALLEL, true, true, false, true,
