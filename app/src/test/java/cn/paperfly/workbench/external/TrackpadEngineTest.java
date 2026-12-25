@@ -370,4 +370,54 @@ public final class TrackpadEngineTest {
         assertTrue(compact > full);
         assertTrue(e.cursorX() - start < compact);
     }
+
+    @Test public void staggeredMacFingersPromoteSmallMovementWithoutTapOrFling() {
+        for (boolean scroll : new boolean[] {false, true}) {
+            RecordingListener r = new RecordingListener();
+            TrackpadEngine e = new TrackpadEngine(12, 2, r);
+            e.onDown(100, 250, 1, 100);
+            e.onMove(111, 250, 1, 133);
+            e.onPointerCountChanged(155, 250, 2, 145, 100);
+            if (scroll) e.onMove(170, 250, 2, 176, 100);
+            float cursor = e.cursorX();
+            e.onPointerCountChanged(211, 250, 3, 201);
+            assertEquals(cursor, e.cursorX(), 0f);
+            e.onMove(254, 250, 3, 241);
+            e.onUp(300);
+            e.onFrame(652);
+            assertEquals((scroll ? "[SCROLL, " : "[") + "DRAG_START, DRAG_MOVE, DRAG_END]", r.events.toString());
+            assertEquals(0, r.frames);
+        }
+    }
+
+    @Test public void extraFingerDuringEstablishedScrollCannotStartDrag() {
+        for (boolean late : new boolean[] {false, true}) {
+            RecordingListener r = new RecordingListener();
+            TrackpadEngine e = new TrackpadEngine(12, 2, r);
+            e.onDown(100, 250, 1, 100);
+            e.onPointerCountChanged(150, 250, 2, 130, 100);
+            e.onMove(150, late ? 269 : 322, 2, 163, 100);
+            e.onPointerCountChanged(200, 250, 3, late ? 510 : 178);
+            e.onMove(270, 250, 3, 565);
+            e.onUp(610);
+            e.onFrame(1000);
+            assertEquals("[SCROLL]", r.events.toString());
+        }
+    }
+
+    @Test public void cancelledThreeFingerDragReportsOnceAndNeverClicksOrDrops() {
+        RecordingListener r = new RecordingListener();
+        TrackpadEngine e = new TrackpadEngine(12, 2, r);
+        threeDown(e, 100);
+        assertTrue(e.interruptedThreeFingerDrag());
+        e.onMove(250, 250, 3, 160);
+        assertTrue(e.interruptedThreeFingerDrag());
+        e.onCancel();
+        assertFalse(e.interruptedThreeFingerDrag());
+        e.onUp(200);
+        e.onFrame(900);
+        assertEquals("[DRAG_START, DRAG_MOVE, DRAG_CANCEL]", r.events.toString());
+        e.onDown(100, 100, 2, 1000);
+        assertFalse(e.interruptedThreeFingerDrag());
+    }
 }

@@ -44,7 +44,7 @@ public final class CompanionDeckView extends FrameLayout {
     public interface Actions {
         void onCursorMove(float x, float y, boolean dragging);
         void onPrimaryClick(float x, float y);
-        void onPrimaryDragStart(float x, float y);
+        void onPrimaryDragStart(float x, float y, boolean mouse);
         void onPrimaryDragMove(float x, float y);
         void onPrimaryDragEnd(float x, float y, boolean cancel);
         void onSecondaryClick(float x, float y);
@@ -52,6 +52,7 @@ public final class CompanionDeckView extends FrameLayout {
         void onPureChanged(boolean pure);
         void onTutorialSeen();
         void onCancelSyntheticInput();
+        void onDragInterrupted();
         void onTrackpadSettings();
         void onPinch(float x, float y, float scale, int phase);
         void onSmartZoom(float x, float y);
@@ -108,7 +109,7 @@ public final class CompanionDeckView extends FrameLayout {
     private TrackpadGuide guide;
     private TrackpadConfig config;
     private boolean pure;
-    private boolean screenshotConflict;
+    private boolean gestureConflict, interruptionReported;
     private boolean frameRequested;
     private long wakeTime = Long.MAX_VALUE;
     private final ColorDrawable shade = new ColorDrawable(0xB3000000);
@@ -151,7 +152,8 @@ public final class CompanionDeckView extends FrameLayout {
             @Override public void onPrimaryDragStart(float x, float y) {
                 updateDragLockVisual();
                 dragFeedback(true);
-                actions.onPrimaryDragStart(x, y);
+                // The explicit hold button remains a touchscreen long press for drag-and-drop.
+                actions.onPrimaryDragStart(x, y, !trackpad.isDragLocked());
             }
             @Override public void onPrimaryDragMove(float x, float y) { actions.onPrimaryDragMove(x, y); }
             @Override public void onPrimaryDragEnd(float x, float y, boolean cancel) {
@@ -323,7 +325,7 @@ public final class CompanionDeckView extends FrameLayout {
             trackpad.setConfig(next);
         }
         config = next;
-        screenshotConflict = conflict;
+        gestureConflict = conflict;
         if (pure != next.pure) {
             pure = next.pure;
             selectTab(ExternalDisplayPolicy.DeckTab.TOUCHPAD);
@@ -335,7 +337,7 @@ public final class CompanionDeckView extends FrameLayout {
     private void showGuide() {
         if (config == null) return;
         if (guide != null) {
-            guide.bind(config, screenshotConflict);
+            guide.bind(config, gestureConflict);
             return;
         }
         cancelInput();
@@ -346,7 +348,7 @@ public final class CompanionDeckView extends FrameLayout {
             dismissTrackpadGuide();
             actions.onTrackpadSettings();
         });
-        guide.bind(config, screenshotConflict);
+        guide.bind(config, gestureConflict);
         guide.setPadding(mainColumn.getPaddingLeft(), mainColumn.getPaddingTop(),
                 mainColumn.getPaddingRight(), mainColumn.getPaddingBottom());
         mainColumn.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -1078,7 +1080,12 @@ public final class CompanionDeckView extends FrameLayout {
                     trackpad.onUp(time);
                     return true;
                 case MotionEvent.ACTION_CANCEL:
+                    boolean interrupted = !interruptionReported && trackpad.interruptedThreeFingerDrag();
                     cancelInput();
+                    if (interrupted && isShown()) {
+                        interruptionReported = true;
+                        actions.onDragInterrupted();
+                    }
                     return true;
                 default:
                     return true;

@@ -242,7 +242,7 @@ public final class ExternalDisplayPolicy {
         public final int recommendedModeId;
         public final List<DisplayModeInfo> supportedModes;
         // Derived from the display snapshot, never from subsequent Presentation relayouts.
-        private final float panelRatio;
+        final float panelRatio;
 
         public DisplayInfo(int displayId, String name, int width, int height,
                 int nativeDensityDpi, float refreshRate) {
@@ -303,6 +303,15 @@ public final class ExternalDisplayPolicy {
             if (this.width == width && this.height == height) return this;
             return new DisplayInfo(displayId, name, width, height, signalWidth, signalHeight,
                     nativeDensityDpi, refreshRate, activeModeId, recommendedModeId, supportedModes, panelRatio);
+        }
+
+        /** Preserve an existing one-axis system correction on connection, including rotated displays. */
+        public boolean hasAdjustedCanvas() {
+            if (width <= 0 || height <= 0 || signalWidth <= 0 || signalHeight <= 0) return false;
+            boolean rotated = (width > height) != (signalWidth > signalHeight);
+            int w = rotated ? height : width, h = rotated ? width : height;
+            return ((w > signalWidth && h == signalHeight) || (h > signalHeight && w == signalWidth))
+                    && !matchesRatio(w, h, signalWidth / (float) signalHeight);
         }
 
         public boolean hasAnisotropicSignal() {

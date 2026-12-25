@@ -101,7 +101,7 @@ final class ExternalDisplayPanel {
         statusCard.addView(statusTitle);
         TextView statusDetail = WorkbenchUi.text(c,
                 connected
-                        ? (extended ? "若外屏有黑边，请选择与显示器比例一致的分辨率。"
+                        ? (extended ? "外屏有黑边时，可在「分辨率与刷新率」中查看可用的校准和输出选项。"
                                 : "切换到「扩展大屏」后，可调整外屏分辨率和刷新率，用手机控制光标和输入文字。")
                         : "接入支持视频输出的显示器后可切换投屏模式。若系统锁定镜像，请先在系统设置中开启副屏扩展。",
                 12, WorkbenchUi.MUTED_READABLE);

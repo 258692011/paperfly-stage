@@ -208,6 +208,11 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         });
     }
 
+    boolean ownsSession(IBinder token) {
+        checkCaller();
+        return token != null && token.equals(session) && token.isBinderAlive();
+    }
+
     private void checkCaller() {
         if (Binder.getCallingUid() != ownerUid) {
             throw new SecurityException("Only the Workbench application may call this service.");

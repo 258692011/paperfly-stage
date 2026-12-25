@@ -56,6 +56,7 @@ public final class ExternalStagePresentation extends Presentation {
 
     private long activeDragDownTime;
     private boolean dragging;
+    private int dragSource;
     private boolean privacyEnabled;
     private boolean closingExplicitly;
 
@@ -325,21 +326,24 @@ public final class ExternalStagePresentation extends Presentation {
         dispatchTouchEventToStage(now, now + 16L, MotionEvent.ACTION_UP, x, y, InputDevice.SOURCE_TOUCHSCREEN, 0);
     }
 
-    public void dispatchSyntheticDragStart(float x, float y) {
+    public void dispatchSyntheticDragStart(float x, float y, boolean mouse) {
         if (attachedStage == null || privacyEnabled) return;
         cancelSyntheticInput();
         dragging = true;
+        // Pin the source until UP/CANCEL, even if the cursor crosses a window edge.
+        dragSource = mouse ? InputDevice.SOURCE_MOUSE : InputDevice.SOURCE_TOUCHSCREEN;
         activeDragDownTime = SystemClock.uptimeMillis();
         if (cursorOverlay != null) cursorOverlay.updatePosition(x, y, true);
         dispatchTouchEventToStage(activeDragDownTime, activeDragDownTime,
-                MotionEvent.ACTION_DOWN, x, y, InputDevice.SOURCE_TOUCHSCREEN, 0);
+                MotionEvent.ACTION_DOWN, x, y, dragSource, mouse ? MotionEvent.BUTTON_PRIMARY : 0);
     }
 
     public void dispatchSyntheticDragMove(float x, float y) {
         if (attachedStage == null || !dragging) return;
         if (cursorOverlay != null) cursorOverlay.updatePosition(x, y, true);
         dispatchTouchEventToStage(activeDragDownTime, SystemClock.uptimeMillis(),
-                MotionEvent.ACTION_MOVE, x, y, InputDevice.SOURCE_TOUCHSCREEN, 0);
+                MotionEvent.ACTION_MOVE, x, y, dragSource,
+                dragSource == InputDevice.SOURCE_MOUSE ? MotionEvent.BUTTON_PRIMARY : 0);
     }
 
     public void dispatchSyntheticDragEnd(float x, float y, boolean cancel) {
@@ -347,7 +351,7 @@ public final class ExternalStagePresentation extends Presentation {
         dragging = false;
         if (cursorOverlay != null) cursorOverlay.updatePosition(x, y, false);
         dispatchTouchEventToStage(activeDragDownTime, SystemClock.uptimeMillis(),
-                cancel ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP, x, y, InputDevice.SOURCE_TOUCHSCREEN, 0);
+                cancel ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP, x, y, dragSource, 0);
     }
 
     public void dispatchSyntheticSecondaryClick(float x, float y) {
@@ -453,7 +457,7 @@ public final class ExternalStagePresentation extends Presentation {
         if (cursorOverlay != null) cursorOverlay.cancelDrag();
         if (attachedStage != null) {
             dispatchTouchEventToStage(activeDragDownTime, SystemClock.uptimeMillis(),
-                    MotionEvent.ACTION_CANCEL, 0f, 0f, InputDevice.SOURCE_TOUCHSCREEN, 0);
+                    MotionEvent.ACTION_CANCEL, 0f, 0f, dragSource, 0);
         }
     }
 

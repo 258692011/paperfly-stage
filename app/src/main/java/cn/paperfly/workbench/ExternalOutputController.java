@@ -2,6 +2,10 @@ package cn.paperfly.workbench;
 
 import android.app.Activity;
 import android.os.Handler;
+import android.os.IBinder;
+import android.os.RemoteException;
+import java.util.concurrent.Executor;
+import cn.paperfly.workbench.external.ExternalCanvasPlan;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.widget.TextView;
@@ -25,7 +29,9 @@ final class ExternalOutputController {
     private DisplayInfo actual;
     private OutputChoice selected = OutputChoice.SYSTEM;
     private ExternalOutputTrial trial;
-    private WorkbenchDialog confirm, picker;
+    private WorkbenchDialog confirm, picker, calibration;
+    private final Executor worker;
+    private boolean calibrating;
     private TextView status;
     private boolean userSelection;
     private boolean verified;
@@ -33,7 +39,8 @@ final class ExternalOutputController {
 
     ExternalOutputController(Activity activity, StageExternalPresenter.Host host,
             ExternalDisplayPreferences prefs, ExternalStagePresentation presentation,
-            ExternalDisplayMonitor monitor, DisplayInfo info) {
+            ExternalDisplayMonitor monitor, DisplayInfo info, Executor worker) {
+        this.worker = worker;
         this.activity = activity;
         this.host = host;
         this.prefs = prefs;
@@ -44,19 +51,94 @@ final class ExternalOutputController {
 
     void start() {
         OutputChoice saved = prefs.outputChoice(actual);
-        if (saved == OutputChoice.SYSTEM) return;
+        if (saved == OutputChoice.SYSTEM || (saved == null && actual.hasAdjustedCanvas())) return;
         select(saved == null ? OutputChoice.AUTO : saved, false, saved != null);
     }
 
     void showPicker(boolean local, Runnable back) {
         if (closed || !host.isForeground() || host.modalOpen()) return;
-        if (trial != null) {
+        if (trial != null || calibrating || calibration != null) {
             host.notice("正在等待显示器切换，请稍候");
             return;
         }
         picker = ExternalOutputPanel.create(activity, actual, baseline, selected,
-                choice -> select(choice, true, false), back);
+                this::inspectCanvas, choice -> select(choice, true, false), back);
         host.showDialog(picker, local);
+    }
+
+    private void inspectCanvas() {
+        if (closed || calibrating || trial != null || !host.isForeground()) return;
+        IExternalCanvas helper = BridgeState.canvas();
+        if (helper == null) {
+            host.notice("校准需使用无线或 USB 调试激活。可先尝试切换外屏分辨率。");
+            return;
+        }
+        DisplayInfo before = actual;
+        IBinder session = host.stageSession();
+        calibrating = true;
+        worker.execute(() -> {
+            int[] preview = null;
+            try {
+                preview = helper.inspect(before.displayId, before.activeModeId, session);
+            } catch (RemoteException | RuntimeException unavailable) {
+                // Old or disconnected helpers cannot offer a safe correction.
+            }
+            ExternalCanvasPlan plan = ExternalCanvasPlan.read(before.displayId, before.activeModeId, preview);
+            main.post(() -> {
+                calibrating = false;
+                if (closed || !host.isForeground() || host.modalOpen() || !before.equals(actual)) return;
+                if (plan == null) {
+                    host.notice("未找到可安全校准的有线外屏画布，请尝试其他分辨率");
+                    return;
+                }
+                showCalibration(helper, plan);
+            });
+        });
+    }
+
+    private void showCalibration(IExternalCanvas helper, ExternalCanvasPlan plan) {
+        WorkbenchDialog dialog = new WorkbenchDialog(activity,
+                plan.reset ? "恢复外屏默认画布？" : "校准这台外屏的黑边？",
+                plan.beforeWidth + "×" + plan.beforeHeight + "  →  " + plan.label(), 410).panelSurface();
+        calibration = dialog;
+        TextView message = WorkbenchUi.text(dialog.getContext(), (plan.reset
+                ? "将清除这台外屏的画布调整，黑边可能重新出现。"
+                : "仅在外屏确有黑边时使用。更大的画布可能增加耗电，可回到这里恢复。")
+                + "系统会保留调整，影响这台外屏上的所有应用。手机屏幕和信号刷新率不变。",
+                14, WorkbenchUi.INK);
+        message.setLineSpacing(0f, 1.25f);
+        dialog.body.addView(message);
+        dialog.action("取消", false, dialog::dismiss);
+        dialog.action(plan.reset ? "恢复默认" : "应用并保留", true, () -> {
+            if (calibration != dialog || closed || calibrating || !host.isForeground()) return;
+            dialog.dismiss();
+            if (actual.displayId != plan.displayId || actual.activeModeId != plan.modeId) {
+                host.notice("外屏信号已改变，请重新选择");
+                return;
+            }
+            calibrating = true;
+            host.cancelStageTouches();
+            IBinder session = host.stageSession();
+            worker.execute(() -> {
+                boolean applied;
+                try {
+                    applied = helper.confirm(plan.displayId, plan.modeId, plan.reset, session);
+                } catch (RemoteException | RuntimeException unavailable) {
+                    applied = false;
+                }
+                boolean ok = applied;
+                main.post(() -> {
+                    calibrating = false;
+                    if (closed) return;
+                    monitor.refresh();
+                    if (!closed && host.isForeground()) host.notice(ok ? "外屏画布已设为 " + plan.label()
+                            : "系统未确认校准，请检查有线连接或尝试其他输出档位");
+                });
+            });
+        });
+        dialog.setOnDismissListener(ignored -> { if (calibration == dialog) calibration = null; });
+        dialog.preferHostSurface();
+        dialog.show();
     }
 
     private void select(OutputChoice choice, boolean user, boolean confirmed) {
@@ -101,9 +183,11 @@ final class ExternalOutputController {
                 || actual.signalWidth != info.signalWidth || actual.signalHeight != info.signalHeight
                 || Math.abs(actual.refreshRate - info.refreshRate) >= .5f
                 || !actual.supportedModes.equals(info.supportedModes);
+        boolean changed = newSignal || actual.width != info.width || actual.height != info.height;
         actual = info;
+        if (changed && calibration != null) calibration.dismiss();
         if (trial != null) evaluate(false);
-        else if (newSignal && picker != null && picker.isShowing()) {
+        else if (changed && picker != null && picker.isShowing()) {
             picker.dismiss();
             host.notice("显示器输出已改变，请重新选择");
         }
@@ -150,7 +234,7 @@ final class ExternalOutputController {
                 else if (report) host.notice("当前输出 " + actual.signalLabel());
                 break;
             case RESTORE:
-                restore(confirm == null ? "系统未切到目标档位，已请求恢复原输出" : "未保留更改，已请求恢复原输出");
+                restore(confirm == null ? "系统未切到目标档位，已请求恢复原输出。黑边可尝试外屏校准" : "未保留更改，已请求恢复原输出");
                 break;
         }
     }
@@ -179,6 +263,10 @@ final class ExternalOutputController {
     }
 
     boolean handleBack() {
+        if (calibration != null) {
+            calibration.dismiss();
+            return true;
+        }
         if (confirm == null) return false;
         confirm.dismiss();
         return true;
@@ -204,6 +292,7 @@ final class ExternalOutputController {
     void close() {
         closed = true;
         finishTrial();
+        if (calibration != null) calibration.dismiss();
         if (picker != null && picker.isShowing()) picker.dismiss();
         picker = null;
     }

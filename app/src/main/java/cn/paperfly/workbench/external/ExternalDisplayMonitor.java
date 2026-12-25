@@ -81,7 +81,22 @@ public final class ExternalDisplayMonitor implements AutoCloseable {
     }
 
     private static ExternalDisplayPolicy.DisplayInfo toInfo(Display display, Set<Integer> owned) {
-        if (display == null) return null;
+        return read(display, owned, false);
+    }
+
+    /** Only use independent physical evidence. A pre-existing override is not evidence. */
+    public static ExternalCanvasPlan canvasPlan(Display display, int correctedWidth, int correctedHeight) {
+        ExternalDisplayPolicy.DisplayInfo signal = read(display, Collections.emptySet(), true);
+        if (signal == null) return null;
+        DisplayMetrics actual = new DisplayMetrics();
+        display.getRealMetrics(actual);
+        boolean rotated = display.getRotation() % 2 != 0;
+        return ExternalCanvasPlan.from(signal, rotated ? actual.heightPixels : actual.widthPixels,
+                rotated ? actual.widthPixels : actual.heightPixels, correctedWidth, correctedHeight);
+    }
+
+    private static ExternalDisplayPolicy.DisplayInfo read(Display display, Set<Integer> owned, boolean nativeSize) {
+        if (display == null || !display.isValid()) return null;
         Display.Mode mode = display.getMode();
         DisplayMetrics metrics = new DisplayMetrics();
         @SuppressWarnings("deprecation")
@@ -92,8 +107,8 @@ public final class ExternalDisplayMonitor implements AutoCloseable {
         int activeModeId = mode != null ? mode.getModeId() : 0;
         // Prefer realMetrics over mode physical dimensions so logical coordinates match Presentation
         // bounds even when an OEM enables anisotropy correction on a non-square HDMI timing.
-        int width = metrics.widthPixels > 0 ? metrics.widthPixels : modeWidth;
-        int height = metrics.heightPixels > 0 ? metrics.heightPixels : modeHeight;
+        int width = !nativeSize && metrics.widthPixels > 0 ? metrics.widthPixels : modeWidth;
+        int height = !nativeSize && metrics.heightPixels > 0 ? metrics.heightPixels : modeHeight;
         int dpi = metrics.densityDpi > 0 ? metrics.densityDpi : DisplayMetrics.DENSITY_MEDIUM;
         float refresh = mode != null && mode.getRefreshRate() > 0f ? mode.getRefreshRate() : display.getRefreshRate();
         boolean activeState = display.getState() != Display.STATE_OFF;
@@ -111,9 +126,10 @@ public final class ExternalDisplayMonitor implements AutoCloseable {
                 }
             }
         }
+        boolean rotated = display.getRotation() % 2 != 0;
         return ExternalDisplayPolicy.DisplayInfo.detected(
                 display.getDisplayId(), display.getName(), width, height, modeWidth, modeHeight, dpi, refresh,
-                activeModeId, modes, metrics.xdpi, metrics.ydpi);
+                activeModeId, modes, rotated ? metrics.ydpi : metrics.xdpi, rotated ? metrics.xdpi : metrics.ydpi);
     }
 
     @Override public void close() {

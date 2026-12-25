@@ -85,6 +85,7 @@ public final class StandaloneServer {
                     Bundle extras = new Bundle();
                     extras.putInt("version", BuildConfig.VERSION_CODE);
                     extras.putBinder("service", service.asBinder());
+                    if (uid == 2000) extras.putBinder("canvas", new ExternalCanvasCalibration(context, service));
                     if (request != null) extras.putString("root_request", request);
                     Bundle response = deliver(extras, uid, ownerUid / 100000);
                     if (response != null && response.getBoolean("attached")) {

@@ -5945,7 +5945,16 @@ public final class StageActivity extends Activity {
             gestureWindowLeft=railOrigin[0];
             gestureWindowRight=gestureWindowLeft+decor.getWidth();
             gestureWindowEdgeY=railOrigin[1]+(bottomRail()?decor.getHeight():0);
-            railGesture.begin(event.getRawX(),event.getRawY(),event.getEventTime(),bottomRail());railDragArmed=false;railDragDirect=false;main.removeCallbacks(armRailDrag);if(window!=null&&!oneStep)main.postDelayed(armRailDrag,450);return true;
+            railGesture.begin(event.getRawX(),event.getRawY(),event.getEventTime(),bottomRail());
+            railDragArmed=false;railDragDirect=false;main.removeCallbacks(armRailDrag);
+            if(window!=null&&!oneStep){
+                // The trackpad already crossed drag slop. No long press or radial menu is needed.
+                if(externalStageActive()&&event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)
+                        &&event.isButtonPressed(MotionEvent.BUTTON_PRIMARY)&&event.getDeviceId()==0){
+                    beginRailDrag(false,false);
+                }else main.postDelayed(armRailDrag,450);
+            }
+            return true;
         }
         if(!trackingRail)return true;
         if(action==MotionEvent.ACTION_POINTER_DOWN)action=MotionEvent.ACTION_CANCEL;
@@ -13620,6 +13629,7 @@ public final class StageActivity extends Activity {
         return new StageExternalPresenter(this,localRoot,backdropHost,worker,new StageExternalPresenter.Host(){
             @Override public boolean isAlive(){return !ending&&!isDestroyed();}
             @Override public boolean isForeground(){return !ending&&!isDestroyed()&&!paused&&!stopped;}
+            @Override public IBinder stageSession(){return session;}
             @Override public Set<Integer> ownedLiveDisplayIds(){
                 Set<Integer> ids=new HashSet<>();
                 for(AppWindow w:windows)if(w.display>0)ids.add(w.display);

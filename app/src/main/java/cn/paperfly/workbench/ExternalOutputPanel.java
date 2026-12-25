@@ -16,6 +16,7 @@ final class ExternalOutputPanel {
     private ExternalOutputPanel() {}
 
     static WorkbenchDialog create(Activity activity, DisplayInfo info, DisplayInfo baseline, OutputChoice selected,
+                                  Runnable calibrate,
                                   Consumer<OutputChoice> onSelect, Runnable back) {
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "分辨率与刷新率",
                 "当前输出 " + info.signalLabel(), 460).panelSurface();
@@ -41,7 +42,10 @@ final class ExternalOutputPanel {
                 OutputChoice.HIGH_REFRESH, OutputChoice.HIGH_REFRESH.equals(selected), true, onSelect);
         option(dialog, presets, WorkbenchIcon.Kind.SLIDERS, "跟随系统",
                 "由系统选择分辨率和刷新率",
-                OutputChoice.SYSTEM, OutputChoice.SYSTEM.equals(selected), false, onSelect);
+                OutputChoice.SYSTEM, OutputChoice.SYSTEM.equals(selected), true, onSelect);
+        dialog.settingsRow(presets, WorkbenchIcon.Kind.DISPLAY, "外屏黑边校准",
+                "画布 " + info.width + "×" + info.height + " · 检查或恢复有线外屏的画布",
+                null, false, true, false, true, calibrate);
 
         List<DisplayModeInfo> modes = ExternalDisplayPolicy.outputModes(info);
         if (!modes.isEmpty()) {

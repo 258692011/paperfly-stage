@@ -39,6 +39,7 @@ final class StageExternalPresenter {
     interface Host {
         boolean isAlive();
         boolean isForeground();
+        android.os.IBinder stageSession();
         Set<Integer> ownedLiveDisplayIds();
         WorkspaceMode currentWorkspaceMode();
         String activeAppName();
@@ -75,7 +76,7 @@ final class StageExternalPresenter {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExternalDisplayPreferences prefs;
     private final Executor worker;
-    private boolean screenshotConflict;
+    private boolean gestureConflict;
     private int conflictGeneration;
     private WorkbenchDialog trackpadDialog;
     private ExternalDisplayMonitor monitor;
@@ -121,28 +122,38 @@ final class StageExternalPresenter {
         if (companionDeck != null) companionDeck.cancelInput();
     }
 
-    private void detectScreenshotConflict() {
+    private void detectGestureConflict() {
         int token = ++conflictGeneration;
         worker.execute(() -> {
             boolean detected;
             try {
                 android.content.ContentResolver resolver = activity.getContentResolver();
-                detected = "screen_shot".equals(android.provider.Settings.System.getString(resolver, "three_gesture_down"))
-                        || "partial_screen_shot".equals(android.provider.Settings.System.getString(resolver, "three_gesture_long_press"));
+                detected = false;
+                if (android.provider.Settings.System.getInt(resolver, "enable_three_gesture", 1) != 0) {
+                    for (String key : new String[] {"three_gesture_down", "three_gesture_long_press",
+                            "three_gesture_horizontal_ltr", "three_gesture_horizontal_rtl", "three_gesture_up"}) {
+                        String action = android.provider.Settings.System.getString(resolver, key);
+                        if (action != null && !action.isEmpty() && !"none".equals(action) && !"0".equals(action)) {
+                            detected = true;
+                            break;
+                        }
+                    }
+                }
             } catch (RuntimeException unavailable) {
                 return; // Unlisted OEM settings may be private. The guide still offers compatibility mode.
             }
+            boolean conflict = detected;
             main.post(() -> {
                 if (token != conflictGeneration || !host.isAlive() || monitor == null) return;
-                screenshotConflict = detected;
-                if (companionDeck != null) companionDeck.configureTrackpad(prefs.trackpad(), detected);
+                gestureConflict = conflict;
+                if (companionDeck != null) companionDeck.configureTrackpad(prefs.trackpad(), conflict);
             });
         });
     }
 
     void onResume() {
         if (monitor != null) monitor.refresh();
-        if (connectedDisplay != null) detectScreenshotConflict();
+        if (connectedDisplay != null) detectGestureConflict();
         if (resumeOnStart) {
             resumeOnStart = false;
             if (connectedDisplay != null && mode == ExternalDisplayPolicy.Mode.EXTENDED) {
@@ -332,7 +343,7 @@ final class StageExternalPresenter {
 
     private void saveTrackpad(TrackpadConfig config) {
         if (!prefs.setTrackpad(config)) host.notice("已保留无法读取的手势设置，本次调整仅在当前会话生效");
-        if (companionDeck != null) companionDeck.configureTrackpad(config, screenshotConflict);
+        if (companionDeck != null) companionDeck.configureTrackpad(config, gestureConflict);
     }
 
     private void showTrackpad(boolean local, Runnable back) {
@@ -341,10 +352,10 @@ final class StageExternalPresenter {
         Runnable tutorial = companionDeck == null ? null : () -> {
             if (companionDeck != null) {
                 companionDeck.configureTrackpad(prefs.trackpad().with(TrackpadConfig.Option.TUTORIAL_SEEN, false),
-                        screenshotConflict);
+                        gestureConflict);
             }
         };
-        trackpadDialog = new TrackpadPanel(activity, prefs.trackpad(), screenshotConflict,
+        trackpadDialog = new TrackpadPanel(activity, prefs.trackpad(), gestureConflict,
                 this::saveTrackpad, tutorial, back).dialog();
         host.showDialog(trackpadDialog, local);
     }
@@ -478,7 +489,7 @@ final class StageExternalPresenter {
         ExternalDisplayPolicy.DisplayInfo next = ExternalDisplayPolicy.choosePreferredDisplay(displays, preferredId);
         ExternalDisplayPolicy.DisplayInfo previous = connectedDisplay;
         connectedDisplay = next;
-        if (next != null && previous == null && activity.hasWindowFocus()) detectScreenshotConflict();
+        if (next != null && previous == null && activity.hasWindowFocus()) detectGestureConflict();
         if (next == null) {
             conflictGeneration++;
             if (trackpadDialog != null && trackpadDialog.isShowing()) trackpadDialog.dismiss();
@@ -699,7 +710,7 @@ final class StageExternalPresenter {
         deck.updateActiveApp(host.activeAppName(), prefs.appScalePreset(host.activeAppPackage()));
         deck.updatePrivacyCurtain(privacyCurtainEnabled);
         companionDeck = deck;
-        deck.configureTrackpad(prefs.trackpad(), screenshotConflict);
+        deck.configureTrackpad(prefs.trackpad(), gestureConflict);
         localRoot.addView(deck, new FrameLayout.LayoutParams(-1, -1));
 
         WorkspaceMode desiredMode = prefs.externalWorkspaceMode();
@@ -710,7 +721,7 @@ final class StageExternalPresenter {
         host.syncTouchLayer();
         host.syncRefreshRate();
         main.post(() -> host.onStageMetricsChanged(true));
-        output = new ExternalOutputController(activity, host, prefs, extPres, monitor, info);
+        output = new ExternalOutputController(activity, host, prefs, extPres, monitor, info, worker);
         output.start();
         if (notify) host.notice("已切换至外接扩展大屏");
     }
@@ -813,8 +824,8 @@ final class StageExternalPresenter {
             @Override public void onPrimaryClick(float x, float y) {
                 if (presentation != null) presentation.dispatchSyntheticClick(x, y);
             }
-            @Override public void onPrimaryDragStart(float x, float y) {
-                if (presentation != null) presentation.dispatchSyntheticDragStart(x, y);
+            @Override public void onPrimaryDragStart(float x, float y, boolean mouse) {
+                if (presentation != null) presentation.dispatchSyntheticDragStart(x, y, mouse);
             }
             @Override public void onPrimaryDragMove(float x, float y) {
                 if (presentation != null) presentation.dispatchSyntheticDragMove(x, y);
@@ -833,6 +844,11 @@ final class StageExternalPresenter {
             }
             @Override public void onTutorialSeen() {
                 saveTrackpad(prefs.trackpad().with(TrackpadConfig.Option.TUTORIAL_SEEN, true));
+            }
+            @Override public void onDragInterrupted() {
+                if (host.isForeground() && isActive()) {
+                    host.notice("三指操作被中断，可检查系统三指快捷手势，或用单指双击后拖移");
+                }
             }
             @Override public void onCancelSyntheticInput() {
                 if (presentation != null) presentation.cancelSyntheticInput();

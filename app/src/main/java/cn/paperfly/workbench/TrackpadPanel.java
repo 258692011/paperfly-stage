@@ -40,8 +40,8 @@ final class TrackpadPanel {
         description = note(mode, WorkbenchUi.MUTED_READABLE);
         description.setMinLines(2);
         TextView warning = note(mode, conflict ? 0xffffce91 : WorkbenchUi.MUTED_READABLE);
-        warning.setText((conflict ? "检测到三指截图。" : "若三指操作触发截图，")
-                + "可选「系统兼容」，或在系统设置中搜索「三指截图」调整快捷手势。");
+        warning.setText((conflict ? "检测到系统三指快捷手势。" : "若三指操作被系统拦截，")
+                + "可选「系统兼容」，或在系统设置中搜索「三指」调整快捷手势。");
         toggle(mode, "纯触控板", "收起控制台，留出更大的操作区域", Option.PURE, config.pure, false);
 
         LinearLayout shortcuts = dialog.settingsGroup("轻扫快捷操作", "先选方向，再选动作");
@@ -81,7 +81,7 @@ final class TrackpadPanel {
         for (Preset p : Preset.values()) highlight(presets[p.ordinal()], p == config.preset);
         String fingers = config.preset == Preset.CLASSIC ? "三指" : "四指";
         String drag = config.preset == Preset.MAC
-                ? "三指拖移，抬手后 350 毫秒内可续拖。" : "单指双击，第二下按住并拖移。";
+                ? "对准标题栏、侧栏卡片或文字三指拖移，350 毫秒内可续拖。" : "单指双击，第二下按住并拖移。";
         description.setText(drag + "\n" + fingers + "轻扫执行下方快捷操作。");
 
         String[] labels = {"向左", "向右", "向上", "向下"};

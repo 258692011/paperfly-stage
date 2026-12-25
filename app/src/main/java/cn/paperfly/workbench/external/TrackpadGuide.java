@@ -80,7 +80,7 @@ final class TrackpadGuide extends FrameLayout {
     void bind(TrackpadConfig config, boolean conflict) {
         preset.setText(config.preset.label);
         drag.setText(config.preset == TrackpadConfig.Preset.MAC
-                ? "对准目标，三指滑动即可拖移。抬手后 350 毫秒内再次放下三指可以续拖，轻点立即放下。"
+                ? "光标对准标题栏、侧栏卡片或文字，三指滑动拖移或选字。抬手后 350 毫秒内可续拖，轻点放下。"
                 : "对准目标，单指双击，第二下按住并移动，松手放下。");
         two.setText("轻点触发右键，滑动浏览" + (config.pinch ? "，捏合缩放" : "")
                 + (config.smartZoom ? "，双击智能缩放" : "") + "。");
@@ -93,8 +93,8 @@ final class TrackpadGuide extends FrameLayout {
                 || "Redmi".equalsIgnoreCase(Build.BRAND) || "POCO".equalsIgnoreCase(Build.BRAND);
         warning.setVisibility((conflict || xiaomi) && config.preset != TrackpadConfig.Preset.COMPATIBLE
                 ? VISIBLE : GONE);
-        warning.setText((conflict ? "检测到系统三指截图。" : "")
-                + "如遇截图误触，可在手势设置中选择「系统兼容」。");
+        warning.setText((conflict ? "检测到系统三指快捷手势。" : "")
+                + "若被系统拦截，可在手势设置中选择「系统兼容」，用单指双击拖移。");
     }
 
     private TextView line(LinearLayout parent, String name) {

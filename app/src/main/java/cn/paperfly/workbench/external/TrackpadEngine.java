@@ -22,13 +22,14 @@ public final class TrackpadEngine {
         default void onRequestWakeup(long uptimeMs) { onRequestFrame(); }
     }
 
-    // One recognizer owns the sequence after crossing slop. Count changes never fall back
+    // Allow a short joining interval for staggered fingers. Count decreases never fall back
     // to a simpler gesture (e.g. three-finger lift -> scroll -> click).
     private enum Gesture { IDLE, UNDECIDED, POINTER, SCROLL, PINCH, DRAG, CONSUMED }
     private enum Drag { NONE, LOCK, DOUBLE_TAP, THREE }
 
     private static final long TAP_MS = 230L;
     private static final long DOUBLE_TAP_MS = 260L;
+    private static final long JOIN_MS = 180L;
     private static final long REGRIP_MS = 350L;
     private static final long FLING_MAX_MS = 850L;
     private static final long FLING_STALE_MS = 85L;
@@ -109,6 +110,10 @@ public final class TrackpadEngine {
     public float cursorX() { return cursorX; }
     public float cursorY() { return cursorY; }
     public boolean isDragging() { return drag != Drag.NONE; }
+    boolean interruptedThreeFingerDrag() {
+        return config.preset == TrackpadConfig.Preset.MAC && peak == 3 && !isDragLocked()
+                && (gesture == Gesture.UNDECIDED || gesture == Gesture.DRAG);
+    }
     public boolean isDragLocked() { return drag == Drag.LOCK; }
 
     public void setDragLocked(boolean locked) {
@@ -205,6 +210,17 @@ public final class TrackpadEngine {
                 if (listener != null) listener.onPinch(cursorX, cursorY, scale, 2);
             }
             return;
+        }
+        // Fingers rarely land in the same frame. Allow a small initial movement to
+        // become a Mac drag, but never take over a pinch, a lock or an established scroll.
+        if (config.preset == TrackpadConfig.Preset.MAC && count > peak && count <= 3
+                && (gesture == Gesture.POINTER || gesture == Gesture.SCROLL)
+                && !isDragging() && timeMs - downTime <= JOIN_MS
+                && Math.hypot(lastX - originX, lastY - originY) <= slop * 3f) {
+            gesture = Gesture.UNDECIDED;
+            releaseOnly = true;
+            carryX = carryY = velocityX = velocityY = 0f;
+            scrollTime = 0L;
         }
         resetOrigin(x, y, timeMs, span);
         if (count == peak) {
