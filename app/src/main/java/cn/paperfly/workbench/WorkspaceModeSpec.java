@@ -69,7 +69,7 @@ final class WorkspaceModeSpec {
                 false, false, false, true, false, 4, true));
         map.put(WorkspaceMode.WORKBENCH_WINDOWS, new WorkspaceModeSpec(
                 WorkspaceMode.WORKBENCH_WINDOWS,
-                "澎湃多分屏",
+                "连排分屏",
                 "连排分屏",
                 "两个应用左右分屏，继续添加可横向排列，拖动分隔条调宽",
                 "不限窗口",
@@ -77,7 +77,7 @@ final class WorkspaceModeSpec {
                 false, false, false, true, false, 0, true));
         map.put(WorkspaceMode.OPEN_CANVAS, new WorkspaceModeSpec(
                 WorkspaceMode.OPEN_CANVAS,
-                "全景虚拟屏",
+                "全景屏",
                 "全景屏",
                 "突破物理屏幕边界的超宽画布，露边滑动切换与全景总览",
                 "2~3 应用",

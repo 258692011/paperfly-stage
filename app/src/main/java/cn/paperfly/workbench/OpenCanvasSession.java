@@ -6,7 +6,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Session state for up to three live cards in Open Canvas (全景虚拟屏).
+ * Session state for up to three live cards in Open Canvas (全景屏).
  *
  * Defaults to the signature 3-slot 2D panoramic skeleton (panoramicTrio = true:
  * Top-Left, Top-Right, Bottom) where every slot holds a full panoramic canvas

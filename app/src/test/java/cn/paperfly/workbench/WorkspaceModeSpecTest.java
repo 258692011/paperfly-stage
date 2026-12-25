@@ -37,6 +37,15 @@ public final class WorkspaceModeSpecTest {
         assertEquals(3, WorkspaceModeSpec.of(WorkspaceMode.OPEN_CANVAS).maxVisibleWindows);
     }
 
+    @Test public void ribbonAndCanvasHaveTheSameNamesInMenusAndQuickSwitch() {
+        WorkspaceModeSpec ribbon = WorkspaceModeSpec.of(WorkspaceMode.WORKBENCH_WINDOWS);
+        WorkspaceModeSpec canvas = WorkspaceModeSpec.of(WorkspaceMode.OPEN_CANVAS);
+        assertEquals("连排分屏", ribbon.label);
+        assertEquals(ribbon.label, ribbon.shortLabel);
+        assertEquals("全景屏", canvas.label);
+        assertEquals(canvas.label, canvas.shortLabel);
+    }
+
     @Test public void oneStepDescribesTheLauncherAndSideSlots() {
         WorkspaceModeSpec spec = WorkspaceModeSpec.of(WorkspaceMode.ONE_STEP);
         assertEquals("一步工作台", spec.label);

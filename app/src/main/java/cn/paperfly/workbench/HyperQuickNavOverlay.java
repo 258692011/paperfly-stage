@@ -146,7 +146,7 @@ final class HyperQuickNavOverlay extends View {
         }
         startBatch(tiles, SCRUB_MAX_EDGE);
         revealAnimated();
-        setContentDescription("澎湃多分屏进度预览");
+        setContentDescription("连排分屏进度预览");
         onVisibilityChanged.run();
         return true;
     }
@@ -203,7 +203,7 @@ final class HyperQuickNavOverlay extends View {
         }
         startBatch(tiles, OVERVIEW_MAX_EDGE);
         revealAnimated();
-        setContentDescription("澎湃多分屏全景，共 " + cards.size() + " 个应用，轻点卡片快速跳转");
+        setContentDescription("连排分屏全景，共 " + cards.size() + " 个应用，轻点卡片快速跳转");
         onVisibilityChanged.run();
         return true;
     }

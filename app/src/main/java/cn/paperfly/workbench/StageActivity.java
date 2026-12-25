@@ -3235,7 +3235,7 @@ public final class StageActivity extends Activity {
                 openCanvas.focusCard(slots.card(cur.id).id);
                 openCanvasFocus=cur;
             }
-            notice("全景虚拟屏：轻点或拉动露边切换，点 + 添入应用");
+            notice("全景屏：轻点或拉动露边切换，点 + 添入应用");
         }else if(current==WorkspaceMode.PC_DESKTOP){
             AppWindow chosen=primary();
             if(chosen!=null)desktop.raise(desktop.add(chosen.windowId));
@@ -11898,7 +11898,7 @@ public final class StageActivity extends Activity {
                     if(slot>=0&&openCanvas.isSlotEmpty(slot)){
                         dockDragOverlay.setDropTarget(ocLayout.visibleSlice(slot),"放入此空位");
                     }else{
-                        dockDragOverlay.setDropTarget(new StageLayout.Bounds(dp(12),dp(12),scene.getWidth()-dp(12),scene.getHeight()-dp(12)),"加入全景虚拟屏");
+                        dockDragOverlay.setDropTarget(new StageLayout.Bounds(dp(12),dp(12),scene.getWidth()-dp(12),scene.getHeight()-dp(12)),"加入全景屏");
                     }
                 }else{
                     dockDragOverlay.setDropTarget(null,null);

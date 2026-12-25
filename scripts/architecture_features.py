@@ -85,7 +85,7 @@ FEATURES = {
          'PaneLayout CardSession SplitDivider StageActivity model/SplitWeights model/WorkspaceCard'),
         ('自由移动缩放', '多成员卡切换到自由布局后，可单独移动和缩放成员。',
          'CardSession StageActivity WindowChrome model/WindowPlacement model/WorkspaceCard'),
-        ('全景虚拟屏', '双窗可左右或上下连续调节，超过四分之三推至屏外。点按或拖动露边切换焦点，放大及还原时保留画面。',
+        ('全景屏', '双窗可左右或上下连续调节，超过四分之三推至屏外。点按或拖动露边切换焦点，放大及还原时保留画面。',
          'OpenCanvasModeController OpenCanvasPeekGesture OpenCanvasLayout OpenCanvasPair OpenCanvasSession OpenCanvasOverlay OpenCanvasResizePreview LiveDisplayMirror StageActivity'),
         ('PC 多窗口', '桌面窗口拖动、缩放、贴边、最小化与任务栏切换。',
          'DesktopSession DesktopModeController DesktopTaskbar StageActivity WorkspaceModeSpec'),

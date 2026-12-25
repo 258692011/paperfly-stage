@@ -21,7 +21,7 @@ import java.util.Arrays;
 import java.util.function.Consumer;
 
 /**
- * Interactive overlay for Open Canvas (全景虚拟屏):
+ * Interactive overlay for Open Canvas (全景屏):
  * - Clean live peeking edges (subtle 1dp rim only — no dark scrim covering live app content);
  * - Interactive "+" placeholder cards for unoccupied slots in the 3-slot panoramic skeleton
  *   (hero card when empty, peeking glass strips along edges, and full cards in Panoramic Overview);
@@ -765,7 +765,7 @@ final class OpenCanvasOverlay extends FrameLayout {
                 case RIGHT -> "右侧空位，轻点添加应用";
                 case TOP -> "顶部空位，轻点添加应用";
                 case BOTTOM -> "底部空位，轻点添加应用";
-                case NONE -> "轻点添加应用到全景虚拟屏";
+                case NONE -> "轻点添加应用到全景屏";
             };
             setContentDescription(edgeDesc);
             invalidate();
@@ -856,7 +856,7 @@ final class OpenCanvasOverlay extends FrameLayout {
 
                 if (w >= 210f * d) {
                     subtitlePaint.setTextSize(12f * d);
-                    canvas.drawText("全景虚拟屏最多 3 个窗口，轻点加号添入", cx, titleY + 20f * d, subtitlePaint);
+                    canvas.drawText("全景屏最多 3 个窗口，轻点加号添入", cx, titleY + 20f * d, subtitlePaint);
                 }
                 return;
             }

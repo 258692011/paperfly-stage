@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Pure-Java geometry engine for Open Canvas (全景虚拟屏).
+ * Pure-Java geometry engine for Open Canvas (全景屏).
  *
  * Logical canvases depend on the scene and chosen arrangement, never focus, overview,
  * or a live preview.

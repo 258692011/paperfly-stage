@@ -314,7 +314,7 @@ class Comparison:
         self.device.launch(json.dumps(definition))
         qa.wait_for("stage reader", lambda: self.focus() == A)
         self.tap(155, 95)
-        self.host.menu_action("澎湃多分屏，")
+        self.host.menu_action("连排分屏，")
 
         def check_panes(label, focus=None, portrait=False, **kwargs):
             windows = self.check(label, focus, portrait, **kwargs)

@@ -12,7 +12,7 @@ import android.widget.TextView;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
-/** Anchored panoramic view & layout picker for Open Canvas (全景虚拟屏). */
+/** Anchored panoramic view & layout picker for Open Canvas (全景屏). */
 final class OpenCanvasLayoutPicker {
     private OpenCanvasLayoutPicker() {}
 
@@ -33,7 +33,7 @@ final class OpenCanvasLayoutPicker {
                 : occupiedCount == 2
                 ? "默认三格全景骨架，也可切换双窗分屏并拖动分隔条调整比例"
                 : "默认三大窗全景，平板可按需切换品字、左二右一或三列并排";
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "全景虚拟屏", subtitle, 390)
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "全景屏", subtitle, 390)
                 .menuSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         Context c = dialog.getContext();
