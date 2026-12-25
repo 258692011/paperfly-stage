@@ -38,7 +38,7 @@ final class HyperDockInsert {
         // insertion slot. Cover the mirror handoff in this same frame.
         arming = true;
         projection = new HyperRibbonSession();
-        projection.sync(order, layout.viewportWidth >= layout.viewportHeight, layout.compactPortrait);
+        projection.sync(order, layout.viewportWidth >= layout.viewportHeight, layout.compactPortrait, layout.vertical);
         if (!layout.pairSplit) {
             for (String id : layout.order) projection.setWindowWidth(id, live.widthFraction(id));
         }
@@ -51,13 +51,14 @@ final class HyperDockInsert {
                 && y >= 0 && y <= start.viewportHeight - Math.round(DOCK_ZONE_DP * density))) return -1;
         int size = start.order.size();
         if (projection == null) return size;
+        float pos = start.vertical ? y : x;
         for (int i = 0; i < size; i++) {
             StageLayout.Bounds pane = start.boundsOf(start.order.get(i));
-            float mid = (pane.left + pane.right) * .5f;
-            float slop = Math.min(density * HYSTERESIS_DP, pane.width() * .1f);
+            float mid = (start.axisStart(pane) + start.axisEnd(pane)) * .5f;
+            float slop = Math.min(density * HYSTERESIS_DP, start.axisSize(pane) * .1f);
             if (index == i) mid += slop;
             else if (index == i + 1) mid -= slop;
-            if (x < mid) return i;
+            if (pos < mid) return i;
         }
         return size;
     }

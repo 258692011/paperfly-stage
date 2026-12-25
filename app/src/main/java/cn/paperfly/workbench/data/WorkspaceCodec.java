@@ -52,7 +52,8 @@ public final class WorkspaceCodec {
     private static final int DEEP_PRESS_DRAG = 38;
     private static final int FLOATING_HUB_SWITCH_MODE_BEHAVIOR = 39;
     private static final int FLOATING_HUB_RAIL_ACTIVE = 40;
-    public static final int SCHEMA_VERSION = FLOATING_HUB_RAIL_ACTIVE;
+    private static final int HYPER_LANDSCAPE_VERTICAL = 41;
+    public static final int SCHEMA_VERSION = HYPER_LANDSCAPE_VERTICAL;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -390,6 +391,8 @@ public final class WorkspaceCodec {
             throw new IllegalArgumentException("Unexpected defaultWorkspaceMode format");
         if ((version >= DEEP_PRESS_DRAG) != value.has("deepPressDrag"))
             throw new IllegalArgumentException("Unexpected deepPressDrag format");
+        if ((version >= HYPER_LANDSCAPE_VERTICAL) != value.has("hyperLandscapeVertical"))
+            throw new IllegalArgumentException("Unexpected hyperLandscapeVertical format");
         FloatingHubConfig floatingHub = version >= FLOATING_HUB
                 ? readFloatingHub(value.getJSONObject("floatingHub"), version)
                 : FloatingHubConfig.DEFAULT;
@@ -402,6 +405,8 @@ public final class WorkspaceCodec {
         DeepPressDragConfig deepPressDrag = version >= DEEP_PRESS_DRAG
                 ? readDeepPressDrag(value.getJSONObject("deepPressDrag"))
                 : DeepPressDragConfig.DEFAULT;
+        boolean hyperLandscapeVertical = version >= HYPER_LANDSCAPE_VERTICAL
+                && requiredBoolean(value, "hyperLandscapeVertical");
         return new MenuPreferences(
                 requiredBoolean(value, "railKeepActive"),
                 requiredBoolean(value, "workspaceFullscreen"),
@@ -417,7 +422,8 @@ public final class WorkspaceCodec {
                 floatingHub,
                 appPicker,
                 defaultWorkspaceMode,
-                deepPressDrag);
+                deepPressDrag,
+                hyperLandscapeVertical);
     }
 
     private DeepPressDragConfig readDeepPressDrag(JSONObject obj) throws JSONException {
@@ -591,7 +597,8 @@ public final class WorkspaceCodec {
                         ? JSONObject.NULL : preferences.defaultWorkspaceMode.name())
                 .put("deepPressDrag", new JSONObject()
                         .put("enabled", preferences.deepPressDrag.enabled)
-                        .put("holdDurationMs", preferences.deepPressDrag.holdDurationMs));
+                        .put("holdDurationMs", preferences.deepPressDrag.holdDurationMs))
+                .put("hyperLandscapeVertical", preferences.hyperLandscapeVertical);
     }
 
     private boolean requiredBoolean(JSONObject value, String key) throws JSONException {

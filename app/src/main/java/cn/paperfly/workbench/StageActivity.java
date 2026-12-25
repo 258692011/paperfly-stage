@@ -299,6 +299,7 @@ public final class StageActivity extends Activity {
     private int railActivityCalls;
     private final StagePresentation presentation=new StagePresentation();
     private final HyperRibbonSession hyperSession=new HyperRibbonSession();
+    private boolean hyperLandscapeVertical;
     private HyperRibbonModeController ribbon;
     private HyperRibbonDividers hyperDividers;
     private HyperQuickNavOverlay hyperQuickNav;
@@ -629,7 +630,7 @@ public final class StageActivity extends Activity {
                 focusCurrent();
             }
             public void settle(){
-                if(hyperSession.compactPortrait()&&!hyperSession.enlarged()&&scene!=null&&scene.getWidth()>0){
+                if(hyperSession.snapsToMainWindow()&&!hyperSession.enlarged()&&scene!=null&&scene.getWidth()>0){
                     String snapped=hyperSession.snapToNearestMainWindow(scene.getWidth(),scene.getHeight(),
                             stageDensity(),presentation.workspaceFullscreen());
                     AppWindow focused=byWindowId(snapped);
@@ -1562,7 +1563,7 @@ public final class StageActivity extends Activity {
         }
         attachWindow(w,info);
         if(!restoring){
-            arrangeAfterMembershipChange(!isPhonePortraitNow()&&windows.size()==3);
+            arrangeAfterMembershipChange(!hyperSession.snapsToMainWindow()&&windows.size()==3);
             changed();
         }
         return w;
@@ -3102,9 +3103,9 @@ public final class StageActivity extends Activity {
             syncHyperSession();
             hyperSession.resetOpeningSplit();
             AppWindow currentWindow=primary();
-            if(currentWindow!=null&&(hyperSession.size()<=2||hyperSession.compactPortrait())){
+            if(currentWindow!=null&&(hyperSession.size()<=2||hyperSession.snapsToMainWindow())){
                 hyperSession.focus(currentWindow.windowId);
-                if(hyperSession.compactPortrait()&&scene!=null&&scene.getWidth()>0){
+                if(hyperSession.snapsToMainWindow()&&scene!=null&&scene.getWidth()>0){
                     hyperSession.scrollToReveal(currentWindow.windowId,scene.getWidth(),scene.getHeight(),
                             stageDensity(),presentation.workspaceFullscreen());
                 }
@@ -4019,12 +4020,21 @@ public final class StageActivity extends Activity {
         if(neighbor==null||slots.primaryCard(neighbor.id))return;
         // Don't fly a sidebar thumbnail or its loading cover across the live pane.
         // Start from the adjacent edge and let both springs reveal the new split.
-        float width=split.boundsOf(neighbor.windowId).width();
-        neighbor.x.snap(first?current.x.value+current.width.value+split.gapPx
-                :current.x.value-width-split.gapPx);
-        neighbor.y.snap(current.y.value);
-        neighbor.width.snap(width);
-        neighbor.height.snap(current.height.value);
+        if(split.vertical){
+            float height=split.boundsOf(neighbor.windowId).height();
+            neighbor.x.snap(current.x.value);
+            neighbor.y.snap(first?current.y.value+current.height.value+split.gapPx
+                    :current.y.value-height-split.gapPx);
+            neighbor.width.snap(current.width.value);
+            neighbor.height.snap(height);
+        }else{
+            float width=split.boundsOf(neighbor.windowId).width();
+            neighbor.x.snap(first?current.x.value+current.width.value+split.gapPx
+                    :current.x.value-width-split.gapPx);
+            neighbor.y.snap(current.y.value);
+            neighbor.width.snap(width);
+            neighbor.height.snap(current.height.value);
+        }
     }
     private StageChromePolicy.GlobalControl globalControl(){
         return StageChromePolicy.globalControl(workspaceMode(),presentation.workspaceFullscreen(),
@@ -4061,9 +4071,11 @@ public final class StageActivity extends Activity {
         }
         boolean landscape=scene==null||scene.getWidth()>=scene.getHeight();
         boolean compactPortrait=isPhonePortraitNow();
-        boolean orientationModeChanged=hyperSession.compactPortrait()!=compactPortrait;
-        hyperSession.sync(ids,landscape,compactPortrait);
-        if(orientationModeChanged&&compactPortrait&&scene!=null&&scene.getWidth()>0){
+        boolean vertical=landscape&&!compactPortrait&&hyperLandscapeVertical;
+        boolean orientationModeChanged=hyperSession.compactPortrait()!=compactPortrait
+                ||hyperSession.vertical()!=vertical;
+        hyperSession.sync(ids,landscape,compactPortrait,vertical);
+        if(orientationModeChanged&&scene!=null&&scene.getWidth()>0){
             String focus=hyperSession.focusedWindowId();
             if(focus!=null)hyperSession.scrollToReveal(focus,scene.getWidth(),scene.getHeight(),
                     stageDensity(),presentation.workspaceFullscreen());
@@ -4099,7 +4111,7 @@ public final class StageActivity extends Activity {
             @Override public void onLiftMove(float dx,float dy){
                 if(!hyperLift.active()||!hyperLift.raised(w.windowId))return;
                 if(hyperLift.move(dx,dy)){
-                    for(AppWindow item:windows)hyperLift.shiftSibling(item.windowId,item.x);
+                    for(AppWindow item:windows)hyperLift.shiftSibling(item.windowId,item.x,item.y);
                     startAnimation();
                 }
                 if(!animating)applyHyperFrame();
@@ -4151,7 +4163,8 @@ public final class StageActivity extends Activity {
                 w.windowId.equals(hyperSession.focusedWindowId()),false,enlarged,canMoveLeft||canMoveRight,
                 w.region!=null,canSlice,canPhysical,canReplace,false,false,false,order.size()>=2,false,false);
         WindowActionMenu.HyperOptions hyperOpts=new WindowActionMenu.HyperOptions(
-                hyperSession.widthFraction(w.windowId),landscape,order.size(),hyperSession.compactPortrait(),canMoveLeft,canMoveRight);
+                hyperSession.widthFraction(w.windowId),landscape,order.size(),
+                hyperSession.compactPortrait(),hyperSession.vertical(),canMoveLeft,canMoveRight);
         WorkbenchDialog menu=WindowActionMenu.create(this,anchor,w.name,w.badge.icon.getDrawable(),spec,hyperOpts,
                 new WindowActionMenu.Callbacks(){
             @Override public void toggleEnlarge(){
@@ -4249,18 +4262,43 @@ public final class StageActivity extends Activity {
         int onScreen=0;
         for(String id:snap.order)if(snap.isOnScreen(id))onScreen++;
         boolean landscape=scene.getWidth()>=scene.getHeight();
-        showWorkbenchDialog(HyperArrangePanel.arrangeMenu(this,anchor,snap.order.size(),onScreen,new HyperArrangePanel.RibbonActions(){
+        showWorkbenchDialog(HyperArrangePanel.arrangeMenu(this,anchor,snap.order.size(),onScreen,
+                landscape,hyperLandscapeVertical,new HyperArrangePanel.RibbonActions(){
             @Override public void resetUniformColumns(){
                 if(hyperSession.resetToUniformColumns(landscape)){
+                    String focus=hyperSession.focusedWindowId();
+                    if(hyperSession.snapsToMainWindow()&&focus!=null&&scene!=null&&scene.getWidth()>0){
+                        hyperSession.scrollToReveal(focus,scene.getWidth(),scene.getHeight(),
+                                stageDensity(),presentation.workspaceFullscreen());
+                    }
                     liveReflow=true;layoutDirty=true;relayout(true);
                 }
             }
             @Override public void fitEvenly(){
-                if(hyperSession.fitEvenly(scene.getWidth(),stageDensity(),landscape)){
+                float extent=hyperSession.vertical()?scene.getHeight():scene.getWidth();
+                if(hyperSession.fitEvenly(extent,stageDensity(),landscape)){
                     liveReflow=true;layoutDirty=true;relayout(true);
                 }
             }
             @Override public void addApp(){pickApp();}
+            @Override public void setLandscapeVertical(boolean vertical){
+                if(hyperLandscapeVertical==vertical)return;
+                hyperLandscapeVertical=vertical;
+                saveMenuPreferences();
+                if(hyperMode()){
+                    cancelHyperDrag();
+                    syncHyperSession();
+                    String focus=hyperSession.focusedWindowId();
+                    if(focus!=null&&scene!=null&&scene.getWidth()>0){
+                        hyperSession.scrollToReveal(focus,scene.getWidth(),scene.getHeight(),
+                                stageDensity(),presentation.workspaceFullscreen());
+                    }
+                    beginRibbonRebalance();
+                    liveReflow=true;layoutDirty=true;relayout(true);
+                    focusCurrent();
+                    notice(vertical?"已切为上下连排 · 点上下边缘快速切换":"已切为左右连排");
+                }
+            }
         }));
     }
     private void arrangeAfterMembershipChange(boolean crossesPairBoundary){
@@ -4331,21 +4369,25 @@ public final class StageActivity extends Activity {
             w.syncClipBounds(false,0,0,0,0);
             float wx=(float)w.x.value,wy=(float)w.y.value,ww=(float)w.width.value,wh=(float)w.height.value;
             if(!hideDividers&&hyperDividers!=null){
+                float axisStart=snap.vertical?wy:wx;
+                float axisEnd=snap.vertical?wy+wh:wx+ww;
                 if(snap.pairSplit)hyperDividers.trackPair(w.windowId,wx,wx+ww);
-                else if(settlingRibbonPane!=null&&!snap.order.isEmpty()){
-                    hyperDividers.trackLastEdge(w.windowId,wx+ww);
-                    if(w.windowId.equals(settlingRibbonPane))hyperDividers.followPane(w.windowId,wx,wx+ww);
-                }
+                else if(!snap.order.isEmpty())hyperDividers.trackPane(w.windowId,axisStart,axisEnd);
             }
-            boolean visualOnScreen=ww>0&&wh>0&&wx+ww>1f&&wx<snap.viewportWidth-1f;
+            boolean visualOnScreen=ww>0&&wh>0&&wx+ww>1f&&wx<snap.viewportWidth-1f
+                    &&wy+wh>1f&&wy<snap.viewportHeight-1f;
             w.setAlpha(visualOnScreen?1f:0f);
             if(ww>0&&wh>0){
                 w.pose.applyBounds(w,wx,wy,ww,wh,w.canvasWidth,w.canvasHeight);
                 w.syncOutline();
             }
             float dotCx=wx+ww*0.5f;
+            boolean verticalDotsClear=!snap.vertical||(!snap.isPartiallyOffScreen(w.windowId)
+                    &&wy>=-dp(4)&&wy+dp(HyperFloatingDots.TOUCH_HEIGHT_DP)<snap.viewportHeight);
             if((!hyperSession.expandedForInput()||w.windowId.equals(focusedId))
-                    &&!hyperDrop.previewing()&&ribbon.resizingWindow()==null&&visualOnScreen&&ww>dp(64)&&wh>dp(64)&&dotCx>dp(20)&&dotCx<snap.viewportWidth-dp(20)){
+                    &&!hyperDrop.previewing()&&ribbon.resizingWindow()==null&&visualOnScreen&&verticalDotsClear
+                    &&ww>dp(64)&&wh>dp(64)&&dotCx>dp(20)&&dotCx<snap.viewportWidth-dp(20)){
+                dots.setVerticalDrag(snap.vertical);
                 dots.setFocusedStyle(w.windowId.equals(focusedId));
                 dots.setVisibility(View.VISIBLE);
                 dots.position(wx,wy,ww,raised?dp(27):dp(22));
@@ -7017,7 +7059,7 @@ public final class StageActivity extends Activity {
             changed();
             return;
         }
-        AppWindow promoted=primary();arrangeAfterMembershipChange(!isPhonePortraitNow()&&windows.size()==2);
+        AppWindow promoted=primary();arrangeAfterMembershipChange(!hyperSession.snapsToMainWindow()&&windows.size()==2);
         if(promoted!=null&&!spatialMode())ensureCardLoading(promoted,true);
         if(!spatialMode()&&promoted!=null&&promoted.id!=previousPrimary&&railNeedsResume(promoted))resumeRailCard(promoted,this::focusCurrent,null);
         else focusCurrent();
@@ -8683,8 +8725,11 @@ public final class StageActivity extends Activity {
         if(!stageChromeReady())return;
         if(parallelMode())syncParallelTiles();
         else if(openCanvasMode())syncOpenCanvas();
-        else if(hyperMode()&&hyperSession.restoreInputIfResized(scene.getWidth(),scene.getHeight(),
-                getResources().getDisplayMetrics().density,presentation.workspaceFullscreen()))layoutDirty=true;
+        else if(hyperMode()){
+            syncHyperSession();
+            if(hyperSession.restoreInputIfResized(scene.getWidth(),scene.getHeight(),
+                    getResources().getDisplayMetrics().density,presentation.workspaceFullscreen()))layoutDirty=true;
+        }
         updateStageControls();
         int sceneW=scene.getWidth(),sceneH=scene.getHeight();
         boolean workspaceFullscreen=presentation.workspaceFullscreen();
@@ -10619,7 +10664,7 @@ public final class StageActivity extends Activity {
     private void showHyperDividerMenu(AppWindow a,AppWindow b,View anchor){
         if(ending||paused||activeDialog!=null||!hyperMode()||a==null||b==null)return;
         boolean canScroll=scrollNeighbors(a,b);
-        DividerActionSpec spec=DividerActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,true,true,
+        DividerActionSpec spec=DividerActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,!hyperSession.vertical(),true,
                 canScroll,canScroll&&scrollLink.matches(a,b),true,true,false,false,false);
         DividerActionMenu.Pane pA=new DividerActionMenu.Pane(a.name,a.badge.icon.getDrawable(),a.region!=null,
                 null,null,()->{if(!ending&&!a.removed)remove(a);});
@@ -11951,6 +11996,7 @@ public final class StageActivity extends Activity {
         railActivity.setKeepActive(preferences.railKeepActive);
         defaultWorkspaceMode=WorkspaceModeSpec.resolveAvailableOrNull(preferences.defaultWorkspaceMode);
         deepPressDragConfig=preferences.deepPressDrag;
+        hyperLandscapeVertical=preferences.hyperLandscapeVertical;
         if(transferController!=null)transferController.setDeepPressConfig(deepPressDragConfig);
         WorkspaceMode initialRequested=restoredSessionWorkspaceMode!=null
                 ?restoredSessionWorkspaceMode
@@ -12003,7 +12049,7 @@ public final class StageActivity extends Activity {
                 externalPresenter!=null?externalPresenter.persistedWorkspaceMode(workspaceMode()):workspaceMode(),
                 touchGesturesEnabled,
                 screenOnMode,
-                powerOverlayEnabled,parallelDockPosition,presentation.parallelMenusPinned(),menuSlots,notificationTargets,floatingHubConfig,appPickerPreferences,defaultWorkspaceMode,deepPressDragConfig);
+                powerOverlayEnabled,parallelDockPosition,presentation.parallelMenusPinned(),menuSlots,notificationTargets,floatingHubConfig,appPickerPreferences,defaultWorkspaceMode,deepPressDragConfig,hyperLandscapeVertical);
         if(snapshot.equals(lastQueuedMenuPreferences))return;
         lastQueuedMenuPreferences=snapshot;
         persistence.setMenuPreferences(snapshot,library->{},this::saveMenuPreferencesFailed);
@@ -12341,7 +12387,9 @@ public final class StageActivity extends Activity {
 
             @Override public void onHover(TransferPolicy.DropTarget target,float x,float y){
                 if(hyperMode()&&scene!=null&&scene.getWidth()>0){
-                    int dir=TransferPolicy.edgeScrollDirection(x,scene.getWidth(),dp(TransferPolicy.EDGE_SCROLL_ZONE_DP));
+                    float pos=hyperSession.vertical()?y:x;
+                    float extent=hyperSession.vertical()?scene.getHeight():scene.getWidth();
+                    int dir=TransferPolicy.edgeScrollDirection(pos,extent,dp(TransferPolicy.EDGE_SCROLL_ZONE_DP));
                     if(dir!=transferEdgeScrollDir){
                         transferEdgeScrollDir=dir;
                         main.removeCallbacks(transferEdgeScrollTick);
