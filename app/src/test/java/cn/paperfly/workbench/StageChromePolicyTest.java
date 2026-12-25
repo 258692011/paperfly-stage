@@ -254,8 +254,16 @@ public final class StageChromePolicyTest {
         WindowActionSpec hyper = WindowActionSpec.build(
                 WorkspaceMode.WORKBENCH_WINDOWS, true, false, false, true,
                 true, true, false, false, false, false, false, true, false, false);
+        assertNull(hyper.statusBadge);
+        assertFalse(hyper.statusHighlighted);
         assertTrue(hyper.showHyperWidthTiers);
         assertTrue(hyper.showReturnToStage);
+
+        WindowActionSpec hyperEnlarged = WindowActionSpec.build(
+                WorkspaceMode.WORKBENCH_WINDOWS, true, false, true, true,
+                false, true, false, false, false, false, false, true, false, false);
+        assertEquals("临时放大", hyperEnlarged.statusBadge);
+        assertTrue(hyperEnlarged.statusHighlighted);
 
         DividerActionSpec stageSplit = DividerActionSpec.build(
                 WorkspaceMode.STAGE, true, true, true, false, false, true, true, false);

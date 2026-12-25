@@ -78,9 +78,12 @@ final class HostModalSurface {
                 Math.min(w,screen.right-safe.right-origin[0]),Math.min(h,screen.bottom-Math.max(safe.bottom,keyboard)-origin[1]));
     }
     void place(int width,int height,Rect safe,View anchor){
-        place(width,height,safe,anchor,false);
+        place(width,height,safe,anchor,false,false);
     }
     void place(int width,int height,Rect safe,View anchor,boolean centerAnchor){
+        place(width,height,safe,anchor,centerAnchor,false);
+    }
+    void place(int width,int height,Rect safe,View anchor,boolean centerAnchor,boolean centerBelowAnchor){
         int gap=WorkbenchUi.dp(panel.getContext(),16);
         FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)panel.getLayoutParams();
         int x,y;
@@ -103,7 +106,8 @@ final class HostModalSurface {
                         x=Math.max(safe.left+gap,Math.min(a[0]-o[0]+(anchor.getWidth()-width)/2,safe.right-width-gap));
                         y=aboveY;
                     }else{
-                        x=Math.max(safe.left+gap,Math.min(a[0]-o[0],safe.right-width-gap));
+                        int rawX=centerBelowAnchor?a[0]-o[0]+(anchor.getWidth()-width)/2:a[0]-o[0];
+                        x=Math.max(safe.left+gap,Math.min(rawX,safe.right-width-gap));
                         y=Math.max(safe.top+gap,Math.min(belowY,safe.bottom-height-gap));
                     }
                 }
