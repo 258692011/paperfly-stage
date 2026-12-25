@@ -86,7 +86,9 @@ public final class ExternalStagePresentation extends Presentation {
             WindowManager.LayoutParams attrs = window.getAttributes();
             attrs.width = WindowManager.LayoutParams.MATCH_PARENT;
             attrs.height = WindowManager.LayoutParams.MATCH_PARENT;
-            attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            attrs.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 attrs.setFitInsetsTypes(0);
             }
@@ -221,6 +223,16 @@ public final class ExternalStagePresentation extends Presentation {
         if (spec.compensated && spec.scaleX > 0f && spec.scaleY > 0f) {
             inverseViewportMatrix.setScale(1f / spec.scaleX, 1f / spec.scaleY);
         }
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && !closingExplicitly) hideExternalSystemBars();
+    }
+
+    @Override public void onDisplayChanged() {
+        super.onDisplayChanged();
+        if (isShowing() && !closingExplicitly) hideExternalSystemBars();
     }
 
     private void hideExternalSystemBars() {

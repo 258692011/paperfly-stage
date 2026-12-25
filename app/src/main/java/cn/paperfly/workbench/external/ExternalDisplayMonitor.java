@@ -111,11 +111,9 @@ public final class ExternalDisplayMonitor implements AutoCloseable {
                 }
             }
         }
-        int recommendedModeId = ExternalDisplayPolicy.chooseSquarePixelMode(
-                activeModeId, modeWidth, modeHeight, width, height, modes);
-        return new ExternalDisplayPolicy.DisplayInfo(
+        return ExternalDisplayPolicy.DisplayInfo.detected(
                 display.getDisplayId(), display.getName(), width, height, modeWidth, modeHeight, dpi, refresh,
-                activeModeId, recommendedModeId, modes);
+                activeModeId, modes, metrics.xdpi, metrics.ydpi);
     }
 
     @Override public void close() {

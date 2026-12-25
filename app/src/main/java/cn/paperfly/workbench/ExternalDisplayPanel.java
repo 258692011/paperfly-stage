@@ -20,6 +20,7 @@ import java.util.List;
  */
 final class ExternalDisplayPanel {
     interface Actions {
+        void onOutputMode();
         void onTrackpad();
         void onSelectMode(ExternalDisplayPolicy.Mode mode);
         void onSelectDefaultWorkspaceMode(WorkspaceMode mode);
@@ -76,9 +77,10 @@ final class ExternalDisplayPanel {
             Actions actions,
             Runnable onBack) {
         boolean connected = connectedDisplay != null;
+        boolean extended = connected && activeMode == ExternalDisplayPolicy.Mode.EXTENDED;
         String subtitle = connected
-                ? "已发现：" + (connectedDisplay.name.isEmpty() ? "外接显示器" : connectedDisplay.name)
-                + " · " + connectedDisplay.summary()
+                ? (connectedDisplay.name.isEmpty() ? "已连接外屏" : connectedDisplay.name)
+                + (extended ? "" : " · " + connectedDisplay.signalLabel())
                 : "通过 USB-C 视频线、HDMI 扩展坞或无线投屏接入显示器";
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "外接显示器", subtitle, 460).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
@@ -92,25 +94,29 @@ final class ExternalDisplayPanel {
                 connected ? WorkbenchUi.SCOPE_BG : WorkbenchUi.GROUP_CARD,
                 connected ? 0x667bc9f0 : WorkbenchUi.LINE, 15));
         TextView statusTitle = WorkbenchUi.text(c,
-                connected ? (activeMode == ExternalDisplayPolicy.Mode.EXTENDED
-                        ? "扩展大屏投屏中（本机为伴侣控制台）"
-                        : "已检测到外接显示器（系统镜像中）")
+                connected ? (extended ? "正在扩展大屏" : "正在使用系统镜像")
                         : "未检测到独立的扩展显示器",
                 14, WorkbenchUi.INK);
         statusTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         statusCard.addView(statusTitle);
         TextView statusDetail = WorkbenchUi.text(c,
                 connected
-                        ? "扩展大屏按显示器原生比例 100% 铺满，窗口无缝迁移不重启；本机提供触控板、输入法接力与键盘。"
-                        : "接入支持视频输出的显示器后将自动提示切换；若设备默认锁定镜像，请先在系统设置中开启副屏扩展。",
+                        ? (extended ? "若外屏有黑边，请选择与显示器比例一致的分辨率。"
+                                : "切换到「扩展大屏」后，可调整外屏分辨率和刷新率，用手机控制光标和输入文字。")
+                        : "接入支持视频输出的显示器后可切换投屏模式。若系统锁定镜像，请先在系统设置中开启副屏扩展。",
                 12, WorkbenchUi.MUTED_READABLE);
         statusDetail.setPadding(0, WorkbenchUi.dp(c, 4), 0, 0);
         statusDetail.setLineSpacing(0f, 1.2f);
         statusCard.addView(statusDetail);
         dialog.body.addView(statusCard);
 
-        LinearLayout gestures = dialog.settingsGroup("伴侣触控板", "手势");
-        dialog.settingsRow(gestures, WorkbenchIcon.Kind.SHORTCUT, "触控板手势",
+        LinearLayout controls = dialog.settingsGroup(extended ? "显示与操控" : "伴侣触控板", null);
+        if (extended) {
+            dialog.settingsRow(controls, WorkbenchIcon.Kind.DISPLAY, "分辨率与刷新率",
+                    "当前输出 " + connectedDisplay.signalLabel(),
+                    null, true, true, true, true, actions::onOutputMode);
+        }
+        dialog.settingsRow(controls, WorkbenchIcon.Kind.SHORTCUT, "触控板手势",
                 "三指拖移、捏合缩放、轻扫快捷操作与纯触控板",
                 prefs.trackpad().preset.label, true, true, false, true, actions::onTrackpad);
 
@@ -231,10 +237,7 @@ final class ExternalDisplayPanel {
             dispPad.addView(appScaleTrack);
         }
 
-        String aspectHeading = connected && connectedDisplay.hasAnisotropicSignal()
-                ? "画面比例校正（非方形像素信号 " + connectedDisplay.signalWidth + "×" + connectedDisplay.signalHeight + "）"
-                : "外屏画面比例（防拉伸校正）";
-        dispPad.addView(fieldTitle(c, aspectHeading, true));
+        dispPad.addView(fieldTitle(c, "画面比例校正（仅调整画面，不改变输出信号）", true));
         ExternalDisplayPolicy.AspectMode[] aspectState = { prefs.aspectMode() };
         ExternalDisplayPolicy.AspectMode[] aspectModes = ExternalDisplayPolicy.AspectMode.values();
         List<TextView> aspectButtons = new ArrayList<>();
@@ -292,7 +295,7 @@ final class ExternalDisplayPanel {
 
         // Group 3: Live toggles (stay in panel)
         LinearLayout togglesGroup = dialog.settingsGroup("保护与交互", "自动生效");
-        if (connected && activeMode == ExternalDisplayPolicy.Mode.EXTENDED) {
+        if (extended) {
             final android.widget.Switch[] privacyRef = new android.widget.Switch[1];
             privacyRef[0] = dialog.switchRowLive(togglesGroup, WorkbenchIcon.Kind.DISPLAY, "外屏隐私遮屏",
                     "暂时隐藏外接显示器内容，工作台应用继续在后台运行",

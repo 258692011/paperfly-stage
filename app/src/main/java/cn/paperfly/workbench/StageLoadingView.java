@@ -76,6 +76,16 @@ final class StageLoadingView extends View {
     @Override protected void onDraw(Canvas canvas){
         super.onDraw(canvas);paint.setColor(0xfff5f6f8);paint.setShader(background);canvas.drawRect(0,0,getWidth(),getHeight(),paint);paint.setShader(null);
         float unit=Math.min(getWidth(),getHeight())/640f,cx=getWidth()/2f,cy=getHeight()/2f;
+        // During monitor handoff the host can already be portrait while the retained
+        // app buffer is still landscape. Counter the unequal scale on the badge only.
+        int checkpoint=canvas.save();
+        if(getParent() instanceof View parent){
+            float sx=Math.abs(parent.getScaleX()),sy=Math.abs(parent.getScaleY());
+            if(sx>0f&&sy>0f&&Math.abs(sx-sy)>.01f){
+                float uniform=Math.min(sx,sy);
+                canvas.scale(uniform/sx,uniform/sy,cx,cy);
+            }
+        }
         float size=88*unit,top=cy-96*unit;
         if(!lightSplit){
             float pad=16*unit;
@@ -97,6 +107,7 @@ final class StageLoadingView extends View {
         canvas.drawText(title,cx,cy+(lightSplit?37:44)*unit,paint);
         paint.setTypeface(REGULAR);paint.setTextSize(16*unit);paint.setColor(lightSplit?0xff636978:0xffbbcbd0);
         canvas.drawText(status,cx,cy+(lightSplit?70:77)*unit,paint);
+        canvas.restoreToCount(checkpoint);
     }
     @Override protected void onDetachedFromWindow(){generation++;animate().cancel();revealing=false;super.onDetachedFromWindow();}
 }

@@ -197,7 +197,7 @@ public final class CompanionDeckView extends FrameLayout {
         LinearLayout titleCol = new LinearLayout(context);
         titleCol.setOrientation(LinearLayout.VERTICAL);
         displayBadge = label("外接显示器 · 已连接", 14, INK, true);
-        displayBadge.setSingleLine(true);
+        displayBadge.setMaxLines(2);
         displayBadge.setEllipsize(TextUtils.TruncateAt.END);
         activeAppLabel = label("当前应用：工作台", 11, MUTED, false);
         activeAppLabel.setSingleLine(true);
@@ -394,7 +394,7 @@ public final class CompanionDeckView extends FrameLayout {
 
     public void updateDisplayInfo(ExternalDisplayPolicy.DisplayInfo info, float sensitivity, boolean naturalScroll) {
         if (info != null) {
-            displayBadge.setText("外接大屏 · " + info.summary());
+            displayBadge.setText(info.signalLabel());
             trackpad.setDisplaySize(info.width, info.height);
         }
         trackpad.setSensitivity(sensitivity);

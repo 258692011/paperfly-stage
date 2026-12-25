@@ -9438,7 +9438,7 @@ public final class StageActivity extends Activity {
         }
         if(size.width!=logicalWidth||size.height!=logicalHeight||size.density!=density||layoutDirty){
             layoutDirty=false;presentation.clearPrimaryCanvasRequest();resizeCanvas(size,animate,workspaceFullscreen,false,
-                    null,sceneChanged&&!workspaceFullscreen&&!floatingControlsMode()&&!applyingFullscreenLayout);
+                    null,sceneChanged&&!workspaceFullscreen&&!floatingControlsMode()&&!applyingFullscreenLayout,sceneChanged);
         }
         arrange(animate);
         // Existing textures do not receive another surface-available callback on reflow.
@@ -9563,6 +9563,10 @@ public final class StageActivity extends Activity {
     }
     private void resizeCanvas(CanvasSize size,boolean animate,boolean fullscreenCanvas,boolean primaryOnly,
                               List<AppWindow> selectedWindows,boolean sceneResize){
+        resizeCanvas(size,animate,fullscreenCanvas,primaryOnly,selectedWindows,sceneResize,false);
+    }
+    private void resizeCanvas(CanvasSize size,boolean animate,boolean fullscreenCanvas,boolean primaryOnly,
+                              List<AppWindow> selectedWindows,boolean sceneResize,boolean sceneChanged){
         boolean nonStageTiled=floatingControlsMode();
         boolean liveSplit=splitPreview!=null,keepLive=sceneResize||liveSplit||liveReflow||animate||nonStageTiled;
         boolean wholeScene=!primaryOnly&&selectedWindows==null;
@@ -9574,6 +9578,8 @@ public final class StageActivity extends Activity {
             for(AppWindow w:new ArrayList<>(windows))if(w.closing)remove(w);
         }
         int oldWidth=logicalWidth,oldHeight=logicalHeight,oldDensity=density;
+        boolean outputResize=wholeScene&&desktopMode()&&externalStageActive()
+                &&(sceneChanged||size.width!=oldWidth||size.height!=oldHeight);
         logicalWidth=size.width;logicalHeight=size.height;density=size.density;
         if(wholeScene){trackingRail=false;touchedSide=null;if(!liveReflow&&!animate)stopAnimation();}
         boolean deferSideWindows=!nonStageTiled&&wholeScene;
@@ -9615,7 +9621,19 @@ public final class StageActivity extends Activity {
             if(update.legacyFullscreen)w.retainFullscreenFrame(update,false);
             else w.clearFullscreenPreview();
             if(update.veilResize){
-                w.holdResizeVeil(update);
+                // When the monitor timing changes, keep visible PC windows recognizable.
+                // Use the existing bounded capture, retaining the icon fallback on failure.
+                if(outputResize&&!paused&&!stopped&&w.bufferEdge==0&&w.canPreviewResize()){
+                    SurfaceTexture source=w.activeSurface;
+                    w.clearResizeVeil(null);
+                    hyperResize.capture(source,w.canvasWidth,w.canvasHeight,image->{
+                        if(!ending&&desktopMode()&&externalStageActive()&&w.canPreviewResize()
+                                &&w.activeSurface==source&&w.inputResize==update&&!update.obsolete
+                                &&w.display==update.display&&w.canvasRevision==update.revision){
+                            w.showResizePreview(update,image,false);
+                        }else image.recycle();
+                    });
+                }else w.holdResizeVeil(update);
                 // A menu action can resize the producer before the first transition frame.
                 // Submit the existing icon veil before changing the buffer size.
                 if((update.fromTiles||parallelMode())&&!paused&&!stopped)hyperResize.waitForPreviewFrame();
@@ -9660,7 +9678,7 @@ public final class StageActivity extends Activity {
         boolean canvasResize=openCanvasMode();
         // A normal virtual display can submit a letterboxed frame before the external
         // fullscreen relayout finishes. Use the same bounded asynchronous gate as Open Canvas.
-        boolean externalToggle=fullscreenToggle&&externalStageActive()&&workspaceMode()==WorkspaceMode.STAGE;
+        boolean externalToggle=(fullscreenToggle||sceneChanged)&&externalStageActive()&&workspaceMode()==WorkspaceMode.STAGE;
         if(!paused&&!stopped&&(externalToggle||!fullscreenToggle&&(hyperMode()||canvasResize))){
             for(CanvasUpdate update:updates){
                 AppWindow w=update.window;
@@ -9691,6 +9709,8 @@ public final class StageActivity extends Activity {
             // capture on the old surface size until its preview has been submitted.
             for(CanvasUpdate update:updates){
                 AppWindow w=update.window;
+                if(outputResize&&update.veilResize&&!update.obsolete&&w.inputResize==update
+                        &&w.fullscreenPreviewUpdate!=update&&w.resizeVeilUpdate!=update)w.holdResizeVeil(update);
                 if(!update.obsolete&&w.inputResize==update&&(update.awaitFrame||update.veilResize)
                         &&w.bufferEdge==0&&w.activeSurface!=null)
                     w.activeSurface.setDefaultBufferSize(update.size.width,update.size.height);
@@ -13626,6 +13646,10 @@ public final class StageActivity extends Activity {
                     w.explicitDensityChange=true;
                 }
                 geometry=null;normalCanvasGeometry=null;fullscreenCanvasGeometry=null;enlargedCanvasGeometry=null;enlargedFullscreenCanvasGeometry=null;layoutDirty=true;
+                // A mode notification can precede the new Presentation layout. The scene's
+                // layout listener will resize the canvases once the new bounds are real.
+                if(externalActive&&externalStageActive()&&(desktopMode()||workspaceMode()==WorkspaceMode.STAGE)
+                        &&(scene.getWidth()!=externalPresenter.stageWidth()||scene.getHeight()!=externalPresenter.stageHeight()))return;
                 relayout(false);
             }
             @Override public void onAppScaleChanged(String packageName){
