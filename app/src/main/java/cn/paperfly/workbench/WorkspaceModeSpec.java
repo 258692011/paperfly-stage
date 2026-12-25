@@ -1,5 +1,6 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.FloatingHubConfig;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -161,5 +162,38 @@ final class WorkspaceModeSpec {
             }
         }
         return AVAILABLE.get(0).mode;
+    }
+
+    /** Resolve the next mode for one-tap floating hub switching using the configured cycle. */
+    static WorkspaceMode nextQuickSwitchMode(FloatingHubConfig config, WorkspaceMode current) {
+        FloatingHubConfig resolvedConfig = config == null ? FloatingHubConfig.DEFAULT : config;
+        WorkspaceMode active = resolveAvailable(current);
+        List<WorkspaceMode> cycle = new ArrayList<>(resolvedConfig.quickSwitchModes.size());
+        for (WorkspaceMode mode : resolvedConfig.quickSwitchModes) {
+            if (isAvailable(mode) && !cycle.contains(mode)) {
+                cycle.add(mode);
+            }
+        }
+        if (cycle.isEmpty()) return nextAvailable(active);
+        if (cycle.size() == 1) return cycle.get(0);
+        int index = cycle.indexOf(active);
+        if (index >= 0) {
+            return cycle.get((index + 1) % cycle.size());
+        }
+        return cycle.get(0);
+    }
+
+    /** Format configured quick-switch modes for compact UI display (A ↔ B or A → B → C). */
+    static String formatQuickSwitchChain(List<WorkspaceMode> modes) {
+        List<WorkspaceMode> list = (modes == null || modes.isEmpty())
+                ? FloatingHubConfig.DEFAULT_QUICK_SWITCH_MODES : modes;
+        String separator = list.size() == 2 ? " ↔ " : " → ";
+        StringBuilder sb = new StringBuilder();
+        for (WorkspaceMode mode : list) {
+            if (mode == null) continue;
+            if (sb.length() > 0) sb.append(separator);
+            sb.append(of(mode).shortLabel);
+        }
+        return sb.toString();
     }
 }

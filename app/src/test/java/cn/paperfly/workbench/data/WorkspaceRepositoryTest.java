@@ -2005,7 +2005,20 @@ public class WorkspaceRepositoryTest {
         bad35Null.getJSONObject("menuPreferences").put("defaultWorkspaceMode", JSONObject.NULL);
         rejectWithoutWriting(bad35Null);
 
-        // Current schema (v36) must reject JSONObject.NULL for non-nullable menu fields without overwriting.
+        // v33-v36 must reject floatingHub.quickSwitchModes (valid or JSONObject.NULL).
+        for (int ver = 33; ver <= 36; ver++) {
+            JSONObject oldDoc = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(current.toString()), ver);
+            JSONObject badQuick = new JSONObject(oldDoc.toString());
+            badQuick.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                    .put("quickSwitchModes", new org.json.JSONArray().put("STAGE").put("PARALLEL"));
+            rejectWithoutWriting(badQuick);
+            JSONObject badQuickNull = new JSONObject(oldDoc.toString());
+            badQuickNull.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                    .put("quickSwitchModes", JSONObject.NULL);
+            rejectWithoutWriting(badQuickNull);
+        }
+
+        // Current schema (v37) must reject JSONObject.NULL for non-nullable menu fields without overwriting.
         for (String key : Arrays.asList("notificationTargets", "floatingHub", "appPicker")) {
             JSONObject badNull = new JSONObject(current.toString());
             badNull.getJSONObject("menuPreferences").put(key, JSONObject.NULL);
@@ -2065,5 +2078,66 @@ public class WorkspaceRepositoryTest {
 
         JSONObject future = new JSONObject(valid35.toString()).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
         rejectWithoutWriting(future);
+    }
+
+    @Test public void schema36MigratesFloatingHubQuickSwitchModesAndPersistsCustomCycle() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("saved-quick", "常备组合");
+        JSONObject v36 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(seed.withSaved(Collections.singletonList(saved)))), 36);
+        assertFalse(v36.getJSONObject("menuPreferences").getJSONObject("floatingHub").has("quickSwitchModes"));
+
+        Disk disk = new Disk();
+        disk.document = v36.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(v36.toString(), disk.document);
+        disk.fail = false;
+
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(cn.paperfly.workbench.model.FloatingHubConfig.DEFAULT_QUICK_SWITCH_MODES,
+                migrated.menuPreferences.floatingHub.quickSwitchModes);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        assertEquals(1, migrated.saved.size());
+        assertEquals("saved-quick", migrated.saved.get(0).id);
+        assertEquals("常备组合", migrated.saved.get(0).name);
+
+        cn.paperfly.workbench.model.FloatingHubConfig custom = migrated.menuPreferences.floatingHub
+                .withQuickSwitchModes(Arrays.asList(WorkspaceMode.WORKBENCH_WINDOWS, WorkspaceMode.ONE_STEP));
+        repo.setMenuPreferences(migrated.menuPreferences.withFloatingHub(custom));
+
+        Disk fresh = new Disk();
+        fresh.document = disk.document;
+        WorkspaceLibrary reloaded = new WorkspaceRepository(fresh).load();
+        assertEquals(custom, reloaded.menuPreferences.floatingHub);
+        assertEquals(1, reloaded.saved.size());
+        assertEquals("saved-quick", reloaded.saved.get(0).id);
+        assertEquals("常备组合", reloaded.saved.get(0).name);
+
+        // Corruption and future schema protection
+        JSONObject valid37 = new JSONObject(disk.document);
+        JSONObject missing = new JSONObject(valid37.toString());
+        missing.getJSONObject("menuPreferences").getJSONObject("floatingHub").remove("quickSwitchModes");
+        rejectWithoutWriting(missing);
+
+        JSONObject nullField = new JSONObject(valid37.toString());
+        nullField.getJSONObject("menuPreferences").getJSONObject("floatingHub").put("quickSwitchModes", JSONObject.NULL);
+        rejectWithoutWriting(nullField);
+
+        JSONObject tooFew = new JSONObject(valid37.toString());
+        tooFew.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                .put("quickSwitchModes", new org.json.JSONArray().put("STAGE"));
+        rejectWithoutWriting(tooFew);
+
+        JSONObject duplicate = new JSONObject(valid37.toString());
+        duplicate.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                .put("quickSwitchModes", new org.json.JSONArray().put("STAGE").put("STAGE"));
+        rejectWithoutWriting(duplicate);
+
+        JSONObject unknown = new JSONObject(valid37.toString());
+        unknown.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                .put("quickSwitchModes", new org.json.JSONArray().put("STAGE").put("NO_SUCH_MODE"));
+        rejectWithoutWriting(unknown);
     }
 }

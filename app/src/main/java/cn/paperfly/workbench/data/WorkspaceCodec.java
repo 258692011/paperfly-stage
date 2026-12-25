@@ -47,7 +47,8 @@ public final class WorkspaceCodec {
     private static final int APP_PICKER_PREFERENCES = 34;
     private static final int FLOATING_HUB_DEFAULT_ADD_APP = 35;
     private static final int DEFAULT_WORKSPACE_MODE = 36;
-    public static final int SCHEMA_VERSION = DEFAULT_WORKSPACE_MODE;
+    private static final int FLOATING_HUB_QUICK_SWITCH_MODES = 37;
+    public static final int SCHEMA_VERSION = FLOATING_HUB_QUICK_SWITCH_MODES;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -485,7 +486,21 @@ public final class WorkspaceCodec {
         Object rawVertical = hub.get("verticalFraction");
         if (!(rawVertical instanceof Number)) throw new IllegalArgumentException("Expected verticalFraction number");
         float verticalFraction = ((Number) rawVertical).floatValue();
-        FloatingHubConfig parsed = new FloatingHubConfig(actions, idleStyle, dockedRight, verticalFraction);
+        List<WorkspaceMode> quickSwitchModes;
+        if (version >= FLOATING_HUB_QUICK_SWITCH_MODES) {
+            List<String> rawModes = strings(hub.getJSONArray("quickSwitchModes"));
+            quickSwitchModes = new ArrayList<>(rawModes.size());
+            for (String name : rawModes) {
+                quickSwitchModes.add(WorkspaceMode.valueOf(name));
+            }
+        } else {
+            if (hub.has("quickSwitchModes")) {
+                throw new IllegalArgumentException("Unexpected floatingHub quickSwitchModes");
+            }
+            quickSwitchModes = FloatingHubConfig.DEFAULT_QUICK_SWITCH_MODES;
+        }
+        FloatingHubConfig parsed = new FloatingHubConfig(
+                actions, idleStyle, dockedRight, verticalFraction, quickSwitchModes);
         if (version < FLOATING_HUB_DEFAULT_ADD_APP
                 && parsed.actions.size() == 2
                 && parsed.actions.get(0) == FloatingHubConfig.Action.MENU
@@ -500,11 +515,16 @@ public final class WorkspaceCodec {
         for (FloatingHubConfig.Action action : preferences.floatingHub.actions) {
             hubActions.put(action.name());
         }
+        JSONArray hubQuickModes = new JSONArray();
+        for (WorkspaceMode mode : preferences.floatingHub.quickSwitchModes) {
+            hubQuickModes.put(mode.name());
+        }
         JSONObject hubJson = new JSONObject()
                 .put("actions", hubActions)
                 .put("idleStyle", preferences.floatingHub.idleStyle.name())
                 .put("dockedRight", preferences.floatingHub.dockedRight)
-                .put("verticalFraction", (double) preferences.floatingHub.verticalFraction);
+                .put("verticalFraction", (double) preferences.floatingHub.verticalFraction)
+                .put("quickSwitchModes", hubQuickModes);
         JSONArray sectionOrder = new JSONArray();
         for (AppPickerPreferences.Section section : preferences.appPicker.sectionOrder) {
             sectionOrder.put(section.name());
