@@ -924,6 +924,10 @@ final class OpenCanvasLayout {
 
     int slotCount() { return slotCount; }
 
+    int sceneWidth() { return sceneWidth; }
+
+    int sceneHeight() { return sceneHeight; }
+
     int focusedSlot() { return focusedSlot; }
 
     boolean isOverview() { return overview; }

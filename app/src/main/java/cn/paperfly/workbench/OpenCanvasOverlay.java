@@ -480,7 +480,8 @@ final class OpenCanvasOverlay extends FrameLayout {
         int phVis = picking ? VISIBLE : GONE;
         if (pickHeader.getVisibility() != phVis) pickHeader.setVisibility(phVis);
 
-        int sw = getWidth(), sh = getHeight();
+        int sw = getWidth() > 0 ? getWidth() : (latestLayout != null ? latestLayout.sceneWidth() : 0);
+        int sh = getHeight() > 0 ? getHeight() : (latestLayout != null ? latestLayout.sceneHeight() : 0);
         int barW = dp(64), topInset = dp(2);
         float minEmptyPx = dp(10);
         boolean busyDragging = isDividerDragging();
@@ -643,6 +644,13 @@ final class OpenCanvasOverlay extends FrameLayout {
                     && rawY >= loc[1] && rawY < loc[1] + handle.getHeight()) return true;
         }
         return false;
+    }
+
+    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (active && w > 0 && h > 0) {
+            layoutChildren();
+        }
     }
 
     @Override protected void onDraw(Canvas canvas) {
@@ -815,17 +823,22 @@ final class OpenCanvasOverlay extends FrameLayout {
             float d = getResources().getDisplayMetrics().density;
             float radius = Math.min(16f * d, Math.min(w, h) * 0.42f);
             float inset = 0.8f * d;
+            float bleed = mode == MODE_PEEK ? 20f * d : 0f;
+            float dl = peekEdge == OpenCanvasLayout.PeekEdge.LEFT ? -bleed : inset;
+            float dt = peekEdge == OpenCanvasLayout.PeekEdge.TOP ? -bleed : inset;
+            float dr = peekEdge == OpenCanvasLayout.PeekEdge.RIGHT ? w + bleed : w - inset;
+            float db = peekEdge == OpenCanvasLayout.PeekEdge.BOTTOM ? h + bleed : h - inset;
 
             int bg = pressed ? 0xa6202630
                     : mode == MODE_HERO ? 0x8614171d
                     : mode == MODE_OVERVIEW ? 0x7c14171d
                     : 0x6c14171d;
             fillPaint.setColor(bg);
-            canvas.drawRoundRect(inset, inset, w - inset, h - inset, radius, radius, fillPaint);
+            canvas.drawRoundRect(dl, dt, dr, db, radius, radius, fillPaint);
 
             borderPaint.setColor(pressed ? 0x99f2f4f7 : mode == MODE_PEEK ? 0x42ffffff : 0x52ffffff);
             borderPaint.setPathEffect(mode == MODE_PEEK ? null : dashEffect);
-            canvas.drawRoundRect(inset, inset, w - inset, h - inset, radius, radius, borderPaint);
+            canvas.drawRoundRect(dl, dt, dr, db, radius, radius, borderPaint);
 
             float cx = w * 0.5f;
             float cy = h * 0.5f;
