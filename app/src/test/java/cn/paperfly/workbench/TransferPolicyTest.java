@@ -148,4 +148,31 @@ public class TransferPolicyTest {
         assertEquals("1 张图片", TransferPolicy.summarize(TransferPayload.Kind.IMAGE, null, 1, "f5761be94u83f166d0e0b4c9a123.jpg"));
         assertEquals("季度报告.pdf", TransferPolicy.summarize(TransferPayload.Kind.FILE, null, 1, "季度报告.pdf"));
     }
+
+    @Test public void menuOptionsOrderRichTextActionsAndRejectUnsafeViewSchemes() {
+        TransferPayload msg = new TransferPayload(
+                "t2", TransferPayload.Kind.TEXT, "text/plain", "看这里 https://example.com/news",
+                null, "看这里 https://example.com/news", "com.tencent.mm", "win-src");
+        TransferPolicy.DropTarget browser = new TransferPolicy.DropTarget(
+                7, TransferPolicy.DropTarget.Kind.LIVE_WINDOW, "win-browser",
+                "com.quark.browser", 0, 18, "夸克", 500f, 0f, 1080f, 800f);
+        List<TransferPolicy.ResolvedReceiver> receivers = Arrays.asList(
+                new TransferPolicy.ResolvedReceiver("com.quark.browser", "com.quark.browser.ShareActivity", "发送到夸克", TransferPayload.ACTION_SEND),
+                new TransferPolicy.ResolvedReceiver("com.quark.browser", "com.quark.browser.ProcessTextActivity", "夸克问AI", OneStepSharePolicy.PROCESS_TEXT),
+                new TransferPolicy.ResolvedReceiver("com.quark.browser", "com.quark.browser.SearchActivity", "搜索文字 · 夸克", OneStepSharePolicy.WEB_SEARCH),
+                new TransferPolicy.ResolvedReceiver("com.quark.browser", "com.quark.browser.SearchActivity", "应用内搜索 · 夸克", OneStepSharePolicy.SEARCH),
+                new TransferPolicy.ResolvedReceiver("com.quark.browser", "com.quark.browser.ViewActivity", "打开链接 · 夸克", OneStepSharePolicy.VIEW, "https://example.com/news"),
+                new TransferPolicy.ResolvedReceiver("com.quark.browser", "com.quark.browser.BadView", "恶意文件", OneStepSharePolicy.VIEW, "file:///etc/hosts"),
+                new TransferPolicy.ResolvedReceiver("com.quark.browser", "com.quark.browser.BadJs", "恶意脚本", OneStepSharePolicy.VIEW, "javascript:alert(1)")
+        );
+        List<TransferPolicy.ActionOption> options = TransferPolicy.buildMenuOptions(msg, browser, receivers);
+        // Expected order: PASTE_TEXT -> VIEW (https) -> WEB_SEARCH (deduped with SEARCH) -> PROCESS_TEXT -> SEND
+        assertEquals(5, options.size());
+        assertEquals(TransferPolicy.ActionOption.Kind.PASTE_TEXT, options.get(0).kind);
+        assertEquals(OneStepSharePolicy.VIEW, options.get(1).action);
+        assertEquals("https://example.com/news", options.get(1).overrideText);
+        assertEquals(OneStepSharePolicy.WEB_SEARCH, options.get(2).action);
+        assertEquals(OneStepSharePolicy.PROCESS_TEXT, options.get(3).action);
+        assertEquals(TransferPayload.ACTION_SEND, options.get(4).action);
+    }
 }

@@ -449,6 +449,18 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         }
     }
 
+    @Override public Bundle inspectLiveContent(int displayId, String windowId, int x, int y, IBinder token) {
+        checkCaller();
+        if (token == null || !token.equals(session)) return new Bundle();
+        long identity = Binder.clearCallingIdentity();
+        try {
+            Bundle inspected = liveEngine.inspectContent(displayId, windowId, x, y);
+            return token.equals(session) ? inspected : new Bundle();
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
     @Override public android.view.SurfaceControl mirrorLiveDisplay(int displayId, float cornerRadiusPx, IBinder token) {
         checkCaller();
         if (token == null || !token.equals(session)) return null;
@@ -899,13 +911,18 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     static CommandResult runWithTimeout(int timeoutSeconds, String... args) {
+        return runWithTimeout(timeoutSeconds, OUTPUT_LIMIT, args);
+    }
+
+    static CommandResult runWithTimeout(int timeoutSeconds, int maxOutputBytes, String... args) {
         int effectiveTimeout = Math.max(1, timeoutSeconds);
+        int effectiveLimit = Math.max(4096, maxOutputBytes);
         Process process = null;
         OutputCollector collector = null;
         Thread reader = null;
         try {
             process = new ProcessBuilder(args).redirectErrorStream(true).start();
-            collector = new OutputCollector(process.getInputStream());
+            collector = new OutputCollector(process.getInputStream(), effectiveLimit);
             reader = new Thread(collector, "workbench-command-output");
             reader.setDaemon(true);
             reader.start();
@@ -913,8 +930,9 @@ public class WorkbenchService extends IWorkbenchService.Stub {
             if (!completed) process.destroyForcibly();
             reader.join(750);
             String output = collector.text();
-            if (!completed) return new CommandResult(-1, output, "命令超时（" + effectiveTimeout + "秒），未确认执行结果");
-            return new CommandResult(process.exitValue(), output, null);
+            boolean truncated = collector.isTruncated();
+            if (!completed) return new CommandResult(-1, output, "命令超时（" + effectiveTimeout + "秒），未确认执行结果", truncated);
+            return new CommandResult(process.exitValue(), output, null, truncated);
         } catch (IOException exception) {
             return new CommandResult(-1, "", "命令无法执行：" + exception.getMessage());
         } catch (InterruptedException exception) {
@@ -982,10 +1000,15 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         final int exit;
         final String output;
         final String error;
+        final boolean truncated;
         CommandResult(int exit, String output, String error) {
+            this(exit, output, error, false);
+        }
+        CommandResult(int exit, String output, String error, boolean truncated) {
             this.exit = exit;
             this.output = output;
             this.error = error;
+            this.truncated = truncated;
         }
         boolean ok() {
             return exit == 0 && error == null && !output.contains("Error:")
@@ -1001,25 +1024,32 @@ public class WorkbenchService extends IWorkbenchService.Stub {
 
     private static final class OutputCollector implements Runnable {
         private final InputStream stream;
+        private final int limitBytes;
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         private boolean truncated;
-        OutputCollector(InputStream stream) { this.stream = stream; }
+        OutputCollector(InputStream stream, int limitBytes) {
+            this.stream = stream;
+            this.limitBytes = limitBytes;
+        }
         @Override public void run() {
             byte[] buffer = new byte[4096];
             try {
                 int read;
                 while ((read = stream.read(buffer)) != -1) {
                     synchronized (this) {
-                        int keep = Math.min(read, OUTPUT_LIMIT - bytes.size());
+                        int keep = Math.min(read, limitBytes - bytes.size());
                         if (keep > 0) bytes.write(buffer, 0, keep);
                         if (keep < read) truncated = true;
                     }
                 }
             } catch (IOException ignored) { }
         }
+        synchronized boolean isTruncated() {
+            return truncated;
+        }
         synchronized String text() {
             return new String(bytes.toByteArray(), StandardCharsets.UTF_8)
-                    + (truncated ? "\n[输出超过 64 KiB，已截断]" : "");
+                    + (truncated ? "\n[输出超过上限，已截断]" : "");
         }
     }
 }

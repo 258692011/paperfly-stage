@@ -94,4 +94,29 @@ final class TransferImport {
             }
         });
     }
+
+    void captureBitmap(Bitmap sourceBitmap, String displayName, String sourcePackage, String windowId,
+                       BiConsumer<TransferPayload, Bitmap> complete, Consumer<String> failed) {
+        IO.execute(() -> {
+            String storedUri = null;
+            try {
+                TransferFileProvider.StoredFile stored = TransferFileProvider.storeBitmap(context, sourceBitmap, displayName);
+                storedUri = stored.uri.toString();
+                List<String> uris = java.util.Collections.singletonList(storedUri);
+                String summary = TransferPolicy.summarize(TransferPayload.Kind.IMAGE, null, 1, stored.displayName);
+                TransferPayload payload = new TransferPayload(UUID.randomUUID().toString(),
+                        TransferPayload.Kind.IMAGE, stored.mimeType, null, uris, summary, sourcePackage, windowId);
+                Bitmap preview = ShareRelayActivity.decodeThumbnail(stored.file);
+                files.add(storedUri);
+                main.post(() -> complete.accept(payload, preview));
+            } catch (IOException | RuntimeException error) {
+                if (storedUri != null) TransferFileProvider.discard(context, storedUri);
+                main.post(() -> failed.accept("未能保存抓取的图片"));
+            } finally {
+                if (sourceBitmap != null && !sourceBitmap.isRecycled()) {
+                    sourceBitmap.recycle();
+                }
+            }
+        });
+    }
 }

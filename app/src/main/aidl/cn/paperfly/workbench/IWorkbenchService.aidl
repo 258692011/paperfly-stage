@@ -54,5 +54,6 @@ interface IWorkbenchService {
     boolean setGlobalCornerGesture(boolean three, boolean pinch, IBinder owner) = 46;
     boolean setGlobalPinchGesture(boolean three, boolean corner, boolean globalCorner, IBinder owner) = 47;
     String takeGestureEntry(String ticket, IBinder owner) = 48;
+    Bundle inspectLiveContent(int displayId, String windowId, int x, int y, IBinder session) = 49;
     void destroy() = 16777114;
 }

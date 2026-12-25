@@ -2018,12 +2018,22 @@ public class WorkspaceRepositoryTest {
             rejectWithoutWriting(badQuickNull);
         }
 
-        // Current schema (v37) must reject JSONObject.NULL for non-nullable menu fields without overwriting.
-        for (String key : Arrays.asList("notificationTargets", "floatingHub", "appPicker")) {
+        // Current schema (v38) must reject JSONObject.NULL for non-nullable menu fields without overwriting.
+        for (String key : Arrays.asList("notificationTargets", "floatingHub", "appPicker", "deepPressDrag")) {
             JSONObject badNull = new JSONObject(current.toString());
             badNull.getJSONObject("menuPreferences").put(key, JSONObject.NULL);
             rejectWithoutWriting(badNull);
         }
+
+        // v37 must reject deepPressDrag (valid or JSONObject.NULL).
+        JSONObject v37 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(current.toString()), 37);
+        JSONObject bad37 = new JSONObject(v37.toString());
+        bad37.getJSONObject("menuPreferences").put("deepPressDrag",
+                new JSONObject().put("enabled", true).put("holdDurationMs", 900));
+        rejectWithoutWriting(bad37);
+        JSONObject bad37Null = new JSONObject(v37.toString());
+        bad37Null.getJSONObject("menuPreferences").put("deepPressDrag", JSONObject.NULL);
+        rejectWithoutWriting(bad37Null);
     }
 
     @Test public void schema34MigratesDefaultWorkspaceModeAndPersistsFixedOrFollowLast() throws Exception {
@@ -2139,5 +2149,64 @@ public class WorkspaceRepositoryTest {
         unknown.getJSONObject("menuPreferences").getJSONObject("floatingHub")
                 .put("quickSwitchModes", new org.json.JSONArray().put("STAGE").put("NO_SUCH_MODE"));
         rejectWithoutWriting(unknown);
+    }
+
+    @Test public void schema37MigratesDeepPressDragAndPersistsChangesWithValidation() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("saved-grab", "聊天工作台");
+        JSONObject v37 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(seed.withSaved(Collections.singletonList(saved)))), 37);
+        assertFalse(v37.getJSONObject("menuPreferences").has("deepPressDrag"));
+
+        Disk disk = new Disk();
+        disk.document = v37.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(v37.toString(), disk.document);
+        disk.fail = false;
+
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(cn.paperfly.workbench.model.DeepPressDragConfig.DEFAULT, migrated.menuPreferences.deepPressDrag);
+        assertTrue(migrated.menuPreferences.deepPressDrag.enabled);
+        assertEquals(900, migrated.menuPreferences.deepPressDrag.holdDurationMs);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        assertEquals(1, migrated.saved.size());
+        assertEquals("saved-grab", migrated.saved.get(0).id);
+
+        cn.paperfly.workbench.model.DeepPressDragConfig custom =
+                new cn.paperfly.workbench.model.DeepPressDragConfig(false, 1200);
+        String beforeFail = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(migrated.menuPreferences.withDeepPressDrag(custom)));
+        assertEquals(beforeFail, disk.document);
+        disk.fail = false;
+
+        repo.setMenuPreferences(migrated.menuPreferences.withDeepPressDrag(custom));
+        Disk fresh = new Disk();
+        fresh.document = disk.document;
+        WorkspaceLibrary reloaded = new WorkspaceRepository(fresh).load();
+        assertEquals(custom, reloaded.menuPreferences.deepPressDrag);
+        assertEquals("saved-grab", reloaded.saved.get(0).id);
+
+        JSONObject valid38 = new JSONObject(disk.document);
+        JSONObject missing = new JSONObject(valid38.toString());
+        missing.getJSONObject("menuPreferences").remove("deepPressDrag");
+        rejectWithoutWriting(missing);
+
+        JSONObject badBool = new JSONObject(valid38.toString());
+        badBool.getJSONObject("menuPreferences").getJSONObject("deepPressDrag").put("enabled", "yes");
+        rejectWithoutWriting(badBool);
+
+        JSONObject tooShort = new JSONObject(valid38.toString());
+        tooShort.getJSONObject("menuPreferences").getJSONObject("deepPressDrag").put("holdDurationMs", 100);
+        rejectWithoutWriting(tooShort);
+
+        JSONObject tooLong = new JSONObject(valid38.toString());
+        tooLong.getJSONObject("menuPreferences").getJSONObject("deepPressDrag").put("holdDurationMs", 5000);
+        rejectWithoutWriting(tooLong);
+
+        JSONObject future = new JSONObject(valid38.toString()).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
+        rejectWithoutWriting(future);
     }
 }

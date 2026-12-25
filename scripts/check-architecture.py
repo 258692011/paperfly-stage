@@ -21,7 +21,7 @@ pure_java = {
     'HyperRibbonSession.java', 'HyperQuickNavMath.java', 'ResizeVeilPolicy.java',
     'CardPlacement.java', 'ParallelSession.java', 'ParallelDividerPlan.java', 'OpenCanvasSession.java', 'OpenCanvasPair.java', 'OpenCanvasLayout.java', 'OpenCanvasPinchGesture.java', 'OpenCanvasPeekGesture.java',
     'OneStepLayout.java', 'OneStepReplacement.java', 'OneStepTrayState.java', 'OneStepSharePolicy.java',
-    'TransferPolicy.java', 'TransferDelivery.java',
+    'TransferPolicy.java', 'TransferDelivery.java', 'ContentGrabPolicy.java',
     'StageReenterPolicy.java', 'StageRefreshRatePolicy.java', 'SceneDiagnosticsQueue.java', 'PreviewCopy.java', 'ScreenOffPolicy.java', 'PlayerBrightness.java', 'StandaloneWatchPolicy.java',
     'RailLazyLoadPolicy.java', 'CardSession.java', 'PaneLayout.java', 'WindowLoadQueue.java',
     'ScreenOnPolicy.java', 'HomeLayout.java', 'RailRadialMenuLayout.java',

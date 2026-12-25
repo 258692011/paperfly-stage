@@ -463,8 +463,9 @@ public final class MainActivity extends Activity {
                 null,false,true,true,true,()->UrlSchemePanel.show(this,library==null?null:library.saved,this::showDialog));
         boolean overlayReady=VirtualDisplayDragCatcher.canUseOverlayCatcher(this);
         dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.SPLIT,"跨窗拖放通信",
-                overlayReady?"支持应用内长按直拖与「分享 → 传到工作台窗口」":"授权悬浮窗可开启应用内长按直拖（分享中转已可用）",
-                overlayReady?"已授权":"未授权",overlayReady,true,true,true,this::openOverlayPermissionSettings);
+                overlayReady?"已支持全应用二段长按抓文字/图片、原生文件直拖与「分享 → 传到工作台窗口」"
+                        :"全应用二段长按抓文字/图片与分享中转已可用；授权悬浮窗可额外开启图库/文件原生直拖",
+                overlayReady?"全能力就绪":"可增强原生文件直拖",overlayReady,true,true,true,this::openOverlayPermissionSettings);
         dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.PLUS,getString(R.string.home_qs_tile_title),
                 QuickSettingsTilePolicy.subtitle(Build.VERSION.SDK_INT),
                 null,false,true,false,true,this::requestAddQuickSettingsTile);

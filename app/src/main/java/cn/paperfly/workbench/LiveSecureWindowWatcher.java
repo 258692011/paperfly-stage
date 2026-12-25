@@ -615,10 +615,70 @@ final class LiveSecureWindowWatcher {
         }
     }
 
+    /**
+     * Explicit 3-state security check for content extraction: distinguishes verified-clear,
+     * FLAG_SECURE/privacy-protected, and unavailable (fail-closed). Uses WindowInfosListener
+     * on API 34+ and falls back to dumpsys window windows on API 29-33 or reflection failure.
+     */
+    static SecureWindowPolicy.DisplaySecurityState checkDisplaySecurity(int displayId) {
+        if (displayId <= 0) return SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE;
+        if (Build.VERSION.SDK_INT >= 34) {
+            try {
+                SecureWindowPolicy.DisplaySecurityState live = SliceReader.checkSecurity(displayId);
+                if (live != SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE) return live;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
+        }
+        try {
+            WorkbenchService.CommandResult dump = WorkbenchService.runWithTimeout(
+                    2, 512 * 1024, "/system/bin/dumpsys", "window", "windows");
+            if (!dump.ok()) return SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE;
+            return SecureWindowPolicy.inspectWindowDumpForDisplay(dump.output, displayId, dump.truncated);
+        } catch (RuntimeException unavailable) {
+            return SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE;
+        }
+    }
+
     private static final class SliceReader extends WindowInfosListener {
         private static SliceReader pendingDetach;
 
         @Override public void onWindowInfosChanged(InputWindowHandle[] handles, DisplayInfo[] displays) {}
+
+        static synchronized SecureWindowPolicy.DisplaySecurityState checkSecurity(int displayId)
+                throws ReflectiveOperationException {
+            BridgeReflection f = BridgeReflection.get();
+            if (f.frameField == null || f.registerMethod.getReturnType() == void.class) {
+                return SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE;
+            }
+            if (pendingDetach != null) {
+                f.unregisterMethod.invoke(pendingDetach);
+                pendingDetach = null;
+            }
+            SliceReader reader = new SliceReader();
+            Object initial;
+            try {
+                initial = f.registerMethod.invoke(reader);
+            } finally {
+                pendingDetach = reader;
+                f.unregisterMethod.invoke(reader);
+                pendingDetach = null;
+            }
+            InputWindowHandle[] handles = Bridge.extractInitialHandles(initial);
+            if (handles == null) return SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE;
+            int visibleOnDisplay = 0;
+            for (InputWindowHandle h : handles) {
+                if (h == null || f.displayIdField.getInt(h) != displayId) continue;
+                int input = f.inputConfigField.getInt(h);
+                if ((input & f.notVisibleFlag) != 0 || f.alphaField != null && f.alphaField.getFloat(h) <= 0) continue;
+                if ((f.layoutParamsFlagsField.getInt(h) & SecureWindowPolicy.FLAG_SECURE) != 0
+                        || (input & f.sensitiveForPrivacyFlag) != 0) {
+                    return SecureWindowPolicy.DisplaySecurityState.PROTECTED;
+                }
+                visibleOnDisplay++;
+            }
+            return visibleOnDisplay > 0
+                    ? SecureWindowPolicy.DisplaySecurityState.VERIFIED_CLEAR
+                    : SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE;
+        }
 
         static synchronized int[] read(int displayId) throws ReflectiveOperationException {
             BridgeReflection f = BridgeReflection.get();

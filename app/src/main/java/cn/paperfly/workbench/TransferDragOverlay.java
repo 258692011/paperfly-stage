@@ -16,6 +16,8 @@ final class TransferDragOverlay extends View {
     private final float density;
     private final Paint targetFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint targetStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint grabFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint grabStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pillBg = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pillStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -25,12 +27,14 @@ final class TransferDragOverlay extends View {
     private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
 
     private final RectF targetRect = new RectF();
+    private final RectF grabRect = new RectF();
     private final RectF pillRect = new RectF();
     private final RectF thumbRect = new RectF();
     private final RectF targetTagRect = new RectF();
 
     private boolean active;
     private boolean showShelf;
+    private boolean hasGrabHighlight;
     private boolean oneStepTheme;
     private final RectF shelfRect = new RectF();
     private float fingerX;
@@ -55,6 +59,13 @@ final class TransferDragOverlay extends View {
         targetStroke.setStyle(Paint.Style.STROKE);
         targetStroke.setStrokeWidth(dp(2.5f));
         targetStroke.setColor(0xE67AD8FF);
+
+        grabFill.setStyle(Paint.Style.FILL);
+        grabFill.setColor(0x2E42B8FF);
+
+        grabStroke.setStyle(Paint.Style.STROKE);
+        grabStroke.setStrokeWidth(dp(2.2f));
+        grabStroke.setColor(0xF57AD8FF);
 
         pillBg.setStyle(Paint.Style.FILL);
         pillBg.setColor(0xEE181C24);
@@ -85,11 +96,15 @@ final class TransferDragOverlay extends View {
         if (enabled) {
             targetFill.setColor(OneStepCraftUi.ONESTEP_GREEN_FILL);
             targetStroke.setColor(0xF02DBE60);
+            grabFill.setColor(OneStepCraftUi.ONESTEP_GREEN_FILL);
+            grabStroke.setColor(0xF52DBE60);
             badgeBg.setColor(OneStepCraftUi.ONESTEP_GREEN);
             badgeText.setColor(0xFFFFFFFF);
         } else {
             targetFill.setColor(0x2856C8FF);
             targetStroke.setColor(0xE67AD8FF);
+            grabFill.setColor(0x2E42B8FF);
+            grabStroke.setColor(0xF57AD8FF);
             badgeBg.setColor(0xFF42B8FF);
             badgeText.setColor(0xFF0A141E);
         }
@@ -131,9 +146,26 @@ final class TransferDragOverlay extends View {
         if (active) invalidate();
     }
 
+    void showGrabHighlight(RectF rect, float x, float y, String summary, String subLabel, Bitmap thumbnail) {
+        if (rect != null && rect.width() > 4f && rect.height() > 4f) {
+            this.grabRect.set(rect);
+            this.hasGrabHighlight = true;
+        } else {
+            this.hasGrabHighlight = false;
+        }
+        show(x, y, summary, subLabel, 0, thumbnail);
+    }
+
+    void clearGrabHighlight() {
+        if (!hasGrabHighlight) return;
+        hasGrabHighlight = false;
+        if (active) invalidate();
+    }
+
     void hide() {
         this.active = false;
         this.showShelf = false;
+        this.hasGrabHighlight = false;
         this.hoveredTarget = null;
         this.thumbnail = null;
         this.summary = "";
@@ -157,6 +189,11 @@ final class TransferDragOverlay extends View {
         }
         if (!active || deposit) return;
         float rTarget = oneStepTheme ? dp(2f) : dp(18f);
+        if (hasGrabHighlight && grabRect.width() > 4f && grabRect.height() > 4f) {
+            float rGrab = oneStepTheme ? dp(4f) : dp(12f);
+            canvas.drawRoundRect(grabRect, rGrab, rGrab, grabFill);
+            canvas.drawRoundRect(grabRect, rGrab, rGrab, grabStroke);
+        }
         if (hoveredTarget != null) {
             float inset = dp(3f);
             targetRect.set(hoveredTarget.left + inset, hoveredTarget.top + inset,

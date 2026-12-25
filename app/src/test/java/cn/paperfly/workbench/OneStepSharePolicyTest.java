@@ -117,6 +117,14 @@ public class OneStepSharePolicyTest {
         assertFalse(OneStepSharePolicy.isAllowedShareAction("android.intent.action.VIEW"));
         assertFalse(OneStepSharePolicy.isAllowedShareAction(OneStepSharePolicy.SEND + " "));
         assertFalse(OneStepSharePolicy.isAllowedShareAction(null));
+        assertTrue(OneStepSharePolicy.isAllowedTransferAction(OneStepSharePolicy.VIEW, "https://example.com/a", null));
+        assertTrue(OneStepSharePolicy.isAllowedTransferAction(OneStepSharePolicy.VIEW, "geo:0,0?q=%E5%9B%BD%E8%B4%B8", null));
+        assertTrue(OneStepSharePolicy.isAllowedTransferAction(OneStepSharePolicy.SEARCH, "天气", null));
+        assertTrue(OneStepSharePolicy.isAllowedTransferAction(OneStepSharePolicy.PROCESS_TEXT, "hello", null));
+        assertFalse(OneStepSharePolicy.isAllowedTransferAction(OneStepSharePolicy.VIEW, "file:///etc/hosts", null));
+        assertFalse(OneStepSharePolicy.isAllowedTransferAction(OneStepSharePolicy.VIEW, "javascript:alert(1)", null));
+        assertFalse(OneStepSharePolicy.isAllowedTransferAction(OneStepSharePolicy.VIEW, "https://example.com", new String[]{"content://a/b"}));
+        assertFalse(OneStepSharePolicy.isAllowedTransferAction(OneStepSharePolicy.SEARCH, "   ", null));
         assertTrue(OneStepSharePolicy.isSafeShareUri("content://media/external/images/media/1"));
         assertTrue(OneStepSharePolicy.isSafeShareUri("content://cn.example.files/document/dir%2Fmy%20file.jpg"));
         for (String invalid : List.of("file:///sdcard/a", "http://example.org/a", "content:/a", "content:///a",

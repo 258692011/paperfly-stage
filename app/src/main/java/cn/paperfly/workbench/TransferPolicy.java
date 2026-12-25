@@ -16,6 +16,8 @@ final class TransferPolicy {
     enum State {
         IDLE,
         ARMED,
+        GRAB_READY,
+        SELECTION_BOX,
         CAPTURING,
         DRAGGING,
         ACTION_MENU,
@@ -76,12 +78,18 @@ final class TransferPolicy {
         final String activityClass;
         final String label;
         final String action;
+        final String overrideText;
 
         ResolvedReceiver(String packageName, String activityClass, String label, String action) {
+            this(packageName, activityClass, label, action, null);
+        }
+
+        ResolvedReceiver(String packageName, String activityClass, String label, String action, String overrideText) {
             this.packageName = Objects.requireNonNull(packageName, "packageName");
             this.activityClass = Objects.requireNonNull(activityClass, "activityClass");
             this.label = label == null ? "" : label.trim();
             this.action = Objects.requireNonNull(action, "action");
+            this.overrideText = overrideText;
         }
     }
 
@@ -99,9 +107,15 @@ final class TransferPolicy {
         final String activityClass;
         final String action;
         final int userId;
+        final String overrideText;
 
         ActionOption(Kind kind, String label, String subtitle, String packageName,
                      String activityClass, String action, int userId) {
+            this(kind, label, subtitle, packageName, activityClass, action, userId, null);
+        }
+
+        ActionOption(Kind kind, String label, String subtitle, String packageName,
+                     String activityClass, String action, int userId, String overrideText) {
             this.kind = Objects.requireNonNull(kind, "kind");
             this.label = Objects.requireNonNull(label, "label");
             this.subtitle = subtitle == null ? "" : subtitle;
@@ -109,6 +123,7 @@ final class TransferPolicy {
             this.activityClass = activityClass;
             this.action = action;
             this.userId = userId;
+            this.overrideText = overrideText;
         }
     }
 
@@ -291,22 +306,32 @@ final class TransferPolicy {
                     null,
                     target.userId));
         }
-        Set<String> seenClasses = new LinkedHashSet<>();
+        Set<String> seenActionKeys = new LinkedHashSet<>();
+        boolean hasDirectReceiver = false;
         if (receivers != null) {
-            for (ResolvedReceiver receiver : receivers) {
-                if (!target.packageName.equals(receiver.packageName)
-                        || !payload.shareAction().equals(receiver.action)) continue;
-                if (!isValidActivityClass(receiver.activityClass)) continue;
-                if (!seenClasses.add(receiver.activityClass)) continue;
-                String label = receiver.label.isEmpty() ? ("发送到 " + target.label) : receiver.label;
+            // Order: VIEW (URL/Map) -> WEB_SEARCH/SEARCH -> PROCESS_TEXT -> SEND/SEND_MULTIPLE.
+            List<ResolvedReceiver> ordered = new ArrayList<>(receivers.size());
+            for (ResolvedReceiver r : receivers) {
+                if (r != null && isAllowedReceiverForPayload(payload, target, r)) ordered.add(r);
+            }
+            ordered.sort((a, b) -> Integer.compare(actionPriority(a.action), actionPriority(b.action)));
+            for (ResolvedReceiver receiver : ordered) {
+                String dedupAction = OneStepSharePolicy.SEARCH.equals(receiver.action)
+                        ? OneStepSharePolicy.WEB_SEARCH : receiver.action;
+                String key = dedupAction + "#" + receiver.activityClass + "#"
+                        + (receiver.overrideText == null ? "" : receiver.overrideText);
+                if (!seenActionKeys.add(key)) continue;
+                hasDirectReceiver = true;
+                String label = receiver.label.isEmpty() ? defaultActionLabel(receiver.action, target.label) : receiver.label;
                 options.add(new ActionOption(
                         ActionOption.Kind.LAUNCH_COMPONENT,
                         label,
-                        "在当前窗口打开",
+                        subtitleForAction(receiver.action, receiver.overrideText),
                         receiver.packageName,
                         receiver.activityClass,
                         receiver.action,
-                        target.userId));
+                        target.userId,
+                        receiver.overrideText));
             }
         }
         if (options.isEmpty() && payload.hasText()) {
@@ -319,7 +344,7 @@ final class TransferPolicy {
                     null,
                     target.userId));
         }
-        if (seenClasses.isEmpty() || payload.isMultiple()) {
+        if (!hasDirectReceiver || payload.isMultiple()) {
             options.add(new ActionOption(
                     ActionOption.Kind.SYSTEM_CHOOSER,
                     "系统分享…",
@@ -330,6 +355,57 @@ final class TransferPolicy {
                     target.userId));
         }
         return Collections.unmodifiableList(options);
+    }
+
+    private static boolean isAllowedReceiverForPayload(TransferPayload payload, DropTarget target,
+                                                       ResolvedReceiver receiver) {
+        if (!target.packageName.equals(receiver.packageName)) return false;
+        if (!isValidActivityClass(receiver.activityClass)) return false;
+        if (payload.shareAction().equals(receiver.action)) return true;
+        if (payload.isSingleText()) {
+            if (OneStepSharePolicy.WEB_SEARCH.equals(receiver.action)
+                    || OneStepSharePolicy.SEARCH.equals(receiver.action)
+                    || OneStepSharePolicy.PROCESS_TEXT.equals(receiver.action)) {
+                return true;
+            }
+            if (OneStepSharePolicy.VIEW.equals(receiver.action)) {
+                String uri = receiver.overrideText != null ? receiver.overrideText : payload.text;
+                return OneStepSharePolicy.isSafeViewUri(uri);
+            }
+        }
+        return false;
+    }
+
+    private static int actionPriority(String action) {
+        if (OneStepSharePolicy.VIEW.equals(action)) return 0;
+        if (OneStepSharePolicy.WEB_SEARCH.equals(action) || OneStepSharePolicy.SEARCH.equals(action)) return 1;
+        if (OneStepSharePolicy.PROCESS_TEXT.equals(action)) return 2;
+        return 3;
+    }
+
+    private static String defaultActionLabel(String action, String targetLabel) {
+        if (OneStepSharePolicy.VIEW.equals(action)) return "在 " + targetLabel + " 打开";
+        if (OneStepSharePolicy.WEB_SEARCH.equals(action) || OneStepSharePolicy.SEARCH.equals(action)) {
+            return "用 " + targetLabel + " 搜索";
+        }
+        if (OneStepSharePolicy.PROCESS_TEXT.equals(action)) return "用 " + targetLabel + " 处理文本";
+        return "发送到 " + targetLabel;
+    }
+
+    private static String subtitleForAction(String action, String overrideText) {
+        if (OneStepSharePolicy.VIEW.equals(action)) {
+            if (overrideText != null && overrideText.toLowerCase(Locale.ROOT).startsWith("geo:")) {
+                return "在地图窗口中搜索地点";
+            }
+            return "在当前窗口直接打开链接";
+        }
+        if (OneStepSharePolicy.WEB_SEARCH.equals(action) || OneStepSharePolicy.SEARCH.equals(action)) {
+            return "在当前窗口直接搜索文字";
+        }
+        if (OneStepSharePolicy.PROCESS_TEXT.equals(action)) {
+            return "在当前窗口处理所选文字";
+        }
+        return "在当前窗口打开";
     }
 
     /** Selects the best hit target from candidate rectangles, preferring topmost (later in list). */

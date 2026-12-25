@@ -1594,6 +1594,55 @@ final class LiveWindowEngine {
         }
     }
 
+    Bundle inspectContent(int id, String windowId, int x, int y) {
+        Bundle blocked = new Bundle();
+        blocked.putBoolean(LiveContentInspector.KEY_OK, false);
+        if (id <= 0 || windowId == null) {
+            blocked.putString(LiveContentInspector.KEY_REASON, "窗口无效");
+            return blocked;
+        }
+        final Window source;
+        final String expectedPkg;
+        final int width;
+        final int height;
+        synchronized (this) {
+            source = windows.get(id);
+            if (source == null || !windowId.equals(source.windowId) || !canPresentInput(id)
+                    || !source.active || !source.surfaceAttached) {
+                blocked.putString(LiveContentInspector.KEY_REASON, "窗口尚未就绪");
+                return blocked;
+            }
+            if (source.displaySecure || secureWindowWatcher.protectionKind(id) != SecureWindowPolicy.KIND_NONE) {
+                blocked.putBoolean(LiveContentInspector.KEY_BLOCKED, true);
+                blocked.putString(LiveContentInspector.KEY_REASON, "隐私保护窗口不支持抓取");
+                return blocked;
+            }
+            expectedPkg = windowPackageName(source);
+            width = source.width;
+            height = source.height;
+        }
+        SecureWindowPolicy.DisplaySecurityState beforeSec = LiveSecureWindowWatcher.checkDisplaySecurity(id);
+        if (beforeSec != SecureWindowPolicy.DisplaySecurityState.VERIFIED_CLEAR) {
+            blocked.putBoolean(LiveContentInspector.KEY_BLOCKED, true);
+            blocked.putString(LiveContentInspector.KEY_REASON,
+                    beforeSec == SecureWindowPolicy.DisplaySecurityState.PROTECTED
+                            ? "隐私保护窗口不支持抓取" : "无法确认窗口安全状态");
+            return blocked;
+        }
+        Bundle result = LiveContentInspector.inspect(context, id, expectedPkg, x, y, width, height);
+        SecureWindowPolicy.DisplaySecurityState afterSec = LiveSecureWindowWatcher.checkDisplaySecurity(id);
+        synchronized (this) {
+            if (afterSec != SecureWindowPolicy.DisplaySecurityState.VERIFIED_CLEAR
+                    || windows.get(id) != source || !canPresentInput(id) || !source.active || !source.surfaceAttached
+                    || source.displaySecure || secureWindowWatcher.protectionKind(id) != SecureWindowPolicy.KIND_NONE) {
+                blocked.putBoolean(LiveContentInspector.KEY_BLOCKED, true);
+                blocked.putString(LiveContentInspector.KEY_REASON, "窗口状态已变化");
+                return blocked;
+            }
+        }
+        return result;
+    }
+
     SurfaceControl mirrorDisplay(int id, float cornerRadiusPx) {
         if (Build.VERSION.SDK_INT < LiveMirrorPolicy.MIN_SDK || id <= 0) return null;
         synchronized (this) {

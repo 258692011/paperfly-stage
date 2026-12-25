@@ -6,6 +6,7 @@ import cn.paperfly.workbench.model.ScenePreset;
 import cn.paperfly.workbench.model.SceneLibrary;
 import cn.paperfly.workbench.model.CropRegion;
 import cn.paperfly.workbench.model.AppTarget;
+import cn.paperfly.workbench.model.DeepPressDragConfig;
 import cn.paperfly.workbench.model.DockEntry;
 import cn.paperfly.workbench.model.FloatingHubConfig;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
@@ -48,7 +49,8 @@ public final class WorkspaceCodec {
     private static final int FLOATING_HUB_DEFAULT_ADD_APP = 35;
     private static final int DEFAULT_WORKSPACE_MODE = 36;
     private static final int FLOATING_HUB_QUICK_SWITCH_MODES = 37;
-    public static final int SCHEMA_VERSION = FLOATING_HUB_QUICK_SWITCH_MODES;
+    private static final int DEEP_PRESS_DRAG = 38;
+    public static final int SCHEMA_VERSION = DEEP_PRESS_DRAG;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -384,6 +386,8 @@ public final class WorkspaceCodec {
             throw new IllegalArgumentException("Unexpected appPicker format");
         if ((version >= DEFAULT_WORKSPACE_MODE) != value.has("defaultWorkspaceMode"))
             throw new IllegalArgumentException("Unexpected defaultWorkspaceMode format");
+        if ((version >= DEEP_PRESS_DRAG) != value.has("deepPressDrag"))
+            throw new IllegalArgumentException("Unexpected deepPressDrag format");
         FloatingHubConfig floatingHub = version >= FLOATING_HUB
                 ? readFloatingHub(value.getJSONObject("floatingHub"), version)
                 : FloatingHubConfig.DEFAULT;
@@ -393,6 +397,9 @@ public final class WorkspaceCodec {
         WorkspaceMode defaultWorkspaceMode = version >= DEFAULT_WORKSPACE_MODE
                 ? readOptionalWorkspaceMode(value, "defaultWorkspaceMode")
                 : null;
+        DeepPressDragConfig deepPressDrag = version >= DEEP_PRESS_DRAG
+                ? readDeepPressDrag(value.getJSONObject("deepPressDrag"))
+                : DeepPressDragConfig.DEFAULT;
         return new MenuPreferences(
                 requiredBoolean(value, "railKeepActive"),
                 requiredBoolean(value, "workspaceFullscreen"),
@@ -407,7 +414,14 @@ public final class WorkspaceCodec {
                         : NotificationTargets.NONE,
                 floatingHub,
                 appPicker,
-                defaultWorkspaceMode);
+                defaultWorkspaceMode,
+                deepPressDrag);
+    }
+
+    private DeepPressDragConfig readDeepPressDrag(JSONObject obj) throws JSONException {
+        return new DeepPressDragConfig(
+                requiredBoolean(obj, "enabled"),
+                requiredInt(obj, "holdDurationMs"));
     }
 
     private WorkspaceMode readOptionalWorkspaceMode(JSONObject value, String key) throws JSONException {
@@ -557,7 +571,10 @@ public final class WorkspaceCodec {
                 .put("floatingHub", hubJson)
                 .put("appPicker", appPickerJson)
                 .put("defaultWorkspaceMode", preferences.defaultWorkspaceMode == null
-                        ? JSONObject.NULL : preferences.defaultWorkspaceMode.name());
+                        ? JSONObject.NULL : preferences.defaultWorkspaceMode.name())
+                .put("deepPressDrag", new JSONObject()
+                        .put("enabled", preferences.deepPressDrag.enabled)
+                        .put("holdDurationMs", preferences.deepPressDrag.holdDurationMs));
     }
 
     private boolean requiredBoolean(JSONObject value, String key) throws JSONException {

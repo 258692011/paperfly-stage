@@ -43,10 +43,15 @@ final class LiveIntentDispatcher {
 
     static boolean validRequest(int displayId, String packageName, int userId, String action,
             String text, String[] uris) {
-        if (!validTarget(displayId, packageName, userId) || !OneStepSharePolicy.isAllowedShareAction(action)
+        if (!validTarget(displayId, packageName, userId)
+                || !OneStepSharePolicy.isAllowedTransferAction(action, text, uris)
                 || (text != null && text.length() > MAX_TEXT_LENGTH) || !validUris(uris)) return false;
         int count = uris == null ? 0 : uris.length;
-        if (Intent.ACTION_WEB_SEARCH.equals(action)) return count == 0 && hasText(text);
+        if (Intent.ACTION_VIEW.equals(action)) return count == 0 && OneStepSharePolicy.isSafeViewUri(text);
+        if (Intent.ACTION_WEB_SEARCH.equals(action) || Intent.ACTION_SEARCH.equals(action)
+                || Intent.ACTION_PROCESS_TEXT.equals(action)) {
+            return count == 0 && hasText(text);
+        }
         if (Intent.ACTION_SEND_MULTIPLE.equals(action)) return count >= 2;
         return count == 1 || (count == 0 && hasText(text));
     }
@@ -146,14 +151,21 @@ final class LiveIntentDispatcher {
             String type = OneStepSharePolicy.sanitizeMimeType(mimeType);
             if (!hasStreams && "*/*".equals(type)) type = "text/plain";
             Intent intent = new Intent(action).setPackage(packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            if (Intent.ACTION_WEB_SEARCH.equals(action)) {
+            if (Intent.ACTION_VIEW.equals(action)) {
+                intent.setData(Uri.parse(text.trim()));
+            } else if (Intent.ACTION_WEB_SEARCH.equals(action) || Intent.ACTION_SEARCH.equals(action)) {
                 intent.putExtra(SearchManager.QUERY, text);
+            } else if (Intent.ACTION_PROCESS_TEXT.equals(action)) {
+                intent.setType("text/plain");
+                intent.putExtra(Intent.EXTRA_PROCESS_TEXT, text);
+                intent.putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true);
             } else {
                 intent.setType(type);
                 if (hasText(text)) intent.putExtra(Intent.EXTRA_TEXT, text);
             }
             ActivityInfo receiver = resolveReceiver(context, intent, userId, sourceUid, requestedClass);
-            if (receiver == null && requestedClass != null && !"*/*".equals(type) && !Intent.ACTION_WEB_SEARCH.equals(action)) {
+            if (receiver == null && requestedClass != null && !"*/*".equals(type)
+                    && (Intent.ACTION_SEND.equals(action) || Intent.ACTION_SEND_MULTIPLE.equals(action))) {
                 Intent wildcard = new Intent(intent).setType("*/*");
                 receiver = resolveReceiver(context, wildcard, userId, sourceUid, requestedClass);
             }
@@ -198,14 +210,17 @@ final class LiveIntentDispatcher {
             int sourceUid, String requestedClass)
             throws ReflectiveOperationException {
         PackageManager packages = context.getPackageManager();
+        String act = intent.getAction();
+        int queryFlags = (Intent.ACTION_WEB_SEARCH.equals(act) || Intent.ACTION_SEARCH.equals(act))
+                ? 0 : PackageManager.MATCH_DEFAULT_ONLY;
         List<ResolveInfo> handlers;
         if (targetUser == Process.myUid() / PER_USER_RANGE) {
-            handlers = packages.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+            handlers = packages.queryIntentActivities(intent, queryFlags);
         } else {
             @SuppressWarnings("unchecked")
             List<ResolveInfo> acrossUsers = (List<ResolveInfo>) PackageManager.class
                     .getMethod("queryIntentActivitiesAsUser", Intent.class, int.class, int.class)
-                    .invoke(packages, intent, PackageManager.MATCH_DEFAULT_ONLY, targetUser);
+                    .invoke(packages, intent, queryFlags, targetUser);
             handlers = acrossUsers;
         }
         if (handlers == null) return null;

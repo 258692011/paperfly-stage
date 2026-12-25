@@ -126,6 +126,40 @@ public final class TransferFileProvider extends ContentProvider {
         return new StoredFile(uriForFileName(context, storedName), outFile, finalDisplay, mime, total);
     }
 
+    /** Encodes a cropped in-app image bitmap into private transfer cache on a background thread. */
+    static StoredFile storeBitmap(Context context, android.graphics.Bitmap bitmap, String displayName) throws IOException {
+        if (context == null || bitmap == null || bitmap.isRecycled()) throw new IOException("图片内容无效");
+        File dir = cacheDir(context);
+        if (!dir.exists() && !dir.mkdirs()) throw new IOException("无法创建传输缓存目录");
+        long remaining = TransferPolicy.MAX_CACHE_BYTES;
+        File[] existing = dir.listFiles();
+        if (existing == null) throw new IOException("无法核对缓存大小");
+        for (File entry : existing) remaining -= entry.length();
+        if (remaining <= 65536L) throw new IOException("传输缓存已满");
+
+        String storedName = "t_" + UUID.randomUUID() + ".png";
+        File outFile = new File(dir, storedName);
+        try (FileOutputStream out = new FileOutputStream(outFile)) {
+            if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)) {
+                throw new IOException("无法编码抓取图片");
+            }
+        } catch (IOException | RuntimeException failure) {
+            //noinspection ResultOfMethodCallIgnored
+            outFile.delete();
+            throw failure;
+        }
+        long size = outFile.length();
+        if (size <= 0L || size > remaining || size > TransferPolicy.MAX_SINGLE_FILE_BYTES) {
+            //noinspection ResultOfMethodCallIgnored
+            outFile.delete();
+            throw new IOException("图片大小超出传输缓存上限");
+        }
+        String safe = TransferPolicy.safeDisplayName(displayName);
+        String finalDisplay = safe != null && !safe.isEmpty() ? safe : "抓取图片.png";
+        META.put(storedName, new FileMeta(finalDisplay, "image/png"));
+        return new StoredFile(uriForFileName(context, storedName), outFile, finalDisplay, "image/png", size);
+    }
+
     /** Only the canonical, single-segment URIs emitted by uriForFileName own cache entries. */
     private static FileMeta storedMeta(String rawUri) {
         if (rawUri == null || !rawUri.startsWith(CONTENT_PREFIX)) return null;
