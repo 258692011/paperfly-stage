@@ -2040,7 +2040,20 @@ public class WorkspaceRepositoryTest {
             rejectWithoutWriting(badAction);
         }
 
-        // Current schema (v40) must reject JSONObject.NULL for non-nullable menu fields without overwriting.
+        // v33-v41 must reject floatingHub.placement (valid or JSONObject.NULL, introduced in v42).
+        for (int ver = 33; ver <= 41; ver++) {
+            JSONObject oldDoc = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(current.toString()), ver);
+            JSONObject badPlacement = new JSONObject(oldDoc.toString());
+            badPlacement.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                    .put("placement", "BOTTOM_RIGHT");
+            rejectWithoutWriting(badPlacement);
+            JSONObject badPlacementNull = new JSONObject(oldDoc.toString());
+            badPlacementNull.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                    .put("placement", JSONObject.NULL);
+            rejectWithoutWriting(badPlacementNull);
+        }
+
+        // Current schema (v42) must reject JSONObject.NULL for non-nullable menu fields without overwriting.
         for (String key : Arrays.asList("notificationTargets", "floatingHub", "appPicker", "deepPressDrag")) {
             JSONObject badNull = new JSONObject(current.toString());
             badNull.getJSONObject("menuPreferences").put(key, JSONObject.NULL);
@@ -2336,19 +2349,19 @@ public class WorkspaceRepositoryTest {
         }
 
         // Corruption and future schema protection on latest schema.
-        JSONObject valid40 = new JSONObject(disk.document);
-        JSONObject unknownAction = new JSONObject(valid40.toString());
+        JSONObject validLatest = new JSONObject(disk.document);
+        JSONObject unknownAction = new JSONObject(validLatest.toString());
         unknownAction.getJSONObject("menuPreferences").getJSONObject("floatingHub")
                 .put("actions", new org.json.JSONArray().put("MENU").put("NO_SUCH_ACTION"));
         rejectWithoutWriting(unknownAction);
 
-        JSONObject tooMany = new JSONObject(valid40.toString());
+        JSONObject tooMany = new JSONObject(validLatest.toString());
         tooMany.getJSONObject("menuPreferences").getJSONObject("floatingHub")
                 .put("actions", new org.json.JSONArray()
                         .put("MENU").put("SWITCH_MODE").put("ADD_APP").put("RAIL_ACTIVE").put("FULLSCREEN"));
         rejectWithoutWriting(tooMany);
 
-        JSONObject future = new JSONObject(valid40.toString()).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
+        JSONObject future = new JSONObject(validLatest.toString()).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
         rejectWithoutWriting(future);
     }
 
@@ -2402,6 +2415,80 @@ public class WorkspaceRepositoryTest {
         rejectWithoutWriting(badType);
 
         JSONObject future = new JSONObject(valid41.toString()).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
+        rejectWithoutWriting(future);
+    }
+
+    @Test public void schema41MigratesFloatingHubPlacementAndPersistsChoice() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("saved-pos", "胶囊位置组合");
+        JSONObject v41 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(seed.withSaved(Collections.singletonList(saved)))), 41);
+        assertEquals(41, v41.getInt("schemaVersion"));
+        assertFalse(v41.getJSONObject("menuPreferences").getJSONObject("floatingHub").has("placement"));
+
+        Disk disk = new Disk();
+        disk.document = v41.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(v41.toString(), disk.document);
+        disk.fail = false;
+
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(cn.paperfly.workbench.model.FloatingHubConfig.Placement.AUTO,
+                migrated.menuPreferences.floatingHub.placement);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        assertEquals(1, migrated.saved.size());
+        assertEquals("saved-pos", migrated.saved.get(0).id);
+        assertEquals("胶囊位置组合", migrated.saved.get(0).name);
+
+        cn.paperfly.workbench.model.FloatingHubConfig bottomRight = migrated.menuPreferences.floatingHub
+                .withPlacement(cn.paperfly.workbench.model.FloatingHubConfig.Placement.BOTTOM_RIGHT);
+        String beforeFail = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(migrated.menuPreferences.withFloatingHub(bottomRight)));
+        assertEquals(beforeFail, disk.document);
+        disk.fail = false;
+
+        repo.setMenuPreferences(migrated.menuPreferences.withFloatingHub(bottomRight));
+        Disk fresh = new Disk();
+        fresh.document = disk.document;
+        WorkspaceLibrary reloaded = new WorkspaceRepository(fresh).load();
+        assertEquals(bottomRight, reloaded.menuPreferences.floatingHub);
+        assertEquals(cn.paperfly.workbench.model.FloatingHubConfig.Placement.BOTTOM_RIGHT,
+                reloaded.menuPreferences.floatingHub.placement);
+        assertEquals("saved-pos", reloaded.saved.get(0).id);
+
+        cn.paperfly.workbench.model.FloatingHubConfig freeEdge = reloaded.menuPreferences.floatingHub
+                .withPlacementAndPosition(cn.paperfly.workbench.model.FloatingHubConfig.Placement.FREE_EDGE, true, 0.52f);
+        repo.setMenuPreferences(reloaded.menuPreferences.withFloatingHub(freeEdge));
+        Disk freshFree = new Disk();
+        freshFree.document = disk.document;
+        WorkspaceLibrary reloadedFree = new WorkspaceRepository(freshFree).load();
+        assertEquals(freeEdge, reloadedFree.menuPreferences.floatingHub);
+        assertEquals(cn.paperfly.workbench.model.FloatingHubConfig.Placement.FREE_EDGE,
+                reloadedFree.menuPreferences.floatingHub.placement);
+        assertTrue(reloadedFree.menuPreferences.floatingHub.dockedRight);
+        assertEquals(0.52f, reloadedFree.menuPreferences.floatingHub.verticalFraction, 0.0005f);
+
+        JSONObject valid42 = new JSONObject(disk.document);
+        JSONObject missing = new JSONObject(valid42.toString());
+        missing.getJSONObject("menuPreferences").getJSONObject("floatingHub").remove("placement");
+        rejectWithoutWriting(missing);
+
+        JSONObject nullField = new JSONObject(valid42.toString());
+        nullField.getJSONObject("menuPreferences").getJSONObject("floatingHub").put("placement", JSONObject.NULL);
+        rejectWithoutWriting(nullField);
+
+        JSONObject unknown = new JSONObject(valid42.toString());
+        unknown.getJSONObject("menuPreferences").getJSONObject("floatingHub").put("placement", "CENTER_FLOATING");
+        rejectWithoutWriting(unknown);
+
+        JSONObject wrongType = new JSONObject(valid42.toString());
+        wrongType.getJSONObject("menuPreferences").getJSONObject("floatingHub").put("placement", 2);
+        rejectWithoutWriting(wrongType);
+
+        JSONObject future = new JSONObject(valid42.toString()).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
         rejectWithoutWriting(future);
     }
 }

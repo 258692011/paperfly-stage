@@ -20,9 +20,11 @@ import java.util.function.Supplier;
 
 /**
  * Interactive editor for the edge floating hub capsule:
- * - Live capsule preview with explicit screen-edge location badge;
+ * - Live capsule preview with dynamic active-placement badge;
+ * - Placement picker (four screen corners, auto rail gap, and free-edge floating);
  * - 2-column selectable action chips (1..4 actions, MENU locked);
- * - Idle style switcher (EDGE_BAR vs TRANSLUCENT_CAPSULE) + reset & return to parent.
+ * - Mode switch behavior & quick-switch cycle editor;
+ * - Floating idle style switcher (EDGE_BAR vs TRANSLUCENT_CAPSULE) + reset & return to parent.
  */
 final class FloatingHubEditor {
     private FloatingHubEditor() {}
@@ -30,31 +32,74 @@ final class FloatingHubEditor {
     static WorkbenchDialog create(Activity activity, View anchor,
                                   Supplier<FloatingHubConfig> current,
                                   Consumer<FloatingHubConfig> onChange) {
-        return create(activity, anchor, current, onChange, null);
+        return create(activity, anchor, current, null, onChange, null);
     }
 
     static WorkbenchDialog create(Activity activity, View anchor,
                                   Supplier<FloatingHubConfig> current,
                                   Consumer<FloatingHubConfig> onChange,
                                   Runnable onBack) {
+        return create(activity, anchor, current, null, onChange, onBack);
+    }
+
+    static WorkbenchDialog create(Activity activity, View anchor,
+                                  Supplier<FloatingHubConfig> current,
+                                  Supplier<String> liveLocationLabel,
+                                  Consumer<FloatingHubConfig> onChange,
+                                  Runnable onBack) {
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "悬浮控制胶囊",
-                "长按细条或按钮后拖动，松手就近贴边", 420).panelSurface();
+                "长按胶囊拖动换角或贴边 · 松手就近吸附", 420).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onBack != null) dialog.backAction("全部设置", onBack);
         Context c = dialog.getContext();
 
-        // Live preview card with clear spatial badge
-        LinearLayout previewGroup = dialog.settingsGroup("实时预览",
-                current.get().dockedRight ? "当前停靠 · 右侧屏幕边缘" : "当前停靠 · 左侧屏幕边缘");
-        FrameLayout previewBox = new FrameLayout(c);
-        previewBox.setPadding(dp(c, 12), dp(c, 14), dp(c, 12), dp(c, 14));
+        // Live preview card with dynamic location badge
+        LinearLayout previewGroup = dialog.settingsGroup("实时预览", "");
+        LinearLayout previewBox = WorkbenchUi.column(c);
+        previewBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        previewBox.setPadding(dp(c, 12), dp(c, 12), dp(c, 12), dp(c, 12));
         LinearLayout previewCapsule = new LinearLayout(c);
         previewCapsule.setOrientation(LinearLayout.HORIZONTAL);
         previewCapsule.setGravity(Gravity.CENTER_VERTICAL);
         previewCapsule.setBackground(WorkbenchUi.glass(c, 20));
         previewCapsule.setPadding(dp(c, 6), dp(c, 4), dp(c, 6), dp(c, 4));
-        previewBox.addView(previewCapsule, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        previewBox.addView(previewCapsule, new LinearLayout.LayoutParams(-2, -2));
+        TextView locationBadge = WorkbenchUi.text(c, "", 12, WorkbenchUi.MUTED_READABLE);
+        locationBadge.setGravity(Gravity.CENTER);
+        locationBadge.setPadding(dp(c, 4), dp(c, 8), dp(c, 4), 0);
+        previewBox.addView(locationBadge, new LinearLayout.LayoutParams(-1, -2));
         previewGroup.addView(previewBox, new LinearLayout.LayoutParams(-1, -2));
+
+        // Placement picker: 4-corner visual frame + auto / free-edge options
+        LinearLayout placementGroup = dialog.settingsGroup("停靠位置", "同侧嵌入侧栏空档 · 异侧贴边悬浮");
+        placementGroup.setPadding(dp(c, 10), dp(c, 10), dp(c, 10), dp(c, 10));
+        LinearLayout cornerBoard = WorkbenchUi.column(c);
+        cornerBoard.setBackground(WorkbenchUi.segmentedTrack(c, 14));
+        cornerBoard.setPadding(dp(c, 8), dp(c, 8), dp(c, 8), dp(c, 8));
+        LinearLayout topCornersRow = new LinearLayout(c);
+        topCornersRow.setBaselineAligned(false);
+        cornerBoard.addView(topCornersRow, new LinearLayout.LayoutParams(-1, -2));
+        TextView boardCenterHint = WorkbenchUi.text(c, "点击四角或长按胶囊直接拖动", 12, WorkbenchUi.MUTED_READABLE);
+        boardCenterHint.setGravity(Gravity.CENTER);
+        boardCenterHint.setPadding(0, dp(c, 10), 0, dp(c, 10));
+        cornerBoard.addView(boardCenterHint, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout bottomCornersRow = new LinearLayout(c);
+        bottomCornersRow.setBaselineAligned(false);
+        cornerBoard.addView(bottomCornersRow, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams boardLp = new LinearLayout.LayoutParams(-1, -2);
+        boardLp.bottomMargin = dp(c, 8);
+        placementGroup.addView(cornerBoard, boardLp);
+
+        LinearLayout modePlacementRow = new LinearLayout(c);
+        modePlacementRow.setBaselineAligned(false);
+        LinearLayout.LayoutParams modePlacementLp = new LinearLayout.LayoutParams(-1, -2);
+        modePlacementLp.bottomMargin = dp(c, 6);
+        placementGroup.addView(modePlacementRow, modePlacementLp);
+
+        TextView placementHint = WorkbenchUi.text(c, "", 12, WorkbenchUi.MUTED_READABLE);
+        placementHint.setPadding(dp(c, 2), dp(c, 2), dp(c, 2), 0);
+        placementHint.setLineSpacing(0f, 1.2f);
+        placementGroup.addView(placementHint, new LinearLayout.LayoutParams(-1, -2));
 
         // 2-column action chip grid inside group card
         LinearLayout actionGroup = dialog.settingsGroup("快捷按钮", "1~4 项 · 主菜单必留");
@@ -86,7 +131,7 @@ final class FloatingHubEditor {
         modeGroup.addView(modeChipGrid, new LinearLayout.LayoutParams(-1, -2));
 
         // Idle style section inside group card
-        LinearLayout idleGroup = dialog.settingsGroup("无空档时形态", "平铺 / 隐藏侧栏");
+        LinearLayout idleGroup = dialog.settingsGroup("悬浮贴边形态", "异侧角落 / 无空档 / 自由贴边");
         idleGroup.setPadding(dp(c, 10), dp(c, 10), dp(c, 10), dp(c, 10));
         LinearLayout idleRow = new LinearLayout(c);
         idleRow.setBaselineAligned(false);
@@ -97,6 +142,14 @@ final class FloatingHubEditor {
 
         Runnable refresh = () -> {
             FloatingHubConfig cfg = current.get();
+            String liveLoc = liveLocationLabel != null ? liveLocationLabel.get() : null;
+            if (liveLoc == null || liveLoc.isEmpty()) {
+                liveLoc = cfg.placement == FloatingHubConfig.Placement.AUTO
+                        ? (cfg.dockedRight ? "侧栏空档 / 右侧边缘" : "侧栏空档 / 左侧边缘")
+                        : cfg.placement.label;
+            }
+            locationBadge.setText("当前位置 · " + liveLoc);
+            placementHint.setText(placementDetail(cfg.placement));
             countLabel.setText("已选 " + cfg.actions.size() + " / " + FloatingHubConfig.MAX_ACTIONS + " 项（默认 3 项）");
             boolean hasSwitchAction = cfg.contains(FloatingHubConfig.Action.SWITCH_MODE);
             boolean quickSwitch = cfg.switchModeBehavior == FloatingHubConfig.SwitchModeBehavior.QUICK_SWITCH;
@@ -144,6 +197,54 @@ final class FloatingHubEditor {
             }
             for (Runnable hook : syncHooks) hook.run();
         };
+
+        addCornerTile(c, topCornersRow, FloatingHubConfig.Placement.TOP_LEFT, "↖ 左上角", false, current, onChange, refresh, syncHooks);
+        addCornerTile(c, topCornersRow, FloatingHubConfig.Placement.TOP_RIGHT, "右上角 ↗", true, current, onChange, refresh, syncHooks);
+        addCornerTile(c, bottomCornersRow, FloatingHubConfig.Placement.BOTTOM_LEFT, "↙ 左下角", false, current, onChange, refresh, syncHooks);
+        addCornerTile(c, bottomCornersRow, FloatingHubConfig.Placement.BOTTOM_RIGHT, "右下角 ↘", true, current, onChange, refresh, syncHooks);
+
+        FloatingHubConfig.Placement[] modePlacements = {
+                FloatingHubConfig.Placement.AUTO,
+                FloatingHubConfig.Placement.FREE_EDGE
+        };
+        for (int i = 0; i < modePlacements.length; i++) {
+            FloatingHubConfig.Placement option = modePlacements[i];
+            LinearLayout card = WorkbenchUi.column(c);
+            card.setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10));
+            card.setFocusable(true);
+            TextView title = WorkbenchUi.text(c, option.label, 13, WorkbenchUi.INK);
+            title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            card.addView(title);
+            TextView detail = WorkbenchUi.text(c,
+                    option == FloatingHubConfig.Placement.AUTO ? "默认 · 随侧栏顶部空档" : "全模式统一边缘拖动",
+                    12, WorkbenchUi.MUTED_READABLE);
+            detail.setPadding(0, dp(c, 3), 0, 0);
+            detail.setMaxLines(2);
+            detail.setLineSpacing(0f, 1.18f);
+            card.addView(detail);
+            syncHooks.add(() -> {
+                boolean selected = current.get().placement == option;
+                card.setBackground(WorkbenchUi.touchBorder(c,
+                        selected ? WorkbenchUi.ACCENT : WorkbenchUi.TILE,
+                        selected ? 0x66ffffff : WorkbenchUi.LINE, 12));
+                title.setTextColor(selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK);
+                detail.setTextColor(selected ? 0xc0121418 : WorkbenchUi.MUTED_READABLE);
+                card.setContentDescription(option.label + "，" + (selected ? "已选" : "未选"));
+            });
+            card.setOnClickListener(v -> {
+                FloatingHubConfig prev = current.get();
+                FloatingHubConfig next = option == FloatingHubConfig.Placement.FREE_EDGE && prev.placement.isCorner()
+                        ? prev.withPlacementAndPosition(option, prev.effectiveDockedRight(), prev.effectiveVerticalFraction())
+                        : prev.withPlacement(option);
+                if (!next.equals(prev)) {
+                    onChange.accept(next);
+                    refresh.run();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            if (i > 0) lp.leftMargin = dp(c, 8);
+            modePlacementRow.addView(card, lp);
+        }
 
         FloatingHubConfig.Action[] allActions = FloatingHubConfig.Action.values();
         for (int i = 0; i < allActions.length; i += 2) {
@@ -357,6 +458,57 @@ final class FloatingHubEditor {
 
         refresh.run();
         return dialog;
+    }
+
+    private static void addCornerTile(Context c, LinearLayout row, FloatingHubConfig.Placement corner,
+                                      String label, boolean trailing,
+                                      Supplier<FloatingHubConfig> current,
+                                      Consumer<FloatingHubConfig> onChange,
+                                      Runnable refresh,
+                                      List<Runnable> syncHooks) {
+        TextView btn = WorkbenchUi.text(c, label, 13, WorkbenchUi.INK);
+        btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        btn.setGravity(Gravity.CENTER);
+        btn.setMinimumHeight(dp(c, 42));
+        btn.setPadding(dp(c, 10), dp(c, 8), dp(c, 10), dp(c, 8));
+        btn.setFocusable(true);
+        syncHooks.add(() -> {
+            boolean selected = current.get().placement == corner;
+            btn.setBackground(WorkbenchUi.touchBorder(c,
+                    selected ? WorkbenchUi.ACCENT : WorkbenchUi.TILE,
+                    selected ? 0x66ffffff : WorkbenchUi.LINE, 11));
+            btn.setTextColor(selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK);
+            btn.setContentDescription(corner.label + "，" + (selected ? "已选" : "未选"));
+        });
+        btn.setOnClickListener(v -> {
+            FloatingHubConfig prev = current.get();
+            FloatingHubConfig next = prev.withPlacement(corner);
+            if (!next.equals(prev)) {
+                onChange.accept(next);
+                refresh.run();
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+        if (trailing) lp.leftMargin = dp(c, 10);
+        row.addView(btn, lp);
+    }
+
+    private static String placementDetail(FloatingHubConfig.Placement placement) {
+        switch (placement) {
+            case TOP_LEFT:
+                return "左侧栏时嵌入顶部空档（零遮挡），右侧栏、顶/底栏及其他模式自动停靠左上边缘悬浮。";
+            case BOTTOM_LEFT:
+                return "左侧栏时嵌入底部空档并释放顶部空间；宽屏与 Dock 并排避让，窄屏或手机竖屏自动抬至 Dock 上方。";
+            case TOP_RIGHT:
+                return "右侧栏时嵌入顶部空档（零遮挡），左侧栏、顶/底栏及其他模式自动停靠右上边缘悬浮。";
+            case BOTTOM_RIGHT:
+                return "右侧栏时嵌入底部空档并释放顶部空间；左侧栏或其他模式停靠右下边缘悬浮，宽屏与 Dock 并排避让。";
+            case FREE_EDGE:
+                return "全模式释放侧栏空档，统一使用边缘悬浮胶囊，长按细条或按钮可在左右边缘任意高度拖动。";
+            case AUTO:
+            default:
+                return "有左/右侧栏时停在顶部空档，顶/底栏显示顶部把手，平铺/隐藏侧栏等无空档模式自动切为边缘悬浮。";
+        }
     }
 
     private static int dp(Context c, float value) {

@@ -9,6 +9,9 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewParent;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -20,13 +23,19 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
- * Unified customizable control capsule docked in the open space above the left/right Stage rail
- * (both normal and workspace-fullscreen). Renders the exact same 1..4 actions configured in
- * {@link FloatingHubConfig} — horizontal on wide rails, vertical on narrow portrait rails —
- * without dropping buttons or adding hardcoded navigation extras.
+ * Unified customizable control capsule docked in the open space at the top or bottom of the
+ * left/right Stage rail (both normal and workspace-fullscreen). Renders the exact same 1..4
+ * actions configured in {@link FloatingHubConfig} — horizontal on wide rails, vertical on narrow
+ * portrait rails — and supports press-and-hold dragging to snap to corners or free edges.
  */
 @SuppressLint("ViewConstructor")
 final class StageControls extends FrameLayout {
+    interface DragListener {
+        void onDragStart(float rawX, float rawY);
+        void onDragMove(float rawX, float rawY);
+        void onDragEnd(float rawX, float rawY, boolean commit);
+    }
+
     private static final int STRIP_HEIGHT_DP = 48;
     private static final int VERTICAL_WIDTH_DP = 44;
     private static final int PILL_RADIUS_DP = 18;
@@ -41,6 +50,9 @@ final class StageControls extends FrameLayout {
     private final BiConsumer<FloatingHubConfig.Action, View> onAction;
     private final Consumer<View> onOpenEditor;
     private final int chromeDescendantFocusability = getDescendantFocusability();
+    private final int touchSlop;
+    private final DecelerateInterpolator snapDecel = new DecelerateInterpolator(1.7f);
+    private DragListener dragListener;
     private FloatingHubConfig config = FloatingHubConfig.DEFAULT;
     private List<FloatingHubConfig.Action> builtActions;
     private boolean chromeInteractive = true;
@@ -50,17 +62,81 @@ final class StageControls extends FrameLayout {
     private boolean railActiveOn;
     private boolean railActiveEditable = true;
     private String railActiveDescription = FloatingHubConfig.Action.RAIL_ACTIVE.label;
+    private int activePointerId = MotionEvent.INVALID_POINTER_ID;
+    private boolean multiTouchCancelled;
+    private boolean cancellingTouch;
+    private boolean buttonTouchActive;
+    private boolean buttonHeld;
+    private boolean dragging;
+    private float downRawX, downRawY, startTx, startTy;
+    private float savedTranslationZ = Float.NaN;
 
     StageControls(Context c, BiConsumer<FloatingHubConfig.Action, View> onAction,
                   Consumer<View> onOpenEditor) {
         super(c);
         this.onAction = onAction;
         this.onOpenEditor = onOpenEditor;
+        this.touchSlop = ViewConfiguration.get(c).getScaledTouchSlop();
         strip = new LinearLayout(c);
         strip.setGravity(Gravity.CENTER);
         strip.setElevation(dp(4));
-        addView(strip, new LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.TOP));
+        addView(strip, new LayoutParams(-2, -2, Gravity.CENTER));
         rebuild(false);
+    }
+
+    void setDragListener(DragListener listener) {
+        this.dragListener = listener;
+    }
+
+    boolean isDragging() {
+        return dragging;
+    }
+
+    boolean isHoldingOrDragging() {
+        return dragging || buttonHeld;
+    }
+
+    void snapTo(float targetX, float targetY, boolean animateMove) {
+        animate().cancel();
+        if (animateMove) {
+            animate().translationX(targetX).translationY(targetY).setDuration(190)
+                    .setInterpolator(snapDecel).start();
+        } else {
+            setTranslationX(targetX);
+            setTranslationY(targetY);
+        }
+    }
+
+    void cancelDrag() {
+        cancelActiveTouch();
+    }
+
+    void cancelActiveTouch() {
+        if (cancellingTouch) return;
+        if (!dragging && !buttonHeld && !buttonTouchActive) return;
+        boolean needsSyntheticCancel = buttonTouchActive || buttonHeld;
+        boolean wasDragging = dragging;
+        multiTouchCancelled = true;
+        activePointerId = MotionEvent.INVALID_POINTER_ID;
+        buttonTouchActive = false;
+        buttonHeld = false;
+        dragging = false;
+        restoreDragVisuals();
+        if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+        if (needsSyntheticCancel) {
+            cancellingTouch = true;
+            try {
+                long now = android.os.SystemClock.uptimeMillis();
+                MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+                super.dispatchTouchEvent(cancel);
+                cancel.recycle();
+            } finally {
+                cancellingTouch = false;
+            }
+        }
+        if (wasDragging && dragListener != null) {
+            dragListener.onDragEnd(downRawX, downRawY, false);
+        }
     }
 
     /** Dual pill in phone portrait side rail: fixed menu button + customizable shortcut (auto-orients when wide enough). */
@@ -185,9 +261,22 @@ final class StageControls extends FrameLayout {
     void setChromeInteractive(boolean value) {
         if (chromeInteractive == value) return;
         chromeInteractive = value;
-        if (!value) clearFocus();
+        if (!value) {
+            cancelDrag();
+            clearFocus();
+        }
         setDescendantFocusability(value ? chromeDescendantFocusability : FOCUS_BLOCK_DESCENDANTS);
         setImportantForAccessibility(value ? IMPORTANT_FOR_ACCESSIBILITY_AUTO : IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+    }
+
+    @Override public void setVisibility(int visibility) {
+        if (visibility != VISIBLE) cancelDrag();
+        super.setVisibility(visibility);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        cancelDrag();
+        super.onDetachedFromWindow();
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
@@ -196,6 +285,144 @@ final class StageControls extends FrameLayout {
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
         return chromeInteractive && super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override public boolean onInterceptTouchEvent(MotionEvent event) {
+        if (cancellingTouch || !chromeInteractive) return false;
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            activePointerId = event.getPointerId(0);
+            multiTouchCancelled = false;
+            buttonTouchActive = true;
+            buttonHeld = false;
+            dragging = false;
+            downRawX = event.getRawX();
+            downRawY = event.getRawY();
+            return false;
+        }
+        if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            cancelActiveTouch();
+            return false;
+        }
+        if (action == MotionEvent.ACTION_POINTER_UP) {
+            int liftedId = event.getPointerId(event.getActionIndex());
+            if (liftedId == activePointerId) {
+                cancelActiveTouch();
+            }
+            return false;
+        }
+        if (action == MotionEvent.ACTION_MOVE) {
+            if (multiTouchCancelled || activePointerId == MotionEvent.INVALID_POINTER_ID) return false;
+            int idx = event.findPointerIndex(activePointerId);
+            if (idx < 0 || event.getPointerCount() > 1) return false;
+            if (buttonHeld && dragListener != null && !dragging) {
+                float rawX = pointerRawX(event, idx);
+                float rawY = pointerRawY(event, idx);
+                float dx = rawX - downRawX;
+                float dy = rawY - downRawY;
+                if (Math.hypot(dx, dy) >= touchSlop) {
+                    animate().cancel();
+                    dragging = true;
+                    buttonTouchActive = false;
+                    buttonHeld = false;
+                    startTx = getTranslationX();
+                    startTy = getTranslationY();
+                    savedTranslationZ = getTranslationZ();
+                    setTranslationZ(dp(70));
+                    if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                    dragListener.onDragStart(rawX, rawY);
+                    updateDragTranslation(rawX, rawY);
+                    dragListener.onDragMove(rawX, rawY);
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            boolean openEditor = !multiTouchCancelled && buttonHeld && !dragging && action == MotionEvent.ACTION_UP;
+            activePointerId = MotionEvent.INVALID_POINTER_ID;
+            multiTouchCancelled = false;
+            buttonTouchActive = false;
+            buttonHeld = false;
+            restoreDragVisuals();
+            if (openEditor && onOpenEditor != null) {
+                onOpenEditor.accept(strip);
+            }
+        }
+        return false;
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        if (!dragging) return super.onTouchEvent(event);
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            multiTouchCancelled = true;
+            cancelDrag();
+            return true;
+        }
+        if (action == MotionEvent.ACTION_POINTER_UP) {
+            int liftedId = event.getPointerId(event.getActionIndex());
+            if (liftedId == activePointerId) {
+                multiTouchCancelled = true;
+                cancelDrag();
+            }
+            return true;
+        }
+        if (action == MotionEvent.ACTION_MOVE) {
+            int idx = event.findPointerIndex(activePointerId);
+            if (multiTouchCancelled || idx < 0) return true;
+            float rawX = pointerRawX(event, idx);
+            float rawY = pointerRawY(event, idx);
+            updateDragTranslation(rawX, rawY);
+            if (dragListener != null) dragListener.onDragMove(rawX, rawY);
+            return true;
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            int idx = event.findPointerIndex(activePointerId);
+            boolean commit = !multiTouchCancelled && action == MotionEvent.ACTION_UP && idx >= 0;
+            float rawX = idx >= 0 ? pointerRawX(event, idx) : downRawX;
+            float rawY = idx >= 0 ? pointerRawY(event, idx) : downRawY;
+            if (commit) updateDragTranslation(rawX, rawY);
+            dragging = false;
+            activePointerId = MotionEvent.INVALID_POINTER_ID;
+            multiTouchCancelled = false;
+            buttonTouchActive = false;
+            buttonHeld = false;
+            restoreDragVisuals();
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+            if (dragListener != null) dragListener.onDragEnd(rawX, rawY, commit);
+            return true;
+        }
+        return true;
+    }
+
+    private static float pointerRawX(MotionEvent event, int index) {
+        return event.getRawX() + (event.getX(index) - event.getX(0));
+    }
+
+    private static float pointerRawY(MotionEvent event, int index) {
+        return event.getRawY() + (event.getY(index) - event.getY(0));
+    }
+
+    private void updateDragTranslation(float rawX, float rawY) {
+        ViewParent parent = getParent();
+        if (!(parent instanceof View)) return;
+        View host = (View) parent;
+        float maxX = Math.max(0f, host.getWidth() - getWidth());
+        float maxY = Math.max(0f, host.getHeight() - getHeight());
+        setTranslationX(Math.max(0f, Math.min(maxX, startTx + rawX - downRawX)));
+        setTranslationY(Math.max(0f, Math.min(maxY, startTy + rawY - downRawY)));
+    }
+
+    private void restoreDragVisuals() {
+        strip.animate().cancel();
+        strip.setScaleX(1f);
+        strip.setScaleY(1f);
+        if (!Float.isNaN(savedTranslationZ)) {
+            setTranslationZ(savedTranslationZ);
+            savedTranslationZ = Float.NaN;
+        }
     }
 
     void appName(String name) {
@@ -245,7 +472,7 @@ final class StageControls extends FrameLayout {
         if (vertical) {
             strip.setBackground(insetChrome(WorkbenchUi.glassBorderless(c, PILL_RADIUS_DP), 0, 2));
             strip.setPadding(dp(3), dp(STRIP_PAD_DP), dp(3), dp(STRIP_PAD_DP));
-            strip.setLayoutParams(new LayoutParams(dp(VERTICAL_WIDTH_DP), -2, Gravity.CENTER_HORIZONTAL | Gravity.TOP));
+            strip.setLayoutParams(new LayoutParams(dp(VERTICAL_WIDTH_DP), -2, Gravity.CENTER));
         } else {
             strip.setBackground(insetChrome(WorkbenchUi.glassBorderless(c, PILL_RADIUS_DP), STRIP_INSET_X_DP, STRIP_INSET_Y_DP));
             strip.setPadding(dp(STRIP_PAD_DP), 0, dp(STRIP_PAD_DP), 0);
@@ -277,10 +504,16 @@ final class StageControls extends FrameLayout {
             btn.setOnClickListener(v -> {
                 if (onAction != null) onAction.accept(action, strip);
             });
-            if (onOpenEditor != null) {
+            if (onOpenEditor != null || dragListener != null) {
                 btn.setOnLongClickListener(v -> {
+                    if (multiTouchCancelled) return true;
                     v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                    onOpenEditor.accept(strip);
+                    if (buttonTouchActive && dragListener != null) {
+                        buttonHeld = true;
+                        strip.animate().scaleX(1.06f).scaleY(1.06f).setDuration(110).start();
+                    } else if (onOpenEditor != null) {
+                        onOpenEditor.accept(strip);
+                    }
                     return true;
                 });
             }

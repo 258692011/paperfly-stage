@@ -559,4 +559,216 @@ public final class StageChromePolicyTest {
         assertEquals(StageChromePolicy.SidebarMove.DRAG,
                 StageChromePolicy.classifySidebarMove(true, true, false, -10f, 0f, slop));
     }
+
+    @Test
+    public void placementMatrixControlsEmbeddedRailCornerFloatingAndHorizontalRails() {
+        // Left vertical side rail: AUTO / TOP_LEFT / BOTTOM_LEFT embed in STAGE_BAR; opposite corners & FREE_EDGE float.
+        assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, false,
+                        FloatingHubConfig.Placement.AUTO, true));
+        assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, false,
+                        FloatingHubConfig.Placement.TOP_LEFT, true));
+        assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, false, false, false,
+                        FloatingHubConfig.Placement.BOTTOM_LEFT, true));
+        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, false,
+                        FloatingHubConfig.Placement.TOP_RIGHT, true));
+        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, false, false, false,
+                        FloatingHubConfig.Placement.BOTTOM_RIGHT, true));
+        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, false,
+                        FloatingHubConfig.Placement.FREE_EDGE, true));
+
+        // Right vertical side rail mirrors symmetrically.
+        assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, true,
+                        FloatingHubConfig.Placement.TOP_RIGHT, true));
+        assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, true,
+                        FloatingHubConfig.Placement.BOTTOM_RIGHT, true));
+        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, true,
+                        FloatingHubConfig.Placement.TOP_LEFT, true));
+        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, true,
+                        FloatingHubConfig.Placement.BOTTOM_LEFT, true));
+
+        // Horizontal (top/bottom) rail: AUTO keeps TOP_HANDLE; explicit corner or FREE_EDGE shows FLOATING_HUB.
+        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, false,
+                        FloatingHubConfig.Placement.AUTO, true));
+        for (FloatingHubConfig.Placement explicit : new FloatingHubConfig.Placement[]{
+                FloatingHubConfig.Placement.TOP_LEFT, FloatingHubConfig.Placement.BOTTOM_LEFT,
+                FloatingHubConfig.Placement.TOP_RIGHT, FloatingHubConfig.Placement.BOTTOM_RIGHT,
+                FloatingHubConfig.Placement.FREE_EDGE}) {
+            assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                    StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, false, explicit, true));
+            assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                    StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, true, false, false, explicit, true));
+        }
+
+        // Hidden rail and non-Stage modes always fall back to FLOATING_HUB (except OneStep/Desktop).
+        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, true, false,
+                        FloatingHubConfig.Placement.BOTTOM_LEFT, true));
+        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
+                StageChromePolicy.globalControl(WorkspaceMode.PARALLEL, false, false, false, false,
+                        FloatingHubConfig.Placement.BOTTOM_RIGHT, true));
+        assertEquals(StageChromePolicy.GlobalControl.ONE_STEP_HEADER,
+                StageChromePolicy.globalControl(WorkspaceMode.ONE_STEP, false, false, false, false,
+                        FloatingHubConfig.Placement.BOTTOM_RIGHT, true));
+        assertEquals(StageChromePolicy.GlobalControl.NONE,
+                StageChromePolicy.globalControl(WorkspaceMode.PC_DESKTOP, false, false, false, false,
+                        FloatingHubConfig.Placement.BOTTOM_RIGHT, true));
+
+        // Bottom-of-rail flag & effective floating hub coordinates.
+        assertFalse(StageChromePolicy.stageBarAtBottom(FloatingHubConfig.Placement.AUTO));
+        assertFalse(StageChromePolicy.stageBarAtBottom(FloatingHubConfig.Placement.TOP_LEFT));
+        assertFalse(StageChromePolicy.stageBarAtBottom(FloatingHubConfig.Placement.TOP_RIGHT));
+        assertFalse(StageChromePolicy.stageBarAtBottom(FloatingHubConfig.Placement.FREE_EDGE));
+        assertTrue(StageChromePolicy.stageBarAtBottom(FloatingHubConfig.Placement.BOTTOM_LEFT));
+        assertTrue(StageChromePolicy.stageBarAtBottom(FloatingHubConfig.Placement.BOTTOM_RIGHT));
+
+        FloatingHubConfig bottomRight = FloatingHubConfig.DEFAULT.withPlacement(FloatingHubConfig.Placement.BOTTOM_RIGHT);
+        assertTrue(bottomRight.effectiveDockedRight());
+        assertEquals(FloatingHubConfig.BOTTOM_CORNER_VERTICAL_FRACTION, bottomRight.effectiveVerticalFraction(), 0.0001f);
+        FloatingHubConfig topLeft = FloatingHubConfig.DEFAULT.withPosition(true, 0.5f)
+                .withPlacement(FloatingHubConfig.Placement.TOP_LEFT);
+        assertFalse(topLeft.effectiveDockedRight());
+        assertEquals(FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION, topLeft.effectiveVerticalFraction(), 0.0001f);
+        FloatingHubConfig preserved = bottomRight.toggleAction(Action.DOCK).withIdleStyle(IdleStyle.TRANSLUCENT_CAPSULE);
+        assertEquals(FloatingHubConfig.Placement.BOTTOM_RIGHT, preserved.placement);
+    }
+
+    @Test
+    public void bottomDockAvoidanceAdaptsBetweenTabletSideBySideAndPhoneLift() {
+        // Tablet landscape: 2400px wide, 360px rail + 16px gap => 376px symmetric margin, 1648px left for Dock >= 560px.
+        StageChromePolicy.BottomDockAvoidance tablet = StageChromePolicy.resolveBottomDockAvoidance(
+                true, true, false, 2400, 48, 360, 16, 560, 136);
+        assertTrue(tablet.sideBySide);
+        assertEquals(376, tablet.dockSideMarginPx);
+        assertEquals(0, tablet.capsuleBottomOffsetPx);
+
+        // Phone portrait: always lifts capsule above Dock without compressing Dock.
+        StageChromePolicy.BottomDockAvoidance phone = StageChromePolicy.resolveBottomDockAvoidance(
+                true, true, true, 1080, 48, 192, 16, 560, 198);
+        assertFalse(phone.sideBySide);
+        assertEquals(48, phone.dockSideMarginPx);
+        assertEquals(198, phone.capsuleBottomOffsetPx);
+
+        // Narrow non-phone window (remaining Dock width < min): lifts above Dock.
+        StageChromePolicy.BottomDockAvoidance narrow = StageChromePolicy.resolveBottomDockAvoidance(
+                true, true, false, 900, 48, 220, 16, 560, 136);
+        assertFalse(narrow.sideBySide);
+        assertEquals(48, narrow.dockSideMarginPx);
+        assertEquals(136, narrow.capsuleBottomOffsetPx);
+
+        // Dock hidden or fullscreen: capsule drops cleanly back to bottom corner.
+        StageChromePolicy.BottomDockAvoidance hiddenDock = StageChromePolicy.resolveBottomDockAvoidance(
+                true, false, true, 1080, 48, 192, 16, 560, 198);
+        assertFalse(hiddenDock.sideBySide);
+        assertEquals(48, hiddenDock.dockSideMarginPx);
+        assertEquals(0, hiddenDock.capsuleBottomOffsetPx);
+
+        // Top corner or non-bottom placement never disturbs Dock.
+        StageChromePolicy.BottomDockAvoidance topCorner = StageChromePolicy.resolveBottomDockAvoidance(
+                false, true, false, 2400, 48, 360, 16, 560, 136);
+        assertFalse(topCorner.sideBySide);
+        assertEquals(48, topCorner.dockSideMarginPx);
+        assertEquals(0, topCorner.capsuleBottomOffsetPx);
+    }
+
+    @Test
+    public void cornerOrEdgeDragClassifierSnapsFourCornersAndMidEdgeFreeFloat() {
+        StageChromePolicy.DragSnapTarget tl = StageChromePolicy.classifyCornerOrEdgeDrag(120f, 100f, 1000f, 1000f, false);
+        assertEquals(FloatingHubConfig.Placement.TOP_LEFT, tl.placement);
+        assertFalse(tl.dockedRight);
+
+        StageChromePolicy.DragSnapTarget bl = StageChromePolicy.classifyCornerOrEdgeDrag(180f, 880f, 1000f, 1000f, true);
+        assertEquals(FloatingHubConfig.Placement.BOTTOM_LEFT, bl.placement);
+        assertFalse(bl.dockedRight);
+
+        StageChromePolicy.DragSnapTarget tr = StageChromePolicy.classifyCornerOrEdgeDrag(820f, 200f, 1000f, 1000f, false);
+        assertEquals(FloatingHubConfig.Placement.TOP_RIGHT, tr.placement);
+        assertTrue(tr.dockedRight);
+
+        StageChromePolicy.DragSnapTarget br = StageChromePolicy.classifyCornerOrEdgeDrag(880f, 920f, 1000f, 1000f, false);
+        assertEquals(FloatingHubConfig.Placement.BOTTOM_RIGHT, br.placement);
+        assertTrue(br.dockedRight);
+
+        StageChromePolicy.DragSnapTarget midRight = StageChromePolicy.classifyCornerOrEdgeDrag(760f, 500f, 1000f, 1000f, false);
+        assertEquals(FloatingHubConfig.Placement.FREE_EDGE, midRight.placement);
+        assertTrue(midRight.dockedRight);
+        assertTrue(midRight.verticalFraction > 0.35f && midRight.verticalFraction < 0.55f);
+
+        StageChromePolicy.DragSnapTarget midLeft = StageChromePolicy.classifyCornerOrEdgeDrag(200f, 500f, 1000f, 1000f, true);
+        assertEquals(FloatingHubConfig.Placement.FREE_EDGE, midLeft.placement);
+        assertFalse(midLeft.dockedRight);
+
+        // Allocation-free scratch overloads reuse caller instances cleanly across repeated invocations.
+        StageChromePolicy.DragSnapTarget snapScratch = new StageChromePolicy.DragSnapTarget();
+        assertSame(snapScratch, StageChromePolicy.classifyCornerOrEdgeDrag(880f, 920f, 1000f, 1000f, false, snapScratch));
+        assertEquals(FloatingHubConfig.Placement.BOTTOM_RIGHT, snapScratch.placement);
+        assertTrue(snapScratch.dockedRight);
+        assertSame(snapScratch, StageChromePolicy.classifyCornerOrEdgeDrag(120f, 100f, 1000f, 1000f, true, snapScratch));
+        assertEquals(FloatingHubConfig.Placement.TOP_LEFT, snapScratch.placement);
+        assertFalse(snapScratch.dockedRight);
+
+        StageChromePolicy.BottomDockAvoidance dockScratch = new StageChromePolicy.BottomDockAvoidance();
+        assertSame(dockScratch, StageChromePolicy.resolveBottomDockAvoidance(
+                true, true, false, 2400, 48, 360, 16, 560, 136, dockScratch));
+        assertTrue(dockScratch.sideBySide);
+        assertEquals(376, dockScratch.dockSideMarginPx);
+        assertSame(dockScratch, StageChromePolicy.resolveBottomDockAvoidance(
+                true, true, true, 1080, 48, 192, 16, 560, 198, dockScratch));
+        assertFalse(dockScratch.sideBySide);
+        assertEquals(48, dockScratch.dockSideMarginPx);
+        assertEquals(198, dockScratch.capsuleBottomOffsetPx);
+    }
+
+    @Test
+    public void stageLayoutBottomAndDetachedControlSlotsPreservePrimaryCanvasBounds() {
+        StageLayout topSlot = new StageLayout(2400, 1600, 2f, false, 5, WorkspaceStyle.DEFAULT);
+        topSlot.topControlReservePx = 112;
+        StageLayout bottomSlot = new StageLayout(2400, 1600, 2f, false, 5, WorkspaceStyle.DEFAULT);
+        bottomSlot.railControlSlot = StageLayout.RAIL_CONTROL_BOTTOM;
+        bottomSlot.bottomControlReservePx = 120;
+        StageLayout detachedSlot = new StageLayout(2400, 1600, 2f, false, 5, WorkspaceStyle.DEFAULT);
+        detachedSlot.railControlSlot = StageLayout.RAIL_CONTROL_NONE;
+
+        // Primary canvas must remain bit-for-bit identical (zero app resize when moving capsule).
+        StageLayout.Bounds pTop = topSlot.canvasTarget(0, 0);
+        StageLayout.Bounds pBottom = bottomSlot.canvasTarget(0, 0);
+        StageLayout.Bounds pDetached = detachedSlot.canvasTarget(0, 0);
+        assertEquals(pTop.left, pBottom.left, 0.001f);
+        assertEquals(pTop.top, pBottom.top, 0.001f);
+        assertEquals(pTop.right, pBottom.right, 0.001f);
+        assertEquals(pTop.bottom, pBottom.bottom, 0.001f);
+        assertEquals(pTop.left, pDetached.left, 0.001f);
+        assertEquals(pTop.bottom, pDetached.bottom, 0.001f);
+
+        // Bottom slot releases top space and reserves bottomControlReservePx.
+        assertTrue(bottomSlot.railTop() < topSlot.railTop());
+        assertEquals(16f, bottomSlot.railTop(), 0.01f);
+        assertEquals(1600f - 120f, bottomSlot.railBottom(), 0.01f);
+        assertTrue(bottomSlot.target(1, 0).top >= bottomSlot.railTop());
+
+        // Detached slot releases both top and bottom control reserves.
+        assertEquals(16f, detachedSlot.railTop(), 0.01f);
+        assertEquals(1600f - 16f, detachedSlot.railBottom(), 0.01f);
+
+        // Live summary strings match active host geometry.
+        assertEquals("左侧栏底部空档", StageChromePolicy.livePlacementSummary(
+                WorkspaceMode.STAGE, false, false, false,
+                FloatingHubConfig.DEFAULT.withPlacement(FloatingHubConfig.Placement.BOTTOM_LEFT)));
+        assertEquals("右下角 · 贴边悬浮", StageChromePolicy.livePlacementSummary(
+                WorkspaceMode.STAGE, false, false, false,
+                FloatingHubConfig.DEFAULT.withPlacement(FloatingHubConfig.Placement.BOTTOM_RIGHT)));
+        assertEquals("右侧栏底部空档", StageChromePolicy.livePlacementSummary(
+                WorkspaceMode.STAGE, false, false, true,
+                FloatingHubConfig.DEFAULT.withPlacement(FloatingHubConfig.Placement.BOTTOM_RIGHT)));
+    }
 }
