@@ -204,6 +204,25 @@ final class RecentTaskAccess {
     boolean moveTaskToOwnedDisplay(ComponentName component, int taskId, Object token,
                                    int sourceDisplay, int targetDisplay, LiveCanvasArea area,
                                    boolean remainHidden, int targetUser) throws Exception {
+        return moveTaskToOwnedDisplay(component, taskId, token, sourceDisplay, targetDisplay,
+                area, remainHidden, targetUser, false, false);
+    }
+
+    /**
+     * Reclaims a hidden displaced task from physical display 0 back to an empty owned virtual
+     * display. Rechecks source invisibility and destination emptiness immediately before hiding.
+     */
+    boolean moveHiddenTaskToEmptyOwnedDisplay(ComponentName component, int taskId, Object token,
+                                              int sourceDisplay, int targetDisplay,
+                                              LiveCanvasArea area, int targetUser) throws Exception {
+        return moveTaskToOwnedDisplay(component, taskId, token, sourceDisplay, targetDisplay,
+                area, false, targetUser, true, true);
+    }
+
+    private boolean moveTaskToOwnedDisplay(ComponentName component, int taskId, Object token,
+                                           int sourceDisplay, int targetDisplay, LiveCanvasArea area,
+                                           boolean remainHidden, int targetUser,
+                                           boolean requireSourceHidden, boolean requireTargetEmpty) throws Exception {
         boolean requireToken = PlatformCapabilities.requiresStackToken(Build.VERSION.SDK_INT);
         if (component == null || taskId < 0 || (requireToken && token == null)
                 || sourceDisplay == targetDisplay || targetDisplay <= 0) {
@@ -213,6 +232,8 @@ final class RecentTaskAccess {
         LiveTaskCompat tasks = LiveTaskCompat.connect();
         LiveTaskCompat.Root source = standaloneOnDisplay(tasks, component, taskId, sourceDisplay, targetUser);
         if (source == null || (requireToken && !token.equals(source.token))) return false;
+        if (requireSourceHidden && source.visible) return false;
+        if (requireTargetEmpty && !tasks.rootsOnDisplay(targetDisplay).isEmpty()) return false;
         if (!PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)) {
             tasks.moveRootToDisplay(source, targetDisplay);
             if (!awaitTaskArrival(tasks, targetDisplay, taskId, targetUser, null, component, false)) {
@@ -241,6 +262,9 @@ final class RecentTaskAccess {
                 LiveTaskCompat.Root fresh = standaloneOnDisplay(tasks, component, taskId, sourceDisplay, targetUser);
                 if (fresh == null || !token.equals(fresh.token)) {
                     throw new IllegalStateException("归位前应用任务已变化");
+                }
+                if (requireTargetEmpty && !tasks.rootsOnDisplay(targetDisplay).isEmpty()) {
+                    throw new IllegalStateException("归位前目标显示器非空");
                 }
                 if (moveThroughDisplay) {
                     tasks.moveRootToDisplay(fresh, targetDisplay);

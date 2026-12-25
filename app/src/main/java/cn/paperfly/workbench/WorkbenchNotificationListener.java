@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.os.UserHandle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
+import cn.paperfly.workbench.NotificationRoutes.PrefetchStore;
 import cn.paperfly.workbench.NotificationRoutes.Route;
 import cn.paperfly.workbench.NotificationRoutes.Window;
 import cn.paperfly.workbench.model.NotificationTargets.Target;
@@ -20,6 +21,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /** System callbacks and route ownership stay on main. Notification IPC is serialized off the UI thread. */
 public final class WorkbenchNotificationListener extends NotificationListenerService {
@@ -33,6 +35,7 @@ public final class WorkbenchNotificationListener extends NotificationListenerSer
             new LinkedBlockingQueue<>());
     private static WorkbenchNotificationListener connected;
     private final NotificationRoutes routes = new NotificationRoutes();
+    private final PrefetchStore<PendingIntent> prefetches = new PrefetchStore<>();
     private NotificationManager manager;
     private boolean channelCreated;
 
@@ -71,18 +74,22 @@ public final class WorkbenchNotificationListener extends NotificationListenerSer
     }
 
     static void clear() {
-        if (connected != null) connected.routes.withdraw(route -> true, connected::cancel);
+        if (connected != null) {
+            connected.routes.withdraw(route -> true, connected::cancelAndDrop);
+            connected.prefetches.clear();
+        }
     }
 
     static boolean discard(Route route) {
         if (connected == null || !connected.routes.remove(route)) return false;
-        connected.cancel(route);
+        connected.cancelAndDrop(route);
         return true;
     }
 
     static void prune(StageActivity stage) {
         if (connected != null && !connected.routes.isEmpty() && stage == StageActivity.notificationHost()) {
-            connected.routes.withdraw(route -> !route.matches(stage.notificationWindow(route.target())), connected::cancel);
+            connected.routes.withdraw(route -> !route.matches(stage.notificationWindow(route.target())),
+                    connected::cancelAndDrop);
         }
     }
 
@@ -94,14 +101,15 @@ public final class WorkbenchNotificationListener extends NotificationListenerSer
         if (target == null) return;
         Window window = stage.notificationWindow(target);
         if (window == null) {
-            routes.withdraw(route -> route.target().equals(target), this::cancel);
+            routes.withdraw(route -> route.target().equals(target), this::cancelAndDrop);
             return;
         }
         if (activityIntent(source, target) == null) {
-            routes.withdraw(route -> route.key().equals(source.getKey()), this::cancel);
+            routes.withdraw(route -> route.key().equals(source.getKey()), this::cancelAndDrop);
             return;
         }
         Route route = routes.offer(target, window, source.getKey(), source.getPostTime());
+        prefetches.prune(r -> routes.find(r.token()) == r);
         IO.execute(() -> publish(route));
     }
 
@@ -123,11 +131,20 @@ public final class WorkbenchNotificationListener extends NotificationListenerSer
         if (getPackageName().equals(source.getPackageName())) {
             if (TAG.equals(source.getTag()) && source.getNotification().extras != null) {
                 Route dismissed = routes.find(source.getNotification().extras.getString(TOKEN));
-                if (dismissed != null) routes.remove(dismissed);
+                if (dismissed != null) {
+                    routes.remove(dismissed);
+                    prefetches.cancel(dismissed);
+                }
             }
             return;
         }
-        routes.withdraw(route -> route.key().equals(source.getKey()) && route.posted() <= source.getPostTime(), this::cancel);
+        routes.withdraw(route -> route.key().equals(source.getKey()) && route.posted() <= source.getPostTime(),
+                this::cancelAndDrop);
+    }
+
+    private void cancelAndDrop(Route route) {
+        prefetches.cancel(route);
+        cancel(route);
     }
 
     private void cancel(Route route) {
@@ -147,12 +164,15 @@ public final class WorkbenchNotificationListener extends NotificationListenerSer
                 channelCreated = true;
             }
             if (!manager.areNotificationsEnabled()) {
-                getMainExecutor().execute(() -> routes.remove(route));
+                getMainExecutor().execute(() -> {
+                    routes.remove(route);
+                    prefetches.cancel(route);
+                });
                 return;
             }
             Intent open = new Intent(this, StageActivity.class).setAction(OPEN).setIdentifier(route.token())
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                            | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
             PendingIntent click = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
             Bundle extras = new Bundle();
             extras.putString(TOKEN, route.token());
@@ -165,7 +185,7 @@ public final class WorkbenchNotificationListener extends NotificationListenerSer
                     .setOnlyAlertOnce(true).setShowWhen(false).build();
             manager.notify(TAG, route.window().id(), shortcut);
         } catch (RuntimeException denied) {
-            getMainExecutor().execute(() -> { if (routes.remove(route)) cancel(route); });
+            getMainExecutor().execute(() -> { if (routes.remove(route)) cancelAndDrop(route); });
         }
     }
 
@@ -177,10 +197,33 @@ public final class WorkbenchNotificationListener extends NotificationListenerSer
         return connected == null ? null : connected.routes.find(token);
     }
 
-    static void resolve(Route route, java.util.function.Consumer<PendingIntent> done) {
+    /** Starts fetching the source PendingIntent in parallel with rail wake/selection. */
+    static void prefetch(Route route) {
         WorkbenchNotificationListener listener = connected;
-        if (listener == null || listener.routes.find(route.token()) != route) {
+        if (listener == null || route == null || listener.routes.find(route.token()) != route) return;
+        PrefetchStore.Ticket<PendingIntent> ticket = listener.prefetches.begin(route);
+        if (ticket == null) return;
+        IO.execute(() -> {
+            PendingIntent action = listener.resolveCurrent(route);
+            listener.getMainExecutor().execute(() -> listener.prefetches.complete(
+                    ticket, action,
+                    r -> connected == listener && listener.routes.find(r.token()) == r,
+                    WorkbenchNotificationListener::discard));
+        });
+    }
+
+    /** Releases any prefetched PendingIntent for this opening attempt without removing a live route. */
+    static void cancelPrefetch(Route route) {
+        if (connected != null && route != null) connected.prefetches.cancel(route);
+    }
+
+    static void resolve(Route route, Consumer<PendingIntent> done) {
+        WorkbenchNotificationListener listener = connected;
+        if (listener == null || route == null || listener.routes.find(route.token()) != route) {
             done.accept(null);
+            return;
+        }
+        if (listener.prefetches.resolve(route, done, WorkbenchNotificationListener::discard)) {
             return;
         }
         IO.execute(() -> {
