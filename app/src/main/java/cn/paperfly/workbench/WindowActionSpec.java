@@ -42,7 +42,7 @@ final class WindowActionSpec {
     final boolean showReplaceTile;
     final boolean showSwitchLayout;
     final boolean showSyncScroll;
-    final boolean syncScrollChecked;
+    final PairSync sync;
     final boolean showReturnToStage;
 
     private WindowActionSpec(WorkspaceMode mode, String statusBadge, boolean statusHighlighted,
@@ -50,7 +50,7 @@ final class WindowActionSpec {
                              boolean showAddAppRight,
                              boolean showOpenCanvasOverview, boolean showSwapWithNeighbor,
                              boolean showReplaceTile, boolean showSwitchLayout,
-                             boolean showSyncScroll, boolean syncScrollChecked,
+                             boolean showSyncScroll, PairSync sync,
                              boolean showReturnToStage) {
         this.mode = mode;
         this.statusBadge = statusBadge;
@@ -63,7 +63,7 @@ final class WindowActionSpec {
         this.showReplaceTile = showReplaceTile;
         this.showSwitchLayout = showSwitchLayout;
         this.showSyncScroll = showSyncScroll;
-        this.syncScrollChecked = syncScrollChecked;
+        this.sync = sync;
         this.showReturnToStage = showReturnToStage;
     }
 
@@ -73,7 +73,7 @@ final class WindowActionSpec {
                                   boolean canReplace, boolean canSwitchLayout,
                                   boolean canOverview, boolean canSwapNeighbor,
                                   boolean showHyperWidths, boolean canSyncScroll,
-                                  boolean syncScrollActive) {
+                                  PairSync sync) {
         WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
         List<QuickItem> quick = new ArrayList<>(4);
         if (enlarged) {
@@ -109,7 +109,7 @@ final class WindowActionSpec {
                 canReplace && !pinned && !enlarged,
                 canSwitchLayout,
                 canSyncScroll && !enlarged,
-                syncScrollActive,
+                sync,
                 resolved != WorkspaceMode.STAGE && resolved != WorkspaceMode.SPATIAL_CANVAS);
     }
 }

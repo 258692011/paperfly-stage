@@ -106,7 +106,7 @@ final class SplitDivider extends FrameLayout {
         boolean lastHorizontal;
         Handle(Context context,int index){super(context);this.index=index;setFocusable(true);setOnClickListener(v->{if(card!=null&&index+1<card.apps.size())actions.edit(card,index,horizontal,this);});}
         void describe(){
-            String hint=index==linkedBoundary?"同步滑动已开启，轻点管理":"拖动调比例，轻点管理窗口";
+            String hint=index==linkedBoundary?"双窗同步已开启，轻点管理":"拖动调比例，轻点管理窗口";
             setContentDescription("第 "+(index+1)+" 和第 "+(index+2)+" 个应用的分隔条，"+hint);
             setTooltipText(hint);
         }

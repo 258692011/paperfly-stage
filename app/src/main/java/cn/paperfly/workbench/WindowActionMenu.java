@@ -36,7 +36,7 @@ final class WindowActionMenu {
         default void swapWithNeighbor() {}
         default void replaceTile() {}
         default void switchLayout() {}
-        default void toggleSyncScroll() {}
+        default void toggleSync(PairSync action) {}
         default void returnToStage() {}
         void closeWindow();
     }
@@ -168,7 +168,9 @@ final class WindowActionMenu {
         }
         if (spec.showSyncScroll) {
             addCompactSwitchRow(dialog, actionCard, WorkbenchIcon.Kind.SPLIT, "同步滑动",
-                    spec.syncScrollChecked, callbacks::toggleSyncScroll);
+                    spec.sync.scroll, () -> callbacks.toggleSync(PairSync.SCROLL));
+            addCompactSwitchRow(dialog, actionCard, WorkbenchIcon.Kind.TAP, "同步点击",
+                    spec.sync.tap, () -> callbacks.toggleSync(PairSync.TAP));
         }
         if (spec.showReturnToStage) {
             addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.SIDEBAR, "切回台前调度", null, false, callbacks::returnToStage);

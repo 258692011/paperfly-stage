@@ -1410,7 +1410,7 @@ public final class StageActivity extends Activity {
         boolean canSlice=w.ready&&!w.activityPaused;
         boolean canPhysical=PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)&&w.display>0&&w.ready&&!w.removed&&!w.closing;
         WindowActionSpec spec=WindowActionSpec.build(WorkspaceMode.PARALLEL,w==inputTarget(),pinned,enlarged,multi,
-                w.region!=null,canSlice,canPhysical,true,multi,false,false,false,canScroll,canScroll&&scrollLink.matches(w,peer));
+                w.region!=null,canSlice,canPhysical,true,multi,false,false,false,canScroll,scrollLink.mode(w,peer));
         WorkbenchDialog d=WindowActionMenu.create(this,anchor,cardName(w),w.badge.icon.getDrawable(),spec,null,
                 new WindowActionMenu.Callbacks(){
             @Override public void toggleEnlarge(){
@@ -1428,7 +1428,7 @@ public final class StageActivity extends Activity {
             @Override public void openOnPhysical(){StageActivity.this.openOnPhysicalDisplay(w);}
             @Override public void replaceTile(){pickApp(cardId);}
             @Override public void switchLayout(){showParallelLayoutPicker(anchor);}
-            @Override public void toggleSyncScroll(){if(peer!=null)toggleScrollPair(w,peer);}
+            @Override public void toggleSync(PairSync action){if(peer!=null)toggleScrollPair(w,peer,action);}
             @Override public void returnToStage(){
                 if(!w.removed&&!w.closing){slots.select(w.id);switchWorkspaceMode(WorkspaceMode.STAGE);}
             }
@@ -1617,7 +1617,7 @@ public final class StageActivity extends Activity {
         boolean canPhysical=PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)&&w.display>0&&w.ready&&!w.removed&&!w.closing;
         WindowActionSpec spec=WindowActionSpec.build(WorkspaceMode.OPEN_CANVAS,slot==openCanvas.focusedSlot(),false,
                 enlarged,canEnlarge,w.region!=null,canSlice,canPhysical,true,false,canOverview,multi,false,
-                canScroll,canScroll&&scrollLink.matches(w,peer));
+                canScroll,scrollLink.mode(w,peer));
         WorkbenchDialog d=WindowActionMenu.create(this,anchor,cardName(w),w.badge.icon.getDrawable(),spec,null,
                 new WindowActionMenu.Callbacks(){
             @Override public void toggleEnlarge(){
@@ -1640,7 +1640,7 @@ public final class StageActivity extends Activity {
                 if(openCanvas.swapWithNeighbor(slot))relayoutOpenCanvasSwap();
             }
             @Override public void replaceTile(){pickApp(cardId);}
-            @Override public void toggleSyncScroll(){if(peer!=null)toggleScrollPair(w,peer);}
+            @Override public void toggleSync(PairSync action){if(peer!=null)toggleScrollPair(w,peer,action);}
             @Override public void returnToStage(){
                 slots.select(w.id);switchWorkspaceMode(WorkspaceMode.STAGE);
             }
@@ -4045,7 +4045,7 @@ public final class StageActivity extends Activity {
         boolean canSlice=window.ready&&!window.activityPaused;
         boolean canPhysical=PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)&&window.display>0&&window.ready&&!window.removed&&!window.closing;
         WindowActionSpec spec=WindowActionSpec.build(WorkspaceMode.SPATIAL_CANVAS,id.equals(spatial.focusedId()),false,
-                spatial.canRestore(),true,window.region!=null,canSlice,canPhysical,false,false,false,false,false,false,false);
+                spatial.canRestore(),true,window.region!=null,canSlice,canPhysical,false,false,false,false,false,false,PairSync.OFF);
         WorkbenchDialog menu=WindowActionMenu.create(this,null,window.name,window.badge.icon.getDrawable(),spec,null,
                 new WindowActionMenu.Callbacks(){
             @Override public void toggleEnlarge(){
@@ -4291,7 +4291,7 @@ public final class StageActivity extends Activity {
         boolean canReplace=!w.closing&&!w.removed;
         WindowActionSpec spec=WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
                 w.windowId.equals(hyperSession.focusedWindowId()),false,enlarged,canMoveLeft||canMoveRight,
-                w.region!=null,canSlice,canPhysical,canReplace,false,false,false,order.size()>=2,false,false);
+                w.region!=null,canSlice,canPhysical,canReplace,false,false,false,order.size()>=2,false,PairSync.OFF);
         WindowActionMenu.HyperOptions hyperOpts=new WindowActionMenu.HyperOptions(
                 hyperSession.widthFraction(w.windowId),landscape,order.size(),
                 hyperSession.compactPortrait(),hyperSession.vertical(),canMoveLeft,canMoveRight);
@@ -11260,7 +11260,7 @@ public final class StageActivity extends Activity {
         boolean isEnlarged=emphasis!=null&&emphasis.applies(slots.card(current.id));
         boolean canScroll=scrollNeighbors(first,second);
         DividerActionSpec spec=DividerActionSpec.build(WorkspaceMode.STAGE,horizontal,true,
-                canScroll,canScroll&&scrollLink.matches(first,second),false,true,
+                canScroll,scrollLink.mode(first,second),false,true,
                 !railHidden()&&!oneStepMode()&&!isEnlarged,isEnlarged);
         DividerActionMenu.Pane p1=new DividerActionMenu.Pane(first.name,first.badge.icon.getDrawable(),first.region!=null,
                 ()->changeSplitEmphasis(first.windowId,card,false),
@@ -11274,7 +11274,7 @@ public final class StageActivity extends Activity {
             @Override public void swap(){
                 if(slots.swapPrimarySplitMembers(boundary,boundary+1))groupChanged();
             }
-            @Override public void toggleSyncScroll(){toggleScrollPair(first,second);}
+            @Override public void toggleSync(PairSync action){toggleScrollPair(first,second,action);}
             @Override public void secondaryAction(){editGroup();}
             @Override public void restoreLayout(){
                 if(emphasis!=null&&emphasis.applies(slots.card(current.id))){
@@ -11298,7 +11298,7 @@ public final class StageActivity extends Activity {
         boolean canScroll=scrollNeighbors(wA,wB);
         boolean isEqualSplit=Math.abs(ParallelLayout.defaultFraction(current.preset(),axis)-0.5f)<0.01f;
         DividerActionSpec spec=DividerActionSpec.build(WorkspaceMode.PARALLEL,axis.isColumn(),canSwap,
-                canScroll,canScroll&&scrollLink.matches(wA,wB),true,isEqualSplit,false,false,false);
+                canScroll,scrollLink.mode(wA,wB),true,isEqualSplit,false,false,false);
         DividerActionMenu.Pane pA=new DividerActionMenu.Pane(cardName(wA),wA.badge.icon.getDrawable(),wA.region!=null,
                 null,null,()->closeParallelCard(idA));
         DividerActionMenu.Pane pB=new DividerActionMenu.Pane(cardName(wB),wB.badge.icon.getDrawable(),wB.region!=null,
@@ -11307,7 +11307,7 @@ public final class StageActivity extends Activity {
             @Override public void swap(){
                 if(parallelMode()&&parallelTiles.place(idA,idB)){liveReflow=true;layoutDirty=true;relayout(true);}
             }
-            @Override public void toggleSyncScroll(){toggleScrollPair(wA,wB);}
+            @Override public void toggleSync(PairSync action){toggleScrollPair(wA,wB,action);}
             @Override public void secondaryAction(){
                 if(!resizing&&canResizeParallel()){
                     ParallelLayout cur=parallelLayout(false);
@@ -11321,7 +11321,7 @@ public final class StageActivity extends Activity {
         if(ending||paused||activeDialog!=null||!hyperMode()||a==null||b==null)return;
         boolean canScroll=scrollNeighbors(a,b);
         DividerActionSpec spec=DividerActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,!hyperSession.vertical(),true,
-                canScroll,canScroll&&scrollLink.matches(a,b),true,true,false,false,false);
+                canScroll,scrollLink.mode(a,b),true,true,false,false,false);
         DividerActionMenu.Pane pA=new DividerActionMenu.Pane(a.name,a.badge.icon.getDrawable(),a.region!=null,
                 null,null,()->{if(!ending&&!a.removed)remove(a);});
         DividerActionMenu.Pane pB=new DividerActionMenu.Pane(b.name,b.badge.icon.getDrawable(),b.region!=null,
@@ -11332,7 +11332,7 @@ public final class StageActivity extends Activity {
                     arrange(true);enqueueDeferredWindows();focusCurrent();syncRailActivity();
                 }
             }
-            @Override public void toggleSyncScroll(){toggleScrollPair(a,b);}
+            @Override public void toggleSync(PairSync action){toggleScrollPair(a,b,action);}
             @Override public void secondaryAction(){
                 if(hyperSession.equalizePair(a.windowId,b.windowId)){
                     liveReflow=true;
@@ -11357,7 +11357,7 @@ public final class StageActivity extends Activity {
         boolean canScroll=scrollNeighbors(wA,wB);
         boolean canReset=openCanvas.isPairMode()&&openCanvas.expandedCount()==0;
         DividerActionSpec spec=DividerActionSpec.build(WorkspaceMode.OPEN_CANVAS,dSpec.verticalBar,true,
-                canScroll,canScroll&&scrollLink.matches(wA,wB),canReset,false,false,false);
+                canScroll,scrollLink.mode(wA,wB),canReset,false,false,false);
         DividerActionMenu.Pane pA=new DividerActionMenu.Pane(cardName(wA),wA.badge.icon.getDrawable(),wA.region!=null,
                 null,null,()->closeParallelCard(idA));
         DividerActionMenu.Pane pB=new DividerActionMenu.Pane(cardName(wB),wB.badge.icon.getDrawable(),wB.region!=null,
@@ -11368,7 +11368,7 @@ public final class StageActivity extends Activity {
                     liveReflow=true;layoutDirty=true;relayout(true);
                 }
             }
-            @Override public void toggleSyncScroll(){toggleScrollPair(wA,wB);}
+            @Override public void toggleSync(PairSync action){toggleScrollPair(wA,wB,action);}
             @Override public void secondaryAction(){
                 if(openCanvas.setSplitRatio(OpenCanvasSession.SplitRatio.EQUAL)){
                     liveReflow=true;layoutDirty=true;relayout(true);
@@ -11415,14 +11415,18 @@ public final class StageActivity extends Activity {
                 ()->!ending&&!w.removed&&!w.closing&&!SecureWindowPolicy.isProtected(w.secureWindow.kind())
                         &&(st==null||(w.activeSurface==st&&w.canvasWidth==capturedW&&w.canvasHeight==capturedH)));
     }
-    private void toggleScrollPair(AppWindow a,AppWindow b){
+    private void toggleScrollPair(AppWindow a,AppWindow b,PairSync action){
+        if(action==PairSync.TAP&&Build.VERSION.SDK_INT<Build.VERSION_CODES.R){
+            notice("同步点击需要 Android 11 或更高版本以识别软键盘");
+            return;
+        }
         if(a==null||b==null)return;
         if(!scrollNeighbors(a,b)){
             notice(a.userId!=b.userId?"不同用户的窗口不能同步":"请先让两个独立窗口完整显示");
             return;
         }
         IWorkbenchService remote=service;
-        scrollLink.toggle(a,b,()->StageScrollLink.supportsLink(remote,session),
+        scrollLink.toggle(a,b,action,()->StageScrollLink.supportsLink(remote,session,action),
                 ()->remote!=null&&service==remote&&!ending&&!paused&&!stopped&&!switchingDefinition
                 &&!dockDragging&&!resizing&&!animating&&scrollNeighbors(a,b)
                 &&scrollReady(a)&&scrollReady(b));

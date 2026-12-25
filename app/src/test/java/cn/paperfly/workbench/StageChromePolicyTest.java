@@ -294,16 +294,17 @@ public final class StageChromePolicyTest {
     public void windowAndDividerActionSpecsMatchModeCapabilities() {
         WindowActionSpec parallelPinned = WindowActionSpec.build(
                 WorkspaceMode.PARALLEL, true, true, false, true,
-                false, true, true, true, true, false, false, false, true, true);
+                false, true, true, true, true, false, false, false, true, PairSync.BOTH);
         assertEquals("已固定", parallelPinned.statusBadge);
         assertFalse(parallelPinned.showReplaceTile);
         assertTrue(parallelPinned.showSyncScroll);
-        assertTrue(parallelPinned.syncScrollChecked);
+        assertTrue(parallelPinned.sync.scroll);
+        assertTrue(parallelPinned.sync.tap);
         assertEquals(4, parallelPinned.quickItems.size());
 
         WindowActionSpec hyper = WindowActionSpec.build(
                 WorkspaceMode.WORKBENCH_WINDOWS, true, false, false, true,
-                true, true, false, false, false, false, false, true, false, false);
+                true, true, false, false, false, false, false, true, false, PairSync.OFF);
         assertNull(hyper.statusBadge);
         assertFalse(hyper.statusHighlighted);
         assertTrue(hyper.showHyperWidthTiers);
@@ -311,12 +312,12 @@ public final class StageChromePolicyTest {
 
         WindowActionSpec hyperEnlarged = WindowActionSpec.build(
                 WorkspaceMode.WORKBENCH_WINDOWS, true, false, true, true,
-                false, true, false, false, false, false, false, true, false, false);
+                false, true, false, false, false, false, false, true, false, PairSync.OFF);
         assertEquals("临时放大", hyperEnlarged.statusBadge);
         assertTrue(hyperEnlarged.statusHighlighted);
 
         DividerActionSpec stageSplit = DividerActionSpec.build(
-                WorkspaceMode.STAGE, true, true, true, false, false, true, true, false);
+                WorkspaceMode.STAGE, true, true, true, PairSync.OFF, false, true, true, false);
         assertFalse(stageSplit.compactRelationshipOnly);
         assertEquals("分屏布局", stageSplit.secondaryCardTitle);
         assertTrue(stageSplit.showReturnToRailHint);
@@ -324,8 +325,10 @@ public final class StageChromePolicyTest {
         assertEquals("右侧", stageSplit.secondPositionLabel());
 
         DividerActionSpec parallelDivider = DividerActionSpec.build(
-                WorkspaceMode.PARALLEL, false, true, true, true, true, false, true, false);
+                WorkspaceMode.PARALLEL, false, true, true, PairSync.TAP, true, false, true, false);
         assertTrue(parallelDivider.compactRelationshipOnly);
+        assertTrue(parallelDivider.sync.tap);
+        assertFalse(parallelDivider.sync.scroll);
         assertEquals("50/50 均分", parallelDivider.secondaryCardTitle);
         assertFalse(parallelDivider.showReturnToRailHint);
         assertEquals("上方", parallelDivider.firstPositionLabel());
@@ -355,7 +358,7 @@ public final class StageChromePolicyTest {
 
         // Non-50/50 multi-column divider uses honest "恢复默认比例" label instead of "50/50 均分".
         DividerActionSpec triSpec = DividerActionSpec.build(
-                WorkspaceMode.PARALLEL, true, true, false, false, true, false, false, false, false);
+                WorkspaceMode.PARALLEL, true, true, false, PairSync.OFF, true, false, false, false, false);
         assertEquals("恢复默认比例", triSpec.secondaryCardTitle);
     }
 
@@ -431,20 +434,20 @@ public final class StageChromePolicyTest {
     @Test
     public void hyperWindowActionSpecExposesReplaceTileWhenNotEnlarged() {
         WindowActionSpec normal = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
-                true, false, false, true, false, true, true, true, false, false, false, true, false, false);
+                true, false, false, true, false, true, true, true, false, false, false, true, false, PairSync.OFF);
         assertTrue(normal.showReplaceTile);
         assertTrue(normal.showHyperWidthTiers);
         assertTrue(normal.showAddAppRight);
         WindowActionSpec single = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
-                true, false, false, false, false, true, true, true, false, false, false, false, false, false);
+                true, false, false, false, false, true, true, true, false, false, false, false, false, PairSync.OFF);
         assertFalse(single.showHyperWidthTiers);
         assertTrue(single.showAddAppRight);
         WindowActionSpec enlarged = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
-                true, false, true, true, false, true, true, true, false, false, false, true, false, false);
+                true, false, true, true, false, true, true, true, false, false, false, true, false, PairSync.OFF);
         assertFalse(enlarged.showReplaceTile);
         assertFalse(enlarged.showAddAppRight);
         WindowActionSpec parallel = WindowActionSpec.build(WorkspaceMode.PARALLEL,
-                true, false, false, true, false, true, true, true, true, false, false, false, false, false);
+                true, false, false, true, false, true, true, true, true, false, false, false, false, PairSync.OFF);
         assertFalse(parallel.showAddAppRight);
     }
 

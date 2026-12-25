@@ -55,5 +55,6 @@ interface IWorkbenchService {
     boolean setGlobalPinchGesture(boolean three, boolean corner, boolean globalCorner, IBinder owner) = 47;
     String takeGestureEntry(String ticket, IBinder owner) = 48;
     Bundle inspectLiveContent(int displayId, String windowId, int x, int y, IBinder session) = 49;
+    oneway void livePairedTouch(int displayId, int peerDisplayId, int touchSlop, boolean scroll, boolean tapCandidate, in MotionEvent event, IBinder session) = 50;
     void destroy() = 16777114;
 }

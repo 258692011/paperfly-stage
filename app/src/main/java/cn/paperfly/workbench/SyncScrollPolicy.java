@@ -2,12 +2,13 @@ package cn.paperfly.workbench;
 
 /**
  * One gesture, evaluated on the serial input queue after move coalescing. Do not send
- * a follower DOWN until the first meaningful MOVE can be delivered alongside it.
+ * a follower DOWN until a qualifying MOVE, or an explicitly enabled tap on UP.
  */
 final class SyncScrollPolicy {
     private static final int FLING_MIN_SLOPS = 8;
     private static final long HOLD_MILLIS = 400;
-    enum Step { NONE, START, MOVE, UP, CANCEL }
+    enum Step { NONE, TAP, START, MOVE, UP, CANCEL }
+    private boolean allowScroll, tapCandidate;
     private boolean pending, dragging;
     private long downTime, lastTime;
     private float originX, originY, slop, peerSlop, scaleY;
@@ -16,6 +17,13 @@ final class SyncScrollPolicy {
 
     void begin(long time, float x, float y, int width, int height, int peerWidth, int peerHeight,
                float slop, float peerSlop) {
+        begin(time, x, y, width, height, peerWidth, peerHeight, slop, peerSlop, true, false);
+    }
+
+    void begin(long time, float x, float y, int width, int height, int peerWidth, int peerHeight,
+               float slop, float peerSlop, boolean scroll, boolean tap) {
+        allowScroll = scroll;
+        tapCandidate = tap;
         pending = false;
         dragging = false;
         if (time < 0 || width <= 1 || height <= 1 || peerWidth <= 1 || peerHeight <= 1
@@ -34,6 +42,14 @@ final class SyncScrollPolicy {
     }
 
     Step sample(int action, long down, long time, float x, float y, boolean singleFinger) {
+        return sample(action, down, time, x, y, singleFinger, true);
+    }
+
+    static boolean withinSlop(float dx, float dy, float slop) {
+        return dx * dx + dy * dy <= slop * slop;
+    }
+
+    Step sample(int action, long down, long time, float x, float y, boolean singleFinger, boolean tapStillValid) {
         if (!pending && !dragging) return Step.NONE;
         if (down != downTime || time < lastTime || !singleFinger || !Float.isFinite(x) || !Float.isFinite(y)
                 || (action != LiveTouchTracker.ACTION_MOVE && action != LiveTouchTracker.ACTION_UP)) {
@@ -43,6 +59,14 @@ final class SyncScrollPolicy {
         float previous = this.y;
         this.y = mapped(y, scaleY, peerHeight);
         float dx = Math.abs(x - originX), dy = Math.abs(y - originY);
+        if (tapCandidate) {
+            tapCandidate = tapStillValid && time - down < HOLD_MILLIS && withinSlop(dx, dy, slop);
+            if (tapCandidate && action == LiveTouchTracker.ACTION_UP) {
+                pending = false;
+                return Step.TAP;
+            }
+        }
+        if (!allowScroll) return tapCandidate ? Step.NONE : cancel();
         // A horizontal swipe inside a vertical list can end as a click on the original
         // row. Commit to vertical reading only. Never replay a sideways page or item action.
         if (dx > slop && dx >= dy) return cancel();
@@ -63,6 +87,7 @@ final class SyncScrollPolicy {
         if (time - down >= HOLD_MILLIS) return cancel();
         if (!farEnough) return Step.NONE;
         pending = false;
+        tapCandidate = false;
         dragging = true;
         return Step.START;
     }

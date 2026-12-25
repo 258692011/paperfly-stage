@@ -255,7 +255,7 @@ final class ParallelDividers extends FrameLayout {
         void describe() {
             boolean tappable = layout != null && layout.adjacentTiles(axis) != null;
             setClickable(tappable);
-            String hint = !tappable ? "" : linked ? " · 已同步滑动，轻点管理双窗" : " · 轻点管理双窗";
+            String hint = !tappable ? "" : linked ? " · 已开启双窗同步，轻点管理双窗" : " · 轻点管理双窗";
             setContentDescription(label + hint);
             setTooltipText((column ? "左右拖动调整列宽" : "上下拖动调整行高") + hint);
         }

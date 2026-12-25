@@ -9,7 +9,7 @@ import android.graphics.drawable.Drawable;
 
 /** A shared 24-unit grid with refined optical stroke weight and distinct product icons. */
 final class WorkbenchIcon extends Drawable {
-    enum Kind { BACK, MORE, CLOSE, FULLSCREEN, DOCK_APPS, APPS, COLLECTION, APPEARANCE, SPLIT, SPLIT_HORIZONTAL, MEMORY,
+    enum Kind { TAP, BACK, MORE, CLOSE, FULLSCREEN, DOCK_APPS, APPS, COLLECTION, APPEARANCE, SPLIT, SPLIT_HORIZONTAL, MEMORY,
         REMOVE, EXIT, PLUS, CHECK, NEXT, SAVE, RENAME, SHORTCUT, TRASH, IMAGE, MENU, SWITCH_MODE, MULTITASK, LAYOUT_GRID,
         FREEFORM_WINDOWS, OPEN_CANVAS, ONE_STEP, SPATIAL_CANVAS, PC_DESKTOP, CLIPBOARD, CROP_CAPTURE, SHARE, PIN, PASTE, SWAP_SIDE, COLLAPSE,
         FOLDER, SEARCH, SORT, CHEVRON_DOWN, LIVE, DOCK, KEYBOARD, RESIZE, SCREEN_ON, SIDEBAR, PHYSICAL_SCREEN,
@@ -26,6 +26,11 @@ final class WorkbenchIcon extends Drawable {
         int save=canvas.save();float size=Math.min(getBounds().width(),getBounds().height());
         canvas.translate(getBounds().exactCenterX()-size/2,getBounds().exactCenterY()-size/2);canvas.scale(size/24,size/24);paint.setStyle(Paint.Style.STROKE);
         switch(kind){
+            case TAP:
+                canvas.drawCircle(12,12,8.5f,paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(12,12,3.5f,paint);
+                break;
             case BACK: line(canvas,14.5f,6.5f,9,12,14.5f,17.5f);break;
             case NEXT: line(canvas,9.5f,6.5f,15,12,9.5f,17.5f);break;
             case MORE: paint.setStyle(Paint.Style.FILL);for(int x=6;x<=18;x+=6)canvas.drawCircle(x,12,1.6f,paint);break;

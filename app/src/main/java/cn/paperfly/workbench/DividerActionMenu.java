@@ -42,7 +42,7 @@ final class DividerActionMenu {
 
     interface Callbacks {
         void swap();
-        void toggleSyncScroll();
+        void toggleSync(PairSync action);
         void secondaryAction();
         default void restoreLayout() {}
     }
@@ -87,33 +87,30 @@ final class DividerActionMenu {
         headLp.bottomMargin = dp(c, 10);
         dialog.body.addView(pairHeader, headLp);
 
-        // 2. Core 2-column action cards (Sync Scroll + Reset / Layout)
-        if (spec.canSyncScroll || spec.hasSecondaryCard) {
-            LinearLayout coreRow = new LinearLayout(c);
-            coreRow.setBaselineAligned(false);
-            if (spec.canSyncScroll) {
-                LinearLayout syncCard = coreCard(c,
-                        WorkbenchIcon.Kind.SPLIT,
-                        "同步滑动",
-                        spec.syncScrollActive ? "已开启" : "同向同滚",
-                        spec.syncScrollActive,
-                        () -> dialog.runAfterDismiss(callbacks::toggleSyncScroll));
-                coreRow.addView(syncCard, new LinearLayout.LayoutParams(0, -2, 1f));
-            }
-            if (spec.hasSecondaryCard) {
-                LinearLayout secCard = coreCard(c,
-                        spec.compactRelationshipOnly ? WorkbenchIcon.Kind.SPLIT : WorkbenchIcon.Kind.LAYOUT_GRID,
-                        spec.secondaryCardTitle,
-                        spec.secondaryCardSubtitle,
-                        false,
-                        () -> dialog.runAfterDismiss(callbacks::secondaryAction));
-                LinearLayout.LayoutParams secLp = new LinearLayout.LayoutParams(0, -2, 1f);
-                if (spec.canSyncScroll) secLp.leftMargin = dp(c, 8);
-                coreRow.addView(secCard, secLp);
-            }
-            LinearLayout.LayoutParams coreLp = new LinearLayout.LayoutParams(-1, -2);
-            coreLp.bottomMargin = dp(c, 10);
-            dialog.body.addView(coreRow, coreLp);
+        // Keep both opt-ins together. The layout action gets a full row on narrow screens.
+        if (spec.canSyncScroll) {
+            LinearLayout row = new LinearLayout(c);
+            row.setBaselineAligned(false);
+            row.addView(coreCard(c, WorkbenchIcon.Kind.SPLIT, "同步滑动",
+                    spec.sync.scroll ? "已开启" : "同向同滚", spec.sync.scroll,
+                    () -> dialog.runAfterDismiss(() -> callbacks.toggleSync(PairSync.SCROLL))),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+            LinearLayout.LayoutParams tapLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            tapLp.leftMargin = dp(c, 8);
+            row.addView(coreCard(c, WorkbenchIcon.Kind.TAP, "同步点击",
+                    spec.sync.tap ? "已开启" : "点击对应位置", spec.sync.tap,
+                    () -> dialog.runAfterDismiss(() -> callbacks.toggleSync(PairSync.TAP))), tapLp);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(c, 8);
+            dialog.body.addView(row, lp);
+        }
+        if (spec.hasSecondaryCard) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(c, 10);
+            dialog.body.addView(coreCard(c,
+                    spec.compactRelationshipOnly ? WorkbenchIcon.Kind.SPLIT : WorkbenchIcon.Kind.LAYOUT_GRID,
+                    spec.secondaryCardTitle, spec.secondaryCardSubtitle, false,
+                    () -> dialog.runAfterDismiss(callbacks::secondaryAction)), lp);
         }
 
         // If currently in Stage split temporary enlarge, show prominent restore bar first.

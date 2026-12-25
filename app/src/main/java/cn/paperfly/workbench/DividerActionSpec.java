@@ -13,7 +13,7 @@ final class DividerActionSpec {
     final boolean compactRelationshipOnly;
     final boolean canSwap;
     final boolean canSyncScroll;
-    final boolean syncScrollActive;
+    final PairSync sync;
     final String secondaryCardTitle;
     final String secondaryCardSubtitle;
     final boolean hasSecondaryCard;
@@ -21,7 +21,7 @@ final class DividerActionSpec {
     final boolean enlarged;
 
     private DividerActionSpec(WorkspaceMode mode, boolean horizontal, boolean compactRelationshipOnly,
-                              boolean canSwap, boolean canSyncScroll, boolean syncScrollActive,
+                              boolean canSwap, boolean canSyncScroll, PairSync sync,
                               String secondaryCardTitle, String secondaryCardSubtitle,
                               boolean hasSecondaryCard, boolean showReturnToRailHint, boolean enlarged) {
         this.mode = mode;
@@ -29,7 +29,7 @@ final class DividerActionSpec {
         this.compactRelationshipOnly = compactRelationshipOnly;
         this.canSwap = canSwap;
         this.canSyncScroll = canSyncScroll;
-        this.syncScrollActive = syncScrollActive;
+        this.sync = sync;
         this.secondaryCardTitle = secondaryCardTitle;
         this.secondaryCardSubtitle = secondaryCardSubtitle;
         this.hasSecondaryCard = hasSecondaryCard;
@@ -38,15 +38,15 @@ final class DividerActionSpec {
     }
 
     static DividerActionSpec build(WorkspaceMode mode, boolean horizontal, boolean canSwap,
-                                   boolean canSyncScroll, boolean syncScrollActive,
+                                   boolean canSyncScroll, PairSync sync,
                                    boolean canResetRatio, boolean canEditSplitLayout,
                                    boolean showReturnToRailHint, boolean enlarged) {
-        return build(mode, horizontal, canSwap, canSyncScroll, syncScrollActive,
+        return build(mode, horizontal, canSwap, canSyncScroll, sync,
                 canResetRatio, true, canEditSplitLayout, showReturnToRailHint, enlarged);
     }
 
     static DividerActionSpec build(WorkspaceMode mode, boolean horizontal, boolean canSwap,
-                                   boolean canSyncScroll, boolean syncScrollActive,
+                                   boolean canSyncScroll, PairSync sync,
                                    boolean canResetRatio, boolean equalPairSplit,
                                    boolean canEditSplitLayout, boolean showReturnToRailHint,
                                    boolean enlarged) {
@@ -69,7 +69,7 @@ final class DividerActionSpec {
             hasSec = false;
         }
         return new DividerActionSpec(
-                resolved, horizontal, compact, canSwap, canSyncScroll, syncScrollActive,
+                resolved, horizontal, compact, canSwap, canSyncScroll, sync,
                 secTitle, secSub, hasSec, resolved == WorkspaceMode.STAGE && showReturnToRailHint, enlarged);
     }
 
