@@ -179,4 +179,78 @@ public class ContentGrabPolicyTest {
         GrabResult deepVideo = ContentGrabPolicy.extract(deepStack, Collections.emptyList(), 1080, 2200, 3f);
         assertTrue(deepVideo.avoided);
     }
+
+    @Test public void filtersBottomSheetScrimAndRecognizesCustomWeiboLeafImage() {
+        // 1. Bilibili bottom sheet backdrop ("关闭工作表" / touch_outside) must never be grabbed as text.
+        NodeSnapshot touchOutside = new NodeSnapshot("", "", "关闭工作表", "android.view.View", "touch_outside",
+                new RectInt(0, 0, 906, 2236), true, false, false, false, false, 0);
+        NodeSnapshot commentText = new NodeSnapshot("这条评论说得非常有道理，必须点赞支持！", "", "",
+                "android.widget.TextView", "comment_content",
+                new RectInt(120, 1500, 860, 1620), false, false, false, false, false, 0);
+        GrabResult commentWithScrim = ContentGrabPolicy.extract(
+                Arrays.asList(touchOutside, commentText), Collections.emptyList(), 906, 2236, 2.5f);
+        assertTrue(commentWithScrim.hasContent());
+        assertEquals(PrimaryKind.TEXT, commentWithScrim.primaryKind);
+        assertEquals("这条评论说得非常有道理，必须点赞支持！", commentWithScrim.primaryText);
+
+        // Even if only the scrim is present, never return "关闭工作表".
+        GrabResult scrimOnly = ContentGrabPolicy.extract(
+                Collections.singletonList(touchOutside), Collections.emptyList(), 906, 2236, 2.5f);
+        assertFalse(scrimOnly.hasContent());
+
+        // 2. Popup menu action label "分享" must be filtered out instead of overriding real content.
+        NodeSnapshot shareBtn = new NodeSnapshot("分享", "", "", "android.widget.TextView", "share_item",
+                new RectInt(100, 1800, 260, 1920), true, false, false, false, true, 0);
+        GrabResult shareOnly = ContentGrabPolicy.extract(
+                Collections.singletonList(shareBtn), Collections.emptyList(), 906, 2236, 2.5f);
+        assertFalse(shareOnly.hasContent());
+
+        // 3. Weibo custom/obfuscated photo view (plain android.view.View, childCount=0, clickable) -> grabbed as IMAGE!
+        NodeSnapshot weiboPhoto = new NodeSnapshot("", "", "", "android.view.View", "mblog_pic_item",
+                new RectInt(40, 500, 640, 1100), true, true, false, false, false, 0);
+        GrabResult photoGrab = ContentGrabPolicy.extract(
+                Collections.singletonList(weiboPhoto), Collections.emptyList(), 906, 2236, 2.5f);
+        assertTrue(photoGrab.hasContent());
+        assertEquals(PrimaryKind.IMAGE, photoGrab.primaryKind);
+        assertTrue(photoGrab.hasImage());
+        assertEquals(new RectInt(40, 500, 640, 1100), photoGrab.imageBounds);
+
+        // 4. Full-screen PhotoView/ImageView with short contentDesc ("第1张" / "图片") must STILL be grabbed as IMAGE!
+        NodeSnapshot fullPhoto = new NodeSnapshot("", "", "第1张", "com.sina.weibo.ui.PhotoView", "photo_preview",
+                new RectInt(0, 100, 906, 2100), true, true, false, false, false, 0);
+        GrabResult fullPhotoGrab = ContentGrabPolicy.extract(
+                Collections.singletonList(fullPhoto), Collections.emptyList(), 906, 2236, 2.5f);
+        assertTrue(fullPhotoGrab.hasContent());
+        assertEquals(PrimaryKind.IMAGE, fullPhotoGrab.primaryKind);
+        assertTrue(fullPhotoGrab.hasImage());
+
+        // 5. Obfuscated clickable photo tile with NO image class or id -> grabbed via visual media leaf fallback.
+        NodeSnapshot obfuscatedTile = new NodeSnapshot("", "", "", "android.view.View", "item_a",
+                new RectInt(40, 500, 460, 920), true, false, false, false, false, 0);
+        GrabResult tileGrab = ContentGrabPolicy.extract(
+                Collections.singletonList(obfuscatedTile), Collections.emptyList(), 906, 2236, 2.5f);
+        assertTrue(tileGrab.hasContent());
+        assertEquals(PrimaryKind.IMAGE, tileGrab.primaryKind);
+
+        // 6. Non-clickable blank spacer, clickable full-screen background, player control overlay, and empty FrameLayout -> NONE!
+        NodeSnapshot blankSpacer = new NodeSnapshot("", "", "", "android.view.View", "item_b",
+                new RectInt(40, 500, 460, 920), false, false, false, false, false, 0);
+        assertFalse(ContentGrabPolicy.extract(
+                Collections.singletonList(blankSpacer), Collections.emptyList(), 906, 2236, 2.5f).hasContent());
+
+        NodeSnapshot clickableFullBg = new NodeSnapshot("", "", "", "android.view.View", "page_root",
+                new RectInt(0, 0, 906, 2236), true, false, false, false, false, 0);
+        assertFalse(ContentGrabPolicy.extract(
+                Collections.singletonList(clickableFullBg), Collections.emptyList(), 906, 2236, 2.5f).hasContent());
+
+        NodeSnapshot playerOverlay = new NodeSnapshot("", "", "", "android.view.View", "player_control_layer",
+                new RectInt(40, 400, 860, 900), true, true, false, false, false, 0);
+        assertFalse(ContentGrabPolicy.extract(
+                Collections.singletonList(playerOverlay), Collections.emptyList(), 906, 2236, 2.5f).hasContent());
+
+        NodeSnapshot emptyLayout = new NodeSnapshot("", "", "", "android.widget.FrameLayout", "card_box",
+                new RectInt(40, 500, 460, 920), true, false, false, false, false, 0);
+        assertFalse(ContentGrabPolicy.extract(
+                Collections.singletonList(emptyLayout), Collections.emptyList(), 906, 2236, 2.5f).hasContent());
+    }
 }

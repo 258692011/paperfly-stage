@@ -77,4 +77,14 @@ interface TransferSceneAdapter {
 
     /** Returns the user-visible label of a window, or empty string if unknown. */
     String windowLabel(String windowId);
+
+    /** Returns the current canvas revision for a window (changes on resize/recreate), or -1 if absent. */
+    int windowCanvasRevision(String windowId);
+
+    /**
+     * Re-verifies window ownership, display binding, canvas revision, and non-secure status
+     * off the UI thread right before entering active grab/takeover.
+     */
+    void verifyWindowClearForGrab(String windowId, int displayId, int expectedCanvasRevision,
+                                  Consumer<Boolean> onResult);
 }
