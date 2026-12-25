@@ -4,11 +4,14 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.Switch;
 import android.widget.TextView;
 import java.util.List;
 
@@ -17,6 +20,10 @@ import java.util.List;
  * Open Canvas, and Spatial Canvas modes.
  */
 final class WindowActionMenu {
+    private static final int MENU_WIDTH_DP = 300;
+    private static final int CARD_RADIUS_DP = 15;
+    private static final int DANGER_STROKE = 0x38ff8a80;
+
     interface Callbacks {
         default void toggleEnlarge() {}
         default void toggleSlice() {}
@@ -57,41 +64,42 @@ final class WindowActionMenu {
 
     static WorkbenchDialog create(Activity activity, View anchor, String appName, Drawable appIcon,
                                   WindowActionSpec spec, HyperOptions hyper, Callbacks callbacks) {
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, appName, null, 316).menuSurface();
-        if (anchor != null) dialog.anchoredTo(anchor);
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, appName, null, MENU_WIDTH_DP).menuSurface();
+        if (anchor != null) dialog.anchoredBelowCentered(anchor);
         Context c = dialog.getContext();
 
-        // 1. Clean header: icon + app name + status badge
+        // 1. Clean identity header: app icon + title + optional non-redundant status badge
         LinearLayout header = new LinearLayout(c);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(c, 4), dp(c, 2), dp(c, 4), dp(c, 10));
+        header.setPadding(dp(c, 4), dp(c, 1), dp(c, 4), dp(c, 10));
+
         ImageView iconView = new ImageView(c);
         iconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         StageDock.bindIcon(iconView, appIcon);
         iconView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        header.addView(iconView, new LinearLayout.LayoutParams(dp(c, 28), dp(c, 28)));
+        header.addView(iconView, new LinearLayout.LayoutParams(dp(c, 26), dp(c, 26)));
 
-        TextView title = WorkbenchUi.text(c, appName, 15, WorkbenchUi.INK);
+        TextView title = WorkbenchUi.text(c, appName, 14.5f, WorkbenchUi.INK);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setMaxLines(1);
         title.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1f);
-        titleLp.leftMargin = dp(c, 10);
-        titleLp.rightMargin = dp(c, 8);
+        titleLp.leftMargin = dp(c, 9);
+        titleLp.rightMargin = dp(c, 6);
         header.addView(title, titleLp);
 
         if (spec.statusBadge != null) {
-            TextView badge = WorkbenchUi.text(c, spec.statusBadge, 10,
-                    spec.statusHighlighted ? WorkbenchUi.SUCCESS : WorkbenchUi.MUTED);
+            TextView badge = WorkbenchUi.text(c, spec.statusBadge, 10.5f,
+                    spec.statusHighlighted ? WorkbenchUi.SUCCESS : WorkbenchUi.MUTED_READABLE);
             badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             badge.setPadding(dp(c, 8), dp(c, 3), dp(c, 8), dp(c, 3));
             badge.setBackground(WorkbenchUi.shape(c,
-                    spec.statusHighlighted ? 0x225ce0a0 : 0x18ffffff, 99));
+                    spec.statusHighlighted ? WorkbenchUi.STATUS_ON_BG : WorkbenchUi.STATUS_OFF_BG, 99));
             header.addView(badge);
         }
         dialog.body.addView(header);
 
-        // 2. Quick 4-slot action strip
+        // 2. Hero quick action strip (2-4 equal-width Monochrome Silver glass tiles)
         if (!spec.quickItems.isEmpty()) {
             LinearLayout strip = new LinearLayout(c);
             strip.setBaselineAligned(false);
@@ -99,21 +107,23 @@ final class WindowActionMenu {
                 WindowActionSpec.QuickItem item = spec.quickItems.get(i);
                 LinearLayout tile = WorkbenchUi.column(c);
                 tile.setGravity(Gravity.CENTER);
-                tile.setPadding(dp(c, 4), dp(c, 9), dp(c, 4), dp(c, 8));
+                tile.setPadding(dp(c, 4), dp(c, 10), dp(c, 4), dp(c, 9));
                 tile.setFocusable(true);
+                tile.setSelected(item.active);
                 tile.setContentDescription(item.label);
                 tile.setBackground(WorkbenchUi.touchBorder(c,
                         item.active ? WorkbenchUi.ACCENT : WorkbenchUi.TILE,
-                        item.active ? 0x66ffffff : WorkbenchUi.LINE, 12));
+                        item.active ? 0x66ffffff : WorkbenchUi.LINE, 13));
                 int fg = item.active ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK;
                 tile.addView(WorkbenchUi.icon(c, iconForQuick(item.command), fg),
-                        new LinearLayout.LayoutParams(dp(c, 17), dp(c, 17)));
-                TextView lbl = WorkbenchUi.text(c, item.label, 11, fg);
+                        new LinearLayout.LayoutParams(dp(c, 18), dp(c, 18)));
+                TextView lbl = WorkbenchUi.text(c, item.label, 11.5f, fg);
                 lbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                 lbl.setGravity(Gravity.CENTER);
-                lbl.setMaxLines(1);
+                lbl.setMaxLines(2);
+                lbl.setEllipsize(TextUtils.TruncateAt.END);
                 LinearLayout.LayoutParams lblLp = new LinearLayout.LayoutParams(-1, -2);
-                lblLp.topMargin = dp(c, 4);
+                lblLp.topMargin = dp(c, 5);
                 tile.addView(lbl, lblLp);
                 tile.setOnClickListener(v -> dialog.runAfterDismiss(() -> runQuick(item.command, callbacks)));
                 LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(0, -2, 1f);
@@ -125,75 +135,82 @@ final class WindowActionMenu {
             dialog.body.addView(strip, stripLp);
         }
 
-        // 3. Mode-specific extension block (Hyper width presets & move)
+        // 3. Hyper Ribbon unified layout card: width segmented track + inline reorder controls
         if (spec.showHyperWidthTiers && hyper != null) {
-            addHyperWidthBlock(dialog, hyper, callbacks);
-            if (hyper.canMoveLeft || hyper.canMoveRight) {
-                LinearLayout moveRow = new LinearLayout(c);
-                moveRow.setBaselineAligned(false);
-                if (hyper.canMoveLeft) {
-                    moveRow.addView(compactActionPill(dialog, WorkbenchIcon.Kind.BACK, "左移一位",
-                            () -> callbacks.moveHyper(-1)), new LinearLayout.LayoutParams(0, -2, 1f));
-                }
-                if (hyper.canMoveRight) {
-                    LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, -2, 1f);
-                    if (hyper.canMoveLeft) rLp.leftMargin = dp(c, 6);
-                    moveRow.addView(compactActionPill(dialog, WorkbenchIcon.Kind.NEXT, "右移一位",
-                            () -> callbacks.moveHyper(1)), rLp);
-                }
-                LinearLayout.LayoutParams mrLp = new LinearLayout.LayoutParams(-1, -2);
-                mrLp.bottomMargin = dp(c, 6);
-                dialog.body.addView(moveRow, mrLp);
-            }
+            addHyperLayoutCard(dialog, hyper, callbacks);
         }
 
-        // 4. Common list rows
+        // 4. Compact grouped action card
+        LinearLayout actionCard = createGroupCard(c);
         if (spec.showAddAppRight) {
-            dialog.row(WorkbenchIcon.Kind.PLUS, "添加应用",
-                    "在当前应用右侧加入", false, false, callbacks::addAppRight);
+            addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.PLUS, "右侧添加应用", null, false, callbacks::addAppRight);
         }
         if (spec.showOpenCanvasOverview) {
-            dialog.row(WorkbenchIcon.Kind.OPEN_CANVAS, "全景总览（四指捏合）",
-                    "缩放虚拟画布，一览全部运行窗口", false, false, callbacks::openCanvasOverview);
+            addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.OPEN_CANVAS, "全景总览", "四指捏合", false, callbacks::openCanvasOverview);
         }
         if (spec.showSwapWithNeighbor) {
-            dialog.row(WorkbenchIcon.Kind.SWITCH_MODE, "与邻窗交换位置",
-                    "也可按住顶部三点直接拖动换位", false, false, callbacks::swapWithNeighbor);
+            addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.SWITCH_MODE, "与邻窗交换位置", null, false, callbacks::swapWithNeighbor);
         }
         if (spec.showReplaceTile) {
-            dialog.row(WorkbenchIcon.Kind.APPS, "替换此格应用",
-                    "选择新应用放入当前格位", false, false, callbacks::replaceTile);
+            addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.APPS, "替换当前应用", null, false, callbacks::replaceTile);
         }
         if (spec.showSwitchLayout) {
-            dialog.row(WorkbenchIcon.Kind.LAYOUT_GRID, "切换多窗布局",
-                    "选择 2 / 3 / 4 窗排列方式", true, false, callbacks::switchLayout);
+            addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.LAYOUT_GRID, "切换多窗布局", null, true, callbacks::switchLayout);
         }
         if (spec.showSyncScroll) {
-            dialog.switchRow(WorkbenchIcon.Kind.SPLIT, "同步滑动",
-                    "单指上下同滚，双指可单独对齐", spec.syncScrollChecked, callbacks::toggleSyncScroll);
+            addCompactSwitchRow(dialog, actionCard, WorkbenchIcon.Kind.SPLIT, "同步滑动",
+                    spec.syncScrollChecked, callbacks::toggleSyncScroll);
         }
         if (spec.showReturnToStage) {
-            dialog.row(WorkbenchIcon.Kind.SIDEBAR, "切回台前调度",
-                    null, false, false, callbacks::returnToStage);
+            addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.SIDEBAR, "切回台前调度", null, false, callbacks::returnToStage);
+        }
+        if (actionCard.getChildCount() > 0) {
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
+            cardLp.bottomMargin = dp(c, 8);
+            dialog.body.addView(actionCard, cardLp);
         }
 
-        dialog.divider();
-        dialog.row(WorkbenchIcon.Kind.CLOSE, "关闭此窗口",
-                "移出该应用，保留其余窗口", false, true, callbacks::closeWindow);
+        // 5. Distinct compact danger pill for closing the window
+        dialog.body.addView(createClosePill(dialog, callbacks::closeWindow), new LinearLayout.LayoutParams(-1, -2));
         return dialog;
     }
 
-    private static void addHyperWidthBlock(WorkbenchDialog dialog, HyperOptions hyper, Callbacks callbacks) {
+    private static void addHyperLayoutCard(WorkbenchDialog dialog, HyperOptions hyper, Callbacks callbacks) {
         Context c = dialog.getContext();
-        LinearLayout box = WorkbenchUi.column(c);
-        box.setBackground(WorkbenchUi.groupCard(c, 13));
-        box.setPadding(dp(c, 8), dp(c, 7), dp(c, 8), dp(c, 8));
-        TextView heading = WorkbenchUi.text(c, "窗口宽度（相邻应用自动顺移）", 10, WorkbenchUi.MUTED);
-        heading.setPadding(dp(c, 2), 0, 0, dp(c, 6));
-        box.addView(heading);
+        LinearLayout card = createGroupCard(c);
+        card.setPadding(dp(c, 10), dp(c, 4), dp(c, 10), dp(c, 10));
 
-        LinearLayout bar = new LinearLayout(c);
-        bar.setBaselineAligned(false);
+        // Header line: "窗口宽度" on the left + inline Left/Right move pills on the right
+        LinearLayout headerRow = new LinearLayout(c);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.setMinimumHeight(dp(c, 36));
+        TextView heading = WorkbenchUi.text(c, "窗口宽度", 11.5f, WorkbenchUi.MUTED_READABLE);
+        heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        heading.setPadding(dp(c, 2), 0, 0, 0);
+        headerRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        if (hyper.canMoveLeft || hyper.canMoveRight) {
+            LinearLayout moveGroup = new LinearLayout(c);
+            moveGroup.setGravity(Gravity.CENTER_VERTICAL);
+            moveGroup.addView(inlineMovePill(dialog, WorkbenchIcon.Kind.BACK, "左移", true,
+                    hyper.canMoveLeft, () -> callbacks.moveHyper(-1)));
+            LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(-2, -2);
+            rightLp.leftMargin = dp(c, 4);
+            moveGroup.addView(inlineMovePill(dialog, WorkbenchIcon.Kind.NEXT, "右移", false,
+                    hyper.canMoveRight, () -> callbacks.moveHyper(1)), rightLp);
+            headerRow.addView(moveGroup, new LinearLayout.LayoutParams(-2, -2));
+        }
+        LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(-1, -2);
+        headLp.bottomMargin = dp(c, 4);
+        card.addView(headerRow, headLp);
+
+        // Segmented track with visual width-proportion indicator bars
+        LinearLayout track = new LinearLayout(c);
+        track.setBaselineAligned(false);
+        track.setBackground(WorkbenchUi.segmentedTrack(c, 11));
+        int pad = dp(c, 3);
+        track.setPadding(pad, pad, pad, pad);
+
         HyperRibbonSession.WidthTier snapped = HyperRibbonSession.snapTier(
                 hyper.currentWidthFrac, hyper.landscape, hyper.count, hyper.compactPortrait);
         List<HyperRibbonSession.WidthTier> tiers = HyperRibbonSession.widthTiers(
@@ -203,45 +220,214 @@ final class WindowActionMenu {
             boolean active = tier == snapped;
             LinearLayout cell = WorkbenchUi.column(c);
             cell.setGravity(Gravity.CENTER);
-            cell.setPadding(dp(c, 2), dp(c, 7), dp(c, 2), dp(c, 7));
-            cell.setBackground(WorkbenchUi.touchBorder(c,
-                    active ? WorkbenchUi.ACCENT : WorkbenchUi.TILE,
-                    active ? 0x66ffffff : WorkbenchUi.LINE, 10));
+            cell.setPadding(dp(c, 2), dp(c, 7), dp(c, 2), dp(c, 6));
+            cell.setBackground(active
+                    ? WorkbenchUi.touch(c, WorkbenchUi.ACCENT, 8.5f)
+                    : WorkbenchUi.touch(c, 0, 8.5f));
             cell.setFocusable(true);
-            TextView t = WorkbenchUi.text(c, tier.label, 11, active ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK);
+            cell.setSelected(active);
+            cell.setContentDescription(tier.label + " " + tier.percentText);
+
+            // Mini visual proportion bar
+            cell.addView(widthIndicatorBar(c, tier.fraction, active),
+                    new LinearLayout.LayoutParams(dp(c, 24), dp(c, 3)));
+
+            TextView t = WorkbenchUi.text(c, tier.label, 11.5f, active ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK);
             t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             t.setGravity(Gravity.CENTER);
-            cell.addView(t);
+            t.setMaxLines(1);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(-2, -2);
+            tLp.topMargin = dp(c, 5);
+            cell.addView(t, tLp);
+
             TextView pct = WorkbenchUi.text(c, tier.percentText, 10, active ? 0xb3121418 : WorkbenchUi.MUTED);
             pct.setGravity(Gravity.CENTER);
-            cell.addView(pct);
+            pct.setMaxLines(1);
+            pct.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(-2, -2);
+            pLp.topMargin = dp(c, 1);
+            cell.addView(pct, pLp);
+
             cell.setOnClickListener(v -> dialog.runAfterDismiss(() -> callbacks.setHyperWidth(tier.fraction)));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
-            if (i > 0) lp.leftMargin = dp(c, 5);
-            bar.addView(cell, lp);
+            if (i > 0) lp.leftMargin = dp(c, 2);
+            track.addView(cell, lp);
         }
-        box.addView(bar);
-        LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(-1, -2);
-        boxLp.bottomMargin = dp(c, 8);
-        dialog.body.addView(box, boxLp);
+        card.addView(track, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
+        cardLp.bottomMargin = dp(c, 8);
+        dialog.body.addView(card, cardLp);
     }
 
-    private static LinearLayout compactActionPill(WorkbenchDialog dialog, WorkbenchIcon.Kind icon,
-                                                  String label, Runnable action) {
+    private static FrameLayout widthIndicatorBar(Context c, float fraction, boolean active) {
+        FrameLayout bar = new FrameLayout(c);
+        bar.setBackground(WorkbenchUi.shape(c, active ? 0x26121418 : 0x22ffffff, 99));
+        bar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        float ratio = Math.max(0.28f, Math.min(1f, fraction));
+        int fillWidth = Math.max(dp(c, 6), Math.round(dp(c, 24) * ratio));
+        View fill = new View(c);
+        fill.setBackground(WorkbenchUi.shape(c, active ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED_READABLE, 99));
+        bar.addView(fill, new FrameLayout.LayoutParams(fillWidth, -1, Gravity.CENTER_HORIZONTAL));
+        return bar;
+    }
+
+    private static FrameLayout inlineMovePill(WorkbenchDialog dialog, WorkbenchIcon.Kind icon,
+                                              String label, boolean iconFirst, boolean enabled,
+                                              Runnable action) {
+        Context c = dialog.getContext();
+        // Expand hit target vertically to 44dp while keeping the inner pill visually compact.
+        FrameLayout hitBox = new FrameLayout(c);
+        hitBox.setMinimumHeight(dp(c, 44));
+        hitBox.setPadding(0, dp(c, 6), 0, dp(c, 6));
+        hitBox.setEnabled(enabled);
+        hitBox.setFocusable(enabled);
+        hitBox.setContentDescription(label + "一位");
+
+        LinearLayout pill = new LinearLayout(c);
+        pill.setGravity(Gravity.CENTER);
+        pill.setMinimumHeight(dp(c, 28));
+        pill.setPadding(dp(c, 9), dp(c, 4), dp(c, 9), dp(c, 4));
+        pill.setBackground(enabled
+                ? WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 8)
+                : WorkbenchUi.shape(c, 0x0cffffff, 8));
+        pill.setAlpha(enabled ? 1f : 0.34f);
+        pill.setDuplicateParentStateEnabled(true);
+
+        ImageView iconView = WorkbenchUi.icon(c, icon, WorkbenchUi.INK);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(c, 12), dp(c, 12));
+        TextView textView = WorkbenchUi.text(c, label, 11, WorkbenchUi.INK);
+        textView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        textView.setMaxLines(1);
+        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(-2, -2);
+        if (iconFirst) {
+            textLp.leftMargin = dp(c, 3);
+            pill.addView(iconView, iconLp);
+            pill.addView(textView, textLp);
+        } else {
+            iconLp.leftMargin = dp(c, 3);
+            pill.addView(textView, textLp);
+            pill.addView(iconView, iconLp);
+        }
+        hitBox.addView(pill, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        if (enabled) {
+            hitBox.setOnClickListener(v -> dialog.runAfterDismiss(action));
+        }
+        return hitBox;
+    }
+
+    private static LinearLayout createGroupCard(Context c) {
+        LinearLayout card = WorkbenchUi.column(c);
+        GradientDrawable bg = WorkbenchUi.shape(c, WorkbenchUi.GROUP_CARD, CARD_RADIUS_DP);
+        bg.setStroke(Math.max(1, dp(c, 0.75f)), WorkbenchUi.LINE);
+        card.setBackground(bg);
+        card.setClipToOutline(true);
+        return card;
+    }
+
+    private static void addCardDividerIfNeeded(Context c, LinearLayout card) {
+        if (card.getChildCount() == 0) return;
+        View line = new View(c);
+        line.setBackgroundColor(WorkbenchUi.LINE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(c, 0.65f)));
+        lp.setMargins(dp(c, 40), 0, dp(c, 12), 0);
+        card.addView(line, lp);
+    }
+
+    private static void addCompactRow(WorkbenchDialog dialog, LinearLayout card,
+                                      WorkbenchIcon.Kind icon, String label, String trailingHint,
+                                      boolean arrow, Runnable action) {
+        Context c = dialog.getContext();
+        addCardDividerIfNeeded(c, card);
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(c, 44));
+        row.setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10));
+        row.setBackground(WorkbenchUi.touch(c, 0, 10));
+        row.setFocusable(true);
+        row.addView(WorkbenchUi.icon(c, icon, WorkbenchUi.ACCENT),
+                new LinearLayout.LayoutParams(dp(c, 17), dp(c, 17)));
+
+        TextView title = WorkbenchUi.text(c, label, 13.5f, WorkbenchUi.INK);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        title.setMaxLines(1);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        titleLp.leftMargin = dp(c, 11);
+        row.addView(title, titleLp);
+
+        if (trailingHint != null && !trailingHint.isEmpty()) {
+            TextView hint = WorkbenchUi.text(c, trailingHint, 10.5f, WorkbenchUi.MUTED);
+            hint.setPadding(dp(c, 7), dp(c, 2), dp(c, 7), dp(c, 2));
+            hint.setBackground(WorkbenchUi.shape(c, 0x14ffffff, 99));
+            LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(-2, -2);
+            hintLp.leftMargin = dp(c, 8);
+            row.addView(hint, hintLp);
+        }
+        if (arrow) {
+            LinearLayout.LayoutParams arrowLp = new LinearLayout.LayoutParams(dp(c, 15), dp(c, 15));
+            arrowLp.leftMargin = dp(c, 6);
+            row.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.NEXT, WorkbenchUi.MUTED), arrowLp);
+        }
+        row.setOnClickListener(v -> dialog.runAfterDismiss(action));
+        card.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private static void addCompactSwitchRow(WorkbenchDialog dialog, LinearLayout card,
+                                            WorkbenchIcon.Kind icon, String label,
+                                            boolean checked, Runnable action) {
+        Context c = dialog.getContext();
+        addCardDividerIfNeeded(c, card);
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(c, 44));
+        row.setPadding(dp(c, 12), dp(c, 8), dp(c, 12), dp(c, 8));
+        row.setBackground(WorkbenchUi.touch(c, 0, 10));
+        row.setFocusable(true);
+        row.addView(WorkbenchUi.icon(c, icon, WorkbenchUi.ACCENT),
+                new LinearLayout.LayoutParams(dp(c, 17), dp(c, 17)));
+
+        TextView title = WorkbenchUi.text(c, label, 13.5f, WorkbenchUi.INK);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        title.setMaxLines(1);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        titleLp.leftMargin = dp(c, 11);
+        row.addView(title, titleLp);
+
+        Switch toggle = new Switch(c);
+        toggle.setShowText(false);
+        toggle.setContentDescription(label);
+        toggle.setChecked(checked);
+        WorkbenchUi.styleSwitch(toggle);
+        LinearLayout.LayoutParams switchLp = new LinearLayout.LayoutParams(-2, -2);
+        switchLp.leftMargin = dp(c, 10);
+        row.addView(toggle, switchLp);
+
+        row.setOnClickListener(v -> {
+            if (toggle.isEnabled()) toggle.performClick();
+        });
+        toggle.setOnCheckedChangeListener((buttonView, isChecked) -> dialog.runAfterDismiss(action));
+        card.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private static LinearLayout createClosePill(WorkbenchDialog dialog, Runnable onClose) {
         Context c = dialog.getContext();
         LinearLayout pill = new LinearLayout(c);
         pill.setGravity(Gravity.CENTER);
-        pill.setPadding(dp(c, 8), dp(c, 8), dp(c, 8), dp(c, 8));
-        pill.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 11));
+        pill.setMinimumHeight(dp(c, 42));
+        pill.setPadding(dp(c, 12), dp(c, 9), dp(c, 12), dp(c, 9));
+        pill.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.DANGER_SURFACE, DANGER_STROKE, 13));
         pill.setFocusable(true);
-        pill.addView(WorkbenchUi.icon(c, icon, WorkbenchUi.INK),
-                new LinearLayout.LayoutParams(dp(c, 15), dp(c, 15)));
-        TextView t = WorkbenchUi.text(c, label, 12, WorkbenchUi.INK);
-        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        pill.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.CLOSE, WorkbenchUi.DANGER),
+                new LinearLayout.LayoutParams(dp(c, 16), dp(c, 16)));
+        TextView label = WorkbenchUi.text(c, "关闭此窗口", 13.5f, WorkbenchUi.DANGER);
+        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.leftMargin = dp(c, 5);
-        pill.addView(t, lp);
-        pill.setOnClickListener(v -> dialog.runAfterDismiss(action));
+        lp.leftMargin = dp(c, 7);
+        pill.addView(label, lp);
+        pill.setOnClickListener(v -> dialog.runAfterDismiss(onClose));
         return pill;
     }
 

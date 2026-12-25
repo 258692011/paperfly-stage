@@ -20,7 +20,7 @@ final class WorkbenchDialog extends Dialog {
     private final TextView breadcrumbView;
     private final int preferredWidth;
     private View anchor;
-    private boolean centerAnchor;
+    private boolean centerAnchor,centerBelowAnchor;
     private Runnable onBack;
     private HostModalSurface hostSurface;
     private boolean previewPeeking;
@@ -75,8 +75,9 @@ final class WorkbenchDialog extends Dialog {
         // Contrast comes from the panel and dim layer, not another whole-window blur.
         panel.setOnApplyWindowInsetsListener((v,insets)->{panel.post(this::fit);return insets;});
     }
-    WorkbenchDialog anchoredTo(View view){anchor=view;centerAnchor=false;return this;}
-    WorkbenchDialog anchoredCenter(View view){anchor=view;centerAnchor=true;return this;}
+    WorkbenchDialog anchoredTo(View view){anchor=view;centerAnchor=false;centerBelowAnchor=false;return this;}
+    WorkbenchDialog anchoredBelowCentered(View view){anchor=view;centerAnchor=false;centerBelowAnchor=true;return this;}
+    WorkbenchDialog anchoredCenter(View view){anchor=view;centerAnchor=true;centerBelowAnchor=false;return this;}
     WorkbenchDialog backAction(String parentLabel,Runnable action){
         this.onBack=action;
         if(action==null){
@@ -432,7 +433,7 @@ final class WorkbenchDialog extends Dialog {
             int width=Math.max(dp(240),Math.min(dp(preferredWidth),usable.width()-dp(32)));
             panel.maxHeight=Math.max(dp(160),usable.height()-dp(32));
             panel.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(panel.maxHeight,View.MeasureSpec.AT_MOST));
-            hostSurface.place(width,panel.getMeasuredHeight(),usable,anchor,centerAnchor);return;
+            hostSurface.place(width,panel.getMeasuredHeight(),usable,anchor,centerAnchor,centerBelowAnchor);return;
         }
         int available=Math.max(dp(160),bounds.height()-safe.top-Math.max(safe.bottom,keyboard)-dp(32));
         int width=Math.max(dp(240),Math.min(dp(preferredWidth),bounds.width()-safe.left-safe.right-dp(32)));
@@ -446,7 +447,8 @@ final class WorkbenchDialog extends Dialog {
                 x=Math.max(dp(16),Math.min(cx-width/2,bounds.width()-safe.left-safe.right-width-dp(16)));
                 y=Math.max(dp(16),Math.min(cy-panel.getMeasuredHeight()/2,bounds.height()-safe.top-safe.bottom-panel.getMeasuredHeight()-dp(16)));
             }else{
-                x=Math.max(dp(16),Math.min(location[0]-bounds.left-safe.left,bounds.width()-safe.left-safe.right-width-dp(16)));
+                int rawX=centerBelowAnchor?location[0]+(anchor.getWidth()-width)/2-bounds.left-safe.left:location[0]-bounds.left-safe.left;
+                x=Math.max(dp(16),Math.min(rawX,bounds.width()-safe.left-safe.right-width-dp(16)));
                 y=Math.max(dp(16),Math.min(location[1]+anchor.getHeight()+dp(8)-bounds.top-safe.top,bounds.height()-safe.top-safe.bottom-panel.getMeasuredHeight()-dp(16)));
             }
         }

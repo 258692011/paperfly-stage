@@ -93,8 +93,10 @@ final class WindowActionSpec {
             quick.add(new QuickItem(QuickCommand.OPEN_ON_PHYSICAL, "原屏", false));
         }
 
-        String badge = enlarged ? "临时放大" : pinned ? "已固定" : focused ? "聚焦中" : null;
-        boolean highlight = enlarged || pinned || focused;
+        String badge = enlarged ? "临时放大"
+                : pinned ? "已固定"
+                : (focused && resolved != WorkspaceMode.WORKBENCH_WINDOWS) ? "聚焦中" : null;
+        boolean highlight = enlarged || pinned || (focused && resolved != WorkspaceMode.WORKBENCH_WINDOWS);
         return new WindowActionSpec(
                 resolved,
                 badge,
