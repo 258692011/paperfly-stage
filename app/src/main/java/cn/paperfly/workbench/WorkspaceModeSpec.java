@@ -63,7 +63,7 @@ final class WorkspaceModeSpec {
                 WorkspaceMode.PARALLEL,
                 "多任务平铺",
                 "多任务",
-                "2 至 4 个应用同屏平铺，12 种比例布局实时可调",
+                "默认四宫格，点空格添加应用，可切换双窗、三窗布局",
                 "最多 4 窗",
                 "沉浸全屏",
                 false, false, false, true, false, 4, true));

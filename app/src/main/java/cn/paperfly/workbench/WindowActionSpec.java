@@ -86,7 +86,7 @@ final class WindowActionSpec {
                     cropped ? QuickCommand.RESTORE_SLICE : QuickCommand.SLICE,
                     cropped ? "还原窗" : "拼装", cropped));
         }
-        if (resolved == WorkspaceMode.PARALLEL && !enlarged && canEnlarge) {
+        if (resolved == WorkspaceMode.PARALLEL && !enlarged && canEnlarge && canSwitchLayout) {
             quick.add(new QuickItem(QuickCommand.PIN, pinned ? "已固定" : "固定", pinned));
         }
         if (canOpenPhysical) {

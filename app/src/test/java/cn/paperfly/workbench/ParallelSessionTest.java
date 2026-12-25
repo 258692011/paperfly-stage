@@ -49,7 +49,7 @@ public final class ParallelSessionTest {
         assertSlots(session, "a", "b", "c", "d");
     }
 
-    @Test public void syncCompactsVisibleTilesAndDoesNotRevealPreviouslyHiddenCards() {
+    @Test public void syncFillsVacanciesWithoutMovingSurvivorsOrRevealingHiddenCards() {
         ParallelSession session = new ParallelSession();
         session.sync(List.of("a", "b", "c", "d", "e", "f"));
         reveal(session, "f", "b");
@@ -62,16 +62,16 @@ public final class ParallelSessionTest {
         assertFalse(reveal(session, "a", "f"));
 
         assertTrue(reveal(session, "e", "f"));
-        assertSlots(session, "f", "c", "d", "e");
+        assertSlots(session, "e", "f", "c", "d");
         session.sync(List.of("e", "c"));
-        assertSlots(session, "c", "e");
+        assertSlots(session, "e", "c");
     }
 
     @Test public void syncAddsNewCardsBeforePreviouslyHiddenCards() {
         ParallelSession session = new ParallelSession();
         session.sync(List.of("a", "b", "c", "d", "e"));
         session.sync(List.of("b", "c", "e", "f"));
-        assertSlots(session, "b", "c", "f");
+        assertSlots(session, "f", "b", "c");
         assertEquals(-1, session.indexOf("e"));
     }
 
@@ -338,7 +338,8 @@ public final class ParallelSessionTest {
         assertFalse(session.enlarged());
         assertEquals(-1, session.restore());
         session.sync(List.of("c"));
-        assertFalse(session.enlarge("c", 8));
+        assertTrue(session.enlarge("c", 8));
+        assertEquals(8, session.restore());
     }
 
     private static boolean reveal(ParallelSession session, String source, String preferred) {
@@ -422,6 +423,72 @@ public final class ParallelSessionTest {
         fallback.sync(List.of("e", "f"));
         fallback.finishRestore();
         assertSlots(fallback, "e", "f");
+    }
+
+    @Test public void staleSingleTileRestoresOtherCardsInWorkspaceOrder() {
+        ParallelSession session = new ParallelSession();
+        session.beginRestore(List.of("b"));
+        session.sync(List.of("a", "b", "c"));
+        session.finishRestore();
+        assertSlots(session, "b", "a", "c");
+        session.clear();
+        session.beginRestore(List.of("d"));
+        session.sync(List.of("a"));
+        session.sync(List.of("a", "b", "c", "d", "e"));
+        session.finishRestore();
+        assertSlots(session, "d", "a", "b", "c");
+    }
+
+    @Test public void tappingAndDroppingIntoHolesKeepPinsAndIgnoreStaleDrops() {
+        ParallelSession session = new ParallelSession();
+        session.sync(List.of("a"), null, 3);
+        assertEquals(8, session.occupiedSlots());
+        session.sync(List.of("a", "b"), null, 1);
+        assertSlots(session, "b", "a");
+        assertTrue(session.setPinned("a", true));
+        assertFalse(session.place("a", ParallelSession.emptyTarget(2)));
+        CardPlacement pending = session.planDrop("b", ParallelSession.emptyTarget(2));
+        session.sync(List.of("a", "b", "c"), null, 2);
+        assertFalse(session.commit(pending));
+        assertTrue(session.place("b", ParallelSession.emptyTarget(0)));
+        assertEquals(13, session.occupiedSlots());
+        assertSlots(session, "b", "c", "a");
+        session.sync(List.of("a", "b", "c", "d"));
+        assertSlots(session, "b", "d", "c", "a");
+        assertEquals(15, session.occupiedSlots());
+    }
+
+    @Test public void allSparseGridsKeepGeometryAndAdjacentCardIndicesInSync() {
+        for (int mask = 0; mask < 16; mask++) {
+            ParallelLayout layout = new ParallelLayout(400, 800, 1, 4, .5f, .5f, .5f, 0).withGridSlots(mask);
+            int live = 0;
+            int[] indices = new int[4];
+            for (int slot = 0; slot < 4; slot++) {
+                boolean occupied = (mask & (1 << slot)) != 0;
+                int empty = layout.emptyIndex(slot);
+                assertEquals(occupied, empty == -1);
+                int index = indices[slot] = occupied ? live++ : empty;
+                assertEquals(slot % 2 == 1, layout.tile(index).left > 200);
+                assertEquals(slot > 1, layout.tile(index).top > 400);
+            }
+            int[] lower = layout.adjacentTilesAt(ParallelLayout.Axis.COLUMNS, 200, 600);
+            assertEquals(indices[2], lower[0]);
+            assertEquals(indices[3], lower[1]);
+        }
+    }
+
+    @Test public void gridDefaultsRespectEnlargementScenesPresetsAndCustomRatios() {
+        StagePresentation p = new StagePresentation();
+        for (int i = 0; i < 4; i++) {
+            assertTrue(p.useDefaultGrid(i, true, false, false));
+            assertTrue(p.useDefaultGrid(i, false, false, false));
+        }
+        assertFalse(p.useDefaultGrid(1, true, true, false));
+        assertFalse(p.useDefaultGrid(2, false, false, true));
+        p.setParallelPreset(2, ParallelLayout.Preset.PAIR_LEFT_RIGHT);
+        assertFalse(p.useDefaultGrid(2, true, false, false));
+        p.setParallelFraction(ParallelLayout.Preset.THREE_TOP_MAIN, ParallelLayout.Axis.ROWS, .42f);
+        assertFalse(p.useDefaultGrid(3, true, false, false));
     }
 
     private static void assertSlots(ParallelSession session, String... names) {

@@ -320,6 +320,28 @@ final class ParallelLayout {
 
     Preset preset() { return preset; }
 
+    // Keep every consumer (including hit tests, member canvases and handles) in card order.
+    // The unused bounds follow the live ones, each group in reading order.
+    private int occupiedSlots = 15;
+
+    ParallelLayout withGridSlots(int occupied) {
+        if (preset != Preset.FOUR_GRID || occupied == 15) return this;
+        occupiedSlots = occupied;
+        int next = 0;
+        for (int slot = 0; slot < 4; slot++) {
+            if ((occupied & (1 << slot)) == 0) continue;
+            StageLayout.Bounds live = tiles[slot];
+            for (int j = slot; j > next; j--) tiles[j] = tiles[j - 1];
+            tiles[next++] = live;
+        }
+        return this;
+    }
+
+    int emptyIndex(int slot) {
+        if (slot < 0 || slot >= 4 || (occupiedSlots & (1 << slot)) != 0) return -1;
+        return Integer.bitCount(occupiedSlots) + Integer.bitCount(~occupiedSlots & ((1 << slot) - 1));
+    }
+
     int tileCount() { return tiles.length; }
 
     StageLayout.Bounds tile(int index) { return tiles[index]; }
