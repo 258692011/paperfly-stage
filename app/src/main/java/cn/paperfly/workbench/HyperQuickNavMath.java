@@ -43,10 +43,10 @@ final class HyperQuickNavMath {
             this.startFingerX = clamp(clampedRawX, usableLeft, usableRight);
 
             float contentW = Math.max(1f, snapshot.contentWidth);
-            float contentH = Math.max(1f, snapshot.bottom - snapshot.top);
+            float contentH = Math.max(1f, snapshot.vertical ? snapshot.viewportWidth * 0.55f : (snapshot.bottom - snapshot.top));
 
             float maxMapW = Math.min(400f * this.density, vw * 0.82f);
-            float maxMapH = Math.min(84f * this.density, contentH * 0.20f);
+            float maxMapH = Math.min(84f * this.density, (snapshot.bottom - snapshot.top) * 0.20f);
             this.scale = Math.min(maxMapW / contentW, maxMapH / contentH);
             float mapW = Math.max(48f * this.density, contentW * scale);
             float mapH = Math.max(36f * this.density, contentH * scale);
@@ -93,7 +93,7 @@ final class HyperQuickNavMath {
         }
 
         float visibleRight(float scrollX) {
-            return clamp(mapLeft + (scrollX - snapshot.outerMarginPx + snapshot.viewportWidth) * scale, mapLeft, mapRight);
+            return clamp(mapLeft + (scrollX - snapshot.outerMarginPx + snapshot.axisExtent()) * scale, mapLeft, mapRight);
         }
 
         float progressForScroll(float scrollX) {
@@ -265,7 +265,7 @@ final class HyperQuickNavMath {
         float availW = Math.max(1f, contentBudgetW - gapX * Math.max(0, cols - 1));
         float availH = Math.max(1f, contentBudgetH - gapY * Math.max(0, rows - 1));
 
-        float idealAspect = landscape ? 0.68f : 0.62f;
+        float idealAspect = snapshot.vertical ? 1.55f : (landscape ? 0.68f : 0.62f);
         float cellW = Math.min(availW / cols, (landscape ? 176f : 148f) * d);
         float cellH = Math.min(availH / rows, (landscape ? 280f : 230f) * d);
         float cardW = Math.min(cellW, cellH * idealAspect);

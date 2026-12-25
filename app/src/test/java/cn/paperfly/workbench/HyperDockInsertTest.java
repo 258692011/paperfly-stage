@@ -9,6 +9,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -167,5 +168,29 @@ public final class HyperDockInsertTest {
             sameBounds(incoming, result.boundsOf("d"));
             sameBounds(c, result.boundsOf("c"));
         }
+    }
+
+    @Test public void verticalRibbonInsertUsesVerticalSlotCentersAndMatchesCommittedBounds() {
+        List<String> order = new ArrayList<>(Arrays.asList("a", "b"));
+        live.sync(order, true, false, true);
+        live.setWindowWidth("a", HyperRibbonSession.VERTICAL_HALF);
+        live.setWindowWidth("b", HyperRibbonSession.VERTICAL_HALF);
+        HyperRibbonSession.LayoutSnapshot start = live.layout(W, H, D, true);
+        assertTrue(start.vertical);
+        drop.begin(live, start, D, true, true);
+        float midSeamY = (start.boundsOf("a").bottom + start.boundsOf("b").top) * 0.5f;
+        assertTrue(drop.move(start, W * 0.5f, midSeamY));
+        StageLayout.Bounds incoming = drop.target();
+        assertNotNull(incoming);
+        assertEquals(0f, incoming.left, 0f);
+        assertEquals(W, incoming.right, 0f);
+        int index = drop.finish(start, W * 0.5f, midSeamY);
+        assertEquals(1, index);
+        order.add("c");
+        live.sync(order, true, false, true);
+        live.moveToIndex("c", index);
+        live.scrollToReveal("c", W, H, D, true);
+        HyperRibbonSession.LayoutSnapshot result = live.layout(W, H, D, true);
+        sameBounds(incoming, result.boundsOf("c"));
     }
 }

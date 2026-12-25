@@ -137,8 +137,8 @@ final class HyperQuickNavOverlay extends View {
         for (int i = 0; i < tiles.length; i++) {
             String id = snapshot.order.get(i);
             StageLayout.Bounds b = snapshot.boundsOf(id);
-            float l = scrubTrack.projectPaneX(b.left);
-            float r = scrubTrack.projectPaneX(b.right);
+            float l = scrubTrack.projectPaneX(snapshot.axisStart(b));
+            float r = scrubTrack.projectPaneX(snapshot.axisEnd(b));
             float inset = Math.min(dp, (r - l) * 0.06f);
             RectF tileRect = new RectF(l + inset, scrubTrack.mapTop, r - inset, scrubTrack.mapBottom);
             tiles[i] = new Tile(i, id, tileRect, tileRect, tileRadius, "", 0f,

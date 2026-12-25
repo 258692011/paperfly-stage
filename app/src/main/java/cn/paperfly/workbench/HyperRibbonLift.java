@@ -9,7 +9,7 @@ final class HyperRibbonLift {
     private String foreground;
     private int source, previous, destination;
     private StageMotion x, y;
-    private double startX, startY, startCentre, inset;
+    private double startX, startY, startCentre, startGrab, inset;
     private float slop;
 
     boolean active() { return layout != null; }
@@ -22,7 +22,7 @@ final class HyperRibbonLift {
         layout = snapshot;
         // Reordering should feel the same regardless of the visible seam width.
         slop = 4.5f * snapshot.density;
-        inset = Math.min(22.5 * snapshot.density, snapshot.viewportWidth * .1);
+        inset = Math.min(22.5 * snapshot.density, snapshot.axisExtent() * .1);
         foreground = id;
         this.x = x;
         this.y = y;
@@ -30,7 +30,16 @@ final class HyperRibbonLift {
         startY = y.value;
         StageLayout.Bounds pane = bounds(source);
         // A new gesture can catch a pane while its previous placement is still settling.
-        startCentre = (pane.left + pane.right) * .5 + startX - x.target;
+        if (snapshot.vertical) {
+            double displayedTop = pane.top + startY - y.target;
+            startCentre = (pane.top + pane.bottom) * .5 + startY - y.target;
+            // The three-dot handle sits near the top of the pane, so upward travel to the top
+            // screen edge is much shorter than half the pane's height for 84%/92% main panes.
+            startGrab = Math.max(1.0, displayedTop + Math.min(12.0 * snapshot.density, pane.height() * .25));
+        } else {
+            startCentre = (pane.left + pane.right) * .5 + startX - x.target;
+            startGrab = startCentre;
+        }
         return true;
     }
 
@@ -38,12 +47,33 @@ final class HyperRibbonLift {
     boolean move(float dx, float dy) {
         if (!active()) return false;
         StageLayout.Bounds original = bounds(source);
-        double centre = startCentre + dx;
+        boolean vert = layout.vertical;
+        double extent = layout.axisExtent();
+        double visualDelta = vert ? dy : dx;
+        double visualCentre = startCentre + visualDelta;
         double limited = Math.max(Math.min(inset, startCentre),
-                Math.min(Math.max(layout.viewportWidth - inset, startCentre), centre));
-        x.snap(startX + (limited - startCentre));
-        double verticalRange = original.height() * .1;
-        y.snap(Math.max(0, startY + Math.max(-verticalRange, Math.min(verticalRange, dy))));
+                Math.min(Math.max(extent - inset, startCentre), visualCentre));
+        double centre = visualCentre;
+        if (vert) {
+            y.snap(startY + (limited - startCentre));
+            double crossRange = original.width() * .06;
+            x.snap(startX + Math.max(-crossRange, Math.min(crossRange, dx)));
+            // Map pointer travel from the top three-dot grab point monotonically onto centre
+            // coordinates so reaching the screen's top or bottom edge always crosses adjacent slots.
+            if (dy < 0f) {
+                double upAvail = Math.max(1.0, startGrab);
+                double upScale = Math.max(1.0, startCentre / upAvail);
+                centre = startCentre + dy * upScale;
+            } else if (dy > 0f) {
+                double downAvail = Math.max(1.0, extent - startGrab);
+                double downScale = Math.max(1.0, (extent - startCentre) / downAvail);
+                centre = startCentre + dy * downScale;
+            }
+        } else {
+            x.snap(startX + (limited - startCentre));
+            double verticalRange = original.height() * .1;
+            y.snap(Math.max(0, startY + Math.max(-verticalRange, Math.min(verticalRange, dy))));
+        }
 
         // Always compare with the original row, even after a neighbour has slid
         // across the pointer. A small dead band avoids toggling at a boundary.
@@ -63,25 +93,36 @@ final class HyperRibbonLift {
         return layout.isOnScreen(layout.order.get(index));
     }
 
-    private float boundary(int left) {
-        StageLayout.Bounds a = bounds(left), b = bounds(left + 1);
+    private float boundary(int first) {
+        StageLayout.Bounds a = bounds(first), b = bounds(first + 1);
         // A partly visible neighbour must still be reachable from this display.
-        return (Math.max(0f, a.left) + a.right + b.left + Math.min(layout.viewportWidth, b.right)) * .25f;
+        float extent = layout.axisExtent();
+        return (Math.max(0f, layout.axisStart(a)) + layout.axisEnd(a)
+                + layout.axisStart(b) + Math.min(extent, layout.axisEnd(b))) * .25f;
     }
 
-    private float shift(float left, int slot) {
+    private float shift(float pos, int slot) {
         StageLayout.Bounds origin = bounds(source);
-        if (left < origin.left && left >= bounds(slot).left) return origin.width() + layout.gapPx;
-        if (left > origin.left && left <= bounds(slot).left) return -origin.width() - layout.gapPx;
+        float originStart = layout.axisStart(origin);
+        float slotStart = layout.axisStart(bounds(slot));
+        float span = layout.axisSize(origin) + layout.gapPx;
+        if (pos < originStart && pos >= slotStart) return span;
+        if (pos > originStart && pos <= slotStart) return -span;
         return 0f;
     }
 
     /** Retarget by the delta so app-specific letterboxing and in-flight velocities survive. */
     void shiftSibling(String id, StageMotion motion) {
+        shiftSibling(id, motion, motion);
+    }
+
+    void shiftSibling(String id, StageMotion motionX, StageMotion motionY) {
         if (!active() || raised(id)) return;
         StageLayout.Bounds b = layout.boundsOf(id);
         if (b == null) return;
-        motion.target(motion.target + shift(b.left, destination) - shift(b.left, previous));
+        StageMotion target = layout.vertical ? motionY : motionX;
+        float pos = layout.axisStart(b);
+        target.target(target.target + shift(pos, destination) - shift(pos, previous));
     }
 
     boolean finish(HyperRibbonSession session, HyperRibbonSession.LayoutSnapshot current, boolean commit) {

@@ -346,7 +346,7 @@ final class StageMenuPresentation {
         } else if (this.mode == WorkspaceMode.SPATIAL_CANVAS) {
             modeActions.add(new Row(Command.SPATIAL_SETTINGS, "白板设置", null, "缩放 / 外屏", false, false, true, false));
         } else if (hasApp && this.mode == WorkspaceMode.WORKBENCH_WINDOWS) {
-            modeActions.add(new Row(Command.HYPER_ARRANGE, "整理连排", null, "三列 / 适屏", false, false, true, false));
+            modeActions.add(new Row(Command.HYPER_ARRANGE, "整理连排", null, "左右 / 上下 · 适屏", false, false, true, false));
         } else if (hasApp && this.mode == WorkspaceMode.OPEN_CANVAS) {
             if (showPairAxis) {
                 modeActions.add(new Row(Command.OPEN_CANVAS_OVERVIEW, "全景总览", null, "一览全局", false, false, true, false));

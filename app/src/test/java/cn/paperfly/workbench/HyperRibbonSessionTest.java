@@ -1350,4 +1350,165 @@ public final class HyperRibbonSessionTest {
         assertFalse(after.isPartiallyOffScreen("b"));
         assertTrue(after.boundsOf("c").right < after.boundsOf("b").left);
     }
+
+    @Test public void landscapeVerticalRibbonProvidesFullWidthMainAndTopBottomPeeks() {
+        float lw = 2400f, lh = 1080f, ld = 3f;
+        HyperRibbonSession session = new HyperRibbonSession();
+
+        // 1 window: full width, 84% height anchored at top margin with bottom add slot
+        assertTrue(session.sync(Collections.singletonList("game1"), true, false, true));
+        assertTrue(session.vertical());
+        assertTrue(session.snapsToMainWindow());
+        assertFalse(session.usesPairSplit());
+        HyperRibbonSession.LayoutSnapshot single = session.layout(lw, lh, ld, false);
+        assertTrue(single.vertical);
+        StageLayout.Bounds g1Single = single.boundsOf("game1");
+        assertEquals(0f, g1Single.left, 0f);
+        assertEquals(lw, g1Single.right, 0f);
+        assertEquals(Math.round(lh * HyperRibbonSession.VERTICAL_MAIN), g1Single.height(), 1f);
+        assertNotNull(single.addSlot);
+        assertTrue(single.addSlot.top > g1Single.bottom);
+
+        // 2 windows (dual games): keeps 84% main + edge peek instead of 50/50 split
+        assertTrue(session.sync(Arrays.asList("game1", "game2"), true, false, true));
+        assertFalse(session.usesPairSplit());
+        session.focus("game1");
+        session.scrollToReveal("game1", lw, lh, ld, false);
+        HyperRibbonSession.LayoutSnapshot pair = session.layout(lw, lh, ld, false);
+        assertTrue(pair.scrollable);
+        assertFalse(pair.isPartiallyOffScreen("game1"));
+        assertTrue(pair.isOnScreen("game2"));
+        assertTrue(pair.isPartiallyOffScreen("game2"));
+        // Tapping bottom exposed peek reveals game2
+        float bottomPeekY = lh - 10f;
+        assertEquals("game2", pair.peekAt(lw * 0.2f, bottomPeekY));
+        assertTrue(pair.prefersPan(lw * 0.2f, bottomPeekY, 80f, false, "game2"));
+        assertTrue(session.scrollToReveal("game2", lw, lh, ld, false));
+        HyperRibbonSession.LayoutSnapshot onG2 = session.layout(lw, lh, ld, false);
+        assertFalse(onG2.isPartiallyOffScreen("game2"));
+        assertTrue(onG2.isPartiallyOffScreen("game1"));
+        // Tapping top exposed peek reveals game1
+        assertEquals("game1", onG2.peekAt(lw * 0.8f, 10f));
+
+        // 3 windows: middle window centers vertically so both top and bottom edges peek
+        assertTrue(session.sync(Arrays.asList("game1", "game2", "game3"), true, false, true));
+        session.focus("game2");
+        session.scrollToReveal("game2", lw, lh, ld, false);
+        HyperRibbonSession.LayoutSnapshot mid = session.layout(lw, lh, ld, false);
+        assertFalse(mid.isPartiallyOffScreen("game2"));
+        assertTrue(mid.isOnScreen("game1") && mid.isPartiallyOffScreen("game1"));
+        assertTrue(mid.isOnScreen("game3") && mid.isPartiallyOffScreen("game3"));
+        assertEquals(lh * 0.5f, (mid.boundsOf("game2").top + mid.boundsOf("game2").bottom) * 0.5f, 1f);
+        assertEquals("game1", mid.peekAt(lw * 0.3f, 8f));
+        assertEquals("game3", mid.peekAt(lw * 0.3f, lh - 8f));
+        assertEquals("game1", mid.dividerPeekTarget("game1", "game2", mid.boundsOf("game1").bottom - 4f));
+        assertEquals("game3", mid.dividerPeekTarget("game2", "game3", mid.boundsOf("game3").top + 4f));
+
+        // Portrait rotation disables vertical mode automatically; returning to landscape restores it
+        assertTrue(session.sync(Arrays.asList("game1", "game2", "game3"), false, true, true));
+        assertFalse(session.vertical());
+        assertTrue(session.compactPortrait());
+        assertTrue(session.sync(Arrays.asList("game1", "game2", "game3"), true, false, true));
+        assertTrue(session.vertical());
+        assertFalse(session.compactPortrait());
+    }
+
+    @Test public void landscapeVerticalSnapResizeEnlargeAndFitEvenlyWorkAlongVerticalAxis() {
+        float lw = 3200f, lh = 2136f, ld = 2.75f;
+        HyperRibbonSession session = new HyperRibbonSession();
+        session.sync(Arrays.asList("a", "b", "c"), true, false, true);
+        session.focus("a");
+        session.scrollToReveal("a", lw, lh, ld, false);
+
+        // Scroll past midpoint and snap to nearest main window (b)
+        assertTrue(session.scrollBy(lh * 0.65f, lw, lh, ld, false));
+        assertEquals("b", session.snapToNearestMainWindow(lw, lh, ld, false));
+        assertEquals("b", session.focusedWindowId());
+        assertFalse(session.layout(lw, lh, ld, false).isPartiallyOffScreen("b"));
+
+        // Dragging bottom divider of b upward shrinks b to 68% tier
+        HyperRibbonSession.LayoutSnapshot beforeDrag = session.layout(lw, lh, ld, false);
+        HyperRibbonSession.DragResolution res = session.resolveDividerDrag(1, 2, -lh * 0.16f, beforeDrag, true);
+        assertNotNull(res);
+        assertEquals(1, res.windowIndex);
+        assertEquals(HyperRibbonSession.VERTICAL_WIDE, res.snappedTier.fraction, 0.001f);
+        assertTrue(session.commitResizedWidth(res.windowIndex, res.fromLeftEdge, res.snappedTier.fraction,
+                beforeDrag, lw, lh, ld, false));
+        assertEquals(HyperRibbonSession.VERTICAL_WIDE, session.widthFraction("b"), 0.001f);
+
+        // Enlarge and restore preserves vertical bounds and custom height
+        HyperRibbonSession.Position origin = session.position(session.layout(lw, lh, ld, false), "b");
+        assertTrue(session.enlarge("b", origin));
+        HyperRibbonSession.LayoutSnapshot enlarged = session.layout(lw, lh, ld, false);
+        assertTrue(enlarged.vertical);
+        assertEquals(lw, enlarged.boundsOf("b").width(), 0f);
+        assertTrue(enlarged.isOnScreen("b"));
+        assertFalse(enlarged.isOnScreen("a"));
+        assertFalse(enlarged.isOnScreen("c"));
+        assertTrue(session.restore(lw, lh, ld, false));
+        assertEquals(HyperRibbonSession.VERTICAL_WIDE, session.widthFraction("b"), 0.001f);
+
+        // Fit evenly stacks all 3 windows inside viewport height with zero overflow
+        assertTrue(session.fitEvenly(lh, ld, true));
+        HyperRibbonSession.LayoutSnapshot even = session.layout(lw, lh, ld, false);
+        assertFalse(even.scrollable);
+        for (String id : even.order) {
+            assertTrue(even.isOnScreen(id));
+            assertFalse(even.isPartiallyOffScreen(id));
+        }
+    }
+
+    @Test public void verticalResizeExpansionRevealsFullPaneAndFourPanePhoneFitEvenlyHasZeroOverflow() {
+        float pw = 2400f, ph = 1080f, pd = 3f;
+
+        // 1. Expanding middle pane from 50% to 84% or 92% via bottom or top divider keeps it unclipped
+        for (float targetFrac : new float[]{HyperRibbonSession.VERTICAL_MAIN, HyperRibbonSession.PRESET_FULL}) {
+            for (boolean fromTop : new boolean[]{false, true}) {
+                HyperRibbonSession s = new HyperRibbonSession();
+                s.sync(Arrays.asList("a", "b", "c"), true, false, true);
+                s.setWindowWidth("a", HyperRibbonSession.VERTICAL_HALF);
+                s.setWindowWidth("b", HyperRibbonSession.VERTICAL_HALF);
+                s.setWindowWidth("c", HyperRibbonSession.VERTICAL_HALF);
+                s.focus("b");
+                s.scrollToReveal("b", pw, ph, pd, false);
+                HyperRibbonSession.LayoutSnapshot start = s.layout(pw, ph, pd, false);
+                assertTrue(s.commitResizedWidth(1, fromTop, targetFrac, start, pw, ph, pd, false));
+                HyperRibbonSession.LayoutSnapshot after = s.layout(pw, ph, pd, false);
+                assertEquals(targetFrac, s.widthFraction("b"), 0.001f);
+                assertTrue(after.isOnScreen("b"));
+                assertFalse("Expanded vertical pane must remain fully visible, not clipped",
+                        after.isPartiallyOffScreen("b"));
+            }
+        }
+
+        // 2. Four panes fit evenly into 360dp-tall phone landscape with zero scroll overflow
+        HyperRibbonSession four = new HyperRibbonSession();
+        four.sync(Arrays.asList("g1", "g2", "g3", "g4"), true, false, true);
+        assertTrue(four.fitEvenly(ph, pd, true));
+        HyperRibbonSession.LayoutSnapshot even4 = four.layout(pw, ph, pd, false);
+        assertEquals(0f, even4.maxScroll, 0.01f);
+        assertFalse(even4.scrollable);
+        for (String id : even4.order) {
+            assertTrue(even4.isOnScreen(id));
+            assertFalse(even4.isPartiallyOffScreen(id));
+        }
+
+        // 3. Tablet 5-pane trailing focus survives landscape-vertical -> portrait-horizontal -> landscape-vertical
+        HyperRibbonSession tablet = new HyperRibbonSession();
+        List<String> five = Arrays.asList("w1", "w2", "w3", "w4", "w5");
+        tablet.sync(five, true, false, true);
+        tablet.focus("w5");
+        tablet.scrollToReveal("w5", W, H, D, false);
+        assertTrue(tablet.sync(five, false, false, true));
+        assertFalse(tablet.vertical());
+        assertEquals("w5", tablet.focusedWindowId());
+        assertTrue(tablet.scrollToReveal("w5", H, W, D, false));
+        HyperRibbonSession.LayoutSnapshot portraitSnap = tablet.layout(H, W, D, false);
+        assertTrue(portraitSnap.isOnScreen("w5"));
+        assertFalse(portraitSnap.isPartiallyOffScreen("w5"));
+        assertTrue(tablet.sync(five, true, false, true));
+        assertTrue(tablet.vertical());
+        assertTrue(tablet.scrollToReveal("w5", W, H, D, false));
+        assertFalse(tablet.layout(W, H, D, false).isPartiallyOffScreen("w5"));
+    }
 }

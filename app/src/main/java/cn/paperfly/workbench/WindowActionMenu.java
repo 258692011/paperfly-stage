@@ -46,15 +46,22 @@ final class WindowActionMenu {
         final boolean landscape;
         final int count;
         final boolean compactPortrait;
+        final boolean vertical;
         final boolean canMoveLeft;
         final boolean canMoveRight;
 
         HyperOptions(float currentWidthFrac, boolean landscape, int count, boolean compactPortrait,
                      boolean canMoveLeft, boolean canMoveRight) {
+            this(currentWidthFrac, landscape, count, compactPortrait, false, canMoveLeft, canMoveRight);
+        }
+
+        HyperOptions(float currentWidthFrac, boolean landscape, int count, boolean compactPortrait,
+                     boolean vertical, boolean canMoveLeft, boolean canMoveRight) {
             this.currentWidthFrac = currentWidthFrac;
             this.landscape = landscape;
             this.count = count;
             this.compactPortrait = compactPortrait;
+            this.vertical = vertical;
             this.canMoveLeft = canMoveLeft;
             this.canMoveRight = canMoveRight;
         }
@@ -135,7 +142,7 @@ final class WindowActionMenu {
             dialog.body.addView(strip, stripLp);
         }
 
-        // 3. Hyper Ribbon unified layout card: width segmented track + inline reorder controls
+        // 3. Hyper Ribbon unified layout card: size segmented track + inline reorder controls
         if (spec.showHyperWidthTiers && hyper != null) {
             addHyperLayoutCard(dialog, hyper, callbacks);
         }
@@ -143,7 +150,9 @@ final class WindowActionMenu {
         // 4. Compact grouped action card
         LinearLayout actionCard = createGroupCard(c);
         if (spec.showAddAppRight) {
-            addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.PLUS, "右侧添加应用", null, false, callbacks::addAppRight);
+            addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.PLUS,
+                    hyper != null && hyper.vertical ? "下方添加应用" : "右侧添加应用",
+                    null, false, callbacks::addAppRight);
         }
         if (spec.showOpenCanvasOverview) {
             addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.OPEN_CANVAS, "全景总览", "四指捏合", false, callbacks::openCanvasOverview);
@@ -180,11 +189,11 @@ final class WindowActionMenu {
         LinearLayout card = createGroupCard(c);
         card.setPadding(dp(c, 10), dp(c, 4), dp(c, 10), dp(c, 10));
 
-        // Header line: "窗口宽度" on the left + inline Left/Right move pills on the right
+        // Header line: "窗口宽度"/"窗口高度" on the left + inline move pills on the right
         LinearLayout headerRow = new LinearLayout(c);
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
         headerRow.setMinimumHeight(dp(c, 36));
-        TextView heading = WorkbenchUi.text(c, "窗口宽度", 11.5f, WorkbenchUi.MUTED_READABLE);
+        TextView heading = WorkbenchUi.text(c, hyper.vertical ? "窗口高度" : "窗口宽度", 11.5f, WorkbenchUi.MUTED_READABLE);
         heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         heading.setPadding(dp(c, 2), 0, 0, 0);
         headerRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -192,11 +201,11 @@ final class WindowActionMenu {
         if (hyper.canMoveLeft || hyper.canMoveRight) {
             LinearLayout moveGroup = new LinearLayout(c);
             moveGroup.setGravity(Gravity.CENTER_VERTICAL);
-            moveGroup.addView(inlineMovePill(dialog, WorkbenchIcon.Kind.BACK, "左移", true,
+            moveGroup.addView(inlineMovePill(dialog, WorkbenchIcon.Kind.BACK, hyper.vertical ? "上移" : "左移", true,
                     hyper.canMoveLeft, () -> callbacks.moveHyper(-1)));
             LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(-2, -2);
             rightLp.leftMargin = dp(c, 4);
-            moveGroup.addView(inlineMovePill(dialog, WorkbenchIcon.Kind.NEXT, "右移", false,
+            moveGroup.addView(inlineMovePill(dialog, WorkbenchIcon.Kind.NEXT, hyper.vertical ? "下移" : "右移", false,
                     hyper.canMoveRight, () -> callbacks.moveHyper(1)), rightLp);
             headerRow.addView(moveGroup, new LinearLayout.LayoutParams(-2, -2));
         }
@@ -204,7 +213,7 @@ final class WindowActionMenu {
         headLp.bottomMargin = dp(c, 4);
         card.addView(headerRow, headLp);
 
-        // Segmented track with visual width-proportion indicator bars
+        // Segmented track with visual proportion indicator bars
         LinearLayout track = new LinearLayout(c);
         track.setBaselineAligned(false);
         track.setBackground(WorkbenchUi.segmentedTrack(c, 11));
@@ -212,9 +221,9 @@ final class WindowActionMenu {
         track.setPadding(pad, pad, pad, pad);
 
         HyperRibbonSession.WidthTier snapped = HyperRibbonSession.snapTier(
-                hyper.currentWidthFrac, hyper.landscape, hyper.count, hyper.compactPortrait);
+                hyper.currentWidthFrac, hyper.landscape, hyper.count, hyper.compactPortrait, hyper.vertical);
         List<HyperRibbonSession.WidthTier> tiers = HyperRibbonSession.widthTiers(
-                hyper.landscape, hyper.count, hyper.compactPortrait);
+                hyper.landscape, hyper.count, hyper.compactPortrait, hyper.vertical);
         for (int i = 0; i < tiers.size(); i++) {
             HyperRibbonSession.WidthTier tier = tiers.get(i);
             boolean active = tier == snapped;

@@ -53,16 +53,23 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
         return densityOverride > 0f ? densityOverride : scene.getResources().getDisplayMetrics().density;
     }
 
-    /** Pans the horizontal ribbon on horizontal wheel/trackpad scroll or Shift + vertical wheel. */
+    /** Pans the ribbon on wheel/trackpad scroll (vertical wheel in vertical mode, horizontal or Shift+vertical otherwise). */
     boolean scrollWheel(MotionEvent event) {
         if (!active || event.getActionMasked() != MotionEvent.ACTION_SCROLL || dragging() || scene.getWidth() <= 0) {
             return false;
         }
+        HyperRibbonSession.LayoutSnapshot snap = layout(false);
+        if (!snap.scrollable) return false;
         float h = event.getAxisValue(MotionEvent.AXIS_HSCROLL);
         float v = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
         boolean shift = (event.getMetaState() & KeyEvent.META_SHIFT_ON) != 0;
-        float delta = Math.abs(h) > 0.01f ? h : (shift && Math.abs(v) > 0.01f ? -v : 0f);
-        if (delta == 0f || !layout(false).scrollable) return false;
+        float delta;
+        if (snap.vertical) {
+            delta = Math.abs(v) > 0.01f ? -v : (Math.abs(h) > 0.01f ? h : 0f);
+        } else {
+            delta = Math.abs(h) > 0.01f ? h : (shift && Math.abs(v) > 0.01f ? -v : 0f);
+        }
+        if (delta == 0f) return false;
         stopHyperFling();
         float d = effectiveDensity();
         if (hyperSession.scrollBy(delta * 72f * d, scene.getWidth(), scene.getHeight(), d,
@@ -217,7 +224,7 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
         HyperRibbonSession.DragResolution next = resolve(deltaX, 0f);
         if (next == null || (next.snappedTier == hyperSnapTier
                 && Math.abs(next.previewWidthFrac - hyperPendingResolution.previewWidthFrac)
-                        * hyperDragStartSnap.viewportWidth < 0.5f
+                        * hyperDragStartSnap.axisExtent() < 0.5f
                 && Math.abs(next.previewScrollX - hyperPendingResolution.previewScrollX) < 0.5f)) return;
         if (next.snappedTier != hyperSnapTier) {
             hyperSnapTier = next.snappedTier;

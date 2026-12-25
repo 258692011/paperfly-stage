@@ -48,7 +48,8 @@ final class HyperRibbonDividers extends FrameLayout {
     private boolean addCompactVisual;
     private final int touchSlop;
     private int linkedIndex = -1;
-    private float startRawY;
+    private float startRawX, lastRawX;
+    private float startRawY, lastRawY;
     private boolean tapCandidate;
     private long lastMotionTime;
     private final Paint handlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -64,7 +65,6 @@ final class HyperRibbonDividers extends FrameLayout {
     private DragMode dragMode = DragMode.NONE;
     private int activeLeftIndex = -1;
     private int activeRightIndex = -1;
-    private float startRawX, lastRawX;
     private VelocityTracker velocityTracker;
 
     HyperRibbonDividers(Context context, Listener listener, Tap tap,
@@ -109,23 +109,24 @@ final class HyperRibbonDividers extends FrameLayout {
         else if (id.equals(snapshot.order.get(1))) pairRight = left;
     }
 
-    void trackLastEdge(String id, float right) {
-        if (id.equals(snapshot.order.get(snapshot.order.size() - 1))) lastEdge = right;
+    void trackLastEdge(String id, float trailingEdge) {
+        if (id.equals(snapshot.order.get(snapshot.order.size() - 1))) lastEdge = trailingEdge;
     }
 
-    void followPane(String id, float left, float right) {
+    void followPane(String id, float start, float end) {
         StageLayout.Bounds target = snapshot.boundsOf(id);
         if (target == null) return;
         movingPane = snapshot.order.indexOf(id);
-        leadingOffset = left - target.left;
-        trailingOffset = right - target.right;
+        leadingOffset = start - snapshot.axisStart(target);
+        trailingOffset = end - snapshot.axisEnd(target);
     }
 
-    private float screenX(HyperRibbonSession.DividerHandle handle) {
+    private float screenPos(HyperRibbonSession.DividerHandle handle) {
         if (snapshot.pairSplit) return handle.pairGripX(pairLeft, pairRight, snapshot.gapPx);
-        if (movingPane < 0) return handle.screenX;
+        float base = handle.screenPos(snapshot.vertical);
+        if (movingPane < 0) return base;
         if (handle.rightWindowIndex < 0 && !Float.isNaN(lastEdge)) return lastEdge + snapshot.gapPx * 0.5f;
-        return handle.screenX + (handle.leftWindowIndex < movingPane ? leadingOffset : trailingOffset);
+        return base + (handle.leftWindowIndex < movingPane ? leadingOffset : trailingOffset);
     }
 
     private void updateAddButton(HyperRibbonSession.LayoutSnapshot next) {
@@ -134,7 +135,7 @@ final class HyperRibbonDividers extends FrameLayout {
             if (addButton != null) addButton.setVisibility(GONE);
             return;
         }
-        boolean compactSide = slot.width() < dp(104f);
+        boolean compactSide = (next.vertical ? slot.height() : slot.width()) < dp(104f);
         if (addButton == null) {
             addButton = WorkbenchUi.column(getContext());
             addButton.setGravity(Gravity.CENTER);
@@ -201,10 +202,10 @@ final class HyperRibbonDividers extends FrameLayout {
         velocityTracker.addMovement(event);
     }
 
-    private float consumeVelocityX() {
+    private float consumeVelocity(boolean vertical) {
         if (velocityTracker == null) return 0f;
         velocityTracker.computeCurrentVelocity(1000, 12000f);
-        return velocityTracker.getXVelocity();
+        return vertical ? velocityTracker.getYVelocity() : velocityTracker.getXVelocity();
     }
 
     private void recycleVelocityTracker() {
@@ -221,27 +222,53 @@ final class HyperRibbonDividers extends FrameLayout {
         float pillW = dp(2f), activePillW = dp(3f);
         boolean pair = s.pairSplit;
         float pillH = dp(pair ? 44f : 34f), activePillH = dp(56f);
+        float midX = s.viewportWidth * 0.5f;
         float midY = (s.top + s.bottom) * 0.5f;
 
         for (HyperRibbonSession.DividerHandle h : s.handles) {
             boolean active = dragMode == DragMode.RESIZE && h.matches(activeLeftIndex, activeRightIndex);
             if (!h.isInner() && !active) continue;
-            float x = screenX(h);
-            if (x < -dp(12) || x > s.viewportWidth + dp(12)) continue;
+            float pos = screenPos(h);
+            float extent = s.axisExtent();
+            if (pos < -dp(12) || pos > extent + dp(12)) continue;
             if (pair) {
-                if (Float.isNaN(x)) continue;
+                if (Float.isNaN(pos)) continue;
                 float gap = pairRight - pairLeft;
                 float half = (gap <= s.gapPx + 3f ? gap : s.gapPx) * .5f;
                 handlePaint.setColor(0xff191a1d);
-                canvas.drawRect(Math.max(pairLeft, x - half), s.top, Math.min(pairRight, x + half), s.bottom, handlePaint);
+                canvas.drawRect(Math.max(pairLeft, pos - half), s.top, Math.min(pairRight, pos + half), s.bottom, handlePaint);
             }
-            float w = Math.min(active ? activePillW : pillW, s.gapPx);
-            float hh = active ? activePillH : pillH;
+            float thickness = Math.min(active ? activePillW : pillW, s.gapPx);
+            float length = active ? activePillH : pillH;
             handlePaint.setColor(linkedIndex >= 0 && h.leftWindowIndex == linkedIndex && h.isInner()
                     ? StageScrollLink.HIGHLIGHT : active ? 0xe8ffffff : pair ? 0xbfffffff : 0x99ffffff);
-            drawRect.set(x - w * 0.5f, midY - hh * 0.5f, x + w * 0.5f, midY + hh * 0.5f);
-            canvas.drawRoundRect(drawRect, w * 0.5f, w * 0.5f, handlePaint);
+            if (s.vertical) {
+                drawRect.set(midX - length * 0.5f, pos - thickness * 0.5f,
+                        midX + length * 0.5f, pos + thickness * 0.5f);
+            } else {
+                drawRect.set(pos - thickness * 0.5f, midY - length * 0.5f,
+                        pos + thickness * 0.5f, midY + length * 0.5f);
+            }
+            canvas.drawRoundRect(drawRect, thickness * 0.5f, thickness * 0.5f, handlePaint);
         }
+    }
+
+    /** Avoid intercepting taps on a fully visible window's top three-dot handle in vertical mode. */
+    private boolean hitsVerticalWindowDots(HyperRibbonSession.LayoutSnapshot s, float x, float y) {
+        if (!s.vertical) return false;
+        float halfW = dp(HyperFloatingDots.TOUCH_WIDTH_DP * 0.5f + 4f);
+        float dotsH = dp(HyperFloatingDots.TOUCH_HEIGHT_DP + 2f);
+        for (int i = 0, n = s.order.size(); i < n; i++) {
+            String id = s.order.get(i);
+            if (s.isPartiallyOffScreen(id)) continue;
+            StageLayout.Bounds b = s.boundsOf(id);
+            if (b == null) continue;
+            float cx = (b.left + b.right) * 0.5f;
+            if (x >= cx - halfW && x <= cx + halfW && y >= b.top && y <= b.top + dotsH) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -251,21 +278,26 @@ final class HyperRibbonDividers extends FrameLayout {
         if (action == MotionEvent.ACTION_DOWN && dragMode != DragMode.NONE) cancel();
         HyperRibbonSession.LayoutSnapshot s = snapshot;
         if (s == null || s.order.isEmpty()) return false;
+        boolean vert = s.vertical;
         if (action == MotionEvent.ACTION_DOWN) {
             float x = event.getX(), y = event.getY();
-            if (y >= s.top && y <= s.bottom) {
-                boolean nearGrip = Math.abs(y - (s.top + s.bottom) * 0.5f) <= dp(24f);
+            if (y >= s.top && y <= s.bottom && x >= 0f && x <= s.viewportWidth) {
+                if (hitsVerticalWindowDots(s, x, y)) return false;
+                boolean nearGrip = vert
+                        ? Math.abs(x - s.viewportWidth * 0.5f) <= dp(32f)
+                        : Math.abs(y - (s.top + s.bottom) * 0.5f) <= dp(24f);
                 float hitRadius = nearGrip ? dp(24f) : dp(20f);
+                float axisCoord = vert ? y : x;
                 HyperRibbonSession.DividerHandle best = null;
                 float bestDist = hitRadius;
                 for (HyperRibbonSession.DividerHandle h : s.handles) {
-                    float dist = Math.abs(x - screenX(h));
+                    float dist = Math.abs(axisCoord - screenPos(h));
                     if (dist <= bestDist && (h.isInner() || dist <= dp(20f))) {
                         bestDist = dist;
                         best = h;
                     }
                 }
-                String peek = s.peekAt(x);
+                String peek = s.peekAt(x, y);
                 if (s.prefersPan(x, y, dp(HyperFloatingDots.TOUCH_HEIGHT_DP + 2),
                         best != null && nearGrip, peek)) {
                     tapCandidate = false;
@@ -279,7 +311,7 @@ final class HyperRibbonDividers extends FrameLayout {
                 } else {
                     return false;
                 }
-                startRawY = event.getRawY();
+                startRawY = lastRawY = event.getRawY();
                 startRawX = lastRawX = event.getRawX();
                 startVelocityTracker(event);
                 return true;
@@ -295,14 +327,16 @@ final class HyperRibbonDividers extends FrameLayout {
             velocityTracker.addMovement(event);
             lastMotionTime = event.getEventTime();
         }
-        float dx = event.getRawX() - startRawX;
+        float rawDx = event.getRawX() - startRawX;
+        float rawDy = event.getRawY() - startRawY;
+        float primaryDelta = vert ? rawDy : rawDx;
+        float crossDelta = vert ? rawDx : rawDy;
         if (dragMode == DragMode.PENDING || dragMode == DragMode.PENDING_PAN) {
-            float dy = event.getRawY() - startRawY;
-            if (Math.abs(dy) > touchSlop && Math.abs(dy) >= Math.abs(dx)) {
+            if (Math.abs(crossDelta) > touchSlop && Math.abs(crossDelta) >= Math.abs(primaryDelta)) {
                 cancel();
                 return true;
             }
-            if (Math.abs(dx) <= touchSlop) {
+            if (Math.abs(primaryDelta) <= touchSlop) {
                 if (action == MotionEvent.ACTION_UP) {
                     int left = activeLeftIndex, right = activeRightIndex;
                     String peek = pendingPeek;
@@ -311,7 +345,8 @@ final class HyperRibbonDividers extends FrameLayout {
                         reveal.accept(peek);
                     } else if (tapCandidate && left >= 0 && right == left + 1 && right < s.order.size()
                             && event.getEventTime() - event.getDownTime() < android.view.ViewConfiguration.getLongPressTimeout()) {
-                        tap.onTap(s.order.get(left), s.order.get(right), event.getX() - dx);
+                        float tapPos = (vert ? event.getY() : event.getX()) - primaryDelta;
+                        tap.onTap(s.order.get(left), s.order.get(right), tapPos);
                     }
                 }
                 return true;
@@ -322,32 +357,38 @@ final class HyperRibbonDividers extends FrameLayout {
                 listener.onScrollStart();
             } else {
                 dragMode = DragMode.RESIZE;
-                listener.onResizeStart(activeLeftIndex, activeRightIndex, dx);
+                listener.onResizeStart(activeLeftIndex, activeRightIndex, primaryDelta);
                 invalidate();
                 if (action == MotionEvent.ACTION_MOVE) return true;
             }
         }
         if (dragMode == DragMode.PAN && (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP)) {
-            float step = event.getRawX() - lastRawX;
-            lastRawX = event.getRawX();
+            float step;
+            if (vert) {
+                step = event.getRawY() - lastRawY;
+                lastRawY = event.getRawY();
+            } else {
+                step = event.getRawX() - lastRawX;
+                lastRawX = event.getRawX();
+            }
             if (step != 0f) listener.onScrollBy(-step);
         }
         if (action == MotionEvent.ACTION_MOVE) {
-            if (dragMode == DragMode.RESIZE) listener.onResizePreview(activeLeftIndex, activeRightIndex, dx);
+            if (dragMode == DragMode.RESIZE) listener.onResizePreview(activeLeftIndex, activeRightIndex, primaryDelta);
             return true;
         }
         if (action == MotionEvent.ACTION_UP) {
             // VelocityTracker may still contain a fast move from before a stationary hold.
-            float vx = event.getEventTime() - lastMotionTime < 80L ? consumeVelocityX() : 0f;
+            float vel = event.getEventTime() - lastMotionTime < 80L ? consumeVelocity(vert) : 0f;
             recycleVelocityTracker();
             if (dragMode == DragMode.RESIZE) {
                 int left = activeLeftIndex, right = activeRightIndex;
                 dragMode = DragMode.NONE;
                 activeLeftIndex = activeRightIndex = -1;
-                listener.onResizeEnd(left, right, dx, vx, true);
+                listener.onResizeEnd(left, right, primaryDelta, vel, true);
             } else {
                 dragMode = DragMode.NONE;
-                listener.onScrollEnd(vx);
+                listener.onScrollEnd(vel);
             }
             invalidate();
             return true;

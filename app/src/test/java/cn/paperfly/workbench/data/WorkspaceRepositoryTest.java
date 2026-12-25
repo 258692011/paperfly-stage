@@ -2327,7 +2327,7 @@ public class WorkspaceRepositoryTest {
                 cn.paperfly.workbench.model.FloatingHubConfig.Action.RAIL_ACTIVE));
         assertEquals("saved-rail-active", reloaded.saved.get(0).id);
 
-        // Downgrading a v40 document containing RAIL_ACTIVE to v39 strips the new action cleanly.
+        // Downgrading a v40+ document containing RAIL_ACTIVE to v39 strips the new action cleanly.
         JSONObject downgraded39 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(disk.document), 39);
         org.json.JSONArray downgradedActions = downgraded39.getJSONObject("menuPreferences")
                 .getJSONObject("floatingHub").getJSONArray("actions");
@@ -2335,7 +2335,7 @@ public class WorkspaceRepositoryTest {
             assertNotEquals("RAIL_ACTIVE", downgradedActions.getString(i));
         }
 
-        // Corruption and future schema protection on v40.
+        // Corruption and future schema protection on latest schema.
         JSONObject valid40 = new JSONObject(disk.document);
         JSONObject unknownAction = new JSONObject(valid40.toString());
         unknownAction.getJSONObject("menuPreferences").getJSONObject("floatingHub")
@@ -2349,6 +2349,59 @@ public class WorkspaceRepositoryTest {
         rejectWithoutWriting(tooMany);
 
         JSONObject future = new JSONObject(valid40.toString()).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
+        rejectWithoutWriting(future);
+    }
+
+    @Test public void schema40MigratesHyperLandscapeVerticalAndValidatesFormat() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("saved-game", "游戏多开");
+        JSONObject v40 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(seed.withSaved(Collections.singletonList(saved)))), 40);
+        assertFalse(v40.getJSONObject("menuPreferences").has("hyperLandscapeVertical"));
+
+        // v40 must reject unexpected hyperLandscapeVertical field
+        JSONObject bad40 = new JSONObject(v40.toString());
+        bad40.getJSONObject("menuPreferences").put("hyperLandscapeVertical", true);
+        rejectWithoutWriting(bad40);
+
+        Disk disk = new Disk();
+        disk.document = v40.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(v40.toString(), disk.document);
+        disk.fail = false;
+
+        WorkspaceLibrary migrated = repo.load();
+        assertFalse(migrated.menuPreferences.hyperLandscapeVertical);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        assertEquals(1, migrated.saved.size());
+        assertEquals("saved-game", migrated.saved.get(0).id);
+
+        String beforeFail = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class,
+                () -> repo.setMenuPreferences(migrated.menuPreferences.withHyperLandscapeVertical(true)));
+        assertEquals(beforeFail, disk.document);
+        disk.fail = false;
+
+        repo.setMenuPreferences(migrated.menuPreferences.withHyperLandscapeVertical(true));
+        Disk fresh = new Disk();
+        fresh.document = disk.document;
+        WorkspaceLibrary reloaded = new WorkspaceRepository(fresh).load();
+        assertTrue(reloaded.menuPreferences.hyperLandscapeVertical);
+        assertEquals("saved-game", reloaded.saved.get(0).id);
+
+        JSONObject valid41 = new JSONObject(disk.document);
+        JSONObject missing = new JSONObject(valid41.toString());
+        missing.getJSONObject("menuPreferences").remove("hyperLandscapeVertical");
+        rejectWithoutWriting(missing);
+
+        JSONObject badType = new JSONObject(valid41.toString());
+        badType.getJSONObject("menuPreferences").put("hyperLandscapeVertical", "yes");
+        rejectWithoutWriting(badType);
+
+        JSONObject future = new JSONObject(valid41.toString()).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
         rejectWithoutWriting(future);
     }
 }

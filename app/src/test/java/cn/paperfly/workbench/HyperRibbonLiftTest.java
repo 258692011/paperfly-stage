@@ -150,4 +150,66 @@ public final class HyperRibbonLiftTest {
         assertTrue(lift.finish(session, layout(), true));
         assertEquals(Arrays.asList("a", "c", "b", "d"), session.order());
     }
+
+    @Test public void verticalRibbonDragReordersAlongVerticalAxis() {
+        session.sync(Arrays.asList("a", "b", "c"), true, false, true);
+        session.setWindowWidth("a", HyperRibbonSession.VERTICAL_HALF);
+        session.setWindowWidth("b", HyperRibbonSession.VERTICAL_HALF);
+        session.setWindowWidth("c", HyperRibbonSession.VERTICAL_HALF);
+        HyperRibbonSession.LayoutSnapshot start = layout();
+        assertTrue(start.vertical);
+        StageMotion ax = new StageMotion(start.boundsOf("a").left);
+        StageMotion ay = new StageMotion(start.boundsOf("a").top);
+        StageMotion bx = new StageMotion(start.boundsOf("b").left);
+        StageMotion by = new StageMotion(start.boundsOf("b").top);
+        assertTrue(lift.begin(start, "a", ax, ay));
+        assertTrue(lift.move(0, start.boundsOf("b").height() * 0.8f));
+        lift.shiftSibling("b", bx, by);
+        assertEquals(start.boundsOf("b").left, bx.target, 0.01);
+        assertTrue(by.target < start.boundsOf("b").top);
+        assertTrue(lift.finish(session, layout(), true));
+        assertEquals(Arrays.asList("b", "a", "c"), session.order());
+    }
+
+    @Test public void verticalMainAndFullHeightPanesCanDragUpwardWithinTopHandleTravel() {
+        float lw = 2400f, lh = 1080f, ld = 3f;
+        for (float frac : new float[]{HyperRibbonSession.VERTICAL_MAIN, HyperRibbonSession.PRESET_FULL}) {
+            // Centered middle pane (b) drags upward within its available top-handle travel to swap with a
+            HyperRibbonSession midSession = new HyperRibbonSession();
+            midSession.sync(Arrays.asList("a", "b", "c"), true, false, true);
+            midSession.setWindowWidth("a", frac);
+            midSession.setWindowWidth("b", frac);
+            midSession.setWindowWidth("c", frac);
+            midSession.focus("b");
+            midSession.scrollToReveal("b", lw, lh, ld, false);
+            HyperRibbonSession.LayoutSnapshot midSnap = midSession.layout(lw, lh, ld, false);
+            StageLayout.Bounds b = midSnap.boundsOf("b");
+            float dotsCenterY = b.top + 12f * ld;
+            float usableUpTravel = dotsCenterY - 4f; // stays strictly inside the top screen edge
+            HyperRibbonLift midLift = new HyperRibbonLift();
+            assertTrue(midLift.begin(midSnap, "b", new StageMotion(b.left), new StageMotion(b.top)));
+            assertTrue("frac=" + frac + " must cross upper slot within " + usableUpTravel + "px",
+                    midLift.move(0, -usableUpTravel));
+            assertTrue(midLift.finish(midSession, midSession.layout(lw, lh, ld, false), true));
+            assertEquals(Arrays.asList("b", "a", "c"), midSession.order());
+
+            // Trailing last pane (c) pinned to bottom drags upward to swap with b
+            HyperRibbonSession tailSession = new HyperRibbonSession();
+            tailSession.sync(Arrays.asList("a", "b", "c"), true, false, true);
+            tailSession.setWindowWidth("a", frac);
+            tailSession.setWindowWidth("b", frac);
+            tailSession.setWindowWidth("c", frac);
+            tailSession.focus("c");
+            tailSession.scrollToReveal("c", lw, lh, ld, false);
+            HyperRibbonSession.LayoutSnapshot tailSnap = tailSession.layout(lw, lh, ld, false);
+            StageLayout.Bounds c = tailSnap.boundsOf("c");
+            float tailUpTravel = (c.top + 12f * ld) - 4f;
+            HyperRibbonLift tailLift = new HyperRibbonLift();
+            assertTrue(tailLift.begin(tailSnap, "c", new StageMotion(c.left), new StageMotion(c.top)));
+            assertTrue("tail frac=" + frac + " must cross upper slot within " + tailUpTravel + "px",
+                    tailLift.move(0, -tailUpTravel));
+            assertTrue(tailLift.finish(tailSession, tailSession.layout(lw, lh, ld, false), true));
+            assertEquals(Arrays.asList("a", "c", "b"), tailSession.order());
+        }
+    }
 }

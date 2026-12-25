@@ -28,6 +28,8 @@ final class HyperFloatingDots extends View {
     private final int touchSlop;
     private final WindowHandleRenderer handleRenderer = new WindowHandleRenderer();
     private boolean focusedStyle = true;
+    private boolean verticalDrag;
+    private String appName = "";
     private boolean pressed;
     private float downRawX, downRawY;
     private boolean tracking, lifting;
@@ -41,8 +43,19 @@ final class HyperFloatingDots extends View {
     }
 
     void name(String appName) {
-        setContentDescription("窗口操作：" + appName);
-        setTooltipText(appName + " · 轻点打开窗口菜单，左右拖动换位");
+        this.appName = appName == null ? "" : appName;
+        setContentDescription("窗口操作：" + this.appName);
+        updateTooltip();
+    }
+
+    void setVerticalDrag(boolean vertical) {
+        if (verticalDrag == vertical) return;
+        verticalDrag = vertical;
+        updateTooltip();
+    }
+
+    private void updateTooltip() {
+        setTooltipText(appName + (verticalDrag ? " · 轻点打开窗口菜单，上下拖动换位" : " · 轻点打开窗口菜单，左右拖动换位"));
     }
 
     void setFocusedStyle(boolean focused) {
@@ -111,7 +124,8 @@ final class HyperFloatingDots extends View {
         float dx = event.getRawX() - downRawX;
         float dy = event.getRawY() - downRawY;
         if (!lifting && Math.max(Math.abs(dx), Math.abs(dy)) > touchSlop) {
-            if (Math.abs(dx) <= Math.abs(dy) || !actions.onLiftStart()) {
+            boolean wrongAxis = verticalDrag ? Math.abs(dy) <= Math.abs(dx) : Math.abs(dx) <= Math.abs(dy);
+            if (wrongAxis || !actions.onLiftStart()) {
                 tracking = false;
                 if (pressed) {
                     pressed = false;
