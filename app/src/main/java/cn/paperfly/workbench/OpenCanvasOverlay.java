@@ -3,6 +3,7 @@ package cn.paperfly.workbench;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.text.TextUtils;
@@ -16,17 +17,16 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import java.util.Collections;
-import java.util.List;
+import java.util.Arrays;
 import java.util.function.Consumer;
 
 /**
- * Interactive overlay for authentic ColorOS 17 Open Canvas (全景虚拟屏):
+ * Interactive overlay for Open Canvas (全景虚拟屏):
  * - Clean live peeking edges (subtle 1dp rim only — no dark scrim covering live app content);
- * - Up to 2 simultaneous slim DividerHandles (vertical & horizontal) matching OPPO's 2-app,
- *   3-column, 2+1 T-stack, 2D 2+1, and 3-full layouts, including seam dividers on expanded windows;
- * - Top-center bare three-dot GrabberPill on each visible window (crisp neutral dots with focus
- *   opacity hierarchy; tap for menu, drag to float & swap slots);
+ * - Interactive "+" placeholder cards for unoccupied slots in the 3-slot panoramic skeleton
+ *   (hero card when empty, peeking glass strips along edges, and full cards in Panoramic Overview);
+ * - Up to 2 simultaneous slim DividerHandles (vertical & horizontal) between live windows;
+ * - Top-center bare three-dot GrabberPill on each occupied visible window;
  * - Panoramic Overview header + per-window tap targets & close buttons;
  * - Visual slot replacement picker when adding a 4th app onto a full 3-app canvas.
  *
@@ -39,6 +39,7 @@ final class OpenCanvasOverlay extends FrameLayout {
 
     interface Actions {
         void openWindowMenu(String cardId, View anchor);
+        void onEmptySlotTap(int slot);
         void selectOverviewSlot(int slot);
         void closeSlot(String cardId);
         void exitOverview();
@@ -62,6 +63,7 @@ final class OpenCanvasOverlay extends FrameLayout {
     private final Paint dropFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dropBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
+    private final EmptySlotView[] emptySlots = new EmptySlotView[OpenCanvasSession.MAX_VISIBLE];
     private final GrabberPill[] grabbers = new GrabberPill[OpenCanvasSession.MAX_VISIBLE];
     private final FrameLayout[] overviewTargets = new FrameLayout[OpenCanvasSession.MAX_VISIBLE];
     private final TextView[] overviewLabels = new TextView[OpenCanvasSession.MAX_VISIBLE];
@@ -83,11 +85,11 @@ final class OpenCanvasOverlay extends FrameLayout {
     private final float[] liveRight = new float[OpenCanvasSession.MAX_VISIBLE];
     private final float[] liveBottom = new float[OpenCanvasSession.MAX_VISIBLE];
     private final OpenCanvasLayout.PeekEdge[] livePeek = new OpenCanvasLayout.PeekEdge[OpenCanvasSession.MAX_VISIBLE];
+    private final String[] slotCardIds = new String[OpenCanvasSession.MAX_VISIBLE];
+    private final String[] slotNames = new String[OpenCanvasSession.MAX_VISIBLE];
     private int liveCount = 0;
 
     private OpenCanvasLayout latestLayout;
-    private List<String> cardIds = Collections.emptyList();
-    private List<String> names = Collections.emptyList();
     private boolean active;
     private boolean overview;
     private boolean picking;
@@ -103,16 +105,21 @@ final class OpenCanvasOverlay extends FrameLayout {
             handle.invalidate();
         }
     }
+
     private int activeDividerIndex = -1;
     private int activeGrabberSlot = -1;
     private int dropTargetSlot = -1;
+    private int rootBackdropMode = 0;
     private String lastHintText;
     private Consumer<String> onPickSlot;
     private Runnable onCancelPick;
+    private final OnClickListener pickCancelClick = v -> cancelSlotPick(true);
+    private final OnClickListener overviewExitClick;
 
     OpenCanvasOverlay(Context context, Actions actions) {
         super(context);
         this.actions = actions;
+        this.overviewExitClick = v -> actions.exitOverview();
         this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setWillNotDraw(false);
         float d = getResources().getDisplayMetrics().density;
@@ -144,12 +151,16 @@ final class OpenCanvasOverlay extends FrameLayout {
             int slot = i;
             livePeek[i] = OpenCanvasLayout.PeekEdge.NONE;
 
+            EmptySlotView emptyCard = new EmptySlotView(context, slot);
+            emptySlots[i] = emptyCard;
+            addView(emptyCard, new LayoutParams(1, 1));
+
             FrameLayout overviewCard = new FrameLayout(context);
             overviewCard.setVisibility(GONE);
             overviewCard.setFocusable(true);
             overviewCard.setBackground(WorkbenchUi.touch(context, 0x00000000, 14));
             overviewCard.setOnClickListener(v -> {
-                if (overview && !picking && slot < cardIds.size()) {
+                if (overview && !picking && slot < liveCount && slotCardIds[slot] != null) {
                     actions.selectOverviewSlot(slot);
                 }
             });
@@ -174,8 +185,8 @@ final class OpenCanvasOverlay extends FrameLayout {
             closeBtn.setElevation(dp(6));
             closeBtn.setContentDescription("关闭此窗口");
             closeBtn.setOnClickListener(v -> {
-                if (overview && !picking && slot < cardIds.size()) {
-                    actions.closeSlot(cardIds.get(slot));
+                if (overview && !picking && slot < liveCount && slotCardIds[slot] != null) {
+                    actions.closeSlot(slotCardIds[slot]);
                 }
             });
             LayoutParams closeLp = new LayoutParams(dp(28), dp(28), Gravity.TOP | Gravity.END);
@@ -202,8 +213,8 @@ final class OpenCanvasOverlay extends FrameLayout {
             badge.setElevation(dp(6));
             pickCard.addView(badge, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER));
             pickCard.setOnClickListener(v -> {
-                if (!picking || slot >= cardIds.size()) return;
-                String chosen = cardIds.get(slot);
+                if (!picking || slot >= liveCount || slotCardIds[slot] == null) return;
+                String chosen = slotCardIds[slot];
                 Consumer<String> callback = onPickSlot;
                 cancelSlotPick(false);
                 if (callback != null) callback.accept(chosen);
@@ -359,6 +370,7 @@ final class OpenCanvasOverlay extends FrameLayout {
         dropTargetSlot = -1;
         for (DividerHandle h : dividerHandles) h.cancel();
         for (GrabberPill p : grabbers) p.cancel();
+        for (EmptySlotView e : emptySlots) e.cancel();
         updateHint(null);
         invalidate();
     }
@@ -391,32 +403,43 @@ final class OpenCanvasOverlay extends FrameLayout {
         overview = false;
         liveCount = 0;
         latestLayout = null;
+        Arrays.fill(slotCardIds, null);
+        Arrays.fill(slotNames, null);
         cancelInteractions();
         if (picking) cancelSlotPick(false);
+        rootBackdropMode = 0;
         setOnClickListener(null);
         setClickable(false);
         setVisibility(GONE);
     }
 
     void render(OpenCanvasLayout layout, int count, float[] lefts, float[] tops, float[] rights, float[] bottoms,
-                OpenCanvasLayout.PeekEdge[] peeks, List<String> cardIds, List<String> names,
+                OpenCanvasLayout.PeekEdge[] peeks, String[] cardIds, String[] names,
                 int focusedSlot, boolean overview, String layoutSummary, boolean settled) {
         this.active = true;
         this.latestLayout = layout;
         this.liveCount = Math.max(0, Math.min(OpenCanvasSession.MAX_VISIBLE, count));
-        for (int i = 0; i < this.liveCount; i++) {
-            liveLeft[i] = lefts[i];
-            liveTop[i] = tops[i];
-            liveRight[i] = rights[i];
-            liveBottom[i] = bottoms[i];
-            livePeek[i] = peeks[i] == null ? OpenCanvasLayout.PeekEdge.NONE : peeks[i];
+        int occupiedCount = 0;
+        for (int i = 0; i < OpenCanvasSession.MAX_VISIBLE; i++) {
+            if (i < this.liveCount) {
+                liveLeft[i] = lefts[i];
+                liveTop[i] = tops[i];
+                liveRight[i] = rights[i];
+                liveBottom[i] = bottoms[i];
+                livePeek[i] = peeks[i] == null ? OpenCanvasLayout.PeekEdge.NONE : peeks[i];
+                slotCardIds[i] = cardIds != null && i < cardIds.length ? cardIds[i] : null;
+                slotNames[i] = names != null && i < names.length ? names[i] : null;
+                if (slotCardIds[i] != null) occupiedCount++;
+            } else {
+                livePeek[i] = OpenCanvasLayout.PeekEdge.NONE;
+                slotCardIds[i] = null;
+                slotNames[i] = null;
+            }
         }
-        this.cardIds = cardIds;
-        this.names = names;
         this.focusedSlot = focusedSlot;
-        this.overview = overview;
+        this.overview = overview && occupiedCount > 0;
         this.settled = settled;
-        if (picking && liveCount == 0) cancelSlotPick(false);
+        if (picking && occupiedCount == 0) cancelSlotPick(false);
         if (layoutSummary != null && !layoutSummary.contentEquals(overviewSubtitle.getText())) {
             overviewSubtitle.setText(layoutSummary);
         }
@@ -425,11 +448,14 @@ final class OpenCanvasOverlay extends FrameLayout {
     }
 
     private void updateRootBackdropClick() {
-        if (picking) {
-            setOnClickListener(v -> cancelSlotPick(true));
+        int nextMode = picking ? 2 : (active && overview ? 1 : 0);
+        if (nextMode == rootBackdropMode) return;
+        rootBackdropMode = nextMode;
+        if (nextMode == 2) {
+            setOnClickListener(pickCancelClick);
             setClickable(true);
-        } else if (active && overview) {
-            setOnClickListener(v -> actions.exitOverview());
+        } else if (nextMode == 1) {
+            setOnClickListener(overviewExitClick);
             setClickable(true);
         } else {
             // CRITICAL: setOnClickListener(null) sets clickable=true internally on Android!
@@ -444,15 +470,27 @@ final class OpenCanvasOverlay extends FrameLayout {
         if (getVisibility() != rootVis) setVisibility(rootVis);
         if (rootVis != VISIBLE) return;
 
-        int ohVis = overview && !picking ? VISIBLE : GONE;
+        int occupiedCount = 0;
+        for (int i = 0; i < liveCount; i++) {
+            if (slotCardIds[i] != null) occupiedCount++;
+        }
+
+        int ohVis = overview && !picking && occupiedCount > 0 ? VISIBLE : GONE;
         if (overviewHeader.getVisibility() != ohVis) overviewHeader.setVisibility(ohVis);
         int phVis = picking ? VISIBLE : GONE;
         if (pickHeader.getVisibility() != phVis) pickHeader.setVisibility(phVis);
 
+        int sw = getWidth() > 0 ? getWidth() : (latestLayout != null ? latestLayout.sceneWidth() : 0);
+        int sh = getHeight() > 0 ? getHeight() : (latestLayout != null ? latestLayout.sceneHeight() : 0);
         int barW = dp(64), topInset = dp(2);
+        float minEmptyPx = dp(10);
         boolean busyDragging = isDividerDragging();
+
         for (int i = 0; i < OpenCanvasSession.MAX_VISIBLE; i++) {
-            boolean hasSlot = i < liveCount && i < cardIds.size();
+            boolean hasSlot = i < liveCount;
+            String cardId = hasSlot ? slotCardIds[i] : null;
+            boolean occupied = hasSlot && cardId != null;
+            boolean emptySlot = hasSlot && cardId == null;
             boolean isPeek = hasSlot && livePeek[i] != OpenCanvasLayout.PeekEdge.NONE;
             float l = hasSlot ? liveLeft[i] : 0f;
             float t = hasSlot ? liveTop[i] : 0f;
@@ -460,12 +498,39 @@ final class OpenCanvasOverlay extends FrameLayout {
             float b = hasSlot ? liveBottom[i] : 0f;
             float w = Math.max(0f, r - l);
             float h = Math.max(0f, b - t);
-            boolean onScreen = w > 1f && h > 1f && r > 1f && l < getWidth() - 1f && b > 1f && t < getHeight() - 1f;
-            String name = i < names.size() ? names.get(i) : "此窗口";
+            boolean onScreen = w > 1f && h > 1f && r > 1f && l < sw - 1f && b > 1f && t < sh - 1f;
+            String name = hasSlot && slotNames[i] != null ? slotNames[i] : "此窗口";
+
+            EmptySlotView emptyView = emptySlots[i];
+            float vl = sw > 0 ? Math.max(0f, Math.min(sw, l)) : l;
+            float vt = sh > 0 ? Math.max(0f, Math.min(sh, t)) : t;
+            float vr = sw > 0 ? Math.max(vl, Math.min(sw, r)) : r;
+            float vb = sh > 0 ? Math.max(vt, Math.min(sh, b)) : b;
+            float vw = vr - vl;
+            float vh = vb - vt;
+            boolean showEmpty = emptySlot && !picking && (!overview || settled)
+                    && vw >= minEmptyPx && vh >= minEmptyPx;
+            int eVis = showEmpty ? VISIBLE : GONE;
+            if (emptyView.getVisibility() != eVis) emptyView.setVisibility(eVis);
+            if (showEmpty) {
+                int cw = Math.max(1, Math.round(vw));
+                int ch = Math.max(1, Math.round(vh));
+                LayoutParams lp = (LayoutParams) emptyView.getLayoutParams();
+                if (lp.width != cw || lp.height != ch) {
+                    lp.width = cw;
+                    lp.height = ch;
+                    emptyView.setLayoutParams(lp);
+                }
+                if (Math.abs(emptyView.getTranslationX() - vl) > 0.25f) emptyView.setTranslationX(vl);
+                if (Math.abs(emptyView.getTranslationY() - vt) > 0.25f) emptyView.setTranslationY(vt);
+                int nextMode = overview ? EmptySlotView.MODE_OVERVIEW
+                        : (!isPeek ? EmptySlotView.MODE_HERO : EmptySlotView.MODE_PEEK);
+                emptyView.configure(nextMode, livePeek[i], occupiedCount == 0);
+            }
 
             GrabberPill pill = grabbers[i];
             boolean isThisGrabberDragging = activeGrabberSlot == i;
-            boolean showGrabber = hasSlot && !overview && !picking && !busyDragging
+            boolean showGrabber = occupied && !overview && !picking && !busyDragging
                     && (isThisGrabberDragging || (!isPeek && onScreen && settled && activeGrabberSlot < 0));
             int gVis = showGrabber ? VISIBLE : GONE;
             if (pill.getVisibility() != gVis) pill.setVisibility(gVis);
@@ -483,7 +548,7 @@ final class OpenCanvasOverlay extends FrameLayout {
             }
 
             FrameLayout overviewCard = overviewTargets[i];
-            boolean showOverviewCard = hasSlot && overview && !picking && settled;
+            boolean showOverviewCard = occupied && overview && !picking && settled;
             int oVis = showOverviewCard ? VISIBLE : GONE;
             if (overviewCard.getVisibility() != oVis) overviewCard.setVisibility(oVis);
             if (showOverviewCard) {
@@ -500,11 +565,11 @@ final class OpenCanvasOverlay extends FrameLayout {
                     overviewLabels[i].setText(name);
                     overviewCard.setContentDescription("进入 " + name);
                 }
-                overviewCloseButtons[i].setVisibility(liveCount > 1 ? VISIBLE : GONE);
+                overviewCloseButtons[i].setVisibility(occupiedCount >= 1 ? VISIBLE : GONE);
             }
 
             FrameLayout pickCard = pickTargets[i];
-            boolean showPickCard = hasSlot && picking;
+            boolean showPickCard = occupied && picking;
             int pVis = showPickCard ? VISIBLE : GONE;
             if (pickCard.getVisibility() != pVis) pickCard.setVisibility(pVis);
             if (showPickCard) {
@@ -560,6 +625,12 @@ final class OpenCanvasOverlay extends FrameLayout {
         if (!active || getVisibility() != VISIBLE) return false;
         if (picking || overview || isDividerDragging() || isGrabberDragging()) return true;
         int[] loc = new int[2];
+        for (EmptySlotView empty : emptySlots) {
+            if (!empty.isShown()) continue;
+            empty.getLocationOnScreen(loc);
+            if (rawX >= loc[0] && rawX < loc[0] + empty.getWidth()
+                    && rawY >= loc[1] && rawY < loc[1] + empty.getHeight()) return true;
+        }
         for (GrabberPill pill : grabbers) {
             if (!pill.isShown()) continue;
             pill.getLocationOnScreen(loc);
@@ -575,6 +646,13 @@ final class OpenCanvasOverlay extends FrameLayout {
         return false;
     }
 
+    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (active && w > 0 && h > 0) {
+            layoutChildren();
+        }
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         if (!active || liveCount == 0) return;
         float d = getResources().getDisplayMetrics().density;
@@ -584,6 +662,7 @@ final class OpenCanvasOverlay extends FrameLayout {
             canvas.drawRect(0f, 0f, getWidth(), getHeight(), pickScrimPaint);
             float inset = 1.5f * d;
             for (int i = 0; i < liveCount; i++) {
+                if (slotCardIds[i] == null) continue;
                 canvas.drawRoundRect(liveLeft[i] + inset, liveTop[i] + inset,
                         liveRight[i] - inset, liveBottom[i] - inset, radius, radius, pickBorderPaint);
             }
@@ -593,6 +672,7 @@ final class OpenCanvasOverlay extends FrameLayout {
         if (overview) {
             float inset = 1.2f * d;
             for (int i = 0; i < liveCount; i++) {
+                if (slotCardIds[i] == null) continue;
                 Paint stroke = i == focusedSlot ? overviewFocusPaint : overviewIdlePaint;
                 canvas.drawRoundRect(liveLeft[i] + inset, liveTop[i] + inset,
                         liveRight[i] - inset, liveBottom[i] - inset, radius, radius, stroke);
@@ -612,10 +692,10 @@ final class OpenCanvasOverlay extends FrameLayout {
             }
         }
 
-        // Authentic OPPO look: peeking windows stay crisp & unobstructed — subtle 1dp rim only.
+        // Peeking live windows stay crisp & unobstructed — subtle 1dp rim only.
         int sw = getWidth(), sh = getHeight();
         for (int i = 0; i < liveCount; i++) {
-            if (livePeek[i] == OpenCanvasLayout.PeekEdge.NONE) continue;
+            if (slotCardIds[i] == null || livePeek[i] == OpenCanvasLayout.PeekEdge.NONE) continue;
             float vl = Math.max(0f, Math.min(sw, liveLeft[i]));
             float vt = Math.max(0f, Math.min(sh, liveTop[i]));
             float vr = Math.max(vl, Math.min(sw, liveRight[i]));
@@ -623,6 +703,210 @@ final class OpenCanvasOverlay extends FrameLayout {
             if (vr - vl < 4f * d || vb - vt < 4f * d) continue;
             canvas.drawRoundRect(vl + 0.5f * d, vt + 0.5f * d, vr - 0.5f * d, vb - 0.5f * d,
                     radius, radius, peekBorderPaint);
+        }
+    }
+
+    /**
+     * Lightweight, zero-allocation glass "+" card rendered inside unoccupied panoramic slots.
+     * Adapts automatically to Hero (0-app focused main), Peeking edge strip, and Overview tile.
+     */
+    private final class EmptySlotView extends View {
+        static final int MODE_PEEK = 0;
+        static final int MODE_HERO = 1;
+        static final int MODE_OVERVIEW = 2;
+
+        private final int slot;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint badgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint plusPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint subtitlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint.FontMetrics fontMetrics = new Paint.FontMetrics();
+        private final DashPathEffect dashEffect;
+        private int mode = MODE_PEEK;
+        private OpenCanvasLayout.PeekEdge peekEdge = OpenCanvasLayout.PeekEdge.NONE;
+        private boolean allEmpty;
+        private boolean pressed;
+
+        EmptySlotView(Context context, int slot) {
+            super(context);
+            this.slot = slot;
+            float d = getResources().getDisplayMetrics().density;
+            setFocusable(true);
+            setClickable(true);
+            setVisibility(GONE);
+            setContentDescription("添加应用到此全景格位");
+
+            fillPaint.setStyle(Paint.Style.FILL);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeWidth(1.2f * d);
+            dashEffect = new DashPathEffect(new float[]{6f * d, 4.5f * d}, 0f);
+            badgePaint.setStyle(Paint.Style.FILL);
+            plusPaint.setStyle(Paint.Style.STROKE);
+            plusPaint.setStrokeCap(Paint.Cap.ROUND);
+            plusPaint.setColor(WorkbenchUi.INK);
+
+            titlePaint.setColor(WorkbenchUi.INK);
+            titlePaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            titlePaint.setTextAlign(Paint.Align.CENTER);
+
+            subtitlePaint.setColor(WorkbenchUi.MUTED);
+            subtitlePaint.setTextAlign(Paint.Align.CENTER);
+        }
+
+        void configure(int nextMode, OpenCanvasLayout.PeekEdge nextPeek, boolean nextAllEmpty) {
+            if (mode == nextMode && peekEdge == nextPeek && allEmpty == nextAllEmpty) return;
+            mode = nextMode;
+            peekEdge = nextPeek;
+            allEmpty = nextAllEmpty;
+            String edgeDesc = switch (nextPeek) {
+                case LEFT -> "左侧空位，轻点添加应用";
+                case RIGHT -> "右侧空位，轻点添加应用";
+                case TOP -> "顶部空位，轻点添加应用";
+                case BOTTOM -> "底部空位，轻点添加应用";
+                case NONE -> "轻点添加应用到全景虚拟屏";
+            };
+            setContentDescription(edgeDesc);
+            invalidate();
+        }
+
+        void cancel() {
+            if (pressed) {
+                pressed = false;
+                invalidate();
+            }
+        }
+
+        @Override public boolean performClick() {
+            super.performClick();
+            actions.onEmptySlotTap(slot);
+            return true;
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            if (!isEnabled() || picking || isDividerDragging() || isGrabberDragging()) return false;
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                pressed = true;
+                invalidate();
+                return true;
+            }
+            if (!pressed) return false;
+            if (action == MotionEvent.ACTION_MOVE) {
+                float x = event.getX(), y = event.getY();
+                boolean inside = x >= -touchSlop && x <= getWidth() + touchSlop
+                        && y >= -touchSlop && y <= getHeight() + touchSlop;
+                if (!inside) {
+                    pressed = false;
+                    invalidate();
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                boolean trigger = pressed && action == MotionEvent.ACTION_UP;
+                pressed = false;
+                invalidate();
+                if (trigger) {
+                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    performClick();
+                }
+                return true;
+            }
+            return super.onTouchEvent(event);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            if (w <= 1f || h <= 1f) return;
+            float d = getResources().getDisplayMetrics().density;
+            float radius = Math.min(16f * d, Math.min(w, h) * 0.42f);
+            float inset = 0.8f * d;
+            float bleed = mode == MODE_PEEK ? 20f * d : 0f;
+            float dl = peekEdge == OpenCanvasLayout.PeekEdge.LEFT ? -bleed : inset;
+            float dt = peekEdge == OpenCanvasLayout.PeekEdge.TOP ? -bleed : inset;
+            float dr = peekEdge == OpenCanvasLayout.PeekEdge.RIGHT ? w + bleed : w - inset;
+            float db = peekEdge == OpenCanvasLayout.PeekEdge.BOTTOM ? h + bleed : h - inset;
+
+            int bg = pressed ? 0xa6202630
+                    : mode == MODE_HERO ? 0x8614171d
+                    : mode == MODE_OVERVIEW ? 0x7c14171d
+                    : 0x6c14171d;
+            fillPaint.setColor(bg);
+            canvas.drawRoundRect(dl, dt, dr, db, radius, radius, fillPaint);
+
+            borderPaint.setColor(pressed ? 0x99f2f4f7 : mode == MODE_PEEK ? 0x42ffffff : 0x52ffffff);
+            borderPaint.setPathEffect(mode == MODE_PEEK ? null : dashEffect);
+            canvas.drawRoundRect(dl, dt, dr, db, radius, radius, borderPaint);
+
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+
+            if (mode == MODE_HERO) {
+                float badgeR = Math.min(28f * d, Math.min(w, h) * 0.14f);
+                float badgeCy = cy - 18f * d;
+                badgePaint.setColor(pressed ? 0x42ffffff : 0x24ffffff);
+                canvas.drawCircle(cx, badgeCy, badgeR, badgePaint);
+                drawPlus(canvas, cx, badgeCy, badgeR * 0.42f, 2.2f * d);
+
+                titlePaint.setTextSize(15f * d);
+                float titleY = badgeCy + badgeR + 24f * d;
+                canvas.drawText("添加应用", cx, titleY, titlePaint);
+
+                if (w >= 210f * d) {
+                    subtitlePaint.setTextSize(12f * d);
+                    canvas.drawText("全景虚拟屏最多 3 个窗口，轻点加号添入", cx, titleY + 20f * d, subtitlePaint);
+                }
+                return;
+            }
+
+            if (mode == MODE_OVERVIEW) {
+                boolean showText = h >= 72f * d && w >= 88f * d;
+                float badgeR = Math.min(20f * d, Math.min(w, h) * 0.24f);
+                float badgeCy = showText ? cy - 10f * d : cy;
+                badgePaint.setColor(pressed ? 0x42ffffff : 0x24ffffff);
+                canvas.drawCircle(cx, badgeCy, badgeR, badgePaint);
+                drawPlus(canvas, cx, badgeCy, badgeR * 0.45f, 2f * d);
+                if (showText) {
+                    titlePaint.setTextSize(12f * d);
+                    canvas.drawText("添加应用", cx, badgeCy + badgeR + 18f * d, titlePaint);
+                }
+                return;
+            }
+
+            // MODE_PEEK: crisp "+" centered cleanly inside the visible edge slice.
+            boolean showInlineLabel = w >= 124f * d && h >= 34f * d;
+            if (showInlineLabel) {
+                titlePaint.setTextSize(12.5f * d);
+                String label = "添加应用";
+                float textW = titlePaint.measureText(label);
+                float plusArm = 5.5f * d;
+                float gapPx = 7f * d;
+                float totalW = plusArm * 2f + gapPx + textW;
+                float plusCx = cx - totalW * 0.5f + plusArm;
+                drawPlus(canvas, plusCx, cy, plusArm, 1.9f * d);
+                titlePaint.getFontMetrics(fontMetrics);
+                float baseline = cy - (fontMetrics.ascent + fontMetrics.descent) * 0.5f;
+                titlePaint.setTextAlign(Paint.Align.LEFT);
+                canvas.drawText(label, plusCx + plusArm + gapPx, baseline, titlePaint);
+                titlePaint.setTextAlign(Paint.Align.CENTER);
+            } else {
+                float minSide = Math.min(w, h);
+                float badgeR = Math.min(15f * d, minSide * 0.36f);
+                if (badgeR >= 8f * d) {
+                    badgePaint.setColor(pressed ? 0x3cffffff : 0x1effffff);
+                    canvas.drawCircle(cx, cy, badgeR, badgePaint);
+                }
+                float arm = Math.max(4.5f * d, Math.min(8f * d, minSide * 0.20f));
+                drawPlus(canvas, cx, cy, arm, 1.9f * d);
+            }
+        }
+
+        private void drawPlus(Canvas canvas, float cx, float cy, float arm, float strokeWidth) {
+            plusPaint.setStrokeWidth(strokeWidth);
+            canvas.drawLine(cx - arm, cy, cx + arm, cy, plusPaint);
+            canvas.drawLine(cx, cy - arm, cx, cy + arm, plusPaint);
         }
     }
 
@@ -643,6 +927,7 @@ final class OpenCanvasOverlay extends FrameLayout {
             if (movePosted) removeCallbacks(drawLatestMove);
             movePosted = false;
         }
+
         boolean verticalBar = true;
         boolean highlighted;
         private boolean pressed;
@@ -789,13 +1074,13 @@ final class OpenCanvasOverlay extends FrameLayout {
 
         @Override public boolean performClick() {
             super.performClick();
-            if (slot < cardIds.size()) actions.openWindowMenu(cardIds.get(slot), this);
+            if (slot < liveCount && slotCardIds[slot] != null) actions.openWindowMenu(slotCardIds[slot], this);
             return true;
         }
 
         @SuppressLint("ClickableViewAccessibility")
         @Override public boolean onTouchEvent(MotionEvent event) {
-            if (overview || picking || slot >= cardIds.size()) return false;
+            if (overview || picking || slot >= liveCount || slotCardIds[slot] == null) return false;
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
                 pressed = true;
