@@ -25,6 +25,7 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Outline;
+import android.graphics.RectF;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -12832,7 +12833,7 @@ public final class StageActivity extends Activity {
                     boolean primaryCard=slots.primaryCard(w.id);
                     boolean live=primaryCard||(!w.activityPaused&&w.ready&&w.display>0);
                     result.add(new OneStepModeController.RunningApp(
-                            w.component,w.packageName,cardName(w),w.userId,
+                            w.id,w.component,w.packageName,cardName(w),w.userId,
                             primaryCard,live,w.badge.icon.getDrawable()));
                 }
                 return result;
@@ -12890,25 +12891,27 @@ public final class StageActivity extends Activity {
     }
 
     private void launchOneStepApp(String component,int userId,int maxSideSlots){
-        if(ending||switchingDefinition||!oneStepMode()||component==null||component.isEmpty())return;
+        AppWindow target=oneStepLaunchTarget(component,userId,maxSideSlots);
+        if(target!=null)select(target);
+    }
+
+    private AppWindow oneStepLaunchTarget(String component,int userId,int maxSideSlots){
+        if(ending||switchingDefinition||!oneStepMode()||component==null||component.isEmpty())return null;
         cancelOneStepReplacement();
         AppTarget requested=new AppTarget(component,userId);
         for(AppWindow w:windows){
             if(w.userId==userId&&w.packageName.equals(requested.packageName)){
-                if(!w.removed&&!w.closing)select(w);
-                return;
+                return !w.removed&&!w.closing?w:null;
             }
         }
         AppWindow previous=primary();
-        if(slots.size()<=maxSideSlots||previous==null){
-            addApp(component,userId,null);
-            return;
-        }
-        // Keep the original card in place until the new display actually opens.
+        boolean replace=previous!=null&&slots.size()>maxSideSlots;
         AppWindow incoming=addTarget(requested);
-        if(incoming==null)return;
-        oneStepReplacement=new OneStepReplacement(previous.id,slots.card(previous.id),incoming.id);
-        select(incoming);
+        // Keep the original card in place until the new display actually opens.
+        if(incoming!=null&&replace){
+            oneStepReplacement=new OneStepReplacement(previous.id,slots.card(previous.id),incoming.id);
+        }
+        return incoming;
     }
 
     private void cancelOneStepReplacement(){
@@ -13083,7 +13086,40 @@ public final class StageActivity extends Activity {
                 return out;
             }
 
+            private final RectF headerBounds=new RectF();
+
+            @Override public float transferHeaderBottom(RectF shelf){
+                return oneStepMode()&&oneStepController!=null?oneStepController.transferHeaderBottom(shelf):0f;
+            }
+
+            @Override public TransferPolicy.DropTarget openLauncherTarget(TransferPolicy.DropTarget icon){
+                if(!oneStepMode()||ending||paused||stopped||switchingDefinition||service==null
+                        ||icon.launcherComponent==null||!icon.launcherComponent.startsWith(icon.packageName+"/"))return null;
+                AppWindow w=oneStepLaunchTarget(icon.launcherComponent,icon.userId,oneStepController.sideSlotCount());
+                return w==null?null:buildDropTarget(w);
+            }
+
             @Override public TransferPolicy.DropTarget hitTest(float x,float y,String excludeSourceWindowId){
+                if(y>=0&&y<transferHeaderBottom(headerBounds)){
+                    OneStepHeaderView.LaunchApp app=oneStepController.transferAppAt(x,y,headerBounds);
+                    if(app==null)return null; // Controls, gaps and the add button never target a window beneath.
+                    RectF b=headerBounds;
+                    AppWindow w=app.instance>=0?byId(app.instance):null;
+                    if(app.runState==OneStepHeaderView.RunState.IDLE){
+                        // A non-representative member of a split card can also appear in the catalog.
+                        for(AppWindow candidate:windows){
+                            if(candidate.userId==app.userId&&app.packageName.equals(candidate.packageName)){
+                                w=candidate;
+                                break;
+                            }
+                        }
+                        if(w==null)return TransferPolicy.DropTarget.launcher(app.component,app.packageName,
+                                app.userId,app.label,b.left,b.top,b.right,b.bottom);
+                    }
+                    if(w==null||w.removed||w.closing||w.userId!=app.userId||!app.packageName.equals(w.packageName)
+                            ||w.windowId.equals(excludeSourceWindowId))return null;
+                    return buildDropTarget(w,b.left,b.top,b.right,b.bottom);
+                }
                 // A shelf drag has no source. Null denotes a picker (including hidden windows),
                 // while a physical drop must only hit windows actually present in the scene.
                 String exclude=excludeSourceWindowId==null?"":excludeSourceWindowId;

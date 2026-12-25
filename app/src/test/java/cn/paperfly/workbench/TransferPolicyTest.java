@@ -12,6 +12,37 @@ import static org.junit.Assert.*;
 
 public class TransferPolicyTest {
 
+    @Test public void headerLauncherBindsOnlyToARealWindowOfTheSameUserAndPackage() {
+        TransferPolicy.DropTarget icon = TransferPolicy.DropTarget.launcher(
+                "org.notes/.Main", "org.notes", 10, "笔记", 120, 6, 158, 40);
+        assertNull(icon.windowId);
+        assertEquals("org.notes/.Main", icon.launcherComponent);
+        assertFalse(icon.acceptsWindow(null));
+        assertFalse(icon.acceptsWindow(icon));
+        assertFalse(icon.acceptsWindow(new TransferPolicy.DropTarget(1, TransferPolicy.DropTarget.Kind.LIVE_WINDOW,
+                "main", "org.notes", 0, 4, "笔记", 0, 50, 400, 600)));
+        assertFalse(icon.acceptsWindow(new TransferPolicy.DropTarget(2, TransferPolicy.DropTarget.Kind.LIVE_WINDOW,
+                "other", "org.other", 10, 5, "其他", 0, 50, 400, 600)));
+        assertTrue(icon.acceptsWindow(new TransferPolicy.DropTarget(3, TransferPolicy.DropTarget.Kind.LAZY_RAIL,
+                "clone", "org.notes", 10, -1, "笔记", 0, 50, 400, 600)));
+    }
+
+    @Test public void headerLauncherOffersTargetActionsBeforeOpeningAWindow() {
+        TransferPolicy.DropTarget icon = TransferPolicy.DropTarget.launcher(
+                "org.notes/.Main", "org.notes", 10, "笔记", 120, 6, 158, 40);
+        TransferPayload text = new TransferPayload("id", TransferPayload.Kind.TEXT, "text/plain",
+                "hello", null, "hello", "org.source", "source");
+        List<TransferPolicy.ActionOption> options = TransferPolicy.buildMenuOptions(text, icon,
+                Collections.singletonList(new TransferPolicy.ResolvedReceiver(
+                        "org.notes", "org.notes.Receive", "保存", TransferPayload.ACTION_SEND)));
+        assertEquals(2, options.size());
+        assertEquals(TransferPolicy.ActionOption.Kind.PASTE_TEXT, options.get(0).kind);
+        assertEquals(TransferPolicy.ActionOption.Kind.LAUNCH_COMPONENT, options.get(1).kind);
+        assertEquals("org.notes.Receive", options.get(1).activityClass);
+        assertTrue(options.get(1).subtitle.contains("打开 笔记"));
+        assertEquals(10, options.get(1).userId);
+    }
+
     @Test public void payloadClassifiesTextSingleAndMultipleStreams() {
         TransferPayload text = new TransferPayload(
                 "t1", TransferPayload.Kind.TEXT, "text/plain", "hello world",

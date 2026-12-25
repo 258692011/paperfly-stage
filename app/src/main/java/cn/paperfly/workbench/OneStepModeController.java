@@ -37,6 +37,7 @@ final class OneStepModeController implements StageModeController {
     private static final int MAX_STRIP_APPS = 32;
 
     static final class RunningApp {
+        final int instance;
         final String component;
         final String packageName;
         final String label;
@@ -45,8 +46,9 @@ final class OneStepModeController implements StageModeController {
         final boolean live;
         final Drawable icon;
 
-        RunningApp(String component, String packageName, String label, int userId,
+        RunningApp(int instance, String component, String packageName, String label, int userId,
                 boolean primary, boolean live, Drawable icon) {
+            this.instance = instance;
             this.component = component;
             this.packageName = packageName;
             this.label = label;
@@ -288,6 +290,14 @@ final class OneStepModeController implements StageModeController {
         catalog.removeObserver(catalogObserver);
     }
 
+    float transferHeaderBottom(android.graphics.RectF shelf) {
+        return active ? headerView.transferHeaderBottom(shelf) : 0f;
+    }
+
+    OneStepHeaderView.LaunchApp transferAppAt(float x, float y, android.graphics.RectF bounds) {
+        return active ? headerView.transferAppAt(x, y, bounds) : null;
+    }
+
     boolean isOpen() {
         return active && openProgress > 0.25f;
     }
@@ -507,7 +517,7 @@ final class OneStepModeController implements StageModeController {
                             activity.getResources(), true);
                     if (lookup.state == AppCatalog.IconState.READY) icon = lookup.drawable;
                 }
-                items.add(new OneStepHeaderView.LaunchApp(key, r.component, r.packageName, r.label,
+                items.add(new OneStepHeaderView.LaunchApp(r.instance, key, r.component, r.packageName, r.label,
                         r.userId, state, icon));
             }
         }
@@ -552,7 +562,7 @@ final class OneStepModeController implements StageModeController {
         AppCatalog.IconLookup lookup = catalog.lookupIcon(entry.key, entry.component,
                 activity.getResources(), true);
         Drawable icon = lookup.state == AppCatalog.IconState.READY ? lookup.drawable : null;
-        return new OneStepHeaderView.LaunchApp(entry.key, entry.component, entry.packageName,
+        return new OneStepHeaderView.LaunchApp(-1, entry.key, entry.component, entry.packageName,
                 entry.name, entry.userId, OneStepHeaderView.RunState.IDLE, icon);
     }
 

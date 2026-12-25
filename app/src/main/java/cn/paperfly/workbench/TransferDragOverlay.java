@@ -14,6 +14,7 @@ import android.view.View;
  */
 final class TransferDragOverlay extends View {
     private final float density;
+    private final TransferSceneAdapter adapter;
     private final Paint targetFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint targetStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint grabFill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -45,8 +46,9 @@ final class TransferDragOverlay extends View {
     private Bitmap thumbnail;
     private TransferPolicy.DropTarget hoveredTarget;
 
-    TransferDragOverlay(Context context) {
+    TransferDragOverlay(Context context, TransferSceneAdapter adapter) {
         super(context);
+        this.adapter = adapter;
         this.density = context.getResources().getDisplayMetrics().density;
         setVisibility(GONE);
         setClickable(false);
@@ -109,6 +111,19 @@ final class TransferDragOverlay extends View {
             badgeText.setColor(0xFF0A141E);
         }
         if (active || showShelf) invalidate();
+    }
+
+    float headerBottom() {
+        return oneStepTheme ? adapter.transferHeaderBottom(shelfRect) : 0f;
+    }
+
+    boolean hitsShelf(float x, float y, int width) {
+        return headerBottom() > 0f ? shelfRect.contains(x, y) : TransferShelf.atEdge(x, y, width, density);
+    }
+
+    String dragHint(boolean fromShelf) {
+        if (headerBottom() > 0f) return fromShelf ? "拖到窗口或顶栏应用" : "拖到窗口、顶栏应用或暂存键";
+        return fromShelf ? "拖到目标窗口松手" : "拖到窗口或顶部暂存架";
     }
 
     void showShelfTarget(boolean visible) {
@@ -175,8 +190,13 @@ final class TransferDragOverlay extends View {
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        boolean deposit = showShelf && active && TransferShelf.atEdge(fingerX, fingerY, getWidth(), density);
-        if (showShelf) {
+        float header = headerBottom();
+        boolean deposit = showShelf && active && (header > 0f ? shelfRect.contains(fingerX, fingerY)
+                : TransferShelf.atEdge(fingerX, fingerY, getWidth(), density));
+        if (showShelf && header > 0f) {
+            if (deposit) canvas.drawRoundRect(shelfRect, dp(7), dp(7), targetFill);
+            canvas.drawRoundRect(shelfRect, dp(7), dp(7), targetStroke);
+        } else if (showShelf) {
             float cx = getWidth() * .5f;
             float halfWidth = Math.min(dp(76), getWidth() * .36f);
             shelfRect.set(cx - halfWidth, dp(3), cx + halfWidth, dp(44));
@@ -187,21 +207,25 @@ final class TransferDragOverlay extends View {
             float left = deposit ? cx : cx - paint.measureText(hint) * .5f;
             canvas.drawText(hint, left, shelfRect.centerY() - (paint.ascent() + paint.descent()) * .5f, paint);
         }
-        if (!active || deposit) return;
+        if (!active || (deposit && header <= 0f)) return;
         float rTarget = oneStepTheme ? dp(2f) : dp(18f);
         if (hasGrabHighlight && grabRect.width() > 4f && grabRect.height() > 4f) {
             float rGrab = oneStepTheme ? dp(4f) : dp(12f);
             canvas.drawRoundRect(grabRect, rGrab, rGrab, grabFill);
             canvas.drawRoundRect(grabRect, rGrab, rGrab, grabStroke);
         }
-        if (hoveredTarget != null) {
+        boolean onIcon = header > 0f && hoveredTarget != null && hoveredTarget.top < header;
+        String hint = deposit ? "松手暂存" : subLabel;
+        if (onIcon) hint = "松手传到 " + hoveredTarget.label;
+        if (hoveredTarget != null && !deposit) {
             float inset = dp(3f);
             targetRect.set(hoveredTarget.left + inset, hoveredTarget.top + inset,
                     hoveredTarget.right - inset, hoveredTarget.bottom - inset);
             if (targetRect.width() > 4f && targetRect.height() > 4f) {
                 canvas.drawRoundRect(targetRect, rTarget, rTarget, targetFill);
                 canvas.drawRoundRect(targetRect, rTarget, rTarget, targetStroke);
-
+            }
+            if (!onIcon && targetRect.width() > 4f && targetRect.height() > 4f) {
                 String tag = "松手传到 " + hoveredTarget.label;
                 float tagW = Math.min(targetRect.width() - dp(16f), textPaint.measureText(tag) + dp(22f));
                 float tagH = dp(30f);
@@ -221,13 +245,14 @@ final class TransferDragOverlay extends View {
         float thumbSize = hasThumb ? dp(36f) : 0f;
         float thumbGap = hasThumb ? dp(10f) : 0f;
         float titleW = textPaint.measureText(summary);
-        float subW = subLabel.isEmpty() ? 0f : subTextPaint.measureText(subLabel);
+        float subW = hint.isEmpty() ? 0f : subTextPaint.measureText(hint);
         float contentW = Math.min(dp(200f), Math.max(dp(72f), Math.max(titleW, subW)));
         float pillW = padH * 2f + thumbSize + thumbGap + contentW;
         float pillH = Math.max(dp(44f), padV * 2f + (hasThumb ? thumbSize : dp(30f)));
 
         float cx = Math.max(pillW * 0.5f + dp(8f), Math.min(getWidth() - pillW * 0.5f - dp(8f), fingerX));
-        float cy = Math.max(pillH * 0.5f + dp(showShelf ? 50f : 12f), fingerY - dp(48f));
+        float minTop = header > 0f ? header + dp(6f) : dp(showShelf ? 50f : 12f);
+        float cy = Math.max(pillH * 0.5f + minTop, fingerY - dp(48f));
         pillRect.set(cx - pillW * 0.5f, cy - pillH * 0.5f, cx + pillW * 0.5f, cy + pillH * 0.5f);
         float radius = dp(16f);
         canvas.drawRoundRect(pillRect, radius, radius, pillBg);
@@ -242,12 +267,12 @@ final class TransferDragOverlay extends View {
         }
         float maxTextW = pillRect.right - padH - textLeft;
         String clippedTitle = ellipsize(summary, textPaint, maxTextW);
-        if (subLabel.isEmpty()) {
+        if (hint.isEmpty()) {
             Paint.FontMetrics fm = textPaint.getFontMetrics();
             canvas.drawText(clippedTitle, textLeft, pillRect.centerY() - (fm.ascent + fm.descent) * 0.5f, textPaint);
         } else {
             canvas.drawText(clippedTitle, textLeft, pillRect.centerY() - dp(3f), textPaint);
-            String clippedSub = ellipsize(subLabel, subTextPaint, maxTextW);
+            String clippedSub = ellipsize(hint, subTextPaint, maxTextW);
             canvas.drawText(clippedSub, textLeft, pillRect.centerY() + dp(12f), subTextPaint);
         }
 

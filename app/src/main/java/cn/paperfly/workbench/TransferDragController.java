@@ -98,6 +98,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     private float pendingDropY;
     private int generation;
     private TransferDelivery delivery;
+    private boolean deliveringToLauncher;
     private Runnable shelfListener;
     private boolean destroyed;
 
@@ -111,7 +112,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         float grabDragSlop = ContentGrabPolicy.DRAG_RELEASE_SLOP_DP * density;
         this.grabDragSlopPxSq = grabDragSlop * grabDragSlop;
         this.catcher = new VirtualDisplayDragCatcher(hostActivity, this, cache);
-        this.overlay = new TransferDragOverlay(hostActivity);
+        this.overlay = new TransferDragOverlay(hostActivity, adapter);
         this.overlay.setTranslationZ(110f * density);
         this.scene.addView(this.overlay, new android.widget.FrameLayout.LayoutParams(-1, -1));
         this.actionMenu = new TransferActionMenu(scene);
@@ -581,7 +582,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                     return;
                 }
                 state = TransferPolicy.State.DRAGGING;
-                overlay.updateContent(payload.summary, "拖到窗口或顶部暂存架", 1, thumb);
+                overlay.updateContent(payload.summary, overlay.dragHint(false), 1, thumb);
             }
         }, error -> {
             if (destroyed || generation != myGen) return;
@@ -623,7 +624,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
             cancel();
             return action != MotionEvent.ACTION_DOWN;
         }
-        boolean toShelf = !fromShelf && TransferShelf.atEdge(x, y, scene.getWidth(), density);
+        boolean toShelf = !fromShelf && overlay.hitsShelf(x, y, scene.getWidth());
 
         // Hybrid Deep-Press GRAB_READY: drag away -> immediate cross-window drag; lift in place -> Selection Box!
         if (state == TransferPolicy.State.GRAB_READY) {
@@ -634,15 +635,15 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                     overlay.clearGrabHighlight();
                     if (activePayload != null) {
                         state = TransferPolicy.State.DRAGGING;
-                        overlay.updateContent(activePayload.summary, "拖到窗口或顶部暂存架",
+                        overlay.updateContent(activePayload.summary, overlay.dragHint(false),
                                 activePayload.itemCount(), activePreview);
                     } else if (grabbedImagePayload != null) {
                         activePayload = grabbedImagePayload;
                         activePreview = grabbedImageThumb;
                         state = TransferPolicy.State.DRAGGING;
-                        overlay.updateContent(activePayload.summary, "拖到窗口或顶部暂存架", 1, activePreview);
+                        overlay.updateContent(activePayload.summary, overlay.dragHint(false), 1, activePreview);
                     } else {
-                        enterImageCapturing("正在准备图片…", "拖到窗口或顶部暂存架", x, y, true);
+                        enterImageCapturing("正在准备图片…", overlay.dragHint(false), x, y, true);
                         if (state != TransferPolicy.State.CAPTURING) return true;
                     }
                     TransferPolicy.DropTarget hit = toShelf ? null : adapter.hitTest(x, y, armedWindowId);
@@ -671,7 +672,8 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                 if (y > 60f * density) approachedFromBelow = true;
                 boolean exited = srcBounds != null && TransferPolicy.hasExitedSourceBounds(
                         x, y, srcBounds.left, srcBounds.top, srcBounds.right, srcBounds.bottom, slopPx);
-                if (exited || (toShelf && approachedFromBelow)) {
+                if (exited || (toShelf && approachedFromBelow)
+                        || (y >= 0 && y < overlay.headerBottom() && adapter.hitTest(x, y, armedWindowId) != null)) {
                     engageCrossWindowCapture(x, y);
                     return true;
                 }
@@ -756,9 +758,9 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                                 activePreview = grabbedImageThumb;
                                 state = TransferPolicy.State.DRAGGING;
                                 overlay.showShelfTarget(true);
-                                overlay.show(sx, sy, activePayload.summary, "拖到窗口或顶部暂存架", 1, activePreview);
+                                overlay.show(sx, sy, activePayload.summary, overlay.dragHint(false), 1, activePreview);
                             } else {
-                                enterImageCapturing("正在截取图片…", "拖到窗口或顶部暂存架", sx, sy, true);
+                                enterImageCapturing("正在截取图片…", overlay.dragHint(false), sx, sy, true);
                             }
                         } else {
                             TransferPayload payload = makeTextPayload(selectedText, grabSourcePackage, grabSourceWindowId);
@@ -767,7 +769,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                             activePreview = null;
                             state = TransferPolicy.State.DRAGGING;
                             overlay.showShelfTarget(true);
-                            overlay.show(sx, sy, payload.summary, "拖到窗口或顶部暂存架", 1, null);
+                            overlay.show(sx, sy, payload.summary, overlay.dragHint(false), 1, null);
                         }
                     }
 
@@ -879,7 +881,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         state = TransferPolicy.State.CAPTURING;
         pendingDropTarget = null;
         String initialSummary = friendlyArmedSummary(armedMime);
-        overlay.show(x, y, initialSummary, "拖到窗口或顶部暂存架", 0, null);
+        overlay.show(x, y, initialSummary, overlay.dragHint(false), 0, null);
         overlay.showShelfTarget(true);
         overlay.update(x, y, adapter.hitTest(x, y, armedWindowId));
 
@@ -936,7 +938,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
             return;
         }
         state = TransferPolicy.State.DRAGGING;
-        overlay.updateContent(payload.summary, "拖到窗口或顶部暂存架", payload.itemCount(), preview);
+        overlay.updateContent(payload.summary, overlay.dragHint(false), payload.itemCount(), preview);
     }
 
     @Override public void onCaptureFailed(int displayId, String reason) {
@@ -1026,7 +1028,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                 actionMenu.dismiss(false);
                 state = TransferPolicy.State.DRAGGING;
                 activePayload = payload;
-                overlay.show(x - pos[0], y - pos[1], payload.summary, "拖到目标窗口松手",
+                overlay.show(x - pos[0], y - pos[1], payload.summary, overlay.dragHint(true),
                         payload.itemCount(), null);
             }
 
@@ -1082,6 +1084,16 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
             adapter.openSystemChooser(payload);
             return;
         }
+        if (target.kind == TransferPolicy.DropTarget.Kind.DOCK_APP) {
+            TransferPolicy.DropTarget window = adapter.openLauncherTarget(target);
+            if (!target.acceptsWindow(window)) {
+                resetToIdle();
+                adapter.showNotice("无法打开 " + target.label);
+                return;
+            }
+            target = window;
+            deliveringToLauncher = true;
+        }
         TransferDelivery request = new TransferDelivery(target);
         delivery = request;
         state = TransferPolicy.State.DELIVERING;
@@ -1109,7 +1121,10 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     void onWindowRemoved(int instance, String windowId) {
         if (windowId != null && windowId.equals(holdWindowId)) cancelHoldTracking();
         if (state == TransferPolicy.State.ACTION_MENU || state == TransferPolicy.State.SELECTION_BOX
-                || (windowId != null && (windowId.equals(armedWindowId) || windowId.equals(grabSourceWindowId)))
+                // A full One Step rail may release the old primary after the receiver opens.
+                // Once delivery owns the captured payload only the receiver must remain live.
+                || (!deliveringToLauncher && windowId != null
+                    && (windowId.equals(armedWindowId) || windowId.equals(grabSourceWindowId)))
                 || (delivery != null && delivery.target.instance == instance)
                 || (pendingDropTarget != null && pendingDropTarget.instance == instance)) cancel();
     }
@@ -1166,6 +1181,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         if (grabbedImagePayload != null && !grabbedImageRetained) {
             cache.discard(grabbedImagePayload.uris);
         }
+        deliveringToLauncher = false;
         fromShelf = retained = pendingShelf = pendingSystemShare = approachedFromBelow = false;
         grabbedImageRetained = false;
         shelf.deselect();

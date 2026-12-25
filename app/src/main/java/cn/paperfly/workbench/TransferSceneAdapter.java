@@ -24,6 +24,12 @@ interface TransferSceneAdapter {
     /** Collects all drop targets currently available in the active workspace mode (topmost last). */
     List<TransferPolicy.DropTarget> collectTargets(String excludeSourceWindowId);
 
+    /** Returns the bottom of an exposed transfer header and fills its shelf key, or zero. */
+    float transferHeaderBottom(RectF shelf);
+
+    /** Bind an unopened launcher icon to a real window only after an action was chosen. */
+    TransferPolicy.DropTarget openLauncherTarget(TransferPolicy.DropTarget icon);
+
     /** Hit-tests drop targets at scene coordinates (x, y). */
     TransferPolicy.DropTarget hitTest(float x, float y, String excludeSourceWindowId);
 

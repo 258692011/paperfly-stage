@@ -2,6 +2,8 @@ package cn.paperfly.workbench;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
@@ -30,6 +32,7 @@ final class OneStepHeaderView extends FrameLayout {
     enum RunState { IDLE, PRIMARY, SIDE_LIVE, SIDE_PAUSED }
 
     static final class LaunchApp {
+        final int instance;
         final String key;
         final String component;
         final String packageName;
@@ -38,8 +41,9 @@ final class OneStepHeaderView extends FrameLayout {
         final RunState runState;
         final Drawable icon;
 
-        LaunchApp(String key, String component, String packageName, String label, int userId,
+        LaunchApp(int instance, String key, String component, String packageName, String label, int userId,
                 RunState runState, Drawable icon) {
+            this.instance = instance;
             this.key = key;
             this.component = component;
             this.packageName = packageName;
@@ -80,6 +84,8 @@ final class OneStepHeaderView extends FrameLayout {
     private final FrameLayout trackShell;
     private final HorizontalScrollView appScroll;
     private final LinearLayout appStrip;
+    private final Rect dropRect = new Rect();
+    private final Rect viewport = new Rect();
 
     private final Map<String, ImageView> boundIcons = new HashMap<>();
     private final Map<String, Drawable> loadedIcons = new HashMap<>();
@@ -379,6 +385,40 @@ final class OneStepHeaderView extends FrameLayout {
                 && x >= getLeft() && x <= getRight() && y >= getTop() && y <= getBottom();
     }
 
+    // The header is a direct scene child. Map the real, scrolled child boxes, including
+    // the mirrored single-row and stacked two-row layouts, without querying screen coordinates.
+    float transferHeaderBottom(RectF shelf) {
+        if (!chromeInteractive || getVisibility() != VISIBLE || openProgress <= 0.25f
+                || getWidth() == 0 || getHeight() == 0) return 0f;
+        shelfKey.getDrawingRect(dropRect);
+        offsetDescendantRectToMyCoords(shelfKey, dropRect);
+        shelf.set(dropRect);
+        shelf.offset(getX(), getY());
+        return getY() + getHeight();
+    }
+
+    LaunchApp transferAppAt(float sceneX, float sceneY, RectF bounds) {
+        float x = sceneX - getX(), y = sceneY - getY();
+        appScroll.getDrawingRect(viewport);
+        offsetDescendantRectToMyCoords(appScroll, viewport);
+        if (x < viewport.left || x >= viewport.right || y < viewport.top || y >= viewport.bottom) return null;
+        appStrip.getDrawingRect(dropRect);
+        offsetDescendantRectToMyCoords(appStrip, dropRect);
+        int stripLeft = dropRect.left, stripTop = dropRect.top;
+        for (int i = 0; i < appStrip.getChildCount(); i++) {
+            View box = appStrip.getChildAt(i);
+            if (!(box.getTag() instanceof LaunchApp)) continue;
+            box.getHitRect(dropRect);
+            dropRect.offset(stripLeft, stripTop);
+            if (!dropRect.intersect(viewport) || x < dropRect.left || x >= dropRect.right
+                    || y < dropRect.top || y >= dropRect.bottom) continue;
+            bounds.set(dropRect);
+            bounds.offset(getX(), getY());
+            return (LaunchApp) box.getTag();
+        }
+        return null;
+    }
+
     void applyLayout(OneStepLayout layout) {
         if (layout == null) return;
         StageLayout.Bounds b = layout.headerBounds();
@@ -465,6 +505,7 @@ final class OneStepHeaderView extends FrameLayout {
             }
 
             FrameLayout box = new FrameLayout(c);
+            box.setTag(app);
             box.setContentDescription(describeApp(app));
             box.setTooltipText(app.label);
             if (app.runState == RunState.PRIMARY) {
