@@ -91,10 +91,18 @@ final class ContentGrabPolicy {
         final boolean editable;
         final boolean scrollable;
         final boolean fromPopupWindow;
+        final int childCount;
 
         NodeSnapshot(String text, String selectedText, String contentDesc, String className,
                      String viewId, RectInt bounds, boolean clickable, boolean longClickable,
                      boolean editable, boolean scrollable, boolean fromPopupWindow) {
+            this(text, selectedText, contentDesc, className, viewId, bounds,
+                    clickable, longClickable, editable, scrollable, fromPopupWindow, -1);
+        }
+
+        NodeSnapshot(String text, String selectedText, String contentDesc, String className,
+                     String viewId, RectInt bounds, boolean clickable, boolean longClickable,
+                     boolean editable, boolean scrollable, boolean fromPopupWindow, int childCount) {
             this.text = clean(text);
             this.selectedText = clean(selectedText);
             this.contentDesc = clean(contentDesc);
@@ -106,6 +114,7 @@ final class ContentGrabPolicy {
             this.editable = editable;
             this.scrollable = scrollable;
             this.fromPopupWindow = fromPopupWindow;
+            this.childCount = childCount;
         }
 
         boolean hasText() { return !text.isEmpty(); }
@@ -191,12 +200,39 @@ final class ContentGrabPolicy {
     };
     private static final String[] IMAGE_CLASSES = {
             "ImageView", "PhotoView", "SubsamplingScaleImageView", "SimpleDraweeView",
-            "DraweeView", "WxImageView", "MultiTouchImageView", "BigImageView", "Fresco"
+            "DraweeView", "WxImageView", "MultiTouchImageView", "BigImageView", "Fresco",
+            "PicView", "PictureView", "CoverView", "PosterView", "StickerView",
+            "GifView", "EmojiView", "NineGrid", "FeedPic", "MediaImage", "AsyncImage"
+    };
+    private static final String[] IMAGE_ID_HINTS = {
+            "pic", "photo", "image", "img", "cover", "poster", "thumb", "banner",
+            "media", "sticker", "gif", "nine_grid", "mblog_pic", "chatting_content_iv", "feed_pic"
+    };
+    private static final String[] NON_IMAGE_ID_HINTS = {
+            "video", "player", "voice", "audio", "close", "back", "arrow", "btn", "button",
+            "touch_outside", "scrim", "backdrop", "mask", "bg", "background", "empty",
+            "blank", "space", "divider", "placeholder", "decor", "root", "statusbar", "navigationbar"
+    };
+    private static final String[] NON_VISUAL_LEAF_CLASSES = {
+            "TextView", "EditText", "Button", "CheckBox", "Switch", "RadioButton",
+            "WebView", "RecyclerView", "ListView", "ScrollView", "NestedScrollView",
+            "ViewPager", "SeekBar", "ProgressBar", "Layout", "ViewGroup", "Space"
+    };
+    private static final String[] SCRIM_ID_HINTS = {
+            "touch_outside", "scrim", "backdrop", "dim_view", "dim_bg",
+            "sheet_mask", "mask_view", "overlay_bg", "design_bottom_sheet_scrim"
+    };
+    private static final String[] SCRIM_DESC_NOISE = {
+            "关闭工作表", "close sheet", "dismiss", "关闭弹窗", "收起",
+            "点击关闭", "点击空白处关闭", "navigate up", "转到上一层级", "折叠工作表"
     };
     private static final String[] GENERIC_CHINESE_ACTION_NOISE = {
             "返回", "更多", "关闭", "确定", "取消", "发送", "复制", "转发", "收藏", "删除",
             "多选", "引用", "搜一搜", "翻译", "提醒", "撤回", "听筒播放", "扬声器播放",
-            "语音", "表情", "更多功能", "切换到键盘", "切换到按住说话"
+            "语音", "表情", "更多功能", "切换到键盘", "切换到按住说话",
+            "分享", "保存", "保存图片", "保存原图", "识别图中二维码", "举报", "屏蔽",
+            "不感兴趣", "关闭工作表", "收起", "点赞", "评论", "投币", "赞", "复制链接", "查看原图",
+            "share", "save", "copy", "more", "close", "cancel"
     };
 
     private ContentGrabPolicy() {}
@@ -224,7 +260,7 @@ final class ContentGrabPolicy {
         }
 
         // 1. Find best text node directly under finger.
-        NodeSnapshot bestTextNode = findBestTextNode(mainHits);
+        NodeSnapshot bestTextNode = findBestTextNode(mainHits, canvasArea);
         String primaryText = "";
         RectInt textBounds = null;
         if (bestTextNode != null) {
@@ -234,9 +270,9 @@ final class ContentGrabPolicy {
         }
 
         // 2. Find best image node under finger (or inside immediate card container if finger hit a visual card).
-        NodeSnapshot bestImageNode = findBestImageNode(mainHits, canvasW, canvasH, displayDensity);
+        NodeSnapshot bestImageNode = findBestImageNode(mainHits, canvasW, canvasH, displayDensity, true);
         if (bestImageNode == null && containerNodes != null && !containerNodes.isEmpty()) {
-            bestImageNode = findBestImageNode(filterPreferredWindow(containerNodes), canvasW, canvasH, displayDensity);
+            bestImageNode = findBestImageNode(filterPreferredWindow(containerNodes), canvasW, canvasH, displayDensity, false);
         }
         RectInt imageBounds = bestImageNode == null ? null : bestImageNode.bounds.clampTo(canvasW, canvasH);
         if (imageBounds != null && (imageBounds.width() < MIN_IMAGE_EDGE_PX || imageBounds.height() < MIN_IMAGE_EDGE_PX)) {
@@ -247,7 +283,7 @@ final class ContentGrabPolicy {
         List<String> extraTexts = new ArrayList<>();
         if (containerNodes != null && !containerNodes.isEmpty()) {
             for (NodeSnapshot sibling : filterPreferredWindow(containerNodes)) {
-                if (sibling == bestTextNode || sibling == null) continue;
+                if (sibling == bestTextNode || sibling == null || isScrimOrBackdrop(sibling, canvasArea)) continue;
                 String candidate = sibling.hasText() ? sibling.text : sibling.contentDesc;
                 if (isMeaningfulText(candidate, sibling) && !candidate.equals(primaryText)) {
                     extraTexts.add(candidate);
@@ -377,35 +413,109 @@ final class ContentGrabPolicy {
         return node != null && isVideoOrGameClassName(node.className);
     }
 
+    static boolean isImageHint(String className, String viewId) {
+        if (isImageClass(className)) return true;
+        if (viewId == null || viewId.isEmpty() || hasNonImageIdHint(viewId)) return false;
+        String lower = viewId.toLowerCase(Locale.ROOT);
+        for (String hint : IMAGE_ID_HINTS) {
+            if (lower.contains(hint)) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasNonImageIdHint(String viewId) {
+        if (viewId == null || viewId.isEmpty()) return false;
+        String lower = viewId.toLowerCase(Locale.ROOT);
+        for (String bad : NON_IMAGE_ID_HINTS) {
+            if (lower.contains(bad)) return true;
+        }
+        return false;
+    }
+
     private static boolean isImageClass(String className) {
         if (className == null || className.isEmpty()) return false;
+        if (className.contains("ImageButton")) return false;
         for (String pattern : IMAGE_CLASSES) {
             if (className.contains(pattern)) return true;
         }
         return false;
     }
 
-    private static NodeSnapshot findBestTextNode(List<NodeSnapshot> hits) {
+    /** Matches explicit bottom-sheet / modal scrims and dismiss overlays regardless of size. */
+    private static boolean isExplicitScrim(NodeSnapshot node) {
+        if (node == null) return true;
+        String lowerId = node.viewId.toLowerCase(Locale.ROOT);
+        for (String hint : SCRIM_ID_HINTS) {
+            if (lowerId.contains(hint)) return true;
+        }
+        String lowerDesc = node.contentDesc.toLowerCase(Locale.ROOT);
+        if (!lowerDesc.isEmpty()) {
+            for (String noise : SCRIM_DESC_NOISE) {
+                if (noise.equals(lowerDesc)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isScrimOrBackdrop(NodeSnapshot node, long canvasArea) {
+        if (isExplicitScrim(node)) return true;
+        // Huge non-image container carrying only a short accessibility label (e.g. bottom-sheet dismiss backdrop).
+        if (!node.hasText() && node.hasContentDesc() && node.contentDesc.length() <= 16
+                && !isImageHint(node.className, node.viewId)
+                && canvasArea > 0 && node.bounds.area() >= canvasArea * 0.65) {
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean isNonVisualLeafClass(String className) {
+        if (className == null || className.isEmpty()) return false;
+        for (String pattern : NON_VISUAL_LEAF_CLASSES) {
+            if (className.contains(pattern)) return true;
+        }
+        return false;
+    }
+
+    private static NodeSnapshot findBestTextNode(List<NodeSnapshot> hits, long canvasArea) {
         // First pass: prefer explicit active text selection or real text() on deepest nodes.
         for (NodeSnapshot node : hits) {
-            if (node == null || isVoiceRecordControl(node)) continue;
+            if (node == null || isVoiceRecordControl(node) || isScrimOrBackdrop(node, canvasArea)) continue;
             if (node.hasSelectedText()) return node;
             if (node.hasText() && isMeaningfulText(node.text, node)) return node;
         }
-        // Second pass: fall back to rich contentDescription (common in WeChat/Xiaohongshu/Bilibili cards).
+        // Second pass: fall back to rich contentDescription (skipping scrims & huge container labels).
         for (NodeSnapshot node : hits) {
-            if (node == null || isVoiceRecordControl(node)) continue;
+            if (node == null || isVoiceRecordControl(node) || isScrimOrBackdrop(node, canvasArea)) continue;
+            if (canvasArea > 0 && node.bounds.area() >= canvasArea * 0.55 && node.contentDesc.length() <= 24) {
+                continue;
+            }
             if (node.hasContentDesc() && isMeaningfulText(node.contentDesc, node)) return node;
         }
         return null;
     }
 
-    private static NodeSnapshot findBestImageNode(List<NodeSnapshot> nodes, int canvasW, int canvasH, float density) {
+    private static NodeSnapshot findBestImageNode(List<NodeSnapshot> nodes, int canvasW, int canvasH,
+                                                  float density, boolean allowVisualLeafFallback) {
         long canvasArea = (long) canvasW * (long) canvasH;
         float d = density > 0f ? density : 3f;
         for (NodeSnapshot node : nodes) {
-            if (node == null || isVoiceRecordControl(node) || isVideoOrGameSurface(node)) continue;
+            // Only skip explicit scrims here so legitimate full-screen PhotoView/ImageView with
+            // short contentDescription like "图片"/"第1张" is never falsely excluded.
+            if (node == null || isVoiceRecordControl(node) || isVideoOrGameSurface(node)
+                    || isExplicitScrim(node)) continue;
             if (isCandidateImage(node, canvasArea, d)) {
+                return node;
+            }
+        }
+        if (!allowVisualLeafFallback) return null;
+        // Fallback for apps (e.g. Weibo / WeChat / Xiaohongshu) using obfuscated or custom Canvas photo views
+        // whose accessibility className is plain android.view.View instead of ImageView.
+        int limit = Math.min(3, nodes.size());
+        for (int i = 0; i < limit; i++) {
+            NodeSnapshot node = nodes.get(i);
+            if (node == null || isVoiceRecordControl(node) || isVideoOrGameSurface(node)
+                    || isScrimOrBackdrop(node, canvasArea)) continue;
+            if (isVisualMediaLeaf(node, canvasArea, d)) {
                 return node;
             }
         }
@@ -413,7 +523,7 @@ final class ContentGrabPolicy {
     }
 
     private static boolean isCandidateImage(NodeSnapshot node, long canvasArea, float density) {
-        if (!isImageClass(node.className)) return false;
+        if (!isImageHint(node.className, node.viewId)) return false;
         int w = node.bounds.width();
         int h = node.bounds.height();
         if (w < MIN_IMAGE_EDGE_PX || h < MIN_IMAGE_EDGE_PX) return false;
@@ -426,17 +536,43 @@ final class ContentGrabPolicy {
         return canvasArea <= 0 || node.bounds.area() <= canvasArea;
     }
 
+    private static boolean isVisualMediaLeaf(NodeSnapshot node, long canvasArea, float density) {
+        if (node.childCount != 0) return false;
+        if (node.editable || node.scrollable) return false;
+        if (!(node.clickable || node.longClickable)) return false;
+        if (hasNonImageIdHint(node.viewId)) return false;
+        if (isNonVisualLeafClass(node.className)) return false;
+        if (node.hasText() || isMeaningfulText(node.contentDesc, node)) return false;
+        int w = node.bounds.width();
+        int h = node.bounds.height();
+        if (w < MIN_IMAGE_EDGE_PX || h < MIN_IMAGE_EDGE_PX) return false;
+        float minEdgeDp = Math.min(w, h) / density;
+        float maxEdgeDp = Math.max(w, h) / density;
+        if (minEdgeDp < 72f || maxEdgeDp < 96f) return false;
+        if (canvasArea > 0) {
+            long area = node.bounds.area();
+            // Reject tiny decorations and full-screen clickable backgrounds (>85% requires explicit image hint).
+            if (area < canvasArea * 0.025 || area > canvasArea * 0.85) return false;
+        }
+        return true;
+    }
+
     private static boolean isMeaningfulText(String text, NodeSnapshot node) {
         if (text == null) return false;
         String trimmed = text.trim();
         if (trimmed.isEmpty()) return false;
         // Single punctuation or control character is not worth grabbing.
         if (trimmed.length() == 1 && !Character.isLetterOrDigit(trimmed.charAt(0))) return false;
-        // Filter out tiny chrome button labels like "返回", "发送", "更多", "复制" when the node is a plain button.
-        boolean isButtonLike = node != null && (node.className.contains("Button") || node.className.contains("ImageView"));
-        if (trimmed.length() <= 8) {
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        for (String scrim : SCRIM_DESC_NOISE) {
+            if (scrim.equals(lower)) return false;
+        }
+        // Filter out chrome/popup button labels like "返回", "发送", "分享", "关闭工作表".
+        boolean isButtonLike = node != null && (node.className.contains("Button")
+                || node.className.contains("ImageView") || node.fromPopupWindow);
+        if (trimmed.length() <= 10) {
             for (String noise : GENERIC_CHINESE_ACTION_NOISE) {
-                if (noise.equals(trimmed) && (isButtonLike || (node != null && node.clickable && !node.longClickable))) {
+                if (noise.equals(lower) && (isButtonLike || (node != null && node.clickable && !node.longClickable))) {
                     return false;
                 }
             }

@@ -95,7 +95,8 @@ final class LiveContentInspector {
                                         + " rootDisplay=" + rootDisplay + " targetDisplay=" + displayId);
                             }
                             if (sameDisplay && matchesPackage(activeRoot, expectedPackage)) {
-                                populateFromSingleRoot(result, activeRoot, clampedX, clampedY, false);
+                                populateFromSingleRoot(result, activeRoot, clampedX, clampedY, false,
+                                        (long) displayWidth * (long) displayHeight);
                                 result.putBoolean(KEY_OK, true);
                                 return result;
                             }
@@ -109,7 +110,42 @@ final class LiveContentInspector {
 
                 try {
                     long tWalk0 = android.os.SystemClock.uptimeMillis();
-                    inspectWindows(result, windows, expectedPackage, clampedX, clampedY, displayWidth, displayHeight);
+                    int hitCount = inspectWindows(result, windows, expectedPackage, clampedX, clampedY, displayWidth, displayHeight);
+                    // Right after UiAutomation.connect(), AMS may publish window shells before the target
+                    // app finishes binding IAccessibilityInteractionConnection. Retry once after 45ms.
+                    if (hitCount == 0) {
+                        android.os.SystemClock.sleep(45L);
+                        List<AccessibilityWindowInfo> refreshed = collectDisplayWindows(automation, displayId);
+                        if (!refreshed.isEmpty()) {
+                            for (AccessibilityWindowInfo w : windows) {
+                                try { w.recycle(); } catch (RuntimeException ignored) {}
+                            }
+                            windows = refreshed;
+                        }
+                        hitCount = inspectWindows(result, windows, expectedPackage, clampedX, clampedY, displayWidth, displayHeight);
+                    }
+                    if (hitCount == 0) {
+                        AccessibilityNodeInfo activeRoot = automation.getRootInActiveWindow();
+                        if (activeRoot != null) {
+                            try {
+                                AccessibilityWindowInfo win = activeRoot.getWindow();
+                                int rootDisplay = win == null ? -1 : windowDisplayId(win);
+                                if (win != null) win.recycle();
+                                boolean pkgOk = matchesPackage(activeRoot, expectedPackage);
+                                if (BuildConfig.DEBUG) {
+                                    Log.i(TAG, "zeroHitFallback activeRoot display=" + rootDisplay
+                                            + " target=" + displayId + " pkgMatch=" + pkgOk
+                                            + " kids=" + activeRoot.getChildCount());
+                                }
+                                if (rootDisplay == displayId && pkgOk) {
+                                    populateFromSingleRoot(result, activeRoot, clampedX, clampedY, false,
+                                            (long) displayWidth * (long) displayHeight);
+                                }
+                            } finally {
+                                activeRoot.recycle();
+                            }
+                        }
+                    }
                     if (BuildConfig.DEBUG) {
                         Log.i(TAG, "walk=" + (android.os.SystemClock.uptimeMillis() - tWalk0) + "ms");
                     }
@@ -242,9 +278,9 @@ final class LiveContentInspector {
         return matched;
     }
 
-    private static void inspectWindows(Bundle out, List<AccessibilityWindowInfo> windows,
-                                       String expectedPackage, int x, int y,
-                                       int displayWidth, int displayHeight) {
+    private static int inspectWindows(Bundle out, List<AccessibilityWindowInfo> windows,
+                                      String expectedPackage, int x, int y,
+                                      int displayWidth, int displayHeight) {
         long displayArea = (long) displayWidth * (long) displayHeight;
         List<AccessibilityWindowInfo> appWindows = new ArrayList<>();
         long largestArea = 0L;
@@ -258,7 +294,7 @@ final class LiveContentInspector {
             if (area > largestArea) largestArea = area;
             appWindows.add(w);
         }
-        if (appWindows.isEmpty()) return;
+        if (appWindows.isEmpty()) return 0;
 
         // Sort highest layer first, but classify small secondary windows (e.g. WeChat's long-press popup bar)
         // as popup windows so ContentGrabPolicy can read through them to the pressed bubble.
@@ -267,19 +303,42 @@ final class LiveContentInspector {
         ArrayList<Bundle> hitBundles = new ArrayList<>();
         ArrayList<Bundle> containerBundles = new ArrayList<>();
 
-        for (AccessibilityWindowInfo w : appWindows) {
+        for (int wi = 0; wi < appWindows.size(); wi++) {
+            AccessibilityWindowInfo w = appWindows.get(wi);
             Rect winRect = new Rect();
             w.getBoundsInScreen(winRect);
             long area = (long) Math.max(0, winRect.width()) * Math.max(0, winRect.height());
             boolean popup = appWindows.size() > 1 && largestArea > 0
                     && area < largestArea * 0.45 && area < displayArea * 0.45;
             if (popup) hasPopup = true;
-            if (!winRect.contains(x, y)) continue;
+            boolean containsPt = winRect.isEmpty() || winRect.contains(x, y);
+            if (!containsPt) {
+                if (BuildConfig.DEBUG) {
+                    Log.i(TAG, "win[" + wi + "] skipBounds layer=" + w.getLayer() + " rect=" + winRect.toShortString()
+                            + " popup=" + popup);
+                }
+                continue;
+            }
             AccessibilityNodeInfo root = w.getRoot();
-            if (root == null) continue;
+            if (root == null) {
+                if (BuildConfig.DEBUG) {
+                    Log.i(TAG, "win[" + wi + "] root=null layer=" + w.getLayer() + " rect=" + winRect.toShortString()
+                            + " popup=" + popup + " active=" + w.isActive() + " focused=" + w.isFocused());
+                }
+                continue;
+            }
             try {
-                if (!matchesPackage(root, expectedPackage)) continue;
-                collectFromTree(root, x, y, popup, hitBundles, containerBundles);
+                boolean pkgOk = matchesPackage(root, expectedPackage);
+                if (BuildConfig.DEBUG) {
+                    Rect rr = new Rect();
+                    root.getBoundsInScreen(rr);
+                    Log.i(TAG, "win[" + wi + "] layer=" + w.getLayer() + " rect=" + winRect.toShortString()
+                            + " popup=" + popup + " pkgMatch=" + pkgOk
+                            + " rootVis=" + root.isVisibleToUser() + " rootRect=" + rr.toShortString()
+                            + " rootKids=" + root.getChildCount());
+                }
+                if (!pkgOk) continue;
+                collectFromTree(root, x, y, popup, displayArea, hitBundles, containerBundles);
             } finally {
                 root.recycle();
             }
@@ -292,16 +351,28 @@ final class LiveContentInspector {
             Log.i(TAG, "inspectWindows appWins=" + appWindows.size() + " popup=" + hasPopup
                     + " hits=" + trimmedHits.size() + " container=" + trimmedContainer.size()
                     + " at=(" + x + "," + y + ")");
+            int previewCount = Math.min(4, trimmedHits.size());
+            for (int k = 0; k < previewCount; k++) {
+                Bundle hb = trimmedHits.get(k);
+                Log.i(TAG, "  hit[" + k + "] cls=" + hb.getString("cls", "")
+                        + " rect=[" + hb.getInt("l") + "," + hb.getInt("t") + "," + hb.getInt("r") + "," + hb.getInt("b") + "]"
+                        + " kids=" + hb.getInt("kids", -1)
+                        + " tLen=" + hb.getString("text", "").length()
+                        + " dLen=" + hb.getString("desc", "").length()
+                        + " click=" + hb.getBoolean("click") + " longClick=" + hb.getBoolean("longClick")
+                        + " popup=" + hb.getBoolean("popup"));
+            }
         }
         out.putParcelableArrayList(KEY_HIT_NODES, trimmedHits);
         out.putParcelableArrayList(KEY_CONTAINER_NODES, trimmedContainer);
+        return trimmedHits.size();
     }
 
     private static void populateFromSingleRoot(Bundle out, AccessibilityNodeInfo root,
-                                               int x, int y, boolean fromPopup) {
+                                               int x, int y, boolean fromPopup, long displayArea) {
         ArrayList<Bundle> hitBundles = new ArrayList<>();
         ArrayList<Bundle> containerBundles = new ArrayList<>();
-        collectFromTree(root, x, y, fromPopup, hitBundles, containerBundles);
+        collectFromTree(root, x, y, fromPopup, displayArea, hitBundles, containerBundles);
         ArrayList<Bundle> trimmedHits = trimHitCandidates(hitBundles, MAX_HIT_CANDIDATES);
         ArrayList<Bundle> trimmedContainer = trimCandidates(containerBundles, MAX_CONTAINER_CANDIDATES);
         enforcePayloadBudget(trimmedHits, trimmedContainer);
@@ -322,77 +393,119 @@ final class LiveContentInspector {
         }
     }
 
-    private static void collectFromTree(AccessibilityNodeInfo root, int x, int y, boolean fromPopup,
-                                        ArrayList<Bundle> hitOut, ArrayList<Bundle> containerOut) {
-        List<CapturedNode> hits = new ArrayList<>();
-        List<AccessibilityNodeInfo> hitChain = new ArrayList<>();
-        int[] visited = {0};
-        walkHits(root, x, y, 0, fromPopup, visited, hits, hitChain);
+    private static final class BestHitTracker {
+        long bestArea = Long.MAX_VALUE;
+        int bestDepth = -1;
+        final List<AccessibilityNodeInfo> bestChain = new ArrayList<>();
 
-        // Sort deepest / smallest area first so the exact leaf text/image sits at index 0.
-        hits.sort(Comparator.comparingLong((CapturedNode c) -> c.area)
-                .thenComparingInt(c -> -c.depth));
-        for (CapturedNode c : hits) {
-            if (hitOut.size() >= MAX_HIT_CANDIDATES * 2) break;
-            hitOut.add(c.bundle);
-        }
-
-        // Collect immediate card siblings from the tightest non-leaf enclosing container around the hit point.
-        if (!hitChain.isEmpty()) {
-            AccessibilityNodeInfo container = pickCardContainer(hitChain);
-            if (container != null) {
-                int[] siblingVisited = {0};
-                walkContainer(container, fromPopup, 0, siblingVisited, containerOut);
+        void consider(long area, int depth, List<AccessibilityNodeInfo> currentPath) {
+            if (area < bestArea || (area == bestArea && depth > bestDepth)) {
+                bestArea = area;
+                bestDepth = depth;
+                recycle();
+                for (AccessibilityNodeInfo ancestor : currentPath) {
+                    bestChain.add(AccessibilityNodeInfo.obtain(ancestor));
+                }
             }
         }
-        // Recycle every AccessibilityNodeInfo.obtain() copy retained in hitChain.
-        for (AccessibilityNodeInfo n : hitChain) {
-            try { n.recycle(); } catch (RuntimeException ignored) {}
+
+        void recycle() {
+            for (AccessibilityNodeInfo n : bestChain) {
+                try { n.recycle(); } catch (RuntimeException ignored) {}
+            }
+            bestChain.clear();
+        }
+    }
+
+    private static void collectFromTree(AccessibilityNodeInfo root, int x, int y, boolean fromPopup,
+                                        long displayArea, ArrayList<Bundle> hitOut, ArrayList<Bundle> containerOut) {
+        List<CapturedNode> hits = new ArrayList<>();
+        List<AccessibilityNodeInfo> currentPath = new ArrayList<>();
+        BestHitTracker tracker = new BestHitTracker();
+        int[] visited = {0};
+        try {
+            walkHits(root, x, y, 0, fromPopup, visited, hits, currentPath, tracker);
+
+            // Sort deepest / smallest area first so the exact leaf text/image sits at index 0.
+            hits.sort(Comparator.comparingLong((CapturedNode c) -> c.area)
+                    .thenComparingInt(c -> -c.depth));
+            for (CapturedNode c : hits) {
+                if (hitOut.size() >= MAX_HIT_CANDIDATES * 2) break;
+                hitOut.add(c.bundle);
+            }
+
+            // Collect immediate card siblings from the tightest enclosing container along the deepest hit's real ancestor chain.
+            if (!tracker.bestChain.isEmpty()) {
+                AccessibilityNodeInfo container = pickCardContainer(tracker.bestChain, displayArea);
+                if (container != null) {
+                    int[] siblingVisited = {0};
+                    walkContainer(container, fromPopup, 0, siblingVisited, containerOut);
+                }
+            }
+        } finally {
+            tracker.recycle();
         }
     }
 
     private static void walkHits(AccessibilityNodeInfo node, int x, int y, int depth, boolean fromPopup,
-                                 int[] visited, List<CapturedNode> hits, List<AccessibilityNodeInfo> hitChain) {
+                                 int[] visited, List<CapturedNode> hits,
+                                 List<AccessibilityNodeInfo> currentPath, BestHitTracker tracker) {
         if (node == null || depth > MAX_DEPTH || visited[0] >= MAX_VISITED_NODES) return;
         visited[0]++;
-        if (node.isPassword() || !node.isVisibleToUser()) return;
+        if (node.isPassword()) return;
+        boolean visible = node.isVisibleToUser();
+        // At depth 0, WMS already confirmed the window is visible; allow traversing descendants even if a
+        // translucent/virtual-display root reports visible=false, but do NOT count an invisible root as a hit
+        // so zero-hit retry and activeRoot fallback still run when descendants are not ready yet.
+        if (depth > 0 && !visible) return;
         Rect rect = new Rect();
         node.getBoundsInScreen(rect);
         if (rect.isEmpty() || !rect.contains(x, y)) return;
 
         long area = (long) rect.width() * (long) rect.height();
-        hits.add(new CapturedNode(packNode(node, rect, fromPopup), area, depth));
-        hitChain.add(AccessibilityNodeInfo.obtain(node));
+        currentPath.add(node);
+        if (visible) {
+            hits.add(new CapturedNode(packNode(node, rect, fromPopup), area, depth));
+            tracker.consider(area, depth, currentPath);
+        }
 
         int childCount = node.getChildCount();
         for (int i = 0; i < childCount && visited[0] < MAX_VISITED_NODES; i++) {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child == null) continue;
             try {
-                walkHits(child, x, y, depth + 1, fromPopup, visited, hits, hitChain);
+                walkHits(child, x, y, depth + 1, fromPopup, visited, hits, currentPath, tracker);
             } finally {
                 child.recycle();
             }
         }
+        currentPath.remove(currentPath.size() - 1);
     }
 
-    /** Picks the tightest container at or just above the deepest hit to capture row/card children. */
-    private static AccessibilityNodeInfo pickCardContainer(List<AccessibilityNodeInfo> chain) {
+    /** Picks the tightest non-screen-wide card/item container above the deepest hit. */
+    private static AccessibilityNodeInfo pickCardContainer(List<AccessibilityNodeInfo> chain, long displayArea) {
         int size = chain.size();
-        if (size < 1) return null;
-        for (int i = size - 1; i >= Math.max(0, size - 4); i--) {
+        if (size < 2) return null;
+        AccessibilityNodeInfo fallback = null;
+        int minIdx = Math.max(1, size - 7);
+        for (int i = size - 2; i >= minIdx; i--) {
             AccessibilityNodeInfo candidate = chain.get(i);
             int children = candidate.getChildCount();
-            if (children >= 1 && children <= 14) {
+            if (children < 2 || children > 36) continue;
+            Rect r = new Rect();
+            candidate.getBoundsInScreen(r);
+            long area = (long) Math.max(0, r.width()) * Math.max(0, r.height());
+            if (displayArea <= 0 || area < displayArea * 0.78) {
                 return candidate;
             }
+            if (fallback == null) fallback = candidate;
         }
-        return null;
+        return fallback;
     }
 
     private static void walkContainer(AccessibilityNodeInfo node, boolean fromPopup, int depth,
                                       int[] visited, ArrayList<Bundle> out) {
-        if (node == null || depth > 5 || visited[0] >= 60 || out.size() >= MAX_CONTAINER_CANDIDATES) return;
+        if (node == null || depth > 5 || visited[0] >= 72 || out.size() >= MAX_CONTAINER_CANDIDATES) return;
         visited[0]++;
         if (node.isPassword() || !node.isVisibleToUser()) return;
         Rect rect = new Rect();
@@ -401,15 +514,17 @@ final class LiveContentInspector {
             CharSequence text = node.getText();
             CharSequence desc = node.getContentDescription();
             CharSequence cls = node.getClassName();
+            String clsStr = cls == null ? "" : cls.toString();
+            String shortId = shortViewId(node.getViewIdResourceName());
             boolean hasText = text != null && text.length() > 0;
             boolean hasDesc = desc != null && desc.length() > 0;
-            boolean isImage = cls != null && cls.toString().contains("Image");
+            boolean isImage = ContentGrabPolicy.isImageHint(clsStr, shortId);
             if (hasText || hasDesc || isImage) {
                 out.add(packNode(node, rect, fromPopup));
             }
         }
         int count = node.getChildCount();
-        for (int i = 0; i < count && out.size() < MAX_CONTAINER_CANDIDATES && visited[0] < 60; i++) {
+        for (int i = 0; i < count && out.size() < MAX_CONTAINER_CANDIDATES && visited[0] < 72; i++) {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child == null) continue;
             try {
@@ -446,6 +561,7 @@ final class LiveContentInspector {
         b.putBoolean("edit", node.isEditable());
         b.putBoolean("scroll", node.isScrollable());
         b.putBoolean("popup", fromPopup);
+        b.putInt("kids", node.getChildCount());
         return b;
     }
 
@@ -467,7 +583,8 @@ final class LiveContentInspector {
                     b.getBoolean("longClick"),
                     b.getBoolean("edit"),
                     b.getBoolean("scroll"),
-                    b.getBoolean("popup")));
+                    b.getBoolean("popup"),
+                    b.getInt("kids", -1)));
         }
         return out;
     }

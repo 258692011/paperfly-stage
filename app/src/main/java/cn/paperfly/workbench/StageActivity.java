@@ -12488,6 +12488,45 @@ public final class StageActivity extends Activity {
                 AppWindow w=byWindowId(windowId);
                 return w!=null&&w.name!=null?w.name:"";
             }
+
+            @Override public int windowCanvasRevision(String windowId){
+                AppWindow w=byWindowId(windowId);
+                return w!=null&&!w.removed&&!w.closing?w.canvasRevision:-1;
+            }
+
+            @Override public void verifyWindowClearForGrab(String windowId,int displayId,int expectedCanvasRevision,
+                    java.util.function.Consumer<Boolean> onResult){
+                AppWindow w=byWindowId(windowId);
+                if(w==null||w.removed||w.closing||!w.ready||w.activityPaused
+                        ||w.display!=displayId||displayId<=0
+                        ||(expectedCanvasRevision>=0&&w.canvasRevision!=expectedCanvasRevision)
+                        ||w.secureWindow.kind()!=SecureWindowPolicy.KIND_NONE){
+                    main.post(()->onResult.accept(false));
+                    return;
+                }
+                final IWorkbenchService remote=service;
+                if(remote==null){
+                    main.post(()->onResult.accept(false));
+                    return;
+                }
+                worker.execute(()->{
+                    boolean ok=false;
+                    try{
+                        ok=remote.liveSliceBounds(displayId,windowId,session)!=null;
+                    }catch(Throwable ignored){
+                        ok=false;
+                    }
+                    final boolean serviceClear=ok;
+                    main.post(()->{
+                        AppWindow after=byWindowId(windowId);
+                        boolean stillClear=serviceClear&&after==w&&!after.removed&&!after.closing
+                                &&after.ready&&!after.activityPaused&&after.display==displayId
+                                &&(expectedCanvasRevision<0||after.canvasRevision==expectedCanvasRevision)
+                                &&after.secureWindow.kind()==SecureWindowPolicy.KIND_NONE;
+                        onResult.accept(stillClear);
+                    });
+                });
+            }
         };
     }
 

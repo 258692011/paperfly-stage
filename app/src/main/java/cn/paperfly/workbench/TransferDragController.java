@@ -32,6 +32,7 @@ import java.util.function.Consumer;
 final class TransferDragController implements VirtualDisplayDragCatcher.Listener, TransferRelayHub.Listener {
     private static final long SYNTHETIC_DROP_DELAY_MS = 45L;
     private static final long CAPTURE_TIMEOUT_MS = 6_000L;
+    private static final long PRE_POPUP_PROBE_DELAY_MS = 280L;
 
     private final TransferShelf shelf = new TransferShelf();
     private final TransferImport cache;
@@ -58,9 +59,17 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     private float holdStartSceneY;
     private int holdCanvasX;
     private int holdCanvasY;
+    private int holdCanvasRevision = -1;
     private long holdTargetUptimeMs;
+    private Bitmap preGrabBitmap;
+    private int preGrabToken;
+    private boolean preGrabInFlight;
+    private int adoptedPreGrabToken = -1;
+    private int adoptedPreGrabGen = -1;
+    private Runnable pendingGrabReadyTask;
+    private Runnable retryProbeTask;
 
-    private final Runnable deepPressProbe = this::triggerDeepPressProbe;
+    private final Runnable deepPressProbe = () -> triggerDeepPressProbe(false);
 
     private TransferPolicy.State state = TransferPolicy.State.IDLE;
     private int armedDisplayId = -1;
@@ -166,10 +175,12 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         holdStartSceneY = sceneY;
         holdCanvasX = canvasX;
         holdCanvasY = canvasY;
+        holdCanvasRevision = adapter.windowCanvasRevision(windowId);
         holdTargetUptimeMs = SystemClock.uptimeMillis() + deepPressConfig.holdDurationMs;
-        // Start the silent background probe up to 260ms ahead (never before 520ms, after standard 400ms long-press)
-        // while still waiting until holdTargetUptimeMs before triggering haptic/takeover.
-        long probeDelayMs = Math.max(520L, deepPressConfig.holdDurationMs - 260L);
+        // Probe silently at ~280ms — after normal taps/scroll starts, yet strictly BEFORE apps' 400-500ms
+        // long-press popup menus/bottom-sheets (e.g. Weibo "分享", Bilibili "关闭工作表") cover the finger!
+        // Haptic feedback and touch takeover still strictly wait until holdTargetUptimeMs.
+        long probeDelayMs = Math.min(PRE_POPUP_PROBE_DELAY_MS, Math.max(220L, deepPressConfig.holdDurationMs - 260L));
         main.postDelayed(deepPressProbe, probeDelayMs);
     }
 
@@ -192,11 +203,26 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         holdDisplayId = -1;
         holdWindowId = null;
         holdPackageName = null;
+        holdCanvasRevision = -1;
         holdTargetUptimeMs = 0L;
+        preGrabToken++;
+        preGrabInFlight = false;
         main.removeCallbacks(deepPressProbe);
+        if (pendingGrabReadyTask != null) {
+            main.removeCallbacks(pendingGrabReadyTask);
+            pendingGrabReadyTask = null;
+        }
+        if (retryProbeTask != null) {
+            main.removeCallbacks(retryProbeTask);
+            retryProbeTask = null;
+        }
+        if (preGrabBitmap != null) {
+            if (!preGrabBitmap.isRecycled()) preGrabBitmap.recycle();
+            preGrabBitmap = null;
+        }
     }
 
-    private void triggerDeepPressProbe() {
+    private void triggerDeepPressProbe(boolean isRetry) {
         if (destroyed || !holdTracking || !deepPressConfig.enabled || state != TransferPolicy.State.IDLE) {
             cancelHoldTracking();
             return;
@@ -209,6 +235,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         final int cx = holdCanvasX;
         final int cy = holdCanvasY;
         final int myHoldGen = holdGeneration;
+        final int expectedCanvasRev = holdCanvasRevision;
         final long targetUptime = holdTargetUptimeMs;
         if (displayId <= 0 || windowId == null || adapter.activeTouchDisplayId() != displayId) {
             cancelHoldTracking();
@@ -224,8 +251,9 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
 
         // Probe asynchronously WITHOUT interrupting the source app touch yet.
         if (BuildConfig.DEBUG) {
-            android.util.Log.i("WorkbenchTransfer", "DEEP_PRESS_PROBE display=" + displayId
-                    + " win=" + windowId + " canvas=(" + cx + "," + cy + ") size=" + cw + "x" + ch);
+            android.util.Log.i("WorkbenchTransfer", "DEEP_PRESS_PROBE" + (isRetry ? "_RETRY" : "")
+                    + " display=" + displayId + " win=" + windowId
+                    + " canvas=(" + cx + "," + cy + ") size=" + cw + "x" + ch);
         }
         adapter.inspectWindowContent(displayId, windowId, cx, cy, bundle -> {
             if (destroyed || !holdTracking || holdGeneration != myHoldGen
@@ -250,28 +278,103 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                     LiveContentInspector.unpackNodes(rawContainer),
                     cw, ch, density);
             if (BuildConfig.DEBUG) {
-                android.util.Log.i("WorkbenchTransfer", "DEEP_PRESS_EXTRACTED avoided=" + grab.avoided
-                        + " kind=" + grab.primaryKind + " textLen=" + grab.primaryText.length()
-                        + " hasImage=" + grab.hasImage());
+                android.util.Log.i("WorkbenchTransfer", "DEEP_PRESS_EXTRACTED" + (isRetry ? "_RETRY" : "")
+                        + " avoided=" + grab.avoided + " kind=" + grab.primaryKind
+                        + " textLen=" + grab.primaryText.length() + " hasImage=" + grab.hasImage());
             }
-            if (!grab.hasContent()) {
-                // Smart avoidance (voice button / video player / game / empty space): leave app untouched!
+            if (grab.avoided) {
+                // Smart avoidance (voice button / video player / game): leave app untouched!
                 cancelHoldTracking();
                 return;
             }
-            long remainingMs = targetUptime - SystemClock.uptimeMillis();
-            if (remainingMs <= 0L) {
-                enterGrabReady(displayId, windowId, pkg, startX, startY, grab);
-            } else {
-                // Enforce the full user-configured hold duration before vibrating and taking over touch.
-                main.postDelayed(() -> {
+            if (!grab.hasContent()) {
+                // If the pre-popup probe saw nothing (e.g. WebView selection only appears after 450ms),
+                // allow one retry probe closer to the hold threshold before giving up.
+                if (!isRetry) {
+                    long retryDelay = Math.max(120L, (targetUptime - 220L) - SystemClock.uptimeMillis());
+                    if (SystemClock.uptimeMillis() + retryDelay < targetUptime + 120L) {
+                        retryProbeTask = () -> {
+                            retryProbeTask = null;
+                            if (holdTracking && holdGeneration == myHoldGen) triggerDeepPressProbe(true);
+                        };
+                        main.postDelayed(retryProbeTask, retryDelay);
+                        return;
+                    }
+                }
+                cancelHoldTracking();
+                return;
+            }
+            // If this pre-popup frame has an image region, snapshot it cleanly in RAM NOW before any
+            // 400-500ms app popup/dim sheet covers it; recycled automatically if user releases early,
+            // or seamlessly handed off if still in flight when holdTargetUptimeMs arrives.
+            if (grab.hasImage()) {
+                ContentGrabPolicy.RectInt r = grab.imageBounds;
+                final int captureToken = ++preGrabToken;
+                preGrabInFlight = true;
+                adapter.captureWindowImageRect(windowId, r.left, r.top, r.right, r.bottom, bmp -> {
+                    if (destroyed) {
+                        if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+                        return;
+                    }
+                    if (state == TransferPolicy.State.IDLE && holdTracking && holdGeneration == myHoldGen
+                            && preGrabToken == captureToken) {
+                        preGrabInFlight = false;
+                        if (preGrabBitmap != null && !preGrabBitmap.isRecycled()) preGrabBitmap.recycle();
+                        preGrabBitmap = bmp;
+                        return;
+                    }
+                    if (state != TransferPolicy.State.IDLE && adoptedPreGrabToken == captureToken
+                            && generation == adoptedPreGrabGen) {
+                        adoptedPreGrabToken = -1;
+                        adoptedPreGrabGen = -1;
+                        preGrabInFlight = false;
+                        if (bmp == null || bmp.isRecycled()) {
+                            grabbingImage = false;
+                            imageCaptureFailed = true;
+                            notifyPendingImageCallbacks(null);
+                            if (state == TransferPolicy.State.CAPTURING) {
+                                resetToIdle();
+                                adapter.showNotice("未能截取该图片区域");
+                            }
+                            return;
+                        }
+                        encodeCapturedBitmapLocked(bmp, generation, grabSourceWindowId, grabSourcePackage);
+                        return;
+                    }
+                    if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+                });
+            }
+            Runnable commitGrab = () -> {
+                if (destroyed || !holdTracking || holdGeneration != myHoldGen
+                        || state != TransferPolicy.State.IDLE
+                        || adapter.activeTouchDisplayId() != displayId) {
+                    return;
+                }
+                // Re-verify window liveness, canvas revision, and non-secure status right before takeover
+                // so a pre-captured frame can never be surfaced after navigating into a FLAG_SECURE screen.
+                adapter.verifyWindowClearForGrab(windowId, displayId, expectedCanvasRev, clear -> {
                     if (destroyed || !holdTracking || holdGeneration != myHoldGen
                             || state != TransferPolicy.State.IDLE
                             || adapter.activeTouchDisplayId() != displayId) {
                         return;
                     }
+                    if (!clear) {
+                        cancelHoldTracking();
+                        return;
+                    }
                     enterGrabReady(displayId, windowId, pkg, startX, startY, grab);
-                }, remainingMs);
+                });
+            };
+            long remainingMs = targetUptime - SystemClock.uptimeMillis();
+            if (remainingMs <= 0L) {
+                commitGrab.run();
+            } else {
+                // Enforce the full user-configured hold duration before vibrating and taking over touch.
+                pendingGrabReadyTask = () -> {
+                    pendingGrabReadyTask = null;
+                    commitGrab.run();
+                };
+                main.postDelayed(pendingGrabReadyTask, remainingMs);
             }
         });
     }
@@ -283,9 +386,29 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
 
     private void enterGrabReady(int displayId, String windowId, String pkg,
                                 float startX, float startY, ContentGrabPolicy.GrabResult grab) {
+        Bitmap preCaptured = preGrabBitmap;
+        preGrabBitmap = null; // Ownership transfers into this grab session.
+        boolean adoptInFlight = preCaptured == null && preGrabInFlight && grab.hasImage();
+        int adoptToken = adoptInFlight ? preGrabToken : -1;
+        if (!adoptInFlight) {
+            preGrabToken++;
+            preGrabInFlight = false;
+        }
         holdTracking = false;
+        holdGeneration++;
+        holdCanvasRevision = -1;
         main.removeCallbacks(deepPressProbe);
+        if (pendingGrabReadyTask != null) {
+            main.removeCallbacks(pendingGrabReadyTask);
+            pendingGrabReadyTask = null;
+        }
+        if (retryProbeTask != null) {
+            main.removeCallbacks(retryProbeTask);
+            retryProbeTask = null;
+        }
         generation++;
+        adoptedPreGrabToken = adoptToken;
+        adoptedPreGrabGen = adoptInFlight ? generation : -1;
         state = TransferPolicy.State.GRAB_READY;
         armedDisplayId = displayId;
         armedWindowId = windowId;
@@ -313,17 +436,24 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
             overlay.showShelfTarget(true);
             overlay.showGrabHighlight(highlight, startX, startY, activePayload.summary,
                     "继续拖动跨窗发送 · 松手展开选择框", null);
-            // If this card also carries a paired image, eagerly snapshot it on this verified frame
-            // so switching to the image chip in Selection Box never captures a stale/changed page.
-            if (grab.hasImage()) ensureGrabbedImageAsync(null);
+            // Persist the clean pre-popup image (or await the handed-off in-flight capture without re-copying).
+            if (grab.hasImage()) {
+                if (preCaptured != null && !preCaptured.isRecycled()) encodeGrabbedBitmap(preCaptured);
+                else if (adoptInFlight) grabbingImage = true;
+                else ensureGrabbedImageAsync(null);
+            } else if (preCaptured != null && !preCaptured.isRecycled()) {
+                preCaptured.recycle();
+            }
         } else {
-            // Image primary hit: start async crop right away while showing instant highlight feedback.
+            // Image primary hit: use clean pre-popup frame or await handed-off in-flight capture.
             activePayload = null;
             activePreview = null;
             overlay.showShelfTarget(true);
             overlay.showGrabHighlight(highlight, startX, startY, "已抓取图片",
                     "继续拖动跨窗发送 · 松手展开选择框", null);
-            ensureGrabbedImageAsync(null);
+            if (preCaptured != null && !preCaptured.isRecycled()) encodeGrabbedBitmap(preCaptured);
+            else if (adoptInFlight) grabbingImage = true;
+            else ensureGrabbedImageAsync(null);
         }
     }
 
@@ -390,64 +520,78 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                 }
                 return;
             }
-            String name = adapter.windowLabel(winId);
-            String fileName = (name == null || name.isEmpty() ? "抓取图片" : name + "_图片") + ".png";
-            cache.captureBitmap(bitmap, fileName, pkg, winId, (payload, thumb) -> {
-                if (destroyed || generation != myGen) {
-                    cache.discard(payload.uris);
-                    if (thumb != null && !thumb.isRecycled()) thumb.recycle();
+            encodeCapturedBitmapLocked(bitmap, myGen, winId, pkg);
+        });
+    }
+
+    private void encodeGrabbedBitmap(Bitmap bitmap) {
+        if (grabbingImage || grabbedImagePayload != null || bitmap == null || bitmap.isRecycled()) {
+            if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+            return;
+        }
+        grabbingImage = true;
+        imageCaptureFailed = false;
+        encodeCapturedBitmapLocked(bitmap, generation, grabSourceWindowId, grabSourcePackage);
+    }
+
+    private void encodeCapturedBitmapLocked(Bitmap bitmap, int myGen, String winId, String pkg) {
+        String name = adapter.windowLabel(winId);
+        String fileName = (name == null || name.isEmpty() ? "抓取图片" : name + "_图片") + ".png";
+        cache.captureBitmap(bitmap, fileName, pkg, winId, (payload, thumb) -> {
+            if (destroyed || generation != myGen) {
+                cache.discard(payload.uris);
+                if (thumb != null && !thumb.isRecycled()) thumb.recycle();
+                return;
+            }
+            grabbingImage = false;
+            imageCaptureFailed = false;
+            grabbedImagePayload = payload;
+            grabbedImageThumb = thumb;
+            notifyPendingImageCallbacks(thumb);
+
+            // If primary grab was image (or user already dragged/dropped waiting for capture), deliver!
+            if (activeGrab != null && activeGrab.primaryKind == ContentGrabPolicy.PrimaryKind.IMAGE
+                    && activePayload == null) {
+                activePayload = payload;
+                activePreview = thumb;
+            }
+            if (state == TransferPolicy.State.GRAB_READY && activePayload == payload) {
+                overlay.updateContent(payload.summary, "继续拖动跨窗发送 · 松手展开选择框", 1, thumb);
+            } else if (state == TransferPolicy.State.CAPTURING) {
+                activePayload = payload;
+                activePreview = thumb;
+                if (pendingShelf) {
+                    deposit();
                     return;
                 }
-                grabbingImage = false;
-                imageCaptureFailed = false;
-                grabbedImagePayload = payload;
-                grabbedImageThumb = thumb;
-                notifyPendingImageCallbacks(thumb);
-
-                // If primary grab was image (or user already dragged/dropped waiting for capture), deliver!
-                if (activeGrab != null && activeGrab.primaryKind == ContentGrabPolicy.PrimaryKind.IMAGE
-                        && activePayload == null) {
-                    activePayload = payload;
-                    activePreview = thumb;
-                }
-                if (state == TransferPolicy.State.GRAB_READY && activePayload == payload) {
-                    overlay.updateContent(payload.summary, "继续拖动跨窗发送 · 松手展开选择框", 1, thumb);
-                } else if (state == TransferPolicy.State.CAPTURING) {
-                    activePayload = payload;
-                    activePreview = thumb;
-                    if (pendingShelf) {
-                        deposit();
-                        return;
-                    }
-                    if (pendingSystemShare) {
-                        pendingSystemShare = false;
-                        grabbedImageRetained = true;
-                        retained = true;
-                        resetToIdle();
-                        adapter.openSystemChooser(payload);
-                        return;
-                    }
-                    if (pendingDropTarget != null) {
-                        TransferPolicy.DropTarget target = pendingDropTarget;
-                        float dx = pendingDropX;
-                        float dy = pendingDropY;
-                        pendingDropTarget = null;
-                        openActionMenuForDrop(dx, dy, target, payload, thumb);
-                        return;
-                    }
-                    state = TransferPolicy.State.DRAGGING;
-                    overlay.updateContent(payload.summary, "拖到窗口或顶部暂存架", 1, thumb);
-                }
-            }, error -> {
-                if (destroyed || generation != myGen) return;
-                grabbingImage = false;
-                imageCaptureFailed = true;
-                notifyPendingImageCallbacks(null);
-                if (state == TransferPolicy.State.CAPTURING) {
+                if (pendingSystemShare) {
+                    pendingSystemShare = false;
+                    grabbedImageRetained = true;
+                    retained = true;
                     resetToIdle();
-                    adapter.showNotice(error);
+                    adapter.openSystemChooser(payload);
+                    return;
                 }
-            });
+                if (pendingDropTarget != null) {
+                    TransferPolicy.DropTarget target = pendingDropTarget;
+                    float dx = pendingDropX;
+                    float dy = pendingDropY;
+                    pendingDropTarget = null;
+                    openActionMenuForDrop(dx, dy, target, payload, thumb);
+                    return;
+                }
+                state = TransferPolicy.State.DRAGGING;
+                overlay.updateContent(payload.summary, "拖到窗口或顶部暂存架", 1, thumb);
+            }
+        }, error -> {
+            if (destroyed || generation != myGen) return;
+            grabbingImage = false;
+            imageCaptureFailed = true;
+            notifyPendingImageCallbacks(null);
+            if (state == TransferPolicy.State.CAPTURING) {
+                resetToIdle();
+                adapter.showNotice(error);
+            }
         });
     }
 
@@ -1005,6 +1149,8 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         cancelHoldTracking();
         // Always bump generation so any in-flight image crop, resolveAsync, or timeout callback expires cleanly.
         generation++;
+        adoptedPreGrabToken = -1;
+        adoptedPreGrabGen = -1;
         if (state == TransferPolicy.State.CAPTURING && activeGrab == null) {
             catcher.shrink(armedDisplayId);
             adapter.cancelSourceTouch(armedWindowId, armedDisplayId);
