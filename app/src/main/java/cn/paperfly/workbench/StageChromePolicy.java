@@ -1,5 +1,6 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.FloatingHubConfig;
 import cn.paperfly.workbench.model.WorkspaceMode;
 
 /**
@@ -185,6 +186,11 @@ final class StageChromePolicy {
     /** The handle and the taller menu share one center range, including near cutouts. */
     static float sidebarCenterInset(float margin, float safeInset, float handleHeight, float menuHeight) {
         return Math.max(margin + handleHeight * 0.5f, safeInset + menuHeight * 0.5f);
+    }
+
+    /** Keep the expanded sidebar capsule open after switching workspace modes to avoid jarring collapse. */
+    static boolean shouldCollapseHubOnAction(FloatingHubConfig.Action action) {
+        return action != FloatingHubConfig.Action.SWITCH_MODE;
     }
 
     /** Clamp vertical exclusion band for the slim edge bar inside [0, sceneHeightPx]. */

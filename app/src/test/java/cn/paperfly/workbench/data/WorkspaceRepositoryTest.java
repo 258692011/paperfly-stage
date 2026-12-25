@@ -2018,7 +2018,20 @@ public class WorkspaceRepositoryTest {
             rejectWithoutWriting(badQuickNull);
         }
 
-        // Current schema (v38) must reject JSONObject.NULL for non-nullable menu fields without overwriting.
+        // v33-v38 must reject floatingHub.switchModeBehavior (valid or JSONObject.NULL).
+        for (int ver = 33; ver <= 38; ver++) {
+            JSONObject oldDoc = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(current.toString()), ver);
+            JSONObject badBehavior = new JSONObject(oldDoc.toString());
+            badBehavior.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                    .put("switchModeBehavior", "PICKER_MENU");
+            rejectWithoutWriting(badBehavior);
+            JSONObject badBehaviorNull = new JSONObject(oldDoc.toString());
+            badBehaviorNull.getJSONObject("menuPreferences").getJSONObject("floatingHub")
+                    .put("switchModeBehavior", JSONObject.NULL);
+            rejectWithoutWriting(badBehaviorNull);
+        }
+
+        // Current schema (v39) must reject JSONObject.NULL for non-nullable menu fields without overwriting.
         for (String key : Arrays.asList("notificationTargets", "floatingHub", "appPicker", "deepPressDrag")) {
             JSONObject badNull = new JSONObject(current.toString());
             badNull.getJSONObject("menuPreferences").put(key, JSONObject.NULL);
@@ -2207,6 +2220,62 @@ public class WorkspaceRepositoryTest {
         rejectWithoutWriting(tooLong);
 
         JSONObject future = new JSONObject(valid38.toString()).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
+        rejectWithoutWriting(future);
+    }
+
+    @Test public void schema38MigratesFloatingHubSwitchModeBehaviorAndPersistsChoice() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("saved-switch", "工作台组合");
+        JSONObject v38 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(seed.withSaved(Collections.singletonList(saved)))), 38);
+        assertFalse(v38.getJSONObject("menuPreferences").getJSONObject("floatingHub").has("switchModeBehavior"));
+
+        Disk disk = new Disk();
+        disk.document = v38.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(v38.toString(), disk.document);
+        disk.fail = false;
+
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(cn.paperfly.workbench.model.FloatingHubConfig.SwitchModeBehavior.QUICK_SWITCH,
+                migrated.menuPreferences.floatingHub.switchModeBehavior);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        assertEquals(1, migrated.saved.size());
+        assertEquals("saved-switch", migrated.saved.get(0).id);
+
+        cn.paperfly.workbench.model.FloatingHubConfig picker = migrated.menuPreferences.floatingHub
+                .withSwitchModeBehavior(cn.paperfly.workbench.model.FloatingHubConfig.SwitchModeBehavior.PICKER_MENU);
+        String beforeFail = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(migrated.menuPreferences.withFloatingHub(picker)));
+        assertEquals(beforeFail, disk.document);
+        disk.fail = false;
+
+        repo.setMenuPreferences(migrated.menuPreferences.withFloatingHub(picker));
+        Disk fresh = new Disk();
+        fresh.document = disk.document;
+        WorkspaceLibrary reloaded = new WorkspaceRepository(fresh).load();
+        assertEquals(picker, reloaded.menuPreferences.floatingHub);
+        assertEquals(cn.paperfly.workbench.model.FloatingHubConfig.SwitchModeBehavior.PICKER_MENU,
+                reloaded.menuPreferences.floatingHub.switchModeBehavior);
+        assertEquals("saved-switch", reloaded.saved.get(0).id);
+
+        JSONObject valid39 = new JSONObject(disk.document);
+        JSONObject missing = new JSONObject(valid39.toString());
+        missing.getJSONObject("menuPreferences").getJSONObject("floatingHub").remove("switchModeBehavior");
+        rejectWithoutWriting(missing);
+
+        JSONObject nullField = new JSONObject(valid39.toString());
+        nullField.getJSONObject("menuPreferences").getJSONObject("floatingHub").put("switchModeBehavior", JSONObject.NULL);
+        rejectWithoutWriting(nullField);
+
+        JSONObject unknown = new JSONObject(valid39.toString());
+        unknown.getJSONObject("menuPreferences").getJSONObject("floatingHub").put("switchModeBehavior", "NO_SUCH_MODE");
+        rejectWithoutWriting(unknown);
+
+        JSONObject future = new JSONObject(valid39.toString()).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
         rejectWithoutWriting(future);
     }
 }

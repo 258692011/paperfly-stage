@@ -21,7 +21,7 @@ public final class FloatingHubConfig {
 
     public enum Action {
         MENU("主菜单", "必留 · 打开工作台控制中心"),
-        SWITCH_MODE("切换模式", "一键轮换自定义常用模式"),
+        SWITCH_MODE("切换模式", "一键切换常用模式或弹出选择菜单"),
         OPEN_ON_PHYSICAL("回到物理屏", "当前应用切回物理主屏"),
         DOCK("展开 Dock", "浮出底部应用栏"),
         ADD_APP("添加应用", "打开应用选择器"),
@@ -54,33 +54,61 @@ public final class FloatingHubConfig {
         }
     }
 
+    public enum SwitchModeBehavior {
+        /** One-tap cycles through {@link #quickSwitchModes}. */
+        QUICK_SWITCH("一键切换", "点一下按下方顺序直接切换常用模式"),
+        /** Tap opens the full mode picker menu. */
+        PICKER_MENU("弹出可选菜单", "点一下弹出模式选择菜单，自由选择任意模式");
+
+        public final String label;
+        public final String detail;
+
+        SwitchModeBehavior(String label, String detail) {
+            this.label = label;
+            this.detail = detail;
+        }
+    }
+
     public static final List<Action> DEFAULT_ACTIONS = Collections.unmodifiableList(
             Arrays.asList(Action.MENU, Action.SWITCH_MODE, Action.ADD_APP));
 
     public static final List<WorkspaceMode> DEFAULT_QUICK_SWITCH_MODES = Collections.unmodifiableList(
             Arrays.asList(WorkspaceMode.STAGE, WorkspaceMode.PARALLEL));
 
+    public static final SwitchModeBehavior DEFAULT_SWITCH_MODE_BEHAVIOR = SwitchModeBehavior.QUICK_SWITCH;
+
     public static final FloatingHubConfig DEFAULT = new FloatingHubConfig(
             DEFAULT_ACTIONS, IdleStyle.EDGE_BAR, false, DEFAULT_VERTICAL_FRACTION,
-            DEFAULT_QUICK_SWITCH_MODES);
+            DEFAULT_QUICK_SWITCH_MODES, DEFAULT_SWITCH_MODE_BEHAVIOR);
 
     public final List<Action> actions;
     public final IdleStyle idleStyle;
     public final boolean dockedRight;
     public final float verticalFraction;
     public final List<WorkspaceMode> quickSwitchModes;
+    public final SwitchModeBehavior switchModeBehavior;
 
     public FloatingHubConfig(List<Action> actions, IdleStyle idleStyle,
                              boolean dockedRight, float verticalFraction) {
-        this(actions, idleStyle, dockedRight, verticalFraction, DEFAULT_QUICK_SWITCH_MODES);
+        this(actions, idleStyle, dockedRight, verticalFraction,
+                DEFAULT_QUICK_SWITCH_MODES, DEFAULT_SWITCH_MODE_BEHAVIOR);
     }
 
     public FloatingHubConfig(List<Action> actions, IdleStyle idleStyle,
                              boolean dockedRight, float verticalFraction,
                              List<WorkspaceMode> quickSwitchModes) {
+        this(actions, idleStyle, dockedRight, verticalFraction,
+                quickSwitchModes, DEFAULT_SWITCH_MODE_BEHAVIOR);
+    }
+
+    public FloatingHubConfig(List<Action> actions, IdleStyle idleStyle,
+                             boolean dockedRight, float verticalFraction,
+                             List<WorkspaceMode> quickSwitchModes,
+                             SwitchModeBehavior switchModeBehavior) {
         Objects.requireNonNull(actions, "Floating hub actions required");
         Objects.requireNonNull(idleStyle, "Floating hub idle style required");
         Objects.requireNonNull(quickSwitchModes, "Floating hub quick switch modes required");
+        Objects.requireNonNull(switchModeBehavior, "Floating hub switch mode behavior required");
         if (!Float.isFinite(verticalFraction) || verticalFraction < 0f || verticalFraction > 1f) {
             throw new IllegalArgumentException("Invalid floating hub verticalFraction");
         }
@@ -108,6 +136,7 @@ public final class FloatingHubConfig {
         this.dockedRight = dockedRight;
         this.verticalFraction = clampVerticalFraction(verticalFraction);
         this.quickSwitchModes = Collections.unmodifiableList(new ArrayList<>(uniqueModes));
+        this.switchModeBehavior = switchModeBehavior;
     }
 
     public static float clampVerticalFraction(float fraction) {
@@ -161,11 +190,17 @@ public final class FloatingHubConfig {
         } else {
             next.add(mode);
         }
-        return new FloatingHubConfig(actions, idleStyle, dockedRight, verticalFraction, next);
+        return new FloatingHubConfig(actions, idleStyle, dockedRight, verticalFraction, next, switchModeBehavior);
     }
 
     public FloatingHubConfig withQuickSwitchModes(List<WorkspaceMode> next) {
-        return new FloatingHubConfig(actions, idleStyle, dockedRight, verticalFraction, next);
+        return new FloatingHubConfig(actions, idleStyle, dockedRight, verticalFraction, next, switchModeBehavior);
+    }
+
+    public FloatingHubConfig withSwitchModeBehavior(SwitchModeBehavior next) {
+        Objects.requireNonNull(next, "Floating hub switch mode behavior required");
+        return switchModeBehavior == next ? this
+                : new FloatingHubConfig(actions, idleStyle, dockedRight, verticalFraction, quickSwitchModes, next);
     }
 
     /** Toggle an optional action in place, keeping MENU at the leading position. */
@@ -178,23 +213,23 @@ public final class FloatingHubConfig {
             if (next.size() >= MAX_ACTIONS) return this;
             next.add(action);
         }
-        return new FloatingHubConfig(next, idleStyle, dockedRight, verticalFraction, quickSwitchModes);
+        return new FloatingHubConfig(next, idleStyle, dockedRight, verticalFraction, quickSwitchModes, switchModeBehavior);
     }
 
     public FloatingHubConfig withActions(List<Action> next) {
-        return new FloatingHubConfig(next, idleStyle, dockedRight, verticalFraction, quickSwitchModes);
+        return new FloatingHubConfig(next, idleStyle, dockedRight, verticalFraction, quickSwitchModes, switchModeBehavior);
     }
 
     public FloatingHubConfig withIdleStyle(IdleStyle next) {
         Objects.requireNonNull(next, "Floating hub idle style required");
         return idleStyle == next ? this
-                : new FloatingHubConfig(actions, next, dockedRight, verticalFraction, quickSwitchModes);
+                : new FloatingHubConfig(actions, next, dockedRight, verticalFraction, quickSwitchModes, switchModeBehavior);
     }
 
     public FloatingHubConfig withPosition(boolean nextDockedRight, float nextVerticalFraction) {
         float clamped = clampVerticalFraction(nextVerticalFraction);
         if (dockedRight == nextDockedRight && Math.abs(verticalFraction - clamped) < 0.0005f) return this;
-        return new FloatingHubConfig(actions, idleStyle, nextDockedRight, clamped, quickSwitchModes);
+        return new FloatingHubConfig(actions, idleStyle, nextDockedRight, clamped, quickSwitchModes, switchModeBehavior);
     }
 
     @Override
@@ -205,6 +240,7 @@ public final class FloatingHubConfig {
         return dockedRight == that.dockedRight
                 && Float.compare(that.verticalFraction, verticalFraction) == 0
                 && idleStyle == that.idleStyle
+                && switchModeBehavior == that.switchModeBehavior
                 && actions.equals(that.actions)
                 && quickSwitchModes.equals(that.quickSwitchModes);
     }
@@ -216,6 +252,7 @@ public final class FloatingHubConfig {
         result = 31 * result + (dockedRight ? 1 : 0);
         result = 31 * result + Float.floatToIntBits(verticalFraction);
         result = 31 * result + quickSwitchModes.hashCode();
+        result = 31 * result + switchModeBehavior.hashCode();
         return result;
     }
 }
