@@ -26,6 +26,7 @@ public final class FloatingHubConfig {
         DOCK("展开 Dock", "浮出底部应用栏"),
         ADD_APP("添加应用", "打开应用选择器"),
         FULLSCREEN("工作台全屏", "切换沉浸全屏"),
+        RAIL_ACTIVE("侧栏活跃", "切换侧栏应用实时运行或省电暂停"),
         BACK_APP("发送返回", "向当前应用发送一次返回"),
         TRANSFER_SHELF("跨窗暂存架", "打开跨窗传输中转站"),
         HOME("回到主页面", "回到工作台管理主页");

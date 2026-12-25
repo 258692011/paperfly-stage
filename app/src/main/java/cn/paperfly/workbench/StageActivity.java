@@ -3137,6 +3137,7 @@ public final class StageActivity extends Activity {
         enqueueDeferredWindows();
         focusCurrent();
         syncRailActivity();
+        syncHubActionStates();
     }
     private void updateRailPausedVisuals(){
         long nowMs=android.os.SystemClock.uptimeMillis();
@@ -5788,6 +5789,7 @@ public final class StageActivity extends Activity {
         applyFrame();
         syncRailActivity();
         syncSideSecondaryAction();
+        syncHubActionStates();
     }
     private void toggleParallelMenusPinned(boolean pinned){
         if(ending||!parallelMode()||pinned==presentation.parallelMenusPinned())return;
@@ -6131,6 +6133,16 @@ public final class StageActivity extends Activity {
             case FULLSCREEN:
                 setFullscreen(!presentation.workspaceFullscreen());
                 break;
+            case RAIL_ACTIVE: {
+                WorkspaceMode mode=workspaceMode();
+                if(!StageChromePolicy.isRailActiveActionEditable(mode,Build.VERSION.SDK_INT)){
+                    notice(StageChromePolicy.railActiveUnavailableNotice(mode,Build.VERSION.SDK_INT));
+                }else{
+                    toggleRailActivity();
+                    notice(railActivity.keepActive()?"已开启侧栏活跃":"已关闭侧栏活跃");
+                }
+                break;
+            }
             case BACK_APP: {
                 AppWindow target=inputTarget();
                 if(target!=null)sendBack(target);
@@ -6155,6 +6167,7 @@ public final class StageActivity extends Activity {
             floatingHubConfig=next;
             if(floatingHub!=null)floatingHub.applyConfig(next);
             if(toolbar!=null){toolbar.applyConfig(next);updateStageControls();}
+            syncHubActionStates();
             if(countChanged&&globalControl()==StageChromePolicy.GlobalControl.STAGE_BAR){
                 layoutDirty=true;
                 relayout(true);
@@ -8588,7 +8601,16 @@ public final class StageActivity extends Activity {
         topRailHandle.setTranslationY(cur.menuHandleTop(stripBottom,lp.height,
                 presentation.immersive()?menuCutoutTop:0));
     }
+    private void syncHubActionStates(){
+        WorkspaceMode mode=workspaceMode();
+        boolean editable=StageChromePolicy.isRailActiveActionEditable(mode,Build.VERSION.SDK_INT);
+        boolean active=editable&&railActivity.keepActive();
+        String desc=StageChromePolicy.railActiveActionDescription(active,editable,mode,Build.VERSION.SDK_INT);
+        if(toolbar!=null)toolbar.setRailActiveState(active,editable,desc);
+        if(floatingHub!=null)floatingHub.setRailActiveState(active,editable,desc);
+    }
     private void updateStageControls(){
+        syncHubActionStates();
         StageChromePolicy.GlobalControl ctrl=globalControl();
         if(ctrl==StageChromePolicy.GlobalControl.NONE){
             toolbar.setVisibility(View.INVISIBLE);
@@ -11952,6 +11974,7 @@ public final class StageActivity extends Activity {
                 applyFrame();
                 syncRailActivity();
                 if(oneStepController!=null)oneStepController.syncWindows();
+                syncHubActionStates();
             }
             @Override public void onOpenShelf(){
                 if(!ending&&transferController!=null)transferController.showShelf();

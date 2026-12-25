@@ -82,6 +82,9 @@ final class WorkbenchFloatingHub extends FrameLayout {
     private FloatingHubConfig config = FloatingHubConfig.DEFAULT;
     private QuickNavHost quickNavHost;
     private List<FloatingHubConfig.Action> builtCapsuleActions;
+    private boolean railActiveOn;
+    private boolean railActiveEditable = true;
+    private String railActiveDescription = FloatingHubConfig.Action.RAIL_ACTIVE.label;
     private boolean snapping;
     private boolean expanded;
     private boolean peeking;
@@ -258,6 +261,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
             case OPEN_ON_PHYSICAL: return WorkbenchIcon.Kind.PHYSICAL_SCREEN;
             case ADD_APP: return WorkbenchIcon.Kind.PLUS;
             case FULLSCREEN: return WorkbenchIcon.Kind.FULLSCREEN;
+            case RAIL_ACTIVE: return WorkbenchIcon.Kind.LIVE;
             case BACK_APP: return WorkbenchIcon.Kind.BACK;
             case TRANSFER_SHELF: return WorkbenchIcon.Kind.CLIPBOARD;
             case HOME: return WorkbenchIcon.Kind.EXIT;
@@ -660,6 +664,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
                 capsule.addView(sep, sepLp);
             }
             FrameLayout btn = new FrameLayout(c);
+            btn.setTag(act);
             boolean isMenu = act == FloatingHubConfig.Action.MENU;
             btn.setBackground(WorkbenchUi.touch(c, isMenu ? 0x24ffffff : 0, 18));
             btn.setFocusable(true);
@@ -684,6 +689,39 @@ final class WorkbenchFloatingHub extends FrameLayout {
                 return true;
             });
             capsule.addView(btn, new LinearLayout.LayoutParams(btnSize, btnSize));
+        }
+        applyRailActiveStateToButton();
+    }
+
+    void setRailActiveState(boolean active, boolean editable, String description) {
+        String resolvedDesc = description == null || description.isEmpty()
+                ? FloatingHubConfig.Action.RAIL_ACTIVE.label : description;
+        if (railActiveOn == active && railActiveEditable == editable
+                && java.util.Objects.equals(railActiveDescription, resolvedDesc)) {
+            return;
+        }
+        railActiveOn = active;
+        railActiveEditable = editable;
+        railActiveDescription = resolvedDesc;
+        applyRailActiveStateToButton();
+    }
+
+    private void applyRailActiveStateToButton() {
+        Context c = getContext();
+        boolean highlighted = railActiveEditable && railActiveOn;
+        int tint = highlighted ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK;
+        int fill = highlighted ? WorkbenchUi.ACCENT : 0;
+        for (int i = 0; i < capsule.getChildCount(); i++) {
+            View child = capsule.getChildAt(i);
+            if (child.getTag() != FloatingHubConfig.Action.RAIL_ACTIVE || !(child instanceof FrameLayout)) continue;
+            FrameLayout btn = (FrameLayout) child;
+            btn.setBackground(WorkbenchUi.touch(c, fill, 18));
+            btn.setAlpha(railActiveEditable ? 1f : 0.45f);
+            btn.setContentDescription(railActiveDescription);
+            btn.setTooltipText(railActiveDescription);
+            if (btn.getChildCount() > 0 && btn.getChildAt(0) instanceof ImageView) {
+                ((ImageView) btn.getChildAt(0)).setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.LIVE, tint));
+            }
         }
     }
 

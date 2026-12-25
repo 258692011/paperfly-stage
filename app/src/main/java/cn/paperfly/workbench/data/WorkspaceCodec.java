@@ -51,7 +51,8 @@ public final class WorkspaceCodec {
     private static final int FLOATING_HUB_QUICK_SWITCH_MODES = 37;
     private static final int DEEP_PRESS_DRAG = 38;
     private static final int FLOATING_HUB_SWITCH_MODE_BEHAVIOR = 39;
-    public static final int SCHEMA_VERSION = FLOATING_HUB_SWITCH_MODE_BEHAVIOR;
+    private static final int FLOATING_HUB_RAIL_ACTIVE = 40;
+    public static final int SCHEMA_VERSION = FLOATING_HUB_RAIL_ACTIVE;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -494,7 +495,11 @@ public final class WorkspaceCodec {
         List<String> rawActions = strings(hub.getJSONArray("actions"));
         List<FloatingHubConfig.Action> actions = new ArrayList<>(rawActions.size());
         for (String name : rawActions) {
-            actions.add(FloatingHubConfig.Action.valueOf(name));
+            FloatingHubConfig.Action action = FloatingHubConfig.Action.valueOf(name);
+            if (version < FLOATING_HUB_RAIL_ACTIVE && action == FloatingHubConfig.Action.RAIL_ACTIVE) {
+                throw new IllegalArgumentException("Unexpected floatingHub action for schema version");
+            }
+            actions.add(action);
         }
         FloatingHubConfig.IdleStyle idleStyle = FloatingHubConfig.IdleStyle.valueOf(requiredString(hub, "idleStyle"));
         boolean dockedRight = requiredBoolean(hub, "dockedRight");

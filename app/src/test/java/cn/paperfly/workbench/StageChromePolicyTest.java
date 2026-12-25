@@ -232,12 +232,55 @@ public final class StageChromePolicyTest {
 
         assertThrows(NullPointerException.class, () -> def.withSwitchModeBehavior(null));
 
-        // Mode switch keeps the expanded floating hub open; other actions collapse it.
+        // Mode switch and rail-active toggle keep the expanded floating hub open; other actions collapse it.
         assertFalse(StageChromePolicy.shouldCollapseHubOnAction(Action.SWITCH_MODE));
+        assertFalse(StageChromePolicy.shouldCollapseHubOnAction(Action.RAIL_ACTIVE));
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.MENU));
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.ADD_APP));
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.DOCK));
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.FULLSCREEN));
+    }
+
+    @Test
+    public void floatingHubRailActiveActionPolicyAndAvailabilityAcrossModesAndSdks() {
+        FloatingHubConfig withRail = FloatingHubConfig.DEFAULT.toggleAction(Action.RAIL_ACTIVE);
+        assertTrue(withRail.contains(Action.RAIL_ACTIVE));
+        assertEquals(Arrays.asList(Action.MENU, Action.SWITCH_MODE, Action.ADD_APP, Action.RAIL_ACTIVE),
+                withRail.actions);
+        assertEquals(Arrays.asList(Action.MENU, Action.SWITCH_MODE, Action.ADD_APP, Action.RAIL_ACTIVE),
+                withRail.verticalOrderedActions());
+        assertEquals(FloatingHubConfig.DEFAULT, withRail.toggleAction(Action.RAIL_ACTIVE));
+
+        // Android 11+: editable only in modes with rail activity toggle (STAGE, ONE_STEP).
+        assertTrue(StageChromePolicy.isRailActiveActionEditable(WorkspaceMode.STAGE, PlatformCapabilities.ANDROID_11));
+        assertTrue(StageChromePolicy.isRailActiveActionEditable(WorkspaceMode.ONE_STEP, PlatformCapabilities.ANDROID_11));
+        assertTrue(StageChromePolicy.isRailActiveActionEditable(null, PlatformCapabilities.ANDROID_11));
+        for (WorkspaceMode mode : new WorkspaceMode[]{
+                WorkspaceMode.PARALLEL, WorkspaceMode.WORKBENCH_WINDOWS,
+                WorkspaceMode.OPEN_CANVAS, WorkspaceMode.SPATIAL_CANVAS, WorkspaceMode.PC_DESKTOP}) {
+            assertFalse("mode=" + mode, StageChromePolicy.isRailActiveActionEditable(mode, PlatformCapabilities.ANDROID_11));
+            assertFalse("notice non-empty for " + mode,
+                    StageChromePolicy.railActiveUnavailableNotice(mode, PlatformCapabilities.ANDROID_11).isEmpty());
+        }
+
+        // Android 10 (API 29): side-rail pause is unsupported across all modes.
+        for (WorkspaceMode mode : WorkspaceMode.values()) {
+            assertFalse("sdk29 mode=" + mode,
+                    StageChromePolicy.isRailActiveActionEditable(mode, PlatformCapabilities.ANDROID_10));
+            assertEquals("当前系统默认保持实时运行",
+                    StageChromePolicy.railActiveUnavailableNotice(mode, PlatformCapabilities.ANDROID_10));
+        }
+
+        assertEquals("侧栏活跃 · 已开启",
+                StageChromePolicy.railActiveActionDescription(true, true, WorkspaceMode.STAGE, PlatformCapabilities.ANDROID_11));
+        assertEquals("侧栏活跃 · 已关闭",
+                StageChromePolicy.railActiveActionDescription(false, true, WorkspaceMode.STAGE, PlatformCapabilities.ANDROID_11));
+        assertEquals("侧栏活跃 · 当前系统常开",
+                StageChromePolicy.railActiveActionDescription(false, false, WorkspaceMode.STAGE, PlatformCapabilities.ANDROID_10));
+        assertEquals("侧栏活跃 · 当前模式常开",
+                StageChromePolicy.railActiveActionDescription(false, false, WorkspaceMode.PARALLEL, PlatformCapabilities.ANDROID_11));
+        assertEquals("侧栏活跃 · 当前模式不可切换",
+                StageChromePolicy.railActiveActionDescription(false, false, WorkspaceMode.WORKBENCH_WINDOWS, PlatformCapabilities.ANDROID_11));
     }
 
     @Test

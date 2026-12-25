@@ -188,9 +188,45 @@ final class StageChromePolicy {
         return Math.max(margin + handleHeight * 0.5f, safeInset + menuHeight * 0.5f);
     }
 
-    /** Keep the expanded sidebar capsule open after switching workspace modes to avoid jarring collapse. */
+    /** Keep the expanded sidebar capsule open after mode switch or rail-active toggle for immediate feedback. */
     static boolean shouldCollapseHubOnAction(FloatingHubConfig.Action action) {
-        return action != FloatingHubConfig.Action.SWITCH_MODE;
+        return action != FloatingHubConfig.Action.SWITCH_MODE
+                && action != FloatingHubConfig.Action.RAIL_ACTIVE;
+    }
+
+    /** Side-rail active shortcut is editable only in modes with a rail activity toggle on Android 11+. */
+    static boolean isRailActiveActionEditable(WorkspaceMode mode, int sdkInt) {
+        WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
+        return WorkspaceModeSpec.of(resolved).railActivityEditable
+                && PlatformCapabilities.supportsRailPause(sdkInt);
+    }
+
+    static String railActiveUnavailableNotice(WorkspaceMode mode, int sdkInt) {
+        if (!PlatformCapabilities.supportsRailPause(sdkInt)) {
+            return "当前系统默认保持实时运行";
+        }
+        WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
+        if (WorkspaceModeSpec.of(resolved).requiresAllDisplaysActive()) {
+            return "当前模式已保持全部应用实时运行";
+        }
+        if (resolved == WorkspaceMode.SPATIAL_CANVAS || resolved == WorkspaceMode.PC_DESKTOP) {
+            return "当前模式按可视区域自动管理活跃状态";
+        }
+        return "当前模式无侧栏，切回台前调度后可切换";
+    }
+
+    static String railActiveActionDescription(boolean active, boolean editable, WorkspaceMode mode, int sdkInt) {
+        if (editable) {
+            return active ? "侧栏活跃 · 已开启" : "侧栏活跃 · 已关闭";
+        }
+        if (!PlatformCapabilities.supportsRailPause(sdkInt)) {
+            return "侧栏活跃 · 当前系统常开";
+        }
+        WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
+        if (WorkspaceModeSpec.of(resolved).requiresAllDisplaysActive()) {
+            return "侧栏活跃 · 当前模式常开";
+        }
+        return "侧栏活跃 · 当前模式不可切换";
     }
 
     /** Clamp vertical exclusion band for the slim edge bar inside [0, sceneHeightPx]. */
