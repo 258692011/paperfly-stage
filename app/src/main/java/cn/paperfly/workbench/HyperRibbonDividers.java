@@ -56,11 +56,10 @@ final class HyperRibbonDividers extends FrameLayout {
     private final RectF drawRect = new RectF();
 
     private HyperRibbonSession.LayoutSnapshot snapshot;
-    // Interior seams on either side of the owner translate together.
-    // Track the last outer edge separately when its pane also changes size.
-    private int movingPane = -1;
-    private float leadingOffset, trailingOffset;
-    private float lastEdge;
+    // Live rendered pane edges along the primary axis so dividers follow spring transitions smoothly.
+    private float[] paneStarts = new float[8];
+    private float[] paneEnds = new float[8];
+    private boolean hasTrackedPanes;
     private float pairLeft, pairRight;
     private DragMode dragMode = DragMode.NONE;
     private int activeLeftIndex = -1;
@@ -95,8 +94,19 @@ final class HyperRibbonDividers extends FrameLayout {
             updateAddButton(next);
         }
         snapshot = next;
-        pairLeft = pairRight = lastEdge = Float.NaN;
-        movingPane = -1;
+        pairLeft = pairRight = Float.NaN;
+        hasTrackedPanes = false;
+        if (next != null) {
+            int n = next.order.size();
+            if (paneStarts.length < n) {
+                paneStarts = new float[n];
+                paneEnds = new float[n];
+            }
+            for (int i = 0; i < n; i++) {
+                paneStarts[i] = Float.NaN;
+                paneEnds[i] = Float.NaN;
+            }
+        }
         int vis = next == null ? GONE : VISIBLE;
         if (getVisibility() != vis) setVisibility(vis);
         if (next != null) invalidate();
@@ -109,24 +119,30 @@ final class HyperRibbonDividers extends FrameLayout {
         else if (id.equals(snapshot.order.get(1))) pairRight = left;
     }
 
-    void trackLastEdge(String id, float trailingEdge) {
-        if (id.equals(snapshot.order.get(snapshot.order.size() - 1))) lastEdge = trailingEdge;
-    }
-
-    void followPane(String id, float start, float end) {
-        StageLayout.Bounds target = snapshot.boundsOf(id);
-        if (target == null) return;
-        movingPane = snapshot.order.indexOf(id);
-        leadingOffset = start - snapshot.axisStart(target);
-        trailingOffset = end - snapshot.axisEnd(target);
+    void trackPane(String id, float start, float end) {
+        if (snapshot == null || snapshot.pairSplit) return;
+        int idx = snapshot.order.indexOf(id);
+        if (idx < 0 || idx >= paneStarts.length) return;
+        paneStarts[idx] = start;
+        paneEnds[idx] = end;
+        hasTrackedPanes = true;
     }
 
     private float screenPos(HyperRibbonSession.DividerHandle handle) {
         if (snapshot.pairSplit) return handle.pairGripX(pairLeft, pairRight, snapshot.gapPx);
-        float base = handle.screenPos(snapshot.vertical);
-        if (movingPane < 0) return base;
-        if (handle.rightWindowIndex < 0 && !Float.isNaN(lastEdge)) return lastEdge + snapshot.gapPx * 0.5f;
-        return base + (handle.leftWindowIndex < movingPane ? leadingOffset : trailingOffset);
+        if (hasTrackedPanes) {
+            float halfGap = snapshot.gapPx * 0.5f;
+            int leftIdx = handle.leftWindowIndex;
+            int rightIdx = handle.rightWindowIndex;
+            float leftEnd = leftIdx >= 0 && leftIdx < paneEnds.length ? paneEnds[leftIdx] : Float.NaN;
+            float rightStart = rightIdx >= 0 && rightIdx < paneStarts.length ? paneStarts[rightIdx] : Float.NaN;
+            if (!Float.isNaN(leftEnd) && !Float.isNaN(rightStart)) {
+                return (leftEnd + rightStart) * 0.5f;
+            }
+            if (!Float.isNaN(leftEnd)) return leftEnd + halfGap;
+            if (!Float.isNaN(rightStart)) return rightStart - halfGap;
+        }
+        return handle.screenPos(snapshot.vertical);
     }
 
     private void updateAddButton(HyperRibbonSession.LayoutSnapshot next) {
@@ -257,7 +273,7 @@ final class HyperRibbonDividers extends FrameLayout {
     private boolean hitsVerticalWindowDots(HyperRibbonSession.LayoutSnapshot s, float x, float y) {
         if (!s.vertical) return false;
         float halfW = dp(HyperFloatingDots.TOUCH_WIDTH_DP * 0.5f + 4f);
-        float dotsH = dp(HyperFloatingDots.TOUCH_HEIGHT_DP + 2f);
+        float dotsH = dp(HyperFloatingDots.TOUCH_HEIGHT_DP + 6f);
         for (int i = 0, n = s.order.size(); i < n; i++) {
             String id = s.order.get(i);
             if (s.isPartiallyOffScreen(id)) continue;

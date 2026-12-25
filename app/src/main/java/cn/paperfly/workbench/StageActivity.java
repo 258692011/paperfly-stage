@@ -4372,10 +4372,7 @@ public final class StageActivity extends Activity {
                 float axisStart=snap.vertical?wy:wx;
                 float axisEnd=snap.vertical?wy+wh:wx+ww;
                 if(snap.pairSplit)hyperDividers.trackPair(w.windowId,wx,wx+ww);
-                else if(settlingRibbonPane!=null&&!snap.order.isEmpty()){
-                    hyperDividers.trackLastEdge(w.windowId,axisEnd);
-                    if(w.windowId.equals(settlingRibbonPane))hyperDividers.followPane(w.windowId,axisStart,axisEnd);
-                }
+                else if(!snap.order.isEmpty())hyperDividers.trackPane(w.windowId,axisStart,axisEnd);
             }
             boolean visualOnScreen=ww>0&&wh>0&&wx+ww>1f&&wx<snap.viewportWidth-1f
                     &&wy+wh>1f&&wy<snap.viewportHeight-1f;

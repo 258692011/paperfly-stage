@@ -74,7 +74,7 @@ final class HyperFloatingDots extends View {
             setLayoutParams(lp);
         }
         setTranslationX(windowLeft + (windowWidth - touchW) * 0.5f);
-        setTranslationY(windowTop + dp(2));
+        setTranslationY(windowTop + dp(verticalDrag ? 5 : 2));
         setTranslationZ(z);
     }
 
