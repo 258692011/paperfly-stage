@@ -1,0 +1,182 @@
+package cn.paperfly.workbench;
+
+import cn.paperfly.workbench.ContentGrabPolicy.GrabResult;
+import cn.paperfly.workbench.ContentGrabPolicy.NodeSnapshot;
+import cn.paperfly.workbench.ContentGrabPolicy.PrimaryKind;
+import cn.paperfly.workbench.ContentGrabPolicy.RectInt;
+import cn.paperfly.workbench.ContentGrabPolicy.SegmentKind;
+import org.junit.Test;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+import static org.junit.Assert.*;
+
+public class ContentGrabPolicyTest {
+
+    private static NodeSnapshot node(String text, String selected, String desc, String cls, String id,
+                                     int l, int t, int r, int b, boolean click, boolean longClick, boolean popup) {
+        return new NodeSnapshot(text, selected, desc, cls, id, new RectInt(l, t, r, b),
+                click, longClick, false, false, popup);
+    }
+
+    @Test public void weChatBubbleExtractionReadsThroughPopupOverlayAndExtractsUrlAndAddress() {
+        // Popup menu button ("复制") overlaps top of bubble, while main window has the real chat bubble.
+        NodeSnapshot popupCopy = node("复制", "", "", "android.widget.TextView", "menu_copy",
+                120, 400, 240, 480, true, false, true);
+        NodeSnapshot chatBubble = node(
+                "明天下午三点在朝阳区国贸大厦见！详情看 https://example.com/meeting?id=42，联系 13800138000。",
+                "", "", "com.tencent.mm.ui.widget.MMNeat7extView", "chatting_content_itv",
+                100, 440, 920, 620, true, true, false);
+
+        GrabResult res = ContentGrabPolicy.extract(
+                Arrays.asList(popupCopy, chatBubble), Collections.emptyList(), 1080, 2200, 3f);
+
+        assertFalse(res.avoided);
+        assertTrue(res.hasContent());
+        assertEquals(PrimaryKind.TEXT, res.primaryKind);
+        assertTrue(res.primaryText.contains("朝阳区国贸大厦"));
+        assertEquals("https://example.com/meeting?id=42", res.detectedUrl);
+        assertEquals("13800138000", res.detectedPhone);
+        assertNotNull(res.detectedAddress);
+        assertEquals(new RectInt(100, 440, 920, 620), res.primaryBounds);
+
+        boolean hasFull = false, hasUrl = false, hasPhone = false;
+        for (ContentGrabPolicy.TextSegment seg : res.segments) {
+            if (seg.kind == SegmentKind.FULL_TEXT) hasFull = true;
+            if (seg.kind == SegmentKind.URL && "https://example.com/meeting?id=42".equals(seg.value)) hasUrl = true;
+            if (seg.kind == SegmentKind.PHONE && "13800138000".equals(seg.value)) hasPhone = true;
+        }
+        assertTrue(hasFull);
+        assertTrue(hasUrl);
+        assertTrue(hasPhone);
+    }
+
+    @Test public void activeTextSelectionTakesPriorityOverWholeParagraph() {
+        NodeSnapshot edit = node("第一句话，第二句重点内容，第三句话。", "第二句重点内容", "",
+                "android.widget.EditText", "editor", 50, 200, 980, 500, true, true, false);
+        GrabResult res = ContentGrabPolicy.extract(
+                Collections.singletonList(edit), Collections.emptyList(), 1080, 2200, 3f);
+        assertTrue(res.hasContent());
+        assertEquals(PrimaryKind.TEXT, res.primaryKind);
+        assertEquals("第二句重点内容", res.primaryText);
+        assertEquals(SegmentKind.SELECTED_TEXT, res.segments.get(0).kind);
+    }
+
+    @Test public void avoidsWeChatVoiceRecordButtonVideoPlayerAndTinyNavButtons() {
+        // 1. WeChat "按住 说话"
+        NodeSnapshot voiceBtn = node("按住 说话", "", "", "android.widget.Button", "chatting_voice_btn",
+                200, 2000, 880, 2140, true, true, false);
+        GrabResult voiceRes = ContentGrabPolicy.extract(
+                Collections.singletonList(voiceBtn), Collections.emptyList(), 1080, 2200, 3f);
+        assertTrue(voiceRes.avoided);
+        assertFalse(voiceRes.hasContent());
+
+        // 2. Bilibili / Douyin full-screen video player SurfaceView (long-press 2x speed)
+        NodeSnapshot videoSurface = node("", "", "", "android.view.SurfaceView", "player_surface",
+                0, 0, 1080, 1920, false, false, false);
+        GrabResult videoRes = ContentGrabPolicy.extract(
+                Collections.singletonList(videoSurface), Collections.emptyList(), 1080, 2200, 3f);
+        assertTrue(videoRes.avoided);
+        assertFalse(videoRes.hasContent());
+
+        // 3. Tiny back button ("返回", <= 56dp)
+        NodeSnapshot backBtn = node("", "", "返回", "android.widget.ImageButton", "back",
+                0, 0, 132, 132, true, false, false);
+        GrabResult backRes = ContentGrabPolicy.extract(
+                Collections.singletonList(backBtn), Collections.emptyList(), 1080, 2200, 3f);
+        assertTrue(backRes.avoided);
+        assertFalse(backRes.hasContent());
+    }
+
+    @Test public void photoViewerAndFeedCardExposeImageAndPairedText() {
+        // Full-screen photo ImageView (NOT SurfaceView!) -> grabbed as IMAGE.
+        NodeSnapshot photo = node("", "", "", "com.tencent.mm.ui.base.WxImageView", "photo_view",
+                0, 120, 1080, 1900, true, true, false);
+        GrabResult photoRes = ContentGrabPolicy.extract(
+                Collections.singletonList(photo), Collections.emptyList(), 1080, 2200, 3f);
+        assertFalse(photoRes.avoided);
+        assertEquals(PrimaryKind.IMAGE, photoRes.primaryKind);
+        assertTrue(photoRes.hasImage());
+        assertEquals(new RectInt(0, 120, 1080, 1900), photoRes.imageBounds);
+
+        // Social feed card: user pressed title text, container also holds a large cover ImageView + duplicate/extra texts.
+        NodeSnapshot title = node("周末露营装备清单推荐", "", "", "android.widget.TextView", "note_title",
+                40, 620, 500, 700, true, false, false);
+        NodeSnapshot dupTitle = node("周末露营装备清单推荐", "", "", "android.widget.TextView", "note_title_dup",
+                40, 620, 500, 700, false, false, false);
+        NodeSnapshot subtitle = node("含帐篷睡袋与炉具对比", "", "", "android.widget.TextView", "note_sub",
+                40, 710, 500, 770, false, false, false);
+        NodeSnapshot cover = node("", "", "", "android.widget.ImageView", "note_cover",
+                40, 120, 500, 600, false, false, false);
+        GrabResult cardRes = ContentGrabPolicy.extract(
+                Collections.singletonList(title), Arrays.asList(cover, dupTitle, subtitle), 1080, 2200, 3f);
+        assertEquals(PrimaryKind.TEXT, cardRes.primaryKind);
+        assertEquals("周末露营装备清单推荐", cardRes.primaryText);
+        assertTrue(cardRes.hasImage());
+        assertEquals(new RectInt(40, 120, 500, 600), cardRes.imageBounds);
+        assertEquals(2, cardRes.segments.size());
+        assertEquals("卡片文字 1", cardRes.segments.get(1).label);
+        assertEquals("含帐篷睡袋与炉具对比", cardRes.segments.get(1).value);
+    }
+
+    @Test public void urlExtractionStripsTrailingChineseAndAsciiPunctuation() {
+        assertEquals("https://open.example.cn/a/b?x=1",
+                ContentGrabPolicy.extractFirstUrl("打开这个链接（https://open.example.cn/a/b?x=1），谢谢！"));
+        assertNull(ContentGrabPolicy.extractFirstUrl("没有网址的普通消息"));
+    }
+
+    @Test public void packageMatchingRequiresExactExpectedPackage() {
+        assertTrue(ContentGrabPolicy.matchesExpectedPackage("com.tencent.mm", "com.tencent.mm"));
+        assertFalse(ContentGrabPolicy.matchesExpectedPackage("com.other.app", "com.tencent.mm"));
+        assertFalse(ContentGrabPolicy.matchesExpectedPackage("", "com.tencent.mm"));
+        assertFalse(ContentGrabPolicy.matchesExpectedPackage(null, "com.tencent.mm"));
+        assertFalse(ContentGrabPolicy.matchesExpectedPackage("com.tencent.mm", ""));
+        assertFalse(ContentGrabPolicy.matchesExpectedPackage("com.tencent.mm", null));
+    }
+
+    @Test public void avoidsVideoAndGameOverlaysAndTinyHeaderIconsEvenWithParentText() {
+        // 1. Video SurfaceView with subtitle TextView layered above it -> still avoided!
+        NodeSnapshot subtitle = node("这是一句视频字幕", "", "", "android.widget.TextView", "subtitle",
+                120, 1400, 960, 1480, false, false, false);
+        NodeSnapshot videoLayer = node("", "", "视频播放器", "android.view.SurfaceView", "player",
+                0, 0, 1080, 1920, false, false, false);
+        GrabResult videoWithSub = ContentGrabPolicy.extract(
+                Arrays.asList(subtitle, videoLayer), Collections.emptyList(), 1080, 2200, 3f);
+        assertTrue(videoWithSub.avoided);
+        assertFalse(videoWithSub.hasContent());
+
+        // 2. Game GLSurfaceView with HUD text above -> avoided!
+        NodeSnapshot hud = node("HP 100%", "", "", "android.widget.TextView", "hud_hp",
+                40, 40, 240, 100, false, false, false);
+        NodeSnapshot gameCanvas = node("", "", "", "android.opengl.GLSurfaceView", "unity_surface",
+                0, 0, 1080, 2200, false, false, false);
+        GrabResult gameWithHud = ContentGrabPolicy.extract(
+                Arrays.asList(hud, gameCanvas), Collections.emptyList(), 1080, 2200, 3f);
+        assertTrue(gameWithHud.avoided);
+
+        // 3. Tiny clickable back icon (<= 58dp) inside a header container carrying title text -> avoided!
+        NodeSnapshot tinyIcon = node("", "", "返回", "android.widget.ImageView", "nav_back",
+                12, 24, 140, 152, true, false, false);
+        NodeSnapshot headerContainer = node("聊天详情页标题", "", "", "android.widget.LinearLayout", "toolbar",
+                0, 0, 1080, 180, false, false, false);
+        GrabResult tinyOverHeader = ContentGrabPolicy.extract(
+                Arrays.asList(tinyIcon, headerContainer), Collections.emptyList(), 1080, 2200, 3f);
+        assertTrue(tinyOverHeader.avoided);
+
+        // 4. Deeply layered UI (18 hit nodes) with a large video SurfaceView preserved at the tail -> still avoided!
+        assertTrue(ContentGrabPolicy.isVideoOrGameClassName("android.view.SurfaceView"));
+        assertTrue(ContentGrabPolicy.isVideoOrGameClassName("com.google.android.exoplayer2.ui.StyledPlayerView"));
+        assertFalse(ContentGrabPolicy.isVideoOrGameClassName("android.widget.TextView"));
+        java.util.ArrayList<NodeSnapshot> deepStack = new java.util.ArrayList<>();
+        deepStack.add(subtitle);
+        for (int i = 0; i < 16; i++) {
+            deepStack.add(node("", "", "", "android.widget.FrameLayout", "layer_" + i,
+                    0, 0, 1080, 1920, false, false, false));
+        }
+        deepStack.add(videoLayer);
+        GrabResult deepVideo = ContentGrabPolicy.extract(deepStack, Collections.emptyList(), 1080, 2200, 3f);
+        assertTrue(deepVideo.avoided);
+    }
+}

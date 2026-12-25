@@ -8,9 +8,12 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -18,8 +21,10 @@ import android.widget.TextView;
 
 import cn.paperfly.workbench.model.TransferPayload;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -71,6 +76,399 @@ final class TransferActionMenu {
         backdrop.addView(content, new FrameLayout.LayoutParams(width, -2, Gravity.CENTER));
         backdrop.setPadding(0, dp(16), 0, dp(16));
         scene.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    interface SelectionActions {
+        void onStartDrag(boolean imageSelected, String selectedText, float sceneX, float sceneY);
+        void onPickTarget(boolean imageSelected, String selectedText, TransferPolicy.DropTarget target);
+        void onCopyText(String selectedText);
+        void onStash(boolean imageSelected, String selectedText);
+        void onSystemShare(boolean imageSelected, String selectedText);
+        void onRequestImagePreview(Consumer<Bitmap> onReady);
+        void onDismiss();
+    }
+
+    /**
+     * Shows the Workbench Selection Box after a stationary deep long-press:
+     * users can pick whole text / URL / address / sentence or grabbed image,
+     * drag the preview card straight onto any live window, or tap a target app directly.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    void showSelectionBox(float anchorX, float anchorY,
+                          String sourceLabel, Drawable sourceIcon,
+                          ContentGrabPolicy.GrabResult grab,
+                          Bitmap initialImagePreview,
+                          List<TransferPolicy.DropTarget> targets,
+                          Function<TransferPolicy.DropTarget, Drawable> iconProvider,
+                          BiConsumer<String, Consumer<Drawable>> asyncIconLoader,
+                          SelectionActions actions) {
+        dismiss(false);
+        if (grab == null || !grab.hasContent() || actions == null) return;
+        this.dismissCallback = actions::onDismiss;
+        Context ctx = scene.getContext();
+        LinearLayout card = createCard(ctx);
+
+        // State inside this selection box instance.
+        final boolean[] imageMode = {grab.primaryKind == ContentGrabPolicy.PrimaryKind.IMAGE && grab.hasImage()};
+        final String[] currentText = {grab.primaryText};
+        final Bitmap[] currentThumb = {initialImagePreview};
+
+        // 1. Header
+        LinearLayout header = new LinearLayout(ctx);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(14), dp(11), dp(8), dp(9));
+        if (sourceIcon != null) {
+            ImageView icon = new ImageView(ctx);
+            icon.setImageDrawable(sourceIcon);
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(24), dp(24));
+            ip.rightMargin = dp(9);
+            header.addView(icon, ip);
+        }
+        LinearLayout titleCol = new LinearLayout(ctx);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        TextView title = new TextView(ctx);
+        title.setText(sourceLabel == null || sourceLabel.isEmpty() ? "工作台内容抓取" : ("已从 " + sourceLabel + " 抓取"));
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(14.5f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        titleCol.addView(title);
+        TextView sub = new TextView(ctx);
+        sub.setText("按住下方内容拖出，或直接点选目标应用");
+        sub.setTextColor(0xB3DDE6F2);
+        sub.setTextSize(12f);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        titleCol.addView(sub);
+        header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        View closeBtn = WorkbenchUi.iconButton(ctx, WorkbenchIcon.Kind.CLOSE, "关闭选择框");
+        closeBtn.setOnClickListener(v -> dismiss(true));
+        header.addView(closeBtn, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        card.addView(header, new LinearLayout.LayoutParams(-1, -2));
+        card.addView(divider(ctx), new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
+
+        // 2. Smart Segment & Image Chips (shown when multiple choices exist)
+        List<TextView> chipViews = new ArrayList<>();
+        List<Runnable> chipRestylers = new ArrayList<>();
+        boolean showChips = grab.segments.size() > 1 || (grab.hasText() && grab.hasImage());
+
+        // Preview container + controls referenced by chip clicks
+        LinearLayout previewCard = new LinearLayout(ctx);
+        previewCard.setOrientation(LinearLayout.VERTICAL);
+        previewCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable previewBg = new GradientDrawable();
+        previewBg.setColor(0x22FFFFFF);
+        previewBg.setCornerRadius(dp(14));
+        previewBg.setStroke(Math.max(1, dp(1)), 0x557AD8FF);
+        previewCard.setBackground(previewBg);
+
+        LinearLayout previewMeta = new LinearLayout(ctx);
+        previewMeta.setOrientation(LinearLayout.HORIZONTAL);
+        previewMeta.setGravity(Gravity.CENTER_VERTICAL);
+        TextView kindTag = new TextView(ctx);
+        kindTag.setTextColor(0xFF7AD8FF);
+        kindTag.setTextSize(12f);
+        kindTag.setTypeface(Typeface.DEFAULT_BOLD);
+        previewMeta.addView(kindTag, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView dragCue = new TextView(ctx);
+        dragCue.setText("按住拖出 ⠿");
+        dragCue.setTextColor(0xCCE6F1FF);
+        dragCue.setTextSize(12f);
+        previewMeta.addView(dragCue);
+        previewCard.addView(previewMeta, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView previewText = new TextView(ctx);
+        previewText.setTextColor(0xFFFFFFFF);
+        previewText.setTextSize(14f);
+        previewText.setLineSpacing(0f, 1.25f);
+        previewText.setMaxLines(5);
+        previewText.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams ptp = new LinearLayout.LayoutParams(-1, -2);
+        ptp.topMargin = dp(6);
+        previewCard.addView(previewText, ptp);
+
+        ImageView previewImage = new ImageView(ctx);
+        previewImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        previewImage.setAdjustViewBounds(true);
+        LinearLayout.LayoutParams pip = new LinearLayout.LayoutParams(-1, dp(112));
+        pip.topMargin = dp(8);
+        previewCard.addView(previewImage, pip);
+
+        // Footer Copy button (hidden in pure image mode)
+        TextView copyBtn = buildFooterChip(ctx, "复制", false);
+
+        Runnable syncPreview = () -> {
+            if (imageMode[0]) {
+                kindTag.setText("已选图片区域");
+                previewText.setVisibility(currentThumb[0] == null ? View.VISIBLE : View.GONE);
+                previewText.setText("正在截取高清图片…");
+                previewImage.setVisibility(currentThumb[0] != null ? View.VISIBLE : View.GONE);
+                if (currentThumb[0] != null && !currentThumb[0].isRecycled()) {
+                    previewImage.setImageBitmap(currentThumb[0]);
+                } else {
+                    actions.onRequestImagePreview(bmp -> {
+                        if (!isShowing()) return;
+                        if (bmp == null || bmp.isRecycled()) {
+                            if (imageMode[0]) {
+                                previewText.setVisibility(View.VISIBLE);
+                                previewText.setText("图片区域暂不可截取");
+                                previewImage.setVisibility(View.GONE);
+                            }
+                            return;
+                        }
+                        currentThumb[0] = bmp;
+                        if (imageMode[0]) {
+                            previewText.setVisibility(View.GONE);
+                            previewImage.setVisibility(View.VISIBLE);
+                            previewImage.setImageBitmap(bmp);
+                        }
+                    });
+                }
+                copyBtn.setVisibility(View.GONE);
+            } else {
+                String txt = currentText[0] == null ? "" : currentText[0];
+                String url = ContentGrabPolicy.extractFirstUrl(txt);
+                String addr = ContentGrabPolicy.detectAddress(txt);
+                kindTag.setText(url != null ? "文字 · 含链接" : addr != null ? "文字 · 含地点" : "已选文字 · " + txt.length() + " 字");
+                previewText.setVisibility(View.VISIBLE);
+                previewText.setText(txt);
+                previewImage.setVisibility(View.GONE);
+                copyBtn.setVisibility(View.VISIBLE);
+            }
+            for (Runnable r : chipRestylers) r.run();
+        };
+
+        if (showChips) {
+            HorizontalScrollView chipScroll = new HorizontalScrollView(ctx);
+            chipScroll.setHorizontalScrollBarEnabled(false);
+            chipScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            LinearLayout chipRow = new LinearLayout(ctx);
+            chipRow.setOrientation(LinearLayout.HORIZONTAL);
+            chipRow.setPadding(dp(12), dp(8), dp(12), dp(2));
+
+            for (ContentGrabPolicy.TextSegment seg : grab.segments) {
+                TextView chip = new TextView(ctx);
+                chip.setText(seg.label);
+                chip.setTextSize(12f);
+                chip.setPadding(dp(11), dp(6), dp(11), dp(6));
+                chip.setSingleLine(true);
+                Runnable restyle = () -> {
+                    boolean active = !imageMode[0] && seg.value.equals(currentText[0]);
+                    styleChip(chip, active);
+                };
+                chip.setOnClickListener(v -> {
+                    imageMode[0] = false;
+                    currentText[0] = seg.value;
+                    syncPreview.run();
+                });
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+                if (chipRow.getChildCount() > 0) clp.leftMargin = dp(6);
+                chipRow.addView(chip, clp);
+                chipViews.add(chip);
+                chipRestylers.add(restyle);
+            }
+            if (grab.hasImage()) {
+                TextView imgChip = new TextView(ctx);
+                imgChip.setText("图片区域");
+                imgChip.setTextSize(12f);
+                imgChip.setPadding(dp(11), dp(6), dp(11), dp(6));
+                imgChip.setSingleLine(true);
+                Runnable restyle = () -> styleChip(imgChip, imageMode[0]);
+                imgChip.setOnClickListener(v -> {
+                    imageMode[0] = true;
+                    syncPreview.run();
+                });
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+                if (chipRow.getChildCount() > 0) clp.leftMargin = dp(6);
+                chipRow.addView(imgChip, clp);
+                chipViews.add(imgChip);
+                chipRestylers.add(restyle);
+            }
+            chipScroll.addView(chipRow, new FrameLayout.LayoutParams(-2, -2));
+            card.addView(chipScroll, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        // Draggable content card: drag past touchSlop OR long-press lifts straight into cross-window DRAGGING!
+        final int slop = ViewConfiguration.get(ctx).getScaledTouchSlop();
+        final float[] dragDown = new float[2];
+        final boolean[] dragLifted = {false};
+        final int[] sceneLoc = new int[2];
+        previewCard.setOnTouchListener((v, ev) -> {
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                dragDown[0] = ev.getRawX();
+                dragDown[1] = ev.getRawY();
+                dragLifted[0] = false;
+                return true;
+            }
+            if (act == MotionEvent.ACTION_MOVE && !dragLifted[0]) {
+                float dx = ev.getRawX() - dragDown[0];
+                float dy = ev.getRawY() - dragDown[1];
+                if (dx * dx + dy * dy >= slop * slop) {
+                    dragLifted[0] = true;
+                    scene.getLocationOnScreen(sceneLoc);
+                    float sx = ev.getRawX() - sceneLoc[0];
+                    float sy = ev.getRawY() - sceneLoc[1];
+                    actions.onStartDrag(imageMode[0], currentText[0], sx, sy);
+                    return true;
+                }
+            }
+            return true;
+        });
+
+        LinearLayout previewWrap = new LinearLayout(ctx);
+        previewWrap.setOrientation(LinearLayout.VERTICAL);
+        previewWrap.setPadding(dp(12), dp(8), dp(12), dp(8));
+        previewWrap.addView(previewCard, new LinearLayout.LayoutParams(-1, -2));
+        card.addView(previewWrap, new LinearLayout.LayoutParams(-1, -2));
+
+        // 3. Quick Target Apps Strip (one-tap delivery to any open window!)
+        card.addView(divider(ctx), new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
+        LinearLayout targetSection = new LinearLayout(ctx);
+        targetSection.setOrientation(LinearLayout.VERTICAL);
+        targetSection.setPadding(dp(12), dp(8), dp(12), dp(8));
+        TextView targetHeading = new TextView(ctx);
+        targetHeading.setText(targets != null && !targets.isEmpty() ? "发送到其他窗口" : "暂未打开其他目标窗口");
+        targetHeading.setTextColor(0xB3DDE6F2);
+        targetHeading.setTextSize(12f);
+        targetSection.addView(targetHeading);
+
+        if (targets != null && !targets.isEmpty()) {
+            HorizontalScrollView appScroll = new HorizontalScrollView(ctx);
+            appScroll.setHorizontalScrollBarEnabled(false);
+            appScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            LinearLayout appRow = new LinearLayout(ctx);
+            appRow.setOrientation(LinearLayout.HORIZONTAL);
+            appRow.setPadding(0, dp(8), 0, dp(2));
+            for (TransferPolicy.DropTarget t : targets) {
+                LinearLayout tile = new LinearLayout(ctx);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                tile.setGravity(Gravity.CENTER_HORIZONTAL);
+                tile.setPadding(dp(8), dp(6), dp(8), dp(6));
+                GradientDrawable tileBg = new GradientDrawable();
+                tileBg.setColor(0x18FFFFFF);
+                tileBg.setCornerRadius(dp(12));
+                tile.setBackground(tileBg);
+
+                Drawable icon = iconProvider == null ? null : iconProvider.apply(t);
+                ImageView iv = new ImageView(ctx);
+                if (icon != null) {
+                    iv.setImageDrawable(icon);
+                } else {
+                    GradientDrawable placeholder = new GradientDrawable();
+                    placeholder.setColor(0x28FFFFFF);
+                    placeholder.setShape(GradientDrawable.OVAL);
+                    iv.setBackground(placeholder);
+                    if (asyncIconLoader != null && t.packageName != null && !t.packageName.isEmpty()) {
+                        asyncIconLoader.accept(t.packageName, loaded -> {
+                            if (loaded != null && iv.isAttachedToWindow()) {
+                                iv.setBackground(null);
+                                iv.setImageDrawable(loaded);
+                            }
+                        });
+                    }
+                }
+                tile.addView(iv, new LinearLayout.LayoutParams(dp(34), dp(34)));
+
+                TextView name = new TextView(ctx);
+                name.setText(t.label);
+                name.setTextColor(0xFFFFFFFF);
+                name.setTextSize(12f);
+                name.setSingleLine(true);
+                name.setEllipsize(TextUtils.TruncateAt.END);
+                name.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(dp(58), -2);
+                nlp.topMargin = dp(4);
+                tile.addView(name, nlp);
+
+                tile.setOnClickListener(v -> actions.onPickTarget(imageMode[0], currentText[0], t));
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+                if (appRow.getChildCount() > 0) tlp.leftMargin = dp(6);
+                appRow.addView(tile, tlp);
+            }
+            appScroll.addView(appRow, new FrameLayout.LayoutParams(-2, -2));
+            targetSection.addView(appScroll, new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            TextView emptyHint = new TextView(ctx);
+            emptyHint.setText("在工作台打开第二个应用即可直接拖放；现在可先点下方「暂存」或「系统分享」");
+            emptyHint.setTextColor(0x8CDCE4F0);
+            emptyHint.setTextSize(12f);
+            LinearLayout.LayoutParams ehp = new LinearLayout.LayoutParams(-1, -2);
+            ehp.topMargin = dp(4);
+            targetSection.addView(emptyHint, ehp);
+        }
+        card.addView(targetSection, new LinearLayout.LayoutParams(-1, -2));
+
+        // 4. Bottom Action Row: Copy / Stash / System Share
+        card.addView(divider(ctx), new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
+        LinearLayout footer = new LinearLayout(ctx);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setPadding(dp(10), dp(8), dp(10), dp(10));
+
+        copyBtn.setOnClickListener(v -> {
+            dismiss(false);
+            actions.onCopyText(currentText[0]);
+        });
+        TextView stashBtn = buildFooterChip(ctx, "暂存", false);
+        stashBtn.setOnClickListener(v -> {
+            dismiss(false);
+            actions.onStash(imageMode[0], currentText[0]);
+        });
+        TextView shareBtn = buildFooterChip(ctx, "系统分享", true);
+        shareBtn.setOnClickListener(v -> {
+            dismiss(false);
+            actions.onSystemShare(imageMode[0], currentText[0]);
+        });
+
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        b1.rightMargin = dp(6);
+        footer.addView(copyBtn, b1);
+        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        b2.rightMargin = dp(6);
+        footer.addView(stashBtn, b2);
+        footer.addView(shareBtn, new LinearLayout.LayoutParams(0, dp(38), 1.15f));
+        card.addView(footer, new LinearLayout.LayoutParams(-1, -2));
+
+        syncPreview.run();
+        presentCard(card, anchorX, anchorY, false, dp(336));
+    }
+
+    private void styleChip(TextView chip, boolean active) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(14));
+        if (active) {
+            bg.setColor(0xFF42B8FF);
+            chip.setTextColor(0xFF0A141E);
+            chip.setTypeface(Typeface.DEFAULT_BOLD);
+        } else {
+            bg.setColor(0x1EFFFFFF);
+            bg.setStroke(Math.max(1, dp(1)), 0x33FFFFFF);
+            chip.setTextColor(0xE6EEF5FF);
+            chip.setTypeface(Typeface.DEFAULT);
+        }
+        chip.setBackground(bg);
+    }
+
+    private TextView buildFooterChip(Context ctx, String label, boolean accent) {
+        TextView tv = new TextView(ctx);
+        tv.setText(label);
+        tv.setTextSize(13f);
+        tv.setGravity(Gravity.CENTER);
+        tv.setTypeface(accent ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(11));
+        if (accent) {
+            bg.setColor(0xFF42B8FF);
+            tv.setTextColor(0xFF0A141E);
+        } else {
+            bg.setColor(0x1EFFFFFF);
+            tv.setTextColor(0xFFFFFFFF);
+        }
+        tv.setBackground(bg);
+        return tv;
     }
 
     /** Shows the Preference B drop action menu anchored near (anchorX, anchorY). */
@@ -258,9 +656,9 @@ final class TransferActionMenu {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xF2181D26);
+        bg.setColor(0xFA161B24);
         bg.setCornerRadius(dp(18));
-        bg.setStroke(Math.max(1, dp(1)), 0x38FFFFFF);
+        bg.setStroke(Math.max(1, dp(1)), 0x44FFFFFF);
         card.setBackground(bg);
         card.setElevation(dp(16));
         card.setClickable(true);
@@ -380,10 +778,15 @@ final class TransferActionMenu {
 
     @SuppressLint("RtlHardcoded")
     private void presentCard(LinearLayout card, float anchorX, float anchorY, boolean centered) {
+        presentCard(card, anchorX, anchorY, centered, dp(296));
+    }
+
+    @SuppressLint("RtlHardcoded")
+    private void presentCard(LinearLayout card, float anchorX, float anchorY, boolean centered, int preferredWidthPx) {
         int sceneW = Math.max(1, scene.getWidth());
         int sceneH = Math.max(1, scene.getHeight());
-        int cardW = Math.min(dp(296), Math.max(dp(220), sceneW - dp(32)));
-        int maxH = Math.max(dp(180), Math.round(sceneH * 0.68f));
+        int cardW = Math.min(preferredWidthPx, Math.max(dp(220), sceneW - dp(32)));
+        int maxH = Math.max(dp(180), Math.round(sceneH * 0.72f));
 
         card.measure(
                 View.MeasureSpec.makeMeasureSpec(cardW, View.MeasureSpec.EXACTLY),

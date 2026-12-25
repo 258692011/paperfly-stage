@@ -60,4 +60,21 @@ interface TransferSceneAdapter {
 
     /** Displays a concise user-facing status notice. */
     void showNotice(String message);
+
+    /** Inspects the live UI hierarchy at canvas coordinates (canvasX, canvasY) on a worker thread. */
+    void inspectWindowContent(int displayId, String windowId, int canvasX, int canvasY,
+                              Consumer<android.os.Bundle> onResult);
+
+    /** Maps a canvas-pixel rectangle inside source windowId to scene coordinates, or null if absent. */
+    RectF mapCanvasRectToScene(String windowId, int left, int top, int right, int bottom);
+
+    /** Asynchronously crops a canvas-pixel rectangle from the source window's live SurfaceTexture. */
+    void captureWindowImageRect(String windowId, int left, int top, int right, int bottom,
+                                Consumer<android.graphics.Bitmap> onBitmap);
+
+    /** Writes plain text to the host clipboard and reports status. */
+    void copyTextToClipboard(String text, Consumer<String> onDone);
+
+    /** Returns the user-visible label of a window, or empty string if unknown. */
+    String windowLabel(String windowId);
 }

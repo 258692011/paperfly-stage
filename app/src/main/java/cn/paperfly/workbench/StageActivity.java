@@ -13,6 +13,7 @@ import cn.paperfly.workbench.model.AppDisplayProfile;
 import cn.paperfly.workbench.model.AppPickerPreferences;
 import cn.paperfly.workbench.model.AppTarget;
 import cn.paperfly.workbench.model.CropRegion;
+import cn.paperfly.workbench.model.DeepPressDragConfig;
 import cn.paperfly.workbench.model.SceneLibrary;
 import cn.paperfly.workbench.model.ScenePreset;
 import cn.paperfly.workbench.model.DockEntry;
@@ -208,6 +209,7 @@ public final class StageActivity extends Activity {
     private FloatingHubConfig floatingHubConfig=FloatingHubConfig.DEFAULT;
     private AppPickerPreferences appPickerPreferences=AppPickerPreferences.DEFAULT;
     private WorkspaceMode defaultWorkspaceMode=null;
+    private DeepPressDragConfig deepPressDragConfig=DeepPressDragConfig.DEFAULT;
     private WorkspaceMode restoredSessionWorkspaceMode=null;
     private static final String PROCESS_SESSION_ID=java.util.UUID.randomUUID().toString();
     private static final String STATE_SESSION_WORKSPACE_MODE="session_workspace_mode";
@@ -991,6 +993,7 @@ public final class StageActivity extends Activity {
         oneStepController=new OneStepModeController(createOneStepHost());
         registerModeController(oneStepController);
         transferController=new TransferDragController(this,backdropHost.scene,createTransferSceneAdapter());
+        transferController.setDeepPressConfig(deepPressDragConfig);
         transferController.setShelfListener(()->{if(oneStepController!=null)oneStepController.syncShelfCount();});
         refreshDock();
         splitDivider=new SplitDivider(this,new SplitDivider.Actions(){
@@ -2843,6 +2846,19 @@ public final class StageActivity extends Activity {
                     playerBrightness.move(w.display,toForward.getX(),toForward.getY(),touchSlop,eventTime);
             }
             forwardVerified(w,toForward);
+            if(transferController!=null){
+                if(down&&event.getPointerCount()==1&&!scrollLink.contains(w)){
+                    if(!externalStageActive()&&scene!=null)scene.getLocationOnScreen(transferSceneLoc);
+                    float sx=windowTouchSceneX(w,event),sy=windowTouchSceneY(w,event);
+                    transferController.onWindowTouchDown(w.display,w.windowId,w.packageName,sx,sy,
+                            Math.round(toForward.getX()),Math.round(toForward.getY()));
+                }else if(action==MotionEvent.ACTION_MOVE){
+                    if(event.getPointerCount()>1)transferController.onWindowTouchEnd();
+                    else transferController.onWindowTouchMove(windowTouchSceneX(w,event),windowTouchSceneY(w,event));
+                }else if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+                    transferController.onWindowTouchEnd();
+                }
+            }
             // Keep the focus RPC and DOWN adjacent. The Dock and draft do not affect hit testing.
             if(stageSwitch||(switched&&parallel)){
                 if(parallel)main.post(this::saveState);else saveState();
@@ -5978,6 +5994,7 @@ public final class StageActivity extends Activity {
         }
         // A second pointer can target another view and bypass the divider's own event stream.
         if(action==MotionEvent.ACTION_POINTER_DOWN){
+            if(transferController!=null)transferController.onWindowTouchEnd();
             if(splitDivider!=null&&splitDivider.dragging())splitDivider.cancel();
             if(hyperDividers!=null)hyperDividers.cancel();
             if(floatingHub!=null)floatingHub.collapse();
@@ -11671,7 +11688,16 @@ public final class StageActivity extends Activity {
         showShortcuts(anchor,onBack,"全部设置");
     }
     private void showShortcuts(View anchor,Runnable onBack,String backLabel){
-        ShortcutsPanel.show(this,anchor,touchGesturesEnabled,enabled->{touchGesturesEnabled=enabled;saveMenuPreferences();},this::showWorkbenchDialog,onBack,backLabel);
+        ShortcutsPanel.show(this,anchor,touchGesturesEnabled,
+                enabled->{touchGesturesEnabled=enabled;saveMenuPreferences();},
+                deepPressDragConfig,
+                next->{
+                    if(next==null||next.equals(deepPressDragConfig))return;
+                    deepPressDragConfig=next;
+                    if(transferController!=null)transferController.setDeepPressConfig(deepPressDragConfig);
+                    saveMenuPreferences();
+                },
+                this::showWorkbenchDialog,onBack,backLabel);
     }
     private boolean dispatchHostKey(KeyEvent event){
         // In-window menus can receive a modifier UP without a focus change.
@@ -11760,6 +11786,8 @@ public final class StageActivity extends Activity {
         presentation.setParallelMenusPinned(preferences.parallelMenusPinned);
         railActivity.setKeepActive(preferences.railKeepActive);
         defaultWorkspaceMode=WorkspaceModeSpec.resolveAvailableOrNull(preferences.defaultWorkspaceMode);
+        deepPressDragConfig=preferences.deepPressDrag;
+        if(transferController!=null)transferController.setDeepPressConfig(deepPressDragConfig);
         WorkspaceMode initialRequested=restoredSessionWorkspaceMode!=null
                 ?restoredSessionWorkspaceMode
                 :preferences.effectiveInitialWorkspaceMode();
@@ -11811,7 +11839,7 @@ public final class StageActivity extends Activity {
                 externalPresenter!=null?externalPresenter.persistedWorkspaceMode(workspaceMode()):workspaceMode(),
                 touchGesturesEnabled,
                 screenOnMode,
-                powerOverlayEnabled,parallelDockPosition,presentation.parallelMenusPinned(),menuSlots,notificationTargets,floatingHubConfig,appPickerPreferences,defaultWorkspaceMode);
+                powerOverlayEnabled,parallelDockPosition,presentation.parallelMenusPinned(),menuSlots,notificationTargets,floatingHubConfig,appPickerPreferences,defaultWorkspaceMode,deepPressDragConfig);
         if(snapshot.equals(lastQueuedMenuPreferences))return;
         lastQueuedMenuPreferences=snapshot;
         persistence.setMenuPreferences(snapshot,library->{},this::saveMenuPreferencesFailed);
@@ -12243,7 +12271,7 @@ public final class StageActivity extends Activity {
                     catch(RuntimeException error){onDone.accept("无法复制文字");return;}
                     try{
                         remote.liveKey(display,KeyEvent.KEYCODE_PASTE,session);
-                        onDone.accept("已向 "+delivery.target.label+" 发送粘贴请求");
+                        onDone.accept("已复制并向 "+delivery.target.label+" 发送粘贴");
                     }catch(Exception error){
                         onDone.accept("已复制到剪贴板，请在 "+delivery.target.label+" 中长按粘贴");
                     }
@@ -12256,10 +12284,14 @@ public final class StageActivity extends Activity {
                 if(remote==null||!transferFocused(delivery)){onDone.accept("目标窗口已变化");return;}
                 TransferPolicy.DropTarget target=delivery.target;
                 int display=delivery.displayId();
-                final String[] uris=payload.uriArray();
                 final String action=option.action!=null?option.action:payload.shareAction();
-                final String mime=payload.mimeType;
-                final String text=payload.text;
+                final boolean textOnlyAction=Intent.ACTION_VIEW.equals(action)
+                        ||Intent.ACTION_WEB_SEARCH.equals(action)
+                        ||Intent.ACTION_SEARCH.equals(action)
+                        ||Intent.ACTION_PROCESS_TEXT.equals(action);
+                final String[] uris=textOnlyAction?new String[0]:payload.uriArray();
+                final String mime=textOnlyAction?"text/plain":payload.mimeType;
+                final String text=option.overrideText!=null?option.overrideText:payload.text;
                 final String activityClass=option.activityClass;
                 final boolean useShellHelper=!BridgeState.readyFrom(BridgeSource.ROOT);
                 final int hostUser=android.os.Process.myUid()/100_000;
@@ -12335,13 +12367,137 @@ public final class StageActivity extends Activity {
             @Override public android.graphics.drawable.Drawable iconForTarget(TransferPolicy.DropTarget target){
                 if(target==null)return null;
                 AppWindow w=target.windowId!=null?byWindowId(target.windowId):null;
-                if(w!=null&&w.badge!=null&&w.badge.icon!=null)return w.badge.icon.getDrawable();
-                try{return getPackageManager().getApplicationIcon(target.packageName);}
-                catch(Exception ignored){return null;}
+                if(w!=null&&w.badge!=null&&w.badge.icon!=null){
+                    Drawable cached=w.badge.icon.getDrawable();
+                    if(cached!=null)return cached;
+                }
+                if(w!=null&&w.component!=null){
+                    String key=w.userId+":"+w.component;
+                    AppCatalog.IconLookup lookup=AppCatalog.get(StageActivity.this)
+                            .lookupIcon(key,w.component,getResources(),false);
+                    if(lookup.state==AppCatalog.IconState.READY&&lookup.drawable!=null)return lookup.drawable;
+                }
+                // Never run synchronous PackageManager IPC on the UI thread; resolver loads fallback off-thread.
+                return null;
             }
 
             @Override public void showNotice(String message){notice(message);}
+
+            @Override public void inspectWindowContent(int displayId,String windowId,int canvasX,int canvasY,
+                    java.util.function.Consumer<Bundle> onResult){
+                IWorkbenchService remote=service;
+                if(remote==null||displayId<=0||windowId==null||ending||paused||stopped){
+                    main.post(()->onResult.accept(null));
+                    return;
+                }
+                worker.execute(()->{
+                    Bundle res=null;
+                    try{res=remote.inspectLiveContent(displayId,windowId,canvasX,canvasY,session);}
+                    catch(Throwable ignored){}
+                    final Bundle delivered=res;
+                    main.post(()->onResult.accept(delivered));
+                });
+            }
+
+            @Override public android.graphics.RectF mapCanvasRectToScene(String windowId,int left,int top,int right,int bottom){
+                AppWindow w=byWindowId(windowId);
+                if(w==null||w.removed||w.closing||w.canvasWidth<=0||w.canvasHeight<=0)return null;
+                android.graphics.RectF rect=new android.graphics.RectF(left,top,right,bottom);
+                if(w.cropApplied)w.contentCropMatrix.mapRect(rect);
+                float sx=(float)(w.width.value/Math.max(1,w.canvasWidth));
+                float sy=(float)(w.height.value/Math.max(1,w.canvasHeight));
+                float wx=(float)w.x.value;
+                float wy=(float)w.y.value;
+                float wr=wx+(float)w.width.value;
+                float wb=wy+(float)w.height.value;
+                rect.set(
+                        Math.max(wx,Math.min(wr,wx+rect.left*sx)),
+                        Math.max(wy,Math.min(wb,wy+rect.top*sy)),
+                        Math.max(wx,Math.min(wr,wx+rect.right*sx)),
+                        Math.max(wy,Math.min(wb,wy+rect.bottom*sy)));
+                return rect.width()>4f&&rect.height()>4f?rect:null;
+            }
+
+            @Override public void captureWindowImageRect(String windowId,int left,int top,int right,int bottom,
+                    java.util.function.Consumer<Bitmap> onBitmap){
+                AppWindow w=byWindowId(windowId);
+                if(w==null||w.removed||w.closing||!w.ready||w.activityPaused||w.activeSurface==null
+                        ||w.canvasWidth<=0||w.canvasHeight<=0
+                        ||w.secureWindow.kind()!=SecureWindowPolicy.KIND_NONE){
+                    main.post(()->onBitmap.accept(null));
+                    return;
+                }
+                int l=Math.max(0,Math.min(w.canvasWidth,left));
+                int t=Math.max(0,Math.min(w.canvasHeight,top));
+                int r=Math.max(l,Math.min(w.canvasWidth,right));
+                int b=Math.max(t,Math.min(w.canvasHeight,bottom));
+                if(r-l<ContentGrabPolicy.MIN_IMAGE_EDGE_PX||b-t<ContentGrabPolicy.MIN_IMAGE_EDGE_PX){
+                    main.post(()->onBitmap.accept(null));
+                    return;
+                }
+                final int expectedDisplay=w.display;
+                final int expectedCanvasRevision=w.canvasRevision;
+                final SurfaceTexture surface=w.activeSurface;
+                final android.graphics.Rect srcRect=new android.graphics.Rect(l,t,r,b);
+                final IWorkbenchService remote=service;
+                worker.execute(()->{
+                    if(remote==null||expectedDisplay<=0){main.post(()->onBitmap.accept(null));return;}
+                    try{
+                        // Re-verify live display ownership and non-secure state in the privileged service before copy.
+                        if(remote.liveSliceBounds(expectedDisplay,windowId,session)==null){
+                            main.post(()->onBitmap.accept(null));
+                            return;
+                        }
+                    }catch(Throwable ignored){
+                        main.post(()->onBitmap.accept(null));
+                        return;
+                    }
+                    StageFrameCopy.copyRect(surface,srcRect,1600,main,bmp->{
+                        AppWindow after=byWindowId(windowId);
+                        if(bmp!=null&&(after!=w||after.removed||after.closing||after.activityPaused
+                                ||after.display!=expectedDisplay
+                                ||after.canvasRevision!=expectedCanvasRevision
+                                ||after.secureWindow.kind()!=SecureWindowPolicy.KIND_NONE)){
+                            if(!bmp.isRecycled())bmp.recycle();
+                            onBitmap.accept(null);
+                            return;
+                        }
+                        onBitmap.accept(bmp);
+                    });
+                });
+            }
+
+            @Override public void copyTextToClipboard(String text,java.util.function.Consumer<String> onDone){
+                if(text==null||text.isEmpty()){onDone.accept("没有可复制的内容");return;}
+                android.content.ClipboardManager cm=getSystemService(android.content.ClipboardManager.class);
+                if(cm==null){onDone.accept("剪贴板不可用");return;}
+                try{
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("工作台内容抓取",text));
+                    onDone.accept("已复制到剪贴板");
+                }catch(RuntimeException error){
+                    onDone.accept("无法写入剪贴板");
+                }
+            }
+
+            @Override public String windowLabel(String windowId){
+                AppWindow w=byWindowId(windowId);
+                return w!=null&&w.name!=null?w.name:"";
+            }
         };
+    }
+
+    private float windowTouchSceneX(AppWindow w,MotionEvent event){
+        if(externalStageActive()){
+            return (float)(w.x.value+(event.getX()/Math.max(1,w.canvasWidth))*w.width.value);
+        }
+        return event.getRawX()-transferSceneLoc[0];
+    }
+
+    private float windowTouchSceneY(AppWindow w,MotionEvent event){
+        if(externalStageActive()){
+            return (float)(w.y.value+(event.getY()/Math.max(1,w.canvasHeight))*w.height.value);
+        }
+        return event.getRawY()-transferSceneLoc[1];
     }
 
     private TransferPreparation transferPreparation;

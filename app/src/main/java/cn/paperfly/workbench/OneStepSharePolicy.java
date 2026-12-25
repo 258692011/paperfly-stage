@@ -15,6 +15,9 @@ final class OneStepSharePolicy {
     static final String SEND = "android.intent.action.SEND";
     static final String SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE";
     static final String WEB_SEARCH = "android.intent.action.WEB_SEARCH";
+    static final String SEARCH = "android.intent.action.SEARCH";
+    static final String PROCESS_TEXT = "android.intent.action.PROCESS_TEXT";
+    static final String VIEW = "android.intent.action.VIEW";
 
     private static final int MAX_URI_LENGTH = 4096;
     private static final String ANY_MIME = "*/*";
@@ -173,6 +176,38 @@ final class OneStepSharePolicy {
 
     static boolean isAllowedShareAction(String action) {
         return SEND.equals(action) || SEND_MULTIPLE.equals(action) || WEB_SEARCH.equals(action);
+    }
+
+    static boolean isAllowedTransferAction(String action, String text, String[] uris) {
+        if (isAllowedShareAction(action)) return true;
+        int count = uris == null ? 0 : uris.length;
+        if (count != 0) return false;
+        if (SEARCH.equals(action) || PROCESS_TEXT.equals(action)) {
+            return text != null && !text.trim().isEmpty();
+        }
+        if (VIEW.equals(action)) {
+            return isSafeViewUri(text);
+        }
+        return false;
+    }
+
+    static boolean isSafeViewUri(String raw) {
+        if (raw == null || raw.length() > MAX_URI_LENGTH) return false;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || trimmed.codePoints().anyMatch(c -> Character.isISOControl(c)
+                || Character.isWhitespace(c) || Character.isSpaceChar(c))) return false;
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("geo:")) {
+            return trimmed.length() > 4 && !lower.contains("javascript:");
+        }
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false;
+        try {
+            URI parsed = new URI(trimmed);
+            String host = parsed.getHost();
+            return host != null && !host.isEmpty();
+        } catch (URISyntaxException invalid) {
+            return false;
+        }
     }
 
     static boolean isSafeShareUri(String uri) {
