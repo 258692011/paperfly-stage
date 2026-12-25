@@ -28,6 +28,8 @@ final class OpenCanvasLayoutPicker {
         if (occupiedCount < 1) return;
         String subtitle = occupiedCount == 1
                 ? "默认三格全景姿态，轻点右侧或底部空位加号即可添入应用"
+                : compactPhone && occupiedCount == 3
+                ? "同屏时可直接操作三个应用，点窗口顶部的三点可临时放大"
                 : compactPhone
                 ? "手机端默认大窗露边切换，轻点或拖拉露边即可切窗，支持四指捏合总览"
                 : occupiedCount == 2
@@ -91,29 +93,25 @@ final class OpenCanvasLayoutPicker {
                     () -> onSelectSplitRatio.accept(OpenCanvasSession.SplitRatio.LEFT_NARROW));
         } else {
             boolean isAll3Full = panoramicTrio || expandedCount == OpenCanvasSession.MAX_VISIBLE;
-            if (compactPhone) {
-                addOption(dialog, c, "三大窗全景",
-                        "手机端默认三大窗 2D 露边切换，每个应用保持 1:1 完整可读", true,
-                        new SchematicPreview(c, SchematicPreview.Kind.THREE_FULL, true), false,
-                        onSelectPanoramicTrio);
-            } else {
-                boolean isTStack = !isAll3Full && expandedCount == 1;
-                boolean isLeft2Right1 = !isAll3Full && expandedCount == 2;
-                boolean isCols3 = !isAll3Full && expandedCount == 0;
+            boolean isTStack = !isAll3Full && expandedCount == 1;
+            boolean isLeft2Right1 = !isAll3Full && expandedCount == 2;
+            boolean isCols3 = !isAll3Full && expandedCount == 0;
 
-                addOption(dialog, c, "三大窗全景", "默认全景姿态，三应用均完整大窗，其余两窗同时露边", isAll3Full,
-                        new SchematicPreview(c, SchematicPreview.Kind.THREE_FULL, isAll3Full), false,
-                        onSelectPanoramicTrio);
-                addOption(dialog, c, "品字 2+1（上二下一）", "上方双半屏并排，下方满宽大窗，上下露边切换", isTStack,
-                        new SchematicPreview(c, SchematicPreview.Kind.THREE_TSTACK, isTStack), true,
-                        () -> onSelectExpandedCount.accept(1));
-                addOption(dialog, c, "左二右一（2D 画布）", "左列双大窗上下叠放、右列半屏；聚焦右窗一览三窗", isLeft2Right1,
-                        new SchematicPreview(c, SchematicPreview.Kind.THREE_L2R1, isLeft2Right1), true,
-                        () -> onSelectExpandedCount.accept(2));
-                addOption(dialog, c, "三列并排（1:1:1）", "平板三窗同屏等分，拖动分割线不挤压对侧直接放大", isCols3,
-                        new SchematicPreview(c, SchematicPreview.Kind.THREE_COLS, isCols3), true,
-                        () -> onSelectExpandedCount.accept(0));
-            }
+            addOption(dialog, c, "三大窗全景", "默认显示一个大窗，轻点或拖动露边切换应用", isAll3Full,
+                    new SchematicPreview(c, SchematicPreview.Kind.THREE_FULL, isAll3Full), false,
+                    onSelectPanoramicTrio);
+            addOption(dialog, c, "三窗同屏等分", compactPhone
+                            ? (stacked ? "从上到下排成三行" : "从左到右排成三列") : "拖动分隔条可放大窗口", isCols3,
+                    new SchematicPreview(c, SchematicPreview.Kind.THREE_COLS, isCols3, compactPhone && stacked), true,
+                    () -> onSelectExpandedCount.accept(0));
+            addOption(dialog, c, "品字 2+1（上二下一）", compactPhone
+                            ? "上方两窗并排，下方一窗占满整行" : "上方双半屏并排，下方满宽大窗，上下露边切换", isTStack,
+                    new SchematicPreview(c, SchematicPreview.Kind.THREE_TSTACK, isTStack, compactPhone), true,
+                    () -> onSelectExpandedCount.accept(1));
+            addOption(dialog, c, "左二右一", compactPhone
+                            ? "左侧两窗上下排列，右侧一窗占满整列" : "左列双大窗上下叠放、右列半屏；聚焦右窗一览三窗", isLeft2Right1,
+                    new SchematicPreview(c, SchematicPreview.Kind.THREE_L2R1, isLeft2Right1, compactPhone), true,
+                    () -> onSelectExpandedCount.accept(2));
         }
         showDialog.accept(dialog);
     }
@@ -239,6 +237,14 @@ final class OpenCanvasLayoutPicker {
                     break;
                 }
                 case THREE_COLS: {
+                    if (stacked) {
+                        float row = (ih - gap * 2f) / 3f;
+                        for (int i = 0; i < 3; i++) {
+                            float y = t + i * (row + gap);
+                            canvas.drawRoundRect(l, y, ri, y + row, r, r, activePaint);
+                        }
+                        break;
+                    }
                     float col = (iw - gap * 2f) / 3f;
                     canvas.drawRoundRect(l, t, l + col, b, r, r, activePaint);
                     canvas.drawRoundRect(l + col + gap, t, l + col * 2f + gap, b, r, r, activePaint);
@@ -246,18 +252,18 @@ final class OpenCanvasLayoutPicker {
                     break;
                 }
                 case THREE_TSTACK: {
-                    float topH = ih * 0.72f;
+                    float topH = stacked ? (ih - gap) / 2f : ih * 0.72f;
                     float halfW = (iw - gap) / 2f;
                     canvas.drawRoundRect(l, t, l + halfW, t + topH, r, r, activePaint);
                     canvas.drawRoundRect(l + halfW + gap, t, ri, t + topH, r, r, activePaint);
-                    canvas.drawRoundRect(l, t + topH + gap, ri, b, r, r, peekPaint);
+                    canvas.drawRoundRect(l, t + topH + gap, ri, b, r, r, stacked ? activePaint : peekPaint);
                     break;
                 }
                 case THREE_L2R1: {
                     float halfW = (iw - gap) / 2f;
                     float halfH = (ih - gap) / 2f;
-                    canvas.drawRoundRect(l, t, l + halfW, t + halfH, r, r, peekPaint);
-                    canvas.drawRoundRect(l, t + halfH + gap, l + halfW, b, r, r, peekPaint);
+                    canvas.drawRoundRect(l, t, l + halfW, t + halfH, r, r, stacked ? activePaint : peekPaint);
+                    canvas.drawRoundRect(l, t + halfH + gap, l + halfW, b, r, r, stacked ? activePaint : peekPaint);
                     canvas.drawRoundRect(l + halfW + gap, t, ri, b, r, r, activePaint);
                     break;
                 }

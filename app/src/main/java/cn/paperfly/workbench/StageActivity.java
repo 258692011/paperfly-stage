@@ -1602,13 +1602,13 @@ public final class StageActivity extends Activity {
     }
     private void showOpenCanvasWindowMenu(String cardId,View anchor){
         AppWindow w=parallelWindowForCard(cardId);if(w==null)return;
-        openCanvas.enforceCompactPhone(isOpenCanvasCompactPhone());
         int slot=openCanvas.indexOf(cardId);
         boolean multi=openCanvas.size()>=2&&slot>=0;
         boolean inTrio=openCanvas.isPanoramicTrio();
         boolean restores=openCanvas.restoresExpansion(cardId);
-        boolean canShrinkNonTrio=!inTrio&&multi&&openCanvas.isExpanded(slot);
-        boolean canEnlarge=!inTrio&&multi&&!openCanvas.isExpanded(slot);
+        boolean phoneGrid=openCanvas.isPhoneGrid(isOpenCanvasCompactPhone());
+        boolean canShrinkNonTrio=!inTrio&&multi&&!phoneGrid&&openCanvas.isExpanded(slot);
+        boolean canEnlarge=!inTrio&&multi&&!canShrinkNonTrio;
         boolean enlarged=restores||canShrinkNonTrio;
         boolean canOverview=openCanvas.canOverview();
         AppWindow peer=openCanvas.isPairMode()?otherTile(cardId,openCanvas.visibleCardIds()):null;
@@ -1616,7 +1616,7 @@ public final class StageActivity extends Activity {
         boolean canSlice=w.ready&&!w.activityPaused;
         boolean canPhysical=PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)&&w.display>0&&w.ready&&!w.removed&&!w.closing;
         WindowActionSpec spec=WindowActionSpec.build(WorkspaceMode.OPEN_CANVAS,slot==openCanvas.focusedSlot(),false,
-                enlarged,canEnlarge,w.region!=null,canSlice,canPhysical,true,false,canOverview,multi,false,
+                enlarged,canEnlarge,w.region!=null,canSlice,canPhysical,true,openCanvas.size()==OpenCanvasSession.MAX_VISIBLE,canOverview,multi,false,
                 canScroll,canScroll&&scrollLink.matches(w,peer));
         WorkbenchDialog d=WindowActionMenu.create(this,anchor,cardName(w),w.badge.icon.getDrawable(),spec,null,
                 new WindowActionMenu.Callbacks(){
@@ -1625,16 +1625,13 @@ public final class StageActivity extends Activity {
                 if(restores){restoreTemporaryLayout();return;}
                 if(canShrinkNonTrio){setOpenCanvasSlotExpanded(openCanvas.indexOf(cardId),false);return;}
                 if(!canEnlarge)return;
-                AppWindow before=inputTarget();
-                if(openCanvas.expandTemporarily(cardId,before==null?null:before.windowId)){
-                    activateOpenCanvasFocus();
-                    applyTemporaryLayout(true);
-                }
+                enlargeOpenCanvasWindow(cardId);
             }
             @Override public void toggleSlice(){
                 if(w.region==null)editSlice(w); else restoreSlice(w);
             }
             @Override public void openOnPhysical(){StageActivity.this.openOnPhysicalDisplay(w);}
+            @Override public void switchLayout(){showOpenCanvasLayoutPicker(anchor);}
             @Override public void openCanvasOverview(){setOpenCanvasOverview(true);}
             @Override public void swapWithNeighbor(){
                 if(openCanvas.swapWithNeighbor(slot))relayoutOpenCanvasSwap();
@@ -2312,7 +2309,10 @@ public final class StageActivity extends Activity {
             if(update==null)return;
             fullscreenPreviewAfter=0;
             // TextureView delivers its frame callback while its parent is drawing its children.
-            main.post(()->{if(fullscreenPreviewUpdate==update)clearFullscreenPreview();});
+            // A queued phone display change can first deliver a WM transition snapshot.
+            // Keep its preview through one more transition, without blocking focus-only changes.
+            main.postDelayed(()->{if(fullscreenPreviewUpdate==update)clearFullscreenPreview();},
+                    update.phoneTrioResize?TILED_RESIZE_SETTLE_MS:0L);
         }
         void clearFullscreenPreview(){
             if(fullscreenPreview==null)return;
@@ -2370,7 +2370,7 @@ public final class StageActivity extends Activity {
             if(fullscreenPreviewUpdate!=null&&fullscreenPreviewUpdate.size==size){
                 CanvasUpdate update=fullscreenPreviewUpdate;
                 if(update.pairResize){
-                    // WM may queue the two display changes. The first frame after a
+                    // WM may queue multiple display changes. The first frame after a
                     // late resize can still be a letterboxed transition snapshot.
                     long now=System.nanoTime();
                     fullscreenPreviewAfter=OpenCanvasResizePreview.pairRevealTime(fullscreenPreviewAfter,now);
@@ -4614,7 +4614,6 @@ public final class StageActivity extends Activity {
     private boolean floatingControlsMode(){return presentation.usesFloatingControls();}
     private void syncOpenCanvas(){
         openCanvas.sync(slots.activeCardIds());
-        openCanvas.enforceCompactPhone(isOpenCanvasCompactPhone());
     }
     private int openCanvasSlot(AppWindow w){
         WorkspaceCard card=w==null?null:slots.card(w.id);
@@ -4637,7 +4636,20 @@ public final class StageActivity extends Activity {
         int h=scene!=null&&scene.getHeight()>0?scene.getHeight():stageBounds().height();
         return OpenCanvasLayout.isCompactPhone(w,h,stageDensity());
     }
+    private void enlargeOpenCanvasWindow(String cardId){
+        AppWindow before=inputTarget();
+        String member=before==null?null:before.windowId;
+        if(openCanvas.isPhoneGrid(isOpenCanvasCompactPhone())
+                ?openCanvas.zoomPhoneGrid(cardId,member):openCanvas.expandTemporarily(cardId,member)){
+            activateOpenCanvasFocus();
+            applyTemporaryLayout(true);
+        }
+    }
     private void setOpenCanvasSlotExpanded(int slot,boolean expanded){
+        if(expanded&&openCanvasMode()&&openCanvas.isPhoneGrid(isOpenCanvasCompactPhone())){
+            enlargeOpenCanvasWindow(openCanvas.cardAtSlot(slot));
+            return;
+        }
         if(!openCanvasMode())return;
         if(openCanvas.setExpanded(slot,expanded)){
             if(expanded)scrollLink.clear();
@@ -5512,7 +5524,8 @@ public final class StageActivity extends Activity {
         }
         int focusedSlot=openCanvas.focusedSlot();
         boolean pairMode=openCanvas.isPairMode();
-        boolean pairDrag=pairMode&&openCanvasOverlay.isDividerDragging();
+        boolean phoneGrid=ocLayout.isCompactPhone()&&count==OpenCanvasSession.MAX_VISIBLE&&!ocLayout.isTrioPanoramic();
+        boolean previewDrag=(pairMode||phoneGrid)&&openCanvasOverlay.isDividerDragging();
         for(AppWindow w:windows){
             w.syncContentCrop(false,0f,0f);
             w.badge.setVisibility(View.INVISIBLE);
@@ -5520,7 +5533,7 @@ public final class StageActivity extends Activity {
             int slot=openCanvasSlot(w);
             w.parallelHidden=slot<0;
             w.refreshSample.setVisibility(!w.parallelHidden,false);
-            w.syncPairPreview(slot>=0&&pairMode&&(pairDrag||w.requestedCanvas!=null||w.pairPreview&&frameMoving));
+            w.syncPairPreview(slot>=0&&(pairMode||phoneGrid)&&(previewDrag||w.requestedCanvas!=null||w.pairPreview&&frameMoving));
             w.setImportantForAccessibility(w.parallelHidden?View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS:View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             if(w.parallelHidden){
                 w.setAlpha(0f);
@@ -7249,11 +7262,7 @@ public final class StageActivity extends Activity {
                 WorkspaceCard card=w==null?null:slots.card(w.id);
                 if(card!=null)cardId=card.id;
             }
-            AppWindow before=inputTarget();
-            if(cardId!=null&&openCanvas.expandTemporarily(cardId,before==null?null:before.windowId)){
-                activateOpenCanvasFocus();
-                applyTemporaryLayout(true);
-            }
+            if(cardId!=null)enlargeOpenCanvasWindow(cardId);
             return;
         }
         if(mode==WorkspaceMode.SPATIAL_CANVAS){
@@ -9720,12 +9729,15 @@ public final class StageActivity extends Activity {
                     w.commitCanvasFrame();
                     if(w.fullscreenPreviewUpdate==update){
                         w.revealFullscreenFrame();
-                        if(!update.legacyFullscreen&&!update.pairResize){
+                        if(!update.legacyFullscreen&&!update.pairResize&&!update.phoneTrioResize){
                             main.postDelayed(()->{
                                 if(w.fullscreenPreviewUpdate==update&&w.requestedCanvas!=update.size)w.clearFullscreenPreview();
                             },update.previewSettleMs+25L);
                         }
-                        main.postDelayed(()->{if(w.fullscreenPreviewUpdate==update)w.clearFullscreenPreview();},update.previewSettleMs+LEGACY_FULLSCREEN_PREVIEW_GRACE_MS);
+                        // Three display changes can be serialized by WM. Prefer a later real frame
+                        // over a timer exposing its letterboxed snapshot. Bound the wait for static apps.
+                        long grace=update.phoneTrioResize?2*LEGACY_FULLSCREEN_PREVIEW_GRACE_MS:LEGACY_FULLSCREEN_PREVIEW_GRACE_MS;
+                        main.postDelayed(()->{if(w.fullscreenPreviewUpdate==update)w.clearFullscreenPreview();},update.previewSettleMs+grace);
                     }
                     if(w.resizeVeilUpdate==update){
                         w.resizeVeilAfter=(frameAfter>0?frameAfter:System.nanoTime())+update.previewSettleMs*1_000_000L;
@@ -9781,7 +9793,7 @@ public final class StageActivity extends Activity {
         volatile boolean obsolete;
         final AppWindow window;final int display,frames;int effectiveDisplay;final CanvasSize size;final int revision;
         final boolean fromTiles=returningFromTiles;
-        final boolean splitResize,awaitFrame,sceneResize,legacyFullscreen,veilResize,deferInteraction,ignoreRestrictions,pairResize;
+        final boolean splitResize,awaitFrame,sceneResize,legacyFullscreen,veilResize,deferInteraction,ignoreRestrictions,pairResize,phoneTrioResize;
         final long previewSettleMs;
         CanvasUpdate(AppWindow w,boolean parallelTransition,boolean fullscreenToggle,boolean sceneResize,boolean keepLive,boolean multiple){
             window=w;display=w.display;effectiveDisplay=w.display;frames=w.frames;
@@ -9792,6 +9804,8 @@ public final class StageActivity extends Activity {
             // Focus changes and overview only transform existing panes and skip this batch.
             boolean canvasReflow=openCanvasMode()&&!fullscreenToggle&&openCanvasSlot(w)>=0;
             pairResize=canvasReflow&&multiple&&openCanvas.isPairMode();
+            phoneTrioResize=canvasReflow&&multiple&&openCanvas.size()==OpenCanvasSession.MAX_VISIBLE
+                    &&isOpenCanvasCompactPhone();
             this.sceneResize=sceneResize||canvasReflow||hyperMode()&&!fullscreenToggle&&!resizeVeil.covering(w.id);
             awaitFrame=WindowCanvasPolicy.awaitFrame(fullscreenToggle,this.sceneResize,w.ready,w.requestedCanvas!=null,w.activeSurface!=null);
             legacyFullscreen=fullscreenToggle&&awaitFrame&&w.bufferEdge==0&&PlatformCapabilities.usesLegacyFullscreenSurfaceReattach(android.os.Build.VERSION.SDK_INT);

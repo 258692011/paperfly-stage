@@ -10,10 +10,11 @@ import java.util.List;
  * or a live preview.
  * - In the default 3-slot panoramic skeleton (useTrioPanoramic), all three slots share
  *   a full panoramic canvas (with unoccupied slots rendered as "+" cards by the overlay).
- * - On compact phones (portrait width < 600dp or landscape height < 500dp), narrow
- *   multi-column/multi-row equal splits are never used: the 3-slot panoramic mode sizes
+ * - On compact phones (portrait width < 600dp or landscape height < 500dp), the default
+ *   3-slot panoramic mode sizes
  *   each window at 1:1 native pixel clarity while reserving comfortable side (~42dp) and
  *   vertical (~44–50dp) peek strips clear of system edge gestures.
+ *   Manual phone layouts instead fit three interactive panes within the viewport.
  * - On wide tablets, authentic OPPO 2-app splits, 3-column, 2+1 T-stack, 2D 2+1, and
  *   3-full arrangements remain available alongside the default panoramic pose.
  */
@@ -217,10 +218,9 @@ final class OpenCanvasLayout {
                     || (expandedFlags != null && i < expandedFlags.length && expandedFlags[i]);
             if (this.expanded[i]) expCount++;
         }
-        // Compact phones never squash 3 apps into 1/3 equal strips or 180dp half-width noodles.
         // Keep expanded[] unmodified so layout caching in matches() stays an exact O(1) hit.
         this.useTrioPanoramic = slotCount == OpenCanvasSession.MAX_VISIBLE
-                && (this.panoramicTrio || expCount == OpenCanvasSession.MAX_VISIBLE || compactPhone);
+                && (this.panoramicTrio || expCount == OpenCanvasSession.MAX_VISIBLE);
         int effectiveExpCount = this.useTrioPanoramic ? OpenCanvasSession.MAX_VISIBLE : expCount;
 
         float minSide = Math.max(0f, Math.min(width, height));
@@ -260,7 +260,7 @@ final class OpenCanvasLayout {
             if (this.useTrioPanoramic) {
                 builtDividers = layoutTrioPanoramic(W, H);
             } else if (expCount == 0) {
-                // 3-column (or 3-row in portrait) equal split at 1.0x with TWO dividers (tablet manual option).
+                // 3-column (or 3-row in portrait) equal split at 1.0x with TWO dividers.
                 if (portrait) {
                     float h = canvasPanes[0].height();
                     screenRects[0] = new StageLayout.Bounds(0f, 0f, W, h);
@@ -280,6 +280,8 @@ final class OpenCanvasLayout {
                             new DividerSpec(new StageLayout.Bounds(w * 2f + gap, 0f, (w + gap) * 2f, H), 1, 2, true, DividerRole.TRI_COLUMN)
                     };
                 }
+            } else if (compactPhone) {
+                System.arraycopy(canvasPanes, 0, screenRects, 0, slotCount);
             } else if (expCount == 1) {
                 // 1 FULL + 2 HALF -> Classic 2+1 T-stack (上二下一) at ~0.908x!
                 int bot = firstExpandedSlot();
@@ -510,6 +512,26 @@ final class OpenCanvasLayout {
         return stacked ? rect.height() : rect.width();
     }
 
+    // On phones the expansion flags identify the topology, not a cropped viewport.
+    // Use the same cells for app sizes, hit targets and the overview transform.
+    private void layoutPhoneGrid(StageLayout.Bounds[] cells, float w, float h, int expCount) {
+        w = Math.max(2f, w);
+        h = Math.max(2f, h);
+        float midX = (w - gap) / 2f;
+        float midY = (h - gap) / 2f;
+        if (expCount == 1) {
+            int first = firstNonExpandedSlot(-1);
+            cells[first] = new StageLayout.Bounds(0, 0, midX, midY);
+            cells[firstNonExpandedSlot(first)] = new StageLayout.Bounds(midX + gap, 0, w, midY);
+            cells[firstExpandedSlot()] = new StageLayout.Bounds(0, midY + gap, w, h);
+        } else {
+            int first = firstExpandedSlot();
+            cells[first] = new StageLayout.Bounds(0, 0, midX, midY);
+            cells[nextExpandedSlot(first)] = new StageLayout.Bounds(0, midY + gap, midX, h);
+            cells[firstNonExpandedSlot(-1)] = new StageLayout.Bounds(midX + gap, 0, w, h);
+        }
+    }
+
     private void computeCanvasPanes(float W, float H, int expCount) {
         if (slotCount == 0) return;
         if (slotCount == 1) {
@@ -548,6 +570,8 @@ final class OpenCanvasLayout {
                         ? new StageLayout.Bounds(0f, 0f, W, thirdPrimary)
                         : new StageLayout.Bounds(0f, 0f, thirdPrimary, H);
             }
+        } else if (compactPhone) {
+            layoutPhoneGrid(canvasPanes, W, H, expCount);
         } else {
             float halfW = Math.max(1f, (W - gap) / 2f);
             for (int i = 0; i < 3; i++) {
@@ -584,6 +608,8 @@ final class OpenCanvasLayout {
                     cursor += w + gap;
                 }
             }
+        } else if (compactPhone) {
+            System.arraycopy(canvasPanes, 0, virtual, 0, slotCount);
         } else if (expCount == 1) {
             int bot = firstExpandedSlot();
             int topA = firstNonExpandedSlot(-1);

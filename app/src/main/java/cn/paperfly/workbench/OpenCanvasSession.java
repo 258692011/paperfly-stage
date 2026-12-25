@@ -13,9 +13,9 @@ import java.util.List;
  * and unoccupied slots render as interactive "+" cards, avoiding cramped equal splits
  * on phones and giving an immediate panoramic posture on tablets as well.
  *
- * Users on wide screens (or 2-app phone stacked splits) can still manually switch to:
+ * Manual arrangements:
  *   * 2-app pair splits (5:5 / 7:3 / 3:7 / single expanded / pure 2-full without bottom "+");
- *   * 3-app tablet arrangements (3-column equal split, 2+1 T-stack, 2D Left-2-Right-1, 3-full).
+ *   * 3-app arrangements (3-column equal split, 2+1 T-stack, 2D Left-2-Right-1, 3-full).
  */
 final class OpenCanvasSession {
     static final int MAX_VISIBLE = 3;
@@ -35,7 +35,7 @@ final class OpenCanvasSession {
     private int focusedSlot = 0;
     private boolean overview = false;
     private OpenCanvasPair pair = OpenCanvasPair.DEFAULT;
-    private record Expansion(String target, String focus, String member) {}
+    private record Expansion(String target, String focus, String member, boolean[] phoneGrid) {}
     private Expansion expansion;
     private List<String> visibleSnapshot = Collections.emptyList();
     private OpenCanvasLayout restingLayout;
@@ -117,7 +117,8 @@ final class OpenCanvasSession {
         }
         List<String> nextVisible = collectOccupied();
         if (!prevVisible.equals(nextVisible)) pair = OpenCanvasPair.DEFAULT.withAxis(pair.axis());
-        if (expansion != null && (newOccupiedCount < 2 || indexOf(expansion.target) < 0)) expansion = null;
+        if (expansion != null && (newOccupiedCount < 2 || indexOf(expansion.target) < 0
+                || (expansion.phoneGrid != null && !prevVisible.equals(nextVisible)))) expansion = null;
         clampState();
         invalidateVisibleSnapshot();
     }
@@ -195,7 +196,6 @@ final class OpenCanvasSession {
     }
 
     OpenCanvasLayout layout(int width, int height, float density) {
-        enforceCompactPhone(OpenCanvasLayout.isCompactPhone(width, height, density));
         if (restingLayout == null || !restingLayout.matches(width, height, density, this)) {
             int count = displaySlotCount();
             boolean[] exp = new boolean[count];
@@ -210,18 +210,8 @@ final class OpenCanvasSession {
         return restingLayout;
     }
 
-    /**
-     * When the viewport enters compact phone dimensions while holding 3 slots in a tablet-only
-     * narrow split (3-column, 2+1, or Left-2-Right-1), unify session state with the rendered
-     * 3-slot panoramic pose so menus, summaries, overview, and subsequent closes stay consistent.
-     */
-    boolean enforceCompactPhone(boolean compactPhone) {
-        if (!compactPhone || panoramicTrio || size() < MAX_VISIBLE) return false;
-        panoramicTrio = true;
-        Arrays.fill(expanded, true);
-        expansion = null;
-        clampState();
-        return true;
+    boolean isPhoneGrid(boolean compactPhone) {
+        return compactPhone && !panoramicTrio && size() == MAX_VISIBLE;
     }
 
     int focusedSlot() {
@@ -269,7 +259,7 @@ final class OpenCanvasSession {
 
     /** Switches back into the default 3-slot 2D panoramic skeleton (with "+" empty slots when < 3 apps). */
     boolean enterPanoramicTrio() {
-        boolean changed = !panoramicTrio || overview;
+        boolean changed = !panoramicTrio || overview || expansion != null;
         for (int i = 0; i < MAX_VISIBLE; i++) {
             if (!expanded[i]) {
                 expanded[i] = true;
@@ -288,8 +278,18 @@ final class OpenCanvasSession {
     boolean expandTemporarily(String cardId, String focusedMember) {
         int slot = indexOf(cardId);
         if (slot < 0 || size() < 2 || isExpanded(slot) || isOverview()) return false;
-        Expansion origin = new Expansion(cardId, focusedCardId(), focusedMember);
+        Expansion origin = new Expansion(cardId, focusedCardId(), focusedMember, null);
         setExpanded(slot, true);
+        expansion = origin;
+        return true;
+    }
+
+    boolean zoomPhoneGrid(String cardId, String focusedMember) {
+        int slot = indexOf(cardId);
+        if (slot < 0 || panoramicTrio || size() != MAX_VISIBLE || isOverview()) return false;
+        Expansion origin = new Expansion(cardId, focusedCardId(), focusedMember, expanded.clone());
+        enterPanoramicTrio();
+        focusedSlot = slot;
         expansion = origin;
         return true;
     }
@@ -299,13 +299,18 @@ final class OpenCanvasSession {
     String returnMember() { return expansion == null ? null : expansion.member; }
 
     boolean restoresExpansion(String cardId) {
-        return expansion != null && expansion.target.equals(cardId);
+        return expansion != null && (expansion.target.equals(cardId)
+                || (expansion.phoneGrid != null && indexOf(cardId) >= 0));
     }
 
     boolean restoreExpansion() {
         Expansion origin = expansion;
         expansion = null;
-        if (origin == null || !setExpanded(indexOf(origin.target), false)) return false;
+        if (origin == null) return false;
+        if (origin.phoneGrid != null) {
+            panoramicTrio = false;
+            System.arraycopy(origin.phoneGrid, 0, expanded, 0, MAX_VISIBLE);
+        } else if (!setExpanded(indexOf(origin.target), false)) return false;
         overview = false;
         focusCard(origin.focus);
         return true;
@@ -477,7 +482,7 @@ final class OpenCanvasSession {
             if (pair.split() == .7f) return "7:3 分屏";
             return "自由比例分屏";
         }
-        if (expCount == 0) return "三列并排";
+        if (expCount == 0) return "三窗等分";
         if (expCount == 1) return "品字 2+1";
         if (expCount == 2) return "左二右一";
         return "三大窗全景";

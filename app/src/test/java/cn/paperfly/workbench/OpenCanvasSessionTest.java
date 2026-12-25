@@ -77,7 +77,7 @@ public final class OpenCanvasSessionTest {
         // Switching to manual 3-column and expanding slot 1 forms 2+1 T-stack.
         assertTrue(session.shrinkAll());
         assertEquals(0, session.expandedCount());
-        assertEquals("三列并排", session.layoutSummary());
+        assertEquals("三窗等分", session.layoutSummary());
         assertTrue(session.setExpanded(1, true));
         assertTrue(session.isExpanded(1));
         assertEquals(1, session.focusedSlot());
@@ -205,7 +205,7 @@ public final class OpenCanvasSessionTest {
 
         assertTrue(session.shrinkAll());
         assertArrayEquals(new boolean[]{false, false, false}, session.expandedSnapshot());
-        assertEquals("三列并排", session.layoutSummary());
+        assertEquals("三窗等分", session.layoutSummary());
     }
 
     @Test
@@ -383,7 +383,7 @@ public final class OpenCanvasSessionTest {
         s.sync(Arrays.asList("a", "b", "c"));
         assertTrue(s.shrinkAll());
         assertFalse(s.isPanoramicTrio());
-        assertEquals("三列并排", s.layoutSummary());
+        assertEquals("三窗等分", s.layoutSummary());
         assertTrue(s.enterPanoramicTrio());
         assertTrue(s.isPanoramicTrio());
         assertEquals("三大窗全景", s.layoutSummary());

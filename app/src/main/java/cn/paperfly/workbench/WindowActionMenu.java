@@ -164,7 +164,9 @@ final class WindowActionMenu {
             addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.APPS, "替换当前应用", null, false, callbacks::replaceTile);
         }
         if (spec.showSwitchLayout) {
-            addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.LAYOUT_GRID, "切换多窗布局", null, true, callbacks::switchLayout);
+            addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.LAYOUT_GRID,
+                    spec.showOpenCanvasOverview ? "全景排布" : "切换多窗布局",
+                    spec.showOpenCanvasOverview ? "三窗同屏" : null, true, callbacks::switchLayout);
         }
         if (spec.showSyncScroll) {
             addCompactSwitchRow(dialog, actionCard, WorkbenchIcon.Kind.SPLIT, "同步滑动",
