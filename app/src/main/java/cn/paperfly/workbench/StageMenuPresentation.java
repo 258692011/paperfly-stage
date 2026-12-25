@@ -23,6 +23,7 @@ final class StageMenuPresentation {
         LAYOUT,
         SPLIT_CARD,
         SLICE_WINDOW,
+        STAGE_ENLARGE,
         NEW_WINDOW,
         PARALLEL_PAIR_AXIS,
         HYPER_ARRANGE,
@@ -253,6 +254,7 @@ final class StageMenuPresentation {
     private final WorkspaceMode mode;
     private final boolean hasApp;
     private final boolean fullscreen;
+    private final boolean stageEnlarged;
     private final boolean supportsTopRail;
     private final boolean customHeroEditable;
     private final RailPosition railPosition;
@@ -287,10 +289,21 @@ final class StageMenuPresentation {
                           boolean showPairAxis, ScreenOnMode screenOnMode, boolean powerOverlay,
                           boolean parallelMenusPinned, WorkspaceStyle style, boolean supportsTopRail,
                           MenuSlots slots, boolean dockVisible) {
+        this(hasApp, multiMember, fullscreen, railActive, sdkInt, cardCommands, mode,
+                showPairAxis, screenOnMode, powerOverlay, parallelMenusPinned, style, supportsTopRail,
+                slots, dockVisible, false);
+    }
+
+    StageMenuPresentation(boolean hasApp, boolean multiMember, boolean fullscreen, boolean railActive,
+                          int sdkInt, boolean cardCommands, WorkspaceMode mode,
+                          boolean showPairAxis, ScreenOnMode screenOnMode, boolean powerOverlay,
+                          boolean parallelMenusPinned, WorkspaceStyle style, boolean supportsTopRail,
+                          MenuSlots slots, boolean dockVisible, boolean stageEnlarged) {
         boolean canReturnToPhysical = PlatformCapabilities.supportsWindowTransactions(sdkInt);
         this.mode = mode == null ? WorkspaceMode.DEFAULT : mode;
         this.hasApp = hasApp;
         this.fullscreen = fullscreen;
+        this.stageEnlarged = this.mode == WorkspaceMode.STAGE && stageEnlarged;
         this.supportsTopRail = supportsTopRail;
         WorkspaceStyle resolvedStyle = style == null ? WorkspaceStyle.DEFAULT : style;
         MenuSlots resolvedSlots = slots == null ? MenuSlots.DEFAULT : slots;
@@ -316,7 +329,7 @@ final class StageMenuPresentation {
                 MenuSlotAction action = parallel ? resolvedSlots.parallelHero(i) : resolvedSlots.stageHero(i);
                 if (!StageMenuCustomization.isSupportedOnSdk(action, sdkInt)) continue;
                 Row hero = buildHeroRow(action, i, hasApp, multiMember, fullscreen, railActive, sdkInt,
-                        cardCommands, parallel, screenOnMode, powerOverlay, parallelMenusPinned, dockVisible);
+                        cardCommands, parallel, screenOnMode, powerOverlay, parallelMenusPinned, dockVisible, this.stageEnlarged);
                 if (hero != null) {
                     heroes.add(hero);
                     heroActions.add(action);
@@ -362,7 +375,7 @@ final class StageMenuPresentation {
         }
         this.modeActionRows = Collections.unmodifiableList(modeActions);
 
-        // Current window compact action bar (integrates Split/Layout + Slice + Physical/New Window).
+        // Current window compact action bar (integrates Split/Layout + Slice + Stage Enlarge + Physical/New Window).
         List<Row> windowActions = new ArrayList<>();
         if (hasApp) {
             if (cardCommands && spec.supportsCardCommands) {
@@ -373,6 +386,9 @@ final class StageMenuPresentation {
                 }
             }
             windowActions.add(new Row(Command.SLICE_WINDOW, "自由拼装", null, "框选局部画面", false, false, true, false));
+            if (this.mode == WorkspaceMode.STAGE) {
+                windowActions.add(stageEnlargeRow(resolvedStyle, fullscreen, this.stageEnlarged));
+            }
             boolean physicalInHero = heroActions.contains(MenuSlotAction.OPEN_ON_PHYSICAL) || this.mode == WorkspaceMode.PC_DESKTOP;
             if (!physicalInHero && canReturnToPhysical) {
                 windowActions.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "移回物理主屏", false, false, true, false));
@@ -472,7 +488,7 @@ final class StageMenuPresentation {
     private static Row buildHeroRow(MenuSlotAction action, int slotIndex, boolean hasApp, boolean multiMember,
                                     boolean fullscreen, boolean railActive, int sdkInt, boolean cardCommands,
                                     boolean parallelMode, ScreenOnMode screenOnMode, boolean powerOverlay,
-                                    boolean parallelMenusPinned, boolean dockVisible) {
+                                    boolean parallelMenusPinned, boolean dockVisible, boolean stageEnlarged) {
         switch (action) {
             case OPEN_ON_PHYSICAL:
                 return new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null,
@@ -485,7 +501,7 @@ final class StageMenuPresentation {
             case PIN_PARALLEL_MENUS:
                 return parallelMenusRow(parallelMenusPinned).withSlotIndex(slotIndex);
             case DOCK_VISIBLE:
-                return dockVisibleRow(dockVisible, fullscreen, parallelMode).withSlotIndex(slotIndex);
+                return dockVisibleRow(dockVisible, fullscreen, parallelMode, stageEnlarged).withSlotIndex(slotIndex);
             case POWER_OVERLAY:
                 return powerOverlayRow(powerOverlay).withSlotIndex(slotIndex);
             case KEEP_SCREEN_ON:
@@ -632,8 +648,25 @@ final class StageMenuPresentation {
     boolean aspectOptionEnabled(AspectOption option) {
         return showsStageDirectControls() && option != null;
     }
+    boolean stageEnlarged() { return stageEnlarged; }
+    static boolean canEnlargeStage(WorkspaceStyle style, boolean fullscreen, boolean stageEnlarged) {
+        if (stageEnlarged) return true;
+        WorkspaceStyle s = style == null ? WorkspaceStyle.DEFAULT : style;
+        return !(s.railHidden && fullscreen);
+    }
+    static Row stageEnlargeRow(WorkspaceStyle style, boolean fullscreen, boolean stageEnlarged) {
+        boolean canEnlarge = canEnlargeStage(style, fullscreen, stageEnlarged);
+        return new Row(
+                Command.STAGE_ENLARGE,
+                stageEnlarged ? "还原布局" : "放大主窗",
+                null,
+                stageEnlarged ? "恢复应用栏与 Dock" : "临时收起应用栏与 Dock，留在虚拟屏内",
+                true, stageEnlarged, canEnlarge, false);
+    }
     String aspectRatioSummary() {
-        return fullscreen ? "工作台全屏铺满" : aspectOption.summary;
+        if (fullscreen) return "工作台全屏铺满";
+        if (stageEnlarged) return "临时放大铺满";
+        return aspectOption.summary;
     }
     Row modeRow() { return modeRow; }
 
@@ -668,9 +701,17 @@ final class StageMenuPresentation {
     }
 
     static Row dockVisibleRow(boolean dockVisible, boolean fullscreen, boolean parallelMode) {
+        return dockVisibleRow(dockVisible, fullscreen, parallelMode, false);
+    }
+
+    static Row dockVisibleRow(boolean dockVisible, boolean fullscreen, boolean parallelMode, boolean stageEnlarged) {
         if (!parallelMode && fullscreen) {
             return new Row(Command.DOCK_VISIBLE, "Dock 显示", "全屏",
                     "全屏时自动隐藏 Dock", true, false, false, false);
+        }
+        if (!parallelMode && stageEnlarged) {
+            return new Row(Command.DOCK_VISIBLE, "Dock 显示", "放大",
+                    "放大时临时隐藏 Dock", true, false, false, false);
         }
         String badge = parallelMode ? (dockVisible ? "展开" : "收起") : (dockVisible ? "显示" : "隐藏");
         String sub = parallelMode

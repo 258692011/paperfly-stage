@@ -13,7 +13,7 @@ final class WorkbenchIcon extends Drawable {
         REMOVE, EXIT, PLUS, CHECK, NEXT, SAVE, RENAME, SHORTCUT, TRASH, IMAGE, MENU, SWITCH_MODE, MULTITASK, LAYOUT_GRID,
         FREEFORM_WINDOWS, OPEN_CANVAS, ONE_STEP, SPATIAL_CANVAS, PC_DESKTOP, CLIPBOARD, CROP_CAPTURE, SHARE, PIN, PASTE, SWAP_SIDE, COLLAPSE,
         FOLDER, SEARCH, SORT, CHEVRON_DOWN, LIVE, DOCK, KEYBOARD, RESIZE, SCREEN_ON, SIDEBAR, PHYSICAL_SCREEN,
-        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND, STAR, STAR_FILLED }
+        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND, ENLARGE, STAR, STAR_FILLED }
     private static final float[] EXPAND_ARROWS = {
         13.5f,10.5f,17,7,  13.5f,7,17,7,  17,7,17,10.5f,
         10.5f,13.5f,7,17,  7,13.5f,7,17,  7,17,10.5f,17
@@ -250,6 +250,12 @@ final class WorkbenchIcon extends Drawable {
             case CORNER_EXPAND:
                 canvas.drawLine(6.8f,17.2f,17.2f,6.8f,paint);
                 line(canvas,10.2f,6.8f,17.2f,6.8f,17.2f,13.8f);
+                break;
+            case ENLARGE:
+                canvas.drawLine(14f,10f,19.5f,4.5f,paint);
+                line(canvas,14.5f,4.5f,19.5f,4.5f,19.5f,9.5f);
+                canvas.drawLine(10f,14f,4.5f,19.5f,paint);
+                line(canvas,4.5f,14.5f,4.5f,19.5f,9.5f,19.5f);
                 break;
         }
         canvas.restoreToCount(save);

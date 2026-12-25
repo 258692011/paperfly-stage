@@ -399,7 +399,7 @@ public final class StageActivity extends Activity {
     private StageLayout geometry;
     private boolean geometryDockVisible,geometryDockAutoHide;
     private final StageLayout.NormalScene normalScene=new StageLayout.NormalScene();
-    private StageLayout normalCanvasGeometry,fullscreenCanvasGeometry;
+    private StageLayout normalCanvasGeometry,fullscreenCanvasGeometry,enlargedCanvasGeometry,enlargedFullscreenCanvasGeometry;
     private WorkspaceDefinition namingDefinition;
     private int namingCount=-1;
     private final java.util.Map<String,String> cardNames=new java.util.HashMap<>();
@@ -1454,12 +1454,8 @@ public final class StageActivity extends Activity {
     }
     private void restoreTemporaryLayout(){
         if(ending||paused||switchingDefinition||dockDragging)return;
-        if(workspaceMode()==WorkspaceMode.STAGE&&emphasis!=null){
-            AppWindow p=primary();
-            WorkspaceCard card=p==null?null:slots.card(p.id);
-            if(card!=null&&emphasis.applies(card)){
-                changeSplitEmphasis(emphasis.returnFocus,card,true);
-            }
+        if(workspaceMode()==WorkspaceMode.STAGE&&(presentation.stageEnlarged()||emphasis!=null)){
+            restoreStageTemporaryLayout();
             return;
         }
         if(parallelMode())restoreParallelGrid();
@@ -1914,7 +1910,8 @@ public final class StageActivity extends Activity {
             boolean primaryCard=slots.primaryCard(id);
             if(hyperMode()&&hyperSession.usesPairSplitOrSingle())return dp(HyperRibbonSession.PAIR_CORNER_RADIUS_DP);
             float radius=dp(StagePresentation.cardCornerRadiusDp(
-                    workspaceMode(),presentation.immersive(),primaryCard,portraitImeVisible&&bufferEdge==0));
+                    workspaceMode(),presentation.immersive(),primaryCard,
+                    portraitImeVisible&&bufferEdge==0,presentation.stageEnlarged()));
             if(!primaryCard&&workspaceMode()==WorkspaceMode.STAGE){
                 float shownMin=Math.min(canvasWidth*Math.max(.05f,getScaleX()),canvasHeight*Math.max(.05f,getScaleY()));
                 radius=Math.min(radius,shownMin*.28f);
@@ -4161,7 +4158,7 @@ public final class StageActivity extends Activity {
         }
     }
     private boolean isHorizontalRailFast(){
-        if(oneStepMode()||style.railHidden)return false;
+        if(oneStepMode()||railHidden())return false;
         return style.edgeFor(isPhonePortraitNow())!=WorkspaceStyle.RailEdge.SIDE;
     }
     private StageChromePolicy.GlobalControl globalControl(){
@@ -4836,7 +4833,7 @@ public final class StageActivity extends Activity {
         notice("已切换至 "+WorkspaceModeSpec.of(target).label);
     }
     private boolean iconRail(){return style.cardMode==WorkspaceStyle.CARDS_ICONS;}
-    private boolean railHidden(){return style.railHidden;}
+    private boolean railHidden(){return style.railHidden||presentation.stageEnlarged();}
     private boolean topRail(){return !oneStepMode()&&layout().topRail();}
     private boolean horizontalRail(){return !oneStepMode()&&layout().horizontalRail();}
     private boolean bottomRail(){return !oneStepMode()&&layout().bottomRail();}
@@ -4868,9 +4865,10 @@ public final class StageActivity extends Activity {
         float uiDensity=stageDensity();
         boolean dockVisible=draft==null||draft.snapshot().options.dockVisible;
         boolean dockAutoHide=draft!=null&&draft.snapshot().options.dockAutoHide;
-        if(geometry==null||!geometry.matches(scene.getWidth(),scene.getHeight(),uiDensity,presentation.workspaceFullscreen(),slots.size(),style,sideSecondaryActionVisible)
+        boolean stageEnlarged=presentation.stageEnlarged();
+        if(geometry==null||!geometry.matches(scene.getWidth(),scene.getHeight(),uiDensity,presentation.workspaceFullscreen(),slots.size(),style,sideSecondaryActionVisible,stageEnlarged)
                 ||geometryDockVisible!=dockVisible||geometryDockAutoHide!=dockAutoHide){
-            geometry=new StageLayout(scene.getWidth(),scene.getHeight(),uiDensity,presentation.workspaceFullscreen(),slots.size(),style,sideSecondaryActionVisible);
+            geometry=new StageLayout(scene.getWidth(),scene.getHeight(),uiDensity,presentation.workspaceFullscreen(),slots.size(),style,sideSecondaryActionVisible,stageEnlarged);
             StageLayout normalCanvas=canvasLayout();
             StageLayout.Bounds normalPrimary=normalCanvas.canvasTarget(0,0);
             geometry.railAspectRatio=normalPrimary.width()/normalPrimary.height();
@@ -4883,7 +4881,7 @@ public final class StageActivity extends Activity {
                 &&dockVisibility.revealAvailable()?dockReveal.getLayoutParams().width:0;
         int topReserve=0,bottomReserve=0;
         int controlSlot=StageLayout.RAIL_CONTROL_NONE;
-        if(workspaceMode()==WorkspaceMode.STAGE&&!geometry.horizontalRail()&&!style.railHidden&&toolbar!=null){
+        if(workspaceMode()==WorkspaceMode.STAGE&&!geometry.horizontalRail()&&!railHidden()&&toolbar!=null){
             StageChromePolicy.GlobalControl ctrl=globalControlFor(false);
             if(ctrl==StageChromePolicy.GlobalControl.STAGE_BAR){
                 int barHeight=toolbar.desiredHeightPx(Math.round(geometry.railWidth()));
@@ -4898,7 +4896,7 @@ public final class StageActivity extends Activity {
                     topReserve=toolbarTop+barHeight+dp(6);
                 }
             }
-        }else if(workspaceMode()!=WorkspaceMode.STAGE||geometry.horizontalRail()||style.railHidden){
+        }else if(workspaceMode()!=WorkspaceMode.STAGE||geometry.horizontalRail()||railHidden()){
             controlSlot=StageLayout.RAIL_CONTROL_TOP;
         }
         geometry.railControlSlot=controlSlot;
@@ -4906,8 +4904,9 @@ public final class StageActivity extends Activity {
         geometry.bottomControlReservePx=bottomReserve;
         return geometry;
     }
-    private StageLayout canvasLayout(){return canvasLayout(false);}
-    private StageLayout canvasLayout(boolean fullscreen){
+    private StageLayout canvasLayout(){return canvasLayout(false,false);}
+    private StageLayout canvasLayout(boolean fullscreen){return canvasLayout(fullscreen,false);}
+    private StageLayout canvasLayout(boolean fullscreen,boolean enlarged){
         // The laid-out scene is authoritative: WindowMetrics can report different bar insets.
         // A fullscreen cold start or rotation has no measured normal rail reference yet.
         float uiDensity=stageDensity();
@@ -4928,16 +4927,22 @@ public final class StageActivity extends Activity {
                     :android.graphics.Insets.NONE;
             width=Math.max(1,bounds.width()-safe.left-safe.right);height=Math.max(1,bounds.height()-safe.top-safe.bottom);
         }
-        StageLayout cached=fullscreen?fullscreenCanvasGeometry:normalCanvasGeometry;
-        if(cached==null||!cached.matches(width,height,uiDensity,fullscreen,slots.size(),style,sideSecondaryActionVisible)){
-            cached=new StageLayout(width,height,uiDensity,fullscreen,slots.size(),style,sideSecondaryActionVisible);
-            if(fullscreen)fullscreenCanvasGeometry=cached;else normalCanvasGeometry=cached;
+        StageLayout cached=enlarged
+                ?(fullscreen?enlargedFullscreenCanvasGeometry:enlargedCanvasGeometry)
+                :(fullscreen?fullscreenCanvasGeometry:normalCanvasGeometry);
+        if(cached==null||!cached.matches(width,height,uiDensity,fullscreen,slots.size(),style,sideSecondaryActionVisible,enlarged)){
+            cached=new StageLayout(width,height,uiDensity,fullscreen,slots.size(),style,sideSecondaryActionVisible,enlarged);
+            if(enlarged){
+                if(fullscreen)enlargedFullscreenCanvasGeometry=cached;else enlargedCanvasGeometry=cached;
+            }else{
+                if(fullscreen)fullscreenCanvasGeometry=cached;else normalCanvasGeometry=cached;
+            }
         }
         cached.dockInset=reservesDockCanvas(cached)?dp(cached.dockInsetDp()):0;
         return cached;
     }
     private boolean reservesDockCanvas(StageLayout targetLayout){
-        if(oneStepMode())return false;
+        if(oneStepMode()||targetLayout.enlarged)return false;
         if(draft==null)return targetLayout.reservesDockCanvas(true,false);
         WorkspaceOptions options=draft.snapshot().options;
         return targetLayout.reservesDockCanvas(options.dockVisible,options.dockAutoHide);
@@ -5607,8 +5612,9 @@ public final class StageActivity extends Activity {
             return;
         }
         boolean fullscreenPrimary=presentation.workspaceFullscreen();
-        StageLayout canvas=canvasLayout(fullscreenPrimary);StageLayout.Bounds reference=canvas.canvasTarget(0,0),target=target(0);
-        StageLayout.Bounds area=fullscreenPrimary?StageLayout.mapMemberFill(target,reference,reference):StageLayout.mapMember(target,reference,reference);
+        boolean enlargedPrimary=presentation.stageEnlarged();
+        StageLayout canvas=canvasLayout(fullscreenPrimary,enlargedPrimary);StageLayout.Bounds reference=canvas.canvasTarget(0,0),target=target(0);
+        StageLayout.Bounds area=(fullscreenPrimary||enlargedPrimary)?StageLayout.mapMemberFill(target,reference,reference):StageLayout.mapMember(target,reference,reference);
         StageLayout.Bounds first=canvas.member(reference,0,card.weights,card.axis);
         boolean horizontal=first.height()==reference.height();float scale=horizontal?area.width()/reference.width():area.height()/reference.height();
         splitDivider.configure(card,area,horizontal,dp(4)*scale);splitDivider.setVisibility(View.VISIBLE);
@@ -6140,7 +6146,7 @@ public final class StageActivity extends Activity {
         saveMenuPreferences();
         syncSideSecondaryAction();
         if(visibilityChanged){
-            geometry=null;normalCanvasGeometry=null;fullscreenCanvasGeometry=null;
+            geometry=null;normalCanvasGeometry=null;fullscreenCanvasGeometry=null;enlargedCanvasGeometry=null;enlargedFullscreenCanvasGeometry=null;
             updateStageControls();
             if(scene!=null&&scene.getWidth()>0&&scene.getHeight()>0)arrange(false);
         }
@@ -6437,8 +6443,11 @@ public final class StageActivity extends Activity {
             case DOCK:
                 if(floatingControlsMode())setFloatingControlsVisible(!presentation.floatingControlsVisible());
                 else if(!dockVisibility.enabled())notice("Dock 栏已关闭，可在外观设置中开启");
-                else if(presentation.immersive()){setFullscreen(false);dockVisibility.reveal();}
-                else dockVisibility.reveal();
+                else{
+                    if(presentation.stageEnlarged())setStageEnlarged(false);
+                    if(presentation.immersive())setFullscreen(false);
+                    dockVisibility.reveal();
+                }
                 break;
             case SWITCH_MODE:
                 if(floatingHubConfig!=null
@@ -6459,6 +6468,9 @@ public final class StageActivity extends Activity {
                 }
                 break;
             }
+            case ENLARGE:
+                handleQuickEnlarge();
+                break;
             case MENU:
                 windowMenu(anchor);
                 break;
@@ -6550,7 +6562,7 @@ public final class StageActivity extends Activity {
             float sideRailWidthPx,int dockInsetPx){
         boolean bottomActive=isBottomCornerCapsuleActive(ctrl);
         boolean dockVisibleNow=!floatingControlsMode()&&!presentation.immersive()
-                &&presentation.dockSupportedByMode()&&dockShown;
+                &&presentation.dockSupportedByMode()&&!presentation.stageEnlarged()&&dockShown;
         int capsuleWidthPx;
         if(ctrl==StageChromePolicy.GlobalControl.STAGE_BAR){
             capsuleWidthPx=Math.round(sideRailWidthPx);
@@ -6704,6 +6716,8 @@ public final class StageActivity extends Activity {
             public void railActivity(){toggleRailActivity();}
             public boolean isRailActive(){return railActivity.effectiveKeepActive();}
             public boolean isFullscreen(){return presentation.workspaceFullscreen();}
+            public boolean isStageEnlarged(){return presentation.stageEnlarged();}
+            public void toggleStageEnlarge(){setStageEnlarged(!presentation.stageEnlarged());}
             public boolean isDockVisible(){return currentDockVisible();}
             public void toggleDockVisible(){StageActivity.this.toggleDockVisible();}
             public boolean isPowerOverlay(){return powerOverlayEnabled;}
@@ -6722,15 +6736,45 @@ public final class StageActivity extends Activity {
             public void setFullscreen(boolean fullscreen){StageActivity.this.setFullscreen(fullscreen);}
             public void applyRailPosition(StageMenuPresentation.RailPosition position){
                 if(ending||draft==null)return;
-                applyStyle(StageMenuPresentation.RailPosition.apply(style,position,isPhonePortraitNow()));
+                WorkspaceStyle updated=StageMenuPresentation.RailPosition.apply(style,position,isPhonePortraitNow());
+                if(presentation.stageEnlarged()){
+                    presentation.setStageEnlarged(false);
+                    if(updated==style){
+                        liveReflow=true;layoutDirty=true;applyingStyleLayout=true;
+                        try{relayout(true);}finally{applyingStyleLayout=false;}
+                        focusCurrent();
+                        return;
+                    }
+                }
+                applyStyle(updated);
             }
             public void applyCardMode(int cardMode){
                 if(ending||draft==null)return;
-                applyStyle(style.withCardMode(cardMode));
+                WorkspaceStyle updated=style.withCardMode(cardMode);
+                if(presentation.stageEnlarged()){
+                    presentation.setStageEnlarged(false);
+                    if(updated==style){
+                        liveReflow=true;layoutDirty=true;applyingStyleLayout=true;
+                        try{relayout(true);}finally{applyingStyleLayout=false;}
+                        focusCurrent();
+                        return;
+                    }
+                }
+                applyStyle(updated);
             }
             public void applyFlatRail(boolean flatRail){
                 if(ending||draft==null)return;
-                applyStyle(style.withFlatRail(flatRail));
+                WorkspaceStyle updated=style.withFlatRail(flatRail);
+                if(presentation.stageEnlarged()){
+                    presentation.setStageEnlarged(false);
+                    if(updated==style){
+                        liveReflow=true;layoutDirty=true;applyingStyleLayout=true;
+                        try{relayout(true);}finally{applyingStyleLayout=false;}
+                        focusCurrent();
+                        return;
+                    }
+                }
+                applyStyle(updated);
             }
             public void previewCustomRailDimension(boolean horizontal,boolean portrait,int dp){
                 if(ending||draft==null)return;
@@ -6744,9 +6788,19 @@ public final class StageActivity extends Activity {
                 if(ending||draft==null)return;
                 WorkspaceStyle updated=style.withAspectRatio(aspectRatio);
                 if(presentation.workspaceFullscreen()){
+                    presentation.setStageEnlarged(false);
                     style=updated;draft.style(updated);saveState();
                     StageActivity.this.setFullscreen(false);
                     return;
+                }
+                if(presentation.stageEnlarged()){
+                    presentation.setStageEnlarged(false);
+                    if(updated==style){
+                        liveReflow=true;layoutDirty=true;applyingStyleLayout=true;
+                        try{relayout(true);}finally{applyingStyleLayout=false;}
+                        focusCurrent();
+                        return;
+                    }
                 }
                 applyStyle(updated);
             }
@@ -6858,7 +6912,7 @@ public final class StageActivity extends Activity {
                 w!=null,multiMember,presentation.workspaceFullscreen(),railActivity.effectiveKeepActive(),
                 android.os.Build.VERSION.SDK_INT,spec.supportsCardCommands,workspaceMode(),false,
                 screenOnMode,powerOverlayEnabled,presentation.parallelMenusPinned(),style,isPhonePortraitNow(),
-                menuSlots,currentDockVisible());
+                menuSlots,currentDockVisible(),presentation.stageEnlarged());
         WorkspaceOptions opts=draft==null?WorkspaceOptions.DEFAULT:draft.snapshot().options;
         StageSettingsSpec.Summary summary=new StageSettingsSpec.Summary(
                 floatingHubConfig,opts,floatingControlsMode(),
@@ -7035,7 +7089,8 @@ public final class StageActivity extends Activity {
     private boolean isTemporaryLayoutActive(){
         AppWindow main=primary();
         WorkspaceCard mainCard=main==null?null:slots.card(main.id);
-        boolean stageEnlarged=workspaceMode()==WorkspaceMode.STAGE&&emphasis!=null&&mainCard!=null&&emphasis.applies(mainCard);
+        boolean stageEnlarged=presentation.stageEnlarged()
+                ||(workspaceMode()==WorkspaceMode.STAGE&&emphasis!=null&&mainCard!=null&&emphasis.applies(mainCard));
         return StageChromePolicy.showsRestorePill(workspaceMode(),stageEnlarged,
                 parallelMode()&&parallelTiles.enlarged(),
                 hyperMode()&&hyperSession.enlarged(),
@@ -7084,6 +7139,131 @@ public final class StageActivity extends Activity {
                 getResources().getDisplayMetrics().density,w.imeInsetTop))return;
         cancelHyperDrag();
         if(hyperSession.expandForInput(view,w.windowId,w.canvasDensity))applyTemporaryLayout(true,true);
+    }
+    private void setStageEnlarged(boolean value){
+        if(ending||workspaceMode()!=WorkspaceMode.STAGE)return;
+        if(value&&primary()==null){
+            notice("打开应用后可放大主窗");
+            return;
+        }
+        if(value&&!StageMenuPresentation.canEnlargeStage(style,presentation.workspaceFullscreen(),false)){
+            notice("当前已是最大显示范围");
+            return;
+        }
+        if(!presentation.setStageEnlarged(value))return;
+        cancelPresentationTouches();
+        if(railRadialMenu!=null)railRadialMenu.dismissImmediate();
+        keyboard.release(service,session);
+        AppWindow current=primary();
+        if(presentation.workspaceFullscreen()&&current!=null){
+            WorkspaceCard card=slots.card(current.id);
+            if(card!=null)fullscreenContentCard=card.id;
+        }
+        liveReflow=true;
+        layoutDirty=true;
+        applyingStyleLayout=true;
+        try{relayout(true);}finally{applyingStyleLayout=false;}
+        focusCurrent();
+    }
+    private void restoreStageTemporaryLayout(){
+        if(ending||paused||switchingDefinition||dockDragging||workspaceMode()!=WorkspaceMode.STAGE)return;
+        AppWindow p=primary();
+        WorkspaceCard card=p==null?null:slots.card(p.id);
+        boolean hadSplitEmphasis=emphasis!=null&&card!=null&&emphasis.applies(card);
+        boolean hadStageEnlarged=presentation.stageEnlarged();
+        if(!hadSplitEmphasis&&!hadStageEnlarged)return;
+        if(!hadStageEnlarged){
+            changeSplitEmphasis(emphasis.returnFocus,card,true);
+            return;
+        }
+        if(hadSplitEmphasis){
+            String returnFocusId=emphasis.returnFocus;
+            emphasis=null;
+            AppWindow focusMember=byWindowId(returnFocusId);
+            if(focusMember!=null&&!focusMember.removed&&!focusMember.closing&&slots.primaryCard(focusMember.id)){
+                slots.select(focusMember.id);
+            }
+        }
+        setStageEnlarged(false);
+        if(hadSplitEmphasis)changed();
+    }
+    private void handleQuickEnlarge(){
+        if(ending||paused||switchingDefinition||dockDragging||resizing)return;
+        WorkspaceMode mode=workspaceMode();
+        if(mode==WorkspaceMode.STAGE){
+            setStageEnlarged(!presentation.stageEnlarged());
+            return;
+        }
+        if(mode==WorkspaceMode.PARALLEL){
+            if(parallelTiles.enlarged()){
+                restoreParallelGrid();
+                return;
+            }
+            if(parallelTiles.size()<2){
+                notice("多任务平铺下多窗口时可放大");
+                return;
+            }
+            String cardId=focusedParallelCardId();
+            if(cardId!=null)enlargeParallelCard(cardId);
+            return;
+        }
+        if(mode==WorkspaceMode.WORKBENCH_WINDOWS){
+            if(hyperSession.enlarged()){
+                restoreTemporaryLayout();
+                return;
+            }
+            syncHyperSession();
+            AppWindow w=inputTarget();
+            if(w==null||!hyperInputReady(w)||hyperSession.order().size()<2){
+                notice("连排分屏下多窗口时可放大");
+                return;
+            }
+            HyperRibbonSession.Position origin=hyperSession.position(ribbon.layout(false),w.windowId);
+            cancelHyperDrag();
+            if(hyperSession.enlarge(w.windowId,origin))applyTemporaryLayout(true);
+            return;
+        }
+        if(mode==WorkspaceMode.OPEN_CANVAS){
+            if(openCanvas.canRestoreExpansion()){
+                restoreTemporaryLayout();
+                return;
+            }
+            if(openCanvas.size()<2){
+                notice("全景屏下多窗口时可放大");
+                return;
+            }
+            if(openCanvas.isOverview())setOpenCanvasOverview(false);
+            String cardId=openCanvas.focusedCardId();
+            if(cardId==null){
+                AppWindow w=inputTarget();
+                WorkspaceCard card=w==null?null:slots.card(w.id);
+                if(card!=null)cardId=card.id;
+            }
+            AppWindow before=inputTarget();
+            if(cardId!=null&&openCanvas.expandTemporarily(cardId,before==null?null:before.windowId)){
+                activateOpenCanvasFocus();
+                applyTemporaryLayout(true);
+            }
+            return;
+        }
+        if(mode==WorkspaceMode.SPATIAL_CANVAS){
+            if(spatial.canRestore()){
+                restoreTemporaryLayout();
+                return;
+            }
+            AppWindow w=inputTarget();
+            if(w==null&&spatial.focusedId()!=null)w=byWindowId(spatial.focusedId());
+            if(w==null||w.removed||w.closing){
+                notice("打开应用后可放大主窗");
+                return;
+            }
+            spatial.rememberView(board.navigating());
+            setFloatingControlsVisible(false);
+            previewParallelEdge(0);
+            select(w);
+            return;
+        }
+        notice("当前模式暂不支持快捷放大");
     }
     private void setFullscreen(boolean value){
         if(ending)return;
@@ -7212,7 +7392,7 @@ public final class StageActivity extends Activity {
         if(ctrl==StageChromePolicy.GlobalControl.FLOATING_HUB&&isHorizontalRailFast()&&!railHidden()){
             syncFloatingHubAndDockBounds();
         }
-        boolean dockAllowed=presentation.dockSupportedByMode();
+        boolean dockAllowed=presentation.dockSupportedByMode()&&!presentation.stageEnlarged();
         boolean showDock=interactive&&dockAllowed&&dockShown,showReveal=interactive&&dockAllowed&&dockVisibility.revealAvailable();
         renderChrome(dock,showDock||transitioning&&dockAllowed&&dockShown,normal,full*distance-dockInset);
         dock.setChromeInteractive(showDock);
@@ -7352,7 +7532,8 @@ public final class StageActivity extends Activity {
                         hubBottom=Math.max(hubBottom,Math.max(0,sceneH-Math.round(presentedRailTop()))+dp(6));
                     }
                 }
-                if(!floatingControlsMode()&&!presentation.immersive()&&presentation.dockSupportedByMode()&&dockShown){
+                if(!floatingControlsMode()&&!presentation.immersive()
+                        &&presentation.dockSupportedByMode()&&!presentation.stageEnlarged()&&dockShown){
                     if(capsuleLiftOffsetPx>0){
                         hubBottom=Math.max(hubBottom,capsuleLiftOffsetPx);
                     }else if(phonePort&&!isBottomCornerCapsuleActive(ctrl)){
@@ -7478,17 +7659,21 @@ public final class StageActivity extends Activity {
         if(w.removed)return;
         int previousPrimary=slots.primary();
         WorkspaceCard removedFromCard=slots.card(w.id);
+        boolean wasPrimaryCard=removedFromCard!=null&&slots.primaryCard(w.id);
         if(emphasis!=null&&emphasis.applies(removedFromCard))emphasis=null;
         String removedCardId=removedFromCard==null?null:removedFromCard.id;
         windows.remove(w);slots.remove(w.id);
         WorkbenchNotificationListener.prune(this);
         liveReflow=true;layoutDirty=true;
         releaseWindow(w,returned);
+        boolean cardStillExists=false;
         if(removedCardId!=null){
-            boolean cardStillExists=false;
             for(AppWindow other:windows){WorkspaceCard c=slots.card(other.id);if(c!=null&&removedCardId.equals(c.id)){cardStillExists=true;break;}}
             if(!cardStillExists)railActivity.forgetCard(removedCardId);
             if(railRadialMenu!=null&&railRadialMenu.isHighlighting(removedCardId))railRadialMenu.dismissImmediate();
+        }
+        if(presentation.stageEnlarged()&&(windows.isEmpty()||(wasPrimaryCard&&!cardStillExists))){
+            presentation.setStageEnlarged(false);
         }
         if(desktopMode()){
             DesktopSession.Window front=desktop.front();
@@ -7586,7 +7771,7 @@ public final class StageActivity extends Activity {
     private void changed(){
         refreshDock();memoryGeneration++;saveState();if(appPanel!=null)appPanel.refresh();renderMemory();
         if(oneStepMode()&&oneStepController!=null)oneStepController.syncWindows();
-        if(presentation.immersive()||layoutDirty)main.post(this::relayout);
+        if(presentation.immersive()||presentation.stageEnlarged()||layoutDirty)main.post(this::relayout);
         scheduleMemory(MemorySamplingPolicy.Trigger.CHANGED,false);syncRailActivity();syncTransferCatchers();
     }
     private MemorySamplingPolicy memoryPolicy(){
@@ -9646,7 +9831,8 @@ public final class StageActivity extends Activity {
         boolean railWillLoad=!floatingControls&&(!w.failed||w.display>=0)&&shouldAutoLoad(w);
         boolean fullscreenTarget=WindowCanvasPolicy.useFullscreenCanvas(fullscreenCanvas,slots.primaryCard(w.id),
                 floatingControls,w.display,w.requested,railWillLoad);
-        StageLayout canvas=(tile>=0||hyper||ocSlot>=0||desktopMode())?layout():canvasLayout(fullscreenTarget);
+        boolean enlargedTarget=!floatingControls&&presentation.stageEnlarged()&&slots.primaryCard(w.id);
+        StageLayout canvas=(tile>=0||hyper||ocSlot>=0||desktopMode())?layout():canvasLayout(fullscreenTarget,enlargedTarget);
         StageLayout.Bounds cardCanvas;
         if(desktopMode()){
             desktop.viewport(scene.getWidth(),scene.getHeight()-desktopBottomInset,stageDensity());
@@ -9817,9 +10003,10 @@ public final class StageActivity extends Activity {
         if(card.effectiveFreeform())return layout().freeMember(cardBounds,card.placements.get(w.windowId));
         if(card.apps.size()>1){
             boolean fullscreenPrimary=presentation.workspaceFullscreen()&&slots.primaryCard(w.id);
-            StageLayout canvas=canvasLayout(fullscreenPrimary);StageLayout.Bounds reference=canvas.canvasTarget(0,0);
+            boolean enlargedPrimary=presentation.stageEnlarged()&&slots.primaryCard(w.id);
+            StageLayout canvas=canvasLayout(fullscreenPrimary,enlargedPrimary);StageLayout.Bounds reference=canvas.canvasTarget(0,0);
             StageLayout.Bounds member=canvas.member(reference,memberIndex(w,card),card.weights,card.axis);
-            return fullscreenPrimary?StageLayout.mapMemberFill(cardBounds,reference,member):StageLayout.mapMember(cardBounds,reference,member);}
+            return (fullscreenPrimary||enlargedPrimary)?StageLayout.mapMemberFill(cardBounds,reference,member):StageLayout.mapMember(cardBounds,reference,member);}
         return layout().member(cardBounds,memberIndex(w,card),card.weights,card.axis);
     }
     private boolean previewing(AppWindow w){return slots.primaryCard(w.id)&&sameSplitPreview(slots.card(w.id));}
@@ -10078,7 +10265,7 @@ public final class StageActivity extends Activity {
                 &&!WindowCanvasPolicy.requiresNativeCanvas(android.os.Build.MANUFACTURER,w.component)
                 &&!w.canvasImeHeightClamped
                 &&((stylePreviewing||(styleResizeFillPending&&w.requestedCanvas!=null))&&!w.portraitCanvas
-                   ||presentation.workspaceFullscreen()&&!w.fullscreenCanvasFailed
+                   ||(presentation.workspaceFullscreen()||presentation.stageEnlarged())&&!w.fullscreenCanvasFailed
                    ||w.requestedCanvas!=null&&card.id.equals(fullscreenContentCard));
         return presentCanvas(pane,w,fill);
     }
@@ -10897,6 +11084,7 @@ public final class StageActivity extends Activity {
         styleBeforePreview=null;
         boolean railVisibilityChanged=style.railHidden!=value.railHidden;
         boolean newlyHidden=!style.railHidden&&value.railHidden;
+        if(value.railHidden&&presentation.stageEnlarged())presentation.setStageEnlarged(false);
         if(railVisibilityChanged)cancelPresentationTouches();
         style=value;draft.style(value);background.apply(this,backdropHost,style);layoutDirty=true;
         applyingStyleLayout=true;
@@ -10941,6 +11129,7 @@ public final class StageActivity extends Activity {
         if(transferController!=null)transferController.endSession();
         selection.clear();
         emphasis=null;
+        presentation.setStageEnlarged(false);
         switchingDefinition=true;
         clearNotifications();
         board.cancel();
@@ -12434,11 +12623,26 @@ public final class StageActivity extends Activity {
         if(command){if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0){keyboard.commandDown(e);keyboard.release(service,session);switch(e.getKeyCode()){
             case KeyEvent.KEYCODE_TAB:cycleWindow(e.isShiftPressed());break;
             case KeyEvent.KEYCODE_D:
-                if(floatingControlsMode())setFloatingControlsVisible(!presentation.floatingControlsVisible());
-                else updateOptions(draft.snapshot().options.visible(!draft.snapshot().options.dockVisible));
+                switch(presentation.dockShortcutOutcome()){
+                    case TOGGLE_FLOATING_CONTROLS:
+                        setFloatingControlsVisible(!presentation.floatingControlsVisible());
+                        break;
+                    case EXIT_STAGE_ENLARGE:
+                        setStageEnlarged(false);
+                        if(draft!=null&&draft.snapshot().options.dockVisible&&!presentation.immersive()){
+                            dockVisibility.reveal();
+                        }
+                        break;
+                    case TOGGLE_PERSISTED_DOCK:
+                        updateOptions(draft.snapshot().options.visible(!draft.snapshot().options.dockVisible));
+                        break;
+                }
                 break;
             case KeyEvent.KEYCODE_R:
-                if(!floatingControlsMode())setRailHidden(!railHidden());
+                if(!floatingControlsMode()){
+                    if(presentation.stageEnlarged())setStageEnlarged(false);
+                    else setRailHidden(!railHidden());
+                }
                 break;
             case KeyEvent.KEYCODE_N:pickApp();break;}}return true;}
         View focusedView=getCurrentFocus();
@@ -12507,7 +12711,7 @@ public final class StageActivity extends Activity {
         boolean nowSideVisible=StageMenuCustomization.isSideSecondaryVisible(menuSlots.phoneSideAction,Build.VERSION.SDK_INT);
         if(nowSideVisible!=sideSecondaryActionVisible){
             sideSecondaryActionVisible=nowSideVisible;
-            geometry=null;normalCanvasGeometry=null;fullscreenCanvasGeometry=null;
+            geometry=null;normalCanvasGeometry=null;fullscreenCanvasGeometry=null;enlargedCanvasGeometry=null;enlargedFullscreenCanvasGeometry=null;
         }
         StageChromePolicy.GlobalControl prevCtrl=globalControl();
         boolean prevBottom=isStageBarBottom();
@@ -13362,7 +13566,7 @@ public final class StageActivity extends Activity {
                     if(w.requested)w.reflowAfterOpen=true;
                     w.explicitDensityChange=true;
                 }
-                geometry=null;normalCanvasGeometry=null;fullscreenCanvasGeometry=null;layoutDirty=true;
+                geometry=null;normalCanvasGeometry=null;fullscreenCanvasGeometry=null;enlargedCanvasGeometry=null;enlargedFullscreenCanvasGeometry=null;layoutDirty=true;
                 relayout(false);
             }
             @Override public void onAppScaleChanged(String packageName){

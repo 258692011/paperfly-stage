@@ -25,6 +25,7 @@ public final class FloatingHubConfig {
         MENU("主菜单", "必留 · 打开工作台控制中心"),
         SWITCH_MODE("切换模式", "一键切换常用模式或弹出选择菜单"),
         OPEN_ON_PHYSICAL("回到物理屏", "当前应用切回物理主屏"),
+        ENLARGE("放大主窗", "临时收起应用栏与 Dock，留在虚拟屏内"),
         DOCK("展开 Dock", "浮出底部应用栏"),
         ADD_APP("添加应用", "打开应用选择器"),
         FULLSCREEN("工作台全屏", "切换沉浸全屏"),

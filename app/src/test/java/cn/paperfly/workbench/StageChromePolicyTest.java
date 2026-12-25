@@ -239,6 +239,13 @@ public final class StageChromePolicyTest {
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.ADD_APP));
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.DOCK));
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.FULLSCREEN));
+        assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.ENLARGE));
+
+        // FloatingHubConfig can bind ENLARGE alongside MENU while keeping MENU leading.
+        FloatingHubConfig withEnlarge = def.toggleAction(Action.ENLARGE);
+        assertTrue(withEnlarge.contains(Action.ENLARGE));
+        assertEquals(Arrays.asList(Action.MENU, Action.SWITCH_MODE, Action.ADD_APP, Action.ENLARGE),
+                withEnlarge.verticalOrderedActions());
     }
 
     @Test

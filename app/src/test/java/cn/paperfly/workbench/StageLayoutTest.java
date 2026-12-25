@@ -1358,4 +1358,95 @@ public class StageLayoutTest {
             }
         }
     }
+
+    @Test public void temporaryEnlargeFillsSceneIgnoringRailDockScaleAndAspectAndParksCardsAtOriginalEdge() {
+        WorkspaceStyle base = WorkspaceStyle.DEFAULT.withPrimaryScale(0.75f).withAspectRatio(4f / 3f);
+
+        // Tablet landscape LEFT rail -> primary fills (0,0,2400,1600), side card parks off LEFT edge.
+        WorkspaceStyle leftStyle = base.withRailPosition(false, WorkspaceStyle.RailEdge.SIDE, false, WorkspaceStyle.RailEdge.SIDE);
+        StageLayout leftEnlarged = new StageLayout(2400, 1600, 2f, false, 4, leftStyle, true, true);
+        leftEnlarged.dockInset = 124;
+        assertTrue(leftEnlarged.railHidden());
+        assertEquals(0f, leftEnlarged.railWidth(), 0f);
+        assertFalse(leftEnlarged.reservesDockCanvas(true, false));
+        assertFalse(leftEnlarged.matches(2400, 1600, 2f, false, 4, leftStyle, true, false));
+        assertTrue(leftEnlarged.matches(2400, 1600, 2f, false, 4, leftStyle, true, true));
+        StageLayout.Bounds leftPrimary = leftEnlarged.target(0, 0);
+        assertEquals(0f, leftPrimary.left, 0f);
+        assertEquals(0f, leftPrimary.top, 0f);
+        assertEquals(2400f, leftPrimary.right, 0f);
+        assertEquals(1600f, leftPrimary.bottom, 0f);
+        StageLayout.Bounds leftSide = leftEnlarged.target(1, 0);
+        assertTrue(leftSide.width() > 100f);
+        assertTrue(leftSide.right <= 0.01f);
+
+        // Tablet landscape RIGHT rail -> side card parks off RIGHT edge.
+        WorkspaceStyle rightStyle = base.withRailPosition(false, WorkspaceStyle.RailEdge.SIDE, true, WorkspaceStyle.RailEdge.SIDE);
+        StageLayout rightEnlarged = new StageLayout(2400, 1600, 2f, false, 4, rightStyle, true, true);
+        StageLayout.Bounds rightPrimary = rightEnlarged.target(0, 0);
+        assertEquals(0f, rightPrimary.left, 0f);
+        assertEquals(2400f, rightPrimary.right, 0f);
+        StageLayout.Bounds rightSide = rightEnlarged.target(1, 0);
+        assertTrue(rightSide.width() > 100f);
+        assertTrue(rightSide.left >= 2399.99f);
+
+        // Phone portrait TOP rail -> primary fills full viewport, side card parks above TOP edge.
+        WorkspaceStyle topStyle = base.withRailPosition(false, WorkspaceStyle.RailEdge.TOP, false, WorkspaceStyle.RailEdge.TOP);
+        StageLayout topEnlarged = new StageLayout(1080, 2400, 3f, false, 4, topStyle, true, true);
+        topEnlarged.dockInset = 186;
+        assertTrue(topEnlarged.railHidden());
+        assertFalse(topEnlarged.horizontalRail());
+        StageLayout.Bounds topPrimary = topEnlarged.target(0, 0);
+        assertEquals(0f, topPrimary.left, 0f);
+        assertEquals(0f, topPrimary.top, 0f);
+        assertEquals(1080f, topPrimary.right, 0f);
+        assertEquals(2400f, topPrimary.bottom, 0f);
+        StageLayout.Bounds topSide = topEnlarged.target(1, 0);
+        assertTrue(topSide.height() > 100f);
+        assertTrue(topSide.bottom <= 0.01f);
+
+        // Tablet BOTTOM rail (even with railRight=true) -> side card parks below BOTTOM edge without mirroring.
+        WorkspaceStyle bottomStyle = base.withRailPosition(false, WorkspaceStyle.RailEdge.BOTTOM, true, WorkspaceStyle.RailEdge.BOTTOM);
+        StageLayout bottomEnlarged = new StageLayout(2400, 1600, 2f, false, 4, bottomStyle, true, true);
+        StageLayout.Bounds bottomSide = bottomEnlarged.target(1, 0);
+        assertTrue(bottomSide.height() > 100f);
+        assertTrue(bottomSide.top >= 1599.99f);
+        assertTrue(bottomSide.left >= 0f && bottomSide.right <= 2400f);
+    }
+
+    @Test public void temporaryEnlargePreservesRailScrollOffsetAcrossTopBottomAndSideRails() {
+        WorkspaceStyle icons = WorkspaceStyle.DEFAULT.withCardMode(WorkspaceStyle.CARDS_ICONS);
+        WorkspaceStyle[] styles = new WorkspaceStyle[]{
+                icons.withRailPosition(false, WorkspaceStyle.RailEdge.TOP, false, WorkspaceStyle.RailEdge.TOP),
+                icons.withRailPosition(false, WorkspaceStyle.RailEdge.BOTTOM, false, WorkspaceStyle.RailEdge.BOTTOM),
+                WorkspaceStyle.DEFAULT.withRailPosition(false, WorkspaceStyle.RailEdge.SIDE, false, WorkspaceStyle.RailEdge.SIDE),
+                WorkspaceStyle.DEFAULT.withRailPosition(false, WorkspaceStyle.RailEdge.SIDE, true, WorkspaceStyle.RailEdge.SIDE)
+        };
+        int[][] viewports = new int[][]{
+                {1080, 2400, 3},
+                {1080, 2400, 3},
+                {2400, 1600, 2},
+                {2400, 1600, 2}
+        };
+        for (int i = 0; i < styles.length; i++) {
+            int w = viewports[i][0], h = viewports[i][1];
+            float d = viewports[i][2];
+            StageLayout normal = new StageLayout(w, h, d, false, 14, styles[i], true, false);
+            assertTrue("Expected scrollable rail for case " + i, normal.railScrollable());
+            float endOffset = normal.clampOffset(99999f);
+            assertTrue("Expected positive end scroll offset for case " + i, endOffset > 50f);
+
+            // Round-trip through temporary enlarge must not clamp away the original scroll offset.
+            StageLayout enlarged = new StageLayout(w, h, d, false, 14, styles[i], true, true);
+            assertEquals(endOffset, enlarged.clampOffset(endOffset), 0.001f);
+            assertEquals(0f, enlarged.clampOffset(-10f), 0.001f);
+            assertEquals(0f, enlarged.clampOffset(Float.NaN), 0.001f);
+
+            // Restoring returns to the exact scroll offset, and re-clamps if window count shrinks.
+            StageLayout restored = new StageLayout(w, h, d, false, 14, styles[i], true, false);
+            assertEquals(endOffset, restored.clampOffset(enlarged.clampOffset(endOffset)), 0.001f);
+            StageLayout shrunk = new StageLayout(w, h, d, false, 2, styles[i], true, false);
+            assertEquals(0f, shrunk.clampOffset(endOffset), 0.001f);
+        }
+    }
 }

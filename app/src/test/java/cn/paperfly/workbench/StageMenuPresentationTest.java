@@ -236,6 +236,7 @@ public final class StageMenuPresentationTest {
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.SPLIT_CARD,
                 StageMenuPresentation.Command.SLICE_WINDOW,
+                StageMenuPresentation.Command.STAGE_ENLARGE,
                 StageMenuPresentation.Command.NEW_WINDOW), commands(single.windowActionRows()));
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.APP_COMBINATIONS,
@@ -258,7 +259,8 @@ public final class StageMenuPresentationTest {
         StageMenuPresentation multi = new StageMenuPresentation(true, true, false, false);
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.LAYOUT,
-                StageMenuPresentation.Command.SLICE_WINDOW), commands(multi.windowActionRows()));
+                StageMenuPresentation.Command.SLICE_WINDOW,
+                StageMenuPresentation.Command.STAGE_ENLARGE), commands(multi.windowActionRows()));
         assertEquals("分屏与布局", row(multi, StageMenuPresentation.Command.LAYOUT).label);
         assertFalse(commands(multi.moreRows()).contains(StageMenuPresentation.Command.NEW_WINDOW));
 
@@ -269,6 +271,7 @@ public final class StageMenuPresentationTest {
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.LAYOUT,
                 StageMenuPresentation.Command.SLICE_WINDOW,
+                StageMenuPresentation.Command.STAGE_ENLARGE,
                 StageMenuPresentation.Command.OPEN_ON_PHYSICAL), commands(multiWithoutHeroPhysical.windowActionRows()));
 
         // Even when hero cards are customized to APPEARANCE + APP_COMBINATIONS, the 2x2 workspace grid remains stable.
@@ -420,6 +423,48 @@ public final class StageMenuPresentationTest {
                 ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT.withCardMode(WorkspaceStyle.CARDS_ICONS), false,
                 MenuSlots.DEFAULT, true);
         assertFalse(iconOnly.railTiltEnabled());
+    }
+
+    @Test public void stageEnlargeWindowActionTracksStateAndStaysScopedToStageMode() {
+        MenuSlots withDockHero = MenuSlots.DEFAULT.withStageHero(1, MenuSlotAction.DOCK_VISIBLE);
+        StageMenuPresentation normal = new StageMenuPresentation(
+                true, false, false, false, PlatformCapabilities.ANDROID_11, true, WorkspaceMode.STAGE, false,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, withDockHero, true, false);
+        StageMenuPresentation.Row enlargeOff = row(normal, StageMenuPresentation.Command.STAGE_ENLARGE);
+        assertEquals("放大主窗", enlargeOff.label);
+        assertFalse(enlargeOff.checked);
+        assertTrue(enlargeOff.enabled);
+        assertTrue(row(normal, StageMenuPresentation.Command.DOCK_VISIBLE).enabled);
+
+        StageMenuPresentation enlarged = new StageMenuPresentation(
+                true, false, false, false, PlatformCapabilities.ANDROID_11, true, WorkspaceMode.STAGE, false,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, withDockHero, true, true);
+        StageMenuPresentation.Row enlargeOn = row(enlarged, StageMenuPresentation.Command.STAGE_ENLARGE);
+        assertEquals("还原布局", enlargeOn.label);
+        assertTrue(enlargeOn.checked);
+        assertTrue(enlargeOn.enabled);
+        assertEquals("临时放大铺满", enlarged.aspectRatioSummary());
+        StageMenuPresentation.Row dockDuringEnlarge = row(enlarged, StageMenuPresentation.Command.DOCK_VISIBLE);
+        assertFalse(dockDuringEnlarge.enabled);
+        assertEquals("放大", dockDuringEnlarge.badge);
+
+        // Hidden rail + fullscreen is already edge-to-edge, so STAGE_ENLARGE disables cleanly when not enlarged.
+        StageMenuPresentation alreadyMax = new StageMenuPresentation(
+                true, false, true, false, PlatformCapabilities.ANDROID_11, true, WorkspaceMode.STAGE, false,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT.withRailHidden(true), false,
+                MenuSlots.DEFAULT, true, false);
+        assertFalse(row(alreadyMax, StageMenuPresentation.Command.STAGE_ENLARGE).enabled);
+
+        // Non-STAGE modes never emit STAGE_ENLARGE in windowActionRows.
+        for (WorkspaceMode mode : Arrays.asList(
+                WorkspaceMode.PARALLEL, WorkspaceMode.WORKBENCH_WINDOWS, WorkspaceMode.OPEN_CANVAS,
+                WorkspaceMode.ONE_STEP, WorkspaceMode.SPATIAL_CANVAS, WorkspaceMode.PC_DESKTOP)) {
+            StageMenuPresentation other = new StageMenuPresentation(
+                    true, false, false, false, PlatformCapabilities.ANDROID_11, false, mode, true,
+                    ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, MenuSlots.DEFAULT, true, true);
+            assertFalse(other.stageEnlarged());
+            assertFalse(commands(other.windowActionRows()).contains(StageMenuPresentation.Command.STAGE_ENLARGE));
+        }
     }
 
     private static StageMenuPresentation.Row row(StageMenuPresentation presentation, StageMenuPresentation.Command command) {
