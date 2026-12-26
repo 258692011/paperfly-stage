@@ -16,7 +16,7 @@ pure_java = {
     'PlatformCapabilities.java', 'SecureWindowPolicy.java', 'ShellV2Result.java',
     'StylusInputPolicy.java', 'SyncScrollPolicy.java', 'TouchScrollGesture.java', 'SplitEmphasis.java',
     'DesktopSession.java', 'SpatialCanvasSession.java', 'SpatialDisplayPolicy.java', 'SliceGeometry.java', 'SliceSnap.java', 'TransferShelf.java',
-    'StageLayout.java', 'StagePresentation.java', 'StageMenuCustomization.java', 'StageSelection.java', 'WorkspaceModeSpec.java',
+    'StageLayout.java', 'StageCornerGesture.java', 'StagePresentation.java', 'StageMenuCustomization.java', 'StageSelection.java', 'WorkspaceModeSpec.java',
     'StageChromePolicy.java', 'StageSettingsSpec.java', 'WindowActionSpec.java', 'DividerActionSpec.java',
     'HyperRibbonSession.java', 'HyperQuickNavMath.java', 'ResizeVeilPolicy.java',
     'CardPlacement.java', 'ParallelSession.java', 'ParallelDividerPlan.java', 'OpenCanvasSession.java', 'OpenCanvasPair.java', 'OpenCanvasLayout.java', 'OpenCanvasPinchGesture.java', 'OpenCanvasPeekGesture.java',

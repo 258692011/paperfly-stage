@@ -174,6 +174,8 @@ public final class StageActivity extends Activity {
     private GradientDrawable addCardBackground,addBadgeBackground;
     private View addBadgeIcon;
     private SplitDivider splitDivider;
+    private StageCornerGrips cornerGrips;
+    private final float[] primaryGripBounds=new float[4];
     private final ParallelSession parallelTiles=new ParallelSession();
     private ParallelDividers parallelDividers;
     private float parallelResizePreview,parallelResizePending;
@@ -1083,7 +1085,7 @@ public final class StageActivity extends Activity {
                 else relayout();
             }
         });
-        backGesture=new StageBackGesture(this,scene,this::backFromGesture,()->{for(AppWindow w:windows)w.cancelTouch();},
+        backGesture=new StageBackGesture(this,scene,this::backFromGesture,()->{cancelCornerDrag();for(AppWindow w:windows)w.cancelTouch();},
                 ()->ending||resizing||externalPicker||hubTouchSequence||(toolbar!=null&&toolbar.isHoldingOrDragging())||desktopController.gripPressed()||(spatialMode()&&board!=null&&board.holdingMap()),()->stylusGuard.active(SystemClock.uptimeMillis()),
                 event->{if(BuildConfig.DEBUG)getSharedPreferences("workspace",MODE_PRIVATE).edit().putString("last_back_event",event).apply();});
         BridgeState.add(bridgeListener);
@@ -1139,6 +1141,8 @@ public final class StageActivity extends Activity {
         transferController.setDeepPressConfig(deepPressDragConfig);
         transferController.setShelfListener(()->{if(oneStepController!=null)oneStepController.syncShelfCount();});
         refreshDock();
+        cornerGrips=new StageCornerGrips(this,new CornerHost());
+        scene.addView(cornerGrips,new FrameLayout.LayoutParams(-1,-1));
         splitDivider=new SplitDivider(this,new SplitDivider.Actions(){
             public void begin(WorkspaceCard card){
                 liveReflow=false;
@@ -2726,6 +2730,7 @@ public final class StageActivity extends Activity {
                                 },StageReenterPolicy.EARLY_FRAME_RECOVERY_MS);
                             }
                             boolean choosing=finishLoadedSelection(w,null);
+                            refreshPrimaryGrips(w);
                             updateTitle();
                             if(!choosing)focusCurrent();
                             if(oneStepMode()&&oneStepController!=null)oneStepController.syncWindows();
@@ -5503,6 +5508,7 @@ public final class StageActivity extends Activity {
         backdropHost.scene.invalidateFolderBackdrop();
         if(splitPreview!=null||trackingRail||movingWindow!=null||floatingControlsMode())portraitHint.hide();
         if(splitPreview!=null||trackingRail||movingWindow!=null){secureWindowBanner.hide();imeCompatBanner.hide();}
+        if(cornerGrips!=null&&floatingControlsMode())cornerGrips.hide();
         if(spatialMode()||desktopMode()){applyOverlappingFrame();return;}
         if(parallelMode()){if(openCanvasOverlay!=null)openCanvasOverlay.hide();if(hyperDividers!=null)hyperDividers.update(null);applyParallelFrame();return;}
         if(hyperMode()){if(openCanvasOverlay!=null)openCanvasOverlay.hide();applyHyperFrame();return;}
@@ -5896,8 +5902,78 @@ public final class StageActivity extends Activity {
                 showParallelHandles?StagePresentation.WindowMenus.PINNED:StagePresentation.WindowMenus.HIDDEN,
                 focusedParallelTile());
     }
+    private final class CornerHost implements StageCornerGrips.Host {
+        private float initialRailOffset;
+        private String cardId;
+        private int windowId;
+        private boolean single;
+
+        @Override public StageCornerGesture begin(boolean right,float width,float height){
+            AppWindow w=primary();
+            if(!cornerInteractive(w)||stylePreviewing)return null;
+            WorkspaceCard card=slots.card(w.id);
+            cardId=card.id;
+            windowId=w.id;
+            single=card.apps.size()==1;
+            StageLayout l=layout();
+            boolean rail=right==(!l.horizontalRail()&&style.railRight);
+            float density=stageDensity();
+            boolean canPull=single&&StageCornerGesture.enoughTravel(l.viewportHeight(),
+                    (primaryGripBounds[1]+primaryGripBounds[3])*.5f,height*density,style.primaryScale,density);
+            initialRailOffset=railOffset;
+            return new StageCornerGesture(style,rail,canPull,width,height,l,density);
+        }
+
+        @Override public boolean valid(){
+            AppWindow w=primary();
+            return cornerInteractive(w)&&cardId.equals(slots.card(w.id).id)&&(!single||w.id==windowId);
+        }
+
+        @Override public void preview(WorkspaceStyle value){
+            // Clamp against the starting position, even after a narrower preview fit all cards.
+            railOffset=initialRailOffset;
+            previewStyle(value);
+        }
+        @Override public void finish(WorkspaceStyle result,boolean toScreen){
+            railOffset=initialRailOffset;
+            if(result!=null)commitStylePreview(result);
+            else cancelStylePreview();
+            if(toScreen&&valid()&&single&&slots.card(primary().id).apps.size()==1)openOnPhysicalDisplay(primary());
+        }
+        @Override public void holdDock(){updateDockHold();}
+        @Override public void exclusionsChanged(){syncSystemGestureExclusion();}
+    }
+
+    private boolean cornerInteractive(AppWindow w){
+        return w!=null&&w.ready&&!w.removed&&!w.closing&&!stageSurfaceBlocksInput(w)&&!physicalHandoffPending
+                &&!ending&&!paused&&!stopped&&!switchingDefinition&&!externalPicker&&!externalStageActive()
+                &&workspaceMode()==WorkspaceMode.STAGE&&!presentation.workspaceFullscreen()&&!presentation.stageEnlarged()
+                &&!railHidden()&&!slots.card(w.id).effectiveFreeform()&&!resizing&&!animating&&!trackingRail
+                &&!dockDragging&&!hubTouchSequence&&activeDialog==null&&!dockPopover.isShowing()
+                &&!splitDivider.dragging()&&!fullscreenMotion.active()&&!w.portraitImeVisible;
+    }
+
+    private void cancelCornerDrag(){if(cornerGrips!=null)cornerGrips.cancel();}
+
+    private void refreshPrimaryGrips(AppWindow w){
+        if(workspaceMode()==WorkspaceMode.STAGE&&w==primary())updateCornerGrips(w,slots.card(w.id));
+    }
+
+    private void updateCornerGrips(AppWindow w,WorkspaceCard card){
+        if(cornerGrips==null)return;
+        if(workspaceMode()!=WorkspaceMode.STAGE||card==null||card.effectiveFreeform()||w.closing||w.removed
+                ||presentation.workspaceFullscreen()||presentation.stageEnlarged()||railHidden()||externalStageActive()
+                ||w.portraitImeVisible||lastFrameNanos!=0||resizing||fullscreenMotion.active()
+                ||!w.ready||!fillCardBounds(card,primaryGripBounds)){
+            cornerGrips.hide();
+            return;
+        }
+        cornerGrips.place(primaryGripBounds,layout(),stageDensity(),dock);
+    }
+
     private void updateSplitDivider(){
         if(splitDivider==null)return;AppWindow w=primary();WorkspaceCard card=w==null?null:presentedSplit(slots.card(w.id));
+        updateCornerGrips(w,card);
         boolean visible=!floatingControlsMode()&&card!=null&&card.apps.size()>1&&!card.effectiveFreeform()&&!resizing&&!canvasSettling()&&lastFrameNanos==0;
         if(!visible){splitDivider.setVisibility(View.GONE);splitDivider.cancel();return;}
         if(oneStepMode()&&oneStepController!=null){
@@ -6625,7 +6701,7 @@ public final class StageActivity extends Activity {
         super.onWindowFocusChanged(hasFocus);
         focusGate.hostFocusChanged(hasFocus,SystemClock.uptimeMillis());
         if(desktopController!=null)desktopController.onHostFocusChanged(hasFocus);
-        if(!hasFocus)keyboard.discardPending();
+        if(!hasFocus){cancelCornerDrag();keyboard.discardPending();}
         if(switchingDefinition)return;
         if(StageReclaimPolicy.shouldResumeOnWindowFocus(
                 hasFocus,ending,stopped,paused,service!=null,stageSurfacesParked,stageSurfaceResumePending)){
@@ -6785,7 +6861,13 @@ public final class StageActivity extends Activity {
     }
     private boolean dispatchBackTouch(MotionEvent event){
         if(externalStageActive())return backdropHost!=null&&backdropHost.dispatchTouchEvent(event);
-        return backGesture==null?super.dispatchTouchEvent(event):backGesture.dispatch(event,superDispatchTouchRef);
+        if(cornerGrips!=null&&cornerGrips.intercept(event,superDispatchTouchRef))return true;
+        boolean handled=backGesture==null?super.dispatchTouchEvent(event):backGesture.dispatch(event,superDispatchTouchRef);
+        if(event.getActionMasked()==MotionEvent.ACTION_DOWN&&cornerGrips!=null&&cornerGrips.tracking()){
+            if(backGesture!=null)backGesture.cancel();
+            return true;
+        }
+        return handled;
     }
     private boolean isPhonePortraitNow(){
         int sceneW=scene!=null&&scene.getWidth()>0?scene.getWidth():logicalWidth;
@@ -7438,6 +7520,10 @@ public final class StageActivity extends Activity {
                 sceneRects.add(new android.graphics.Rect(hubExclusionRect));
             }
         }
+        if(interactive&&cornerGrips!=null&&cornerGrips.getVisibility()==View.VISIBLE){
+            scene.getLocationOnScreen(gestureExclusionOrigin);
+            cornerGrips.addExclusions(sceneRects,touchRects,gestureExclusionOrigin[0],gestureExclusionOrigin[1]);
+        }
         List<android.graphics.Rect> finalTouch=touchRects.isEmpty()?Collections.emptyList():touchRects;
         List<android.graphics.Rect> finalScene=sceneRects.isEmpty()?Collections.emptyList():sceneRects;
         if(touchLayer!=null)touchLayer.setSystemGestureExclusionRects(finalTouch);
@@ -7647,6 +7733,7 @@ public final class StageActivity extends Activity {
     }
     private void cancelPresentationTouches(){
         if(oneStepController!=null)oneStepController.cancelVideoDrag();
+        cancelCornerDrag();
         if(splitDivider!=null)splitDivider.cancel();
         focusGate.invalidate();
         dismissDockInteraction();
@@ -8943,6 +9030,7 @@ public final class StageActivity extends Activity {
     }
     @Override protected void onPause(){
         if(externalPresenter!=null)externalPresenter.onPause();
+        cancelCornerDrag();
         gestureApp=null;
         gestureWindow=null;
         cancelImeRebind();
@@ -9798,6 +9886,7 @@ public final class StageActivity extends Activity {
     @Override public void onConfigurationChanged(Configuration config){
         if(oneStepController!=null)oneStepController.cancelVideoDrag();
         if(externalPresenter!=null)externalPresenter.cancelInput();
+        cancelCornerDrag();
         discardPreparedFrame();
         if(externalStageActive()&&imeLayer!=null&&imeLayer.needsRotationRefresh(config.orientation))
             scheduleRotatedImeRefresh(inputTarget());
@@ -9866,6 +9955,7 @@ public final class StageActivity extends Activity {
         android.graphics.Rect bounds=stageBounds();
         CanvasSize size=CanvasSize.from(bounds.width(),bounds.height(),stageDensityDpi());
         if(stylePreviewing){
+            cancelCornerDrag();
             if(stageMenuDialog instanceof WorkbenchDialog)StageMenu.cancelActiveSliderPreview((WorkbenchDialog)stageMenuDialog);
             cancelStylePreview();
         }
@@ -10996,7 +11086,7 @@ public final class StageActivity extends Activity {
                 if(w.portraitImeKnown||!w.imeResize.needsProbe())
                     w.portraitImeVisible=report!=null&&report.getBoolean("imeVisible");
                 boolean imeWidthOverflow=report!=null&&report.getBoolean("imeWidthOverflow");
-                if(previousIme!=w.portraitImeVisible){w.syncOutline();if(desktopMode())drawDesktopWindows();}
+                if(previousIme!=w.portraitImeVisible){w.syncOutline();refreshPrimaryGrips(w);if(desktopMode())drawDesktopWindows();}
                 if(hyperMode()&&w.windowId.equals(hyperSession.focusedWindowId()))updateHandleActions();
                 // Only a fresh report can show the banner, never cached visibility after a switch.
                 if(ImeCanvasCompat.isCurrentImeProbe(
@@ -11564,6 +11654,7 @@ public final class StageActivity extends Activity {
         applyAppearance(value,WorkspaceMode.fromParallelFlag(parallel));
     }
     private void applyAppearance(WorkspaceStyle value,WorkspaceMode mode){
+        cancelCornerDrag();
         WorkspaceMode previous=workspaceMode();
         boolean wasImmersive=presentation.immersive();
         // The outgoing mode still owns the visible mirror until its texture is drawn.
@@ -11609,6 +11700,19 @@ public final class StageActivity extends Activity {
             deactivateAllDisplayMirrors();
         }
         style=value;
+        if(cornerGrips!=null&&cornerGrips.tracking()){
+            // Only the bounds change during this drag. Avoid the full arrange pass
+            // (orientation, gesture exclusions, system chrome) on every MOVE.
+            clampRail();
+            for(AppWindow w:windows){
+                StageLayout.Bounds to=windowTarget(w);
+                w.x.snap(to.left);w.y.snap(to.top);w.width.snap(to.width());w.height.snap(to.height());
+                w.tilt.snap(slots.primaryCard(w.id)||slots.card(w.id).effectiveFreeform()?0:sideTilt());
+            }
+            applyFrame();
+            updateStageControls();
+            return;
+        }
         arrange(false);
         updateSplitDivider();
         updateStageControls();
@@ -11676,6 +11780,7 @@ public final class StageActivity extends Activity {
         }
     }
     private void applyDefinition(WorkspaceDefinition definition){
+        cancelCornerDrag();
         if(ending||switchingDefinition)return;
         uriCommandGeneration++;uriRecents.cancel();
         backgroundPickReturn=null;
@@ -12122,7 +12227,7 @@ public final class StageActivity extends Activity {
         return recent;
     }
     private void updateDockHold(){
-        dockVisibility.hold(paused||dockDragging||dock!=null&&dock.pressing()
+        dockVisibility.hold(paused||dockDragging||cornerGrips!=null&&cornerGrips.dragging()||dock!=null&&dock.pressing()
                 ||dockPopover!=null&&dockPopover.isShowing()
                 ||railRadialMenu!=null&&railRadialMenu.isShowing()
                 ||splitDivider!=null&&splitDivider.dragging()
@@ -13078,6 +13183,7 @@ public final class StageActivity extends Activity {
                         if(w.display==display)railActivity.markResumeRequired(display);
                         if(!paused&&!stopped&&!switchingDefinition){
                             if(!finishLoadedSelection(w,null))focusCurrent();
+                            refreshPrimaryGrips(w);
                             railActivityFailed=false;
                             syncRailActivity();
                         }
