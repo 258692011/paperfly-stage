@@ -1,6 +1,7 @@
 package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.model.AppDisplayProfile;
+import cn.paperfly.workbench.model.WorkspaceStyle;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
@@ -16,6 +17,48 @@ public class ViewportPlannerTest {
     private static ViewportPlanner.Plan narrowPlan(int width, int height) {
         return ViewportPlanner.plan(width, height, 1228, 2570, 1280, 2772, 520, true, true,
                 "Xiaomi", "phone", 36, ADAPTIVE_APP, AppDisplayProfile.DEFAULT, null);
+    }
+
+    @Test public void externalQualityScalesDpiAndPixelsTogetherAcrossSplitPanes() {
+        for (int limit : new int[] {1920, 2560, 3840}) {
+            for (int width : new int[] {1920, 3840}) {
+                CanvasSize pane = ViewportPlanner.plan(width, 2160, 3840, 2160, 3840, 2160, 384,
+                        true, false, "generic", "tablet", 36, ADAPTIVE_APP, AppDisplayProfile.DEFAULT,
+                        null, limit).canvas();
+                assertEquals(width * limit / 3840, pane.width);
+                assertEquals(2160 * limit / 3840, pane.height);
+                assertEquals(limit / 10, pane.density);
+            }
+        }
+        CanvasSize fallback = ViewportPlanner.plan(3840, 2160, 3840, 2160, 3840, 2160, 384,
+                false, false, "generic", "tablet", 36, ADAPTIVE_APP, AppDisplayProfile.DEFAULT,
+                null, 3840).canvas();
+        assertEquals(1920, fallback.width);
+    }
+
+    @Test public void stableBufferCreatedOnFhdSurvivesUnplugFullscreenAndLocalRotation() {
+        int fixed = CanvasSize.stableBufferEdge(1920, 1080, 1.33f, 2, WorkspaceStyle.DEFAULT);
+        assertEquals(1920, fixed);
+        assertEquals(fixed, CanvasSize.renderEdgeLimit(3840, fixed));
+        assertEquals(1920, CanvasSize.renderEdgeLimit(1920, 3200));
+        assertEquals(3200, CanvasSize.renderEdgeLimit(0, 0));
+        assertEquals(3840, CanvasSize.renderEdgeLimit(3840, 0));
+        int localLimit = CanvasSize.renderEdgeLimit(0, fixed);
+        for (boolean portrait : new boolean[] {false, true}) {
+            for (boolean fullscreen : new boolean[] {false, true}) {
+                int w = portrait ? 1600 : 2560, h = portrait ? 2560 : 1600;
+                StageLayout layout = new StageLayout(w, h, 2f, fullscreen, 2, WorkspaceStyle.DEFAULT);
+                layout.dockInset = fullscreen ? 0 : Math.round(2f * layout.dockInsetDp());
+                StageLayout.Bounds pane = layout.canvasTarget(0, 0);
+                int width = (int) pane.width(), height = (int) pane.height();
+                assertTrue(Math.max(width, height) > fixed);
+                CanvasSize size = ViewportPlanner.plan(width, height, width, height, w, h, 320,
+                        true, false, "lenovo", "TB323FU", 36, ADAPTIVE_APP,
+                        AppDisplayProfile.DEFAULT, null, localLimit).canvas();
+                assertTrue(size.width <= fixed && size.height <= fixed);
+                assertEquals(width / (double) height, size.width / (double) size.height, 0.004);
+            }
+        }
     }
 
     private static CanvasSize phonePane(int width, int height) {

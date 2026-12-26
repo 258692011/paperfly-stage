@@ -1,0 +1,133 @@
+package cn.paperfly.workbench.external;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+
+/** Output preferences belong to one connection. Never carry a platform mode ID to another screen. */
+public final class ExternalOutput {
+    public enum Preset {
+        AUTO("自动"), FAST("高帧"), ECO("省电"), SYSTEM("系统"), MANUAL("自选");
+
+        public final String label;
+        Preset(String label) { this.label = label; }
+    }
+
+    private static final Comparator<ExternalDisplayPolicy.DisplayModeInfo> BY_SIZE = Comparator
+            .comparingLong((ExternalDisplayPolicy.DisplayModeInfo m) -> (long) m.width * m.height)
+            .thenComparingInt(m -> m.width);
+    private static final Comparator<ExternalDisplayPolicy.DisplayModeInfo> BY_RATE = Comparator.comparingDouble(m -> m.refreshRate);
+    private static final Comparator<ExternalDisplayPolicy.DisplayModeInfo> BY_QUALITY = BY_SIZE.thenComparing(BY_RATE);
+    private final double aspect;
+    private final ExternalDisplayPolicy.DisplayModeInfo correctedSignal;
+    private List<ExternalDisplayPolicy.DisplayModeInfo> modes;
+    private ExternalDisplayPolicy.DisplayModeInfo target;
+    private Preset preset = Preset.AUTO;
+
+    public ExternalOutput(ExternalDisplayPolicy.DisplayInfo initial) {
+        // Hold the panel aspect across mode changes. Switching to e.g. 4:3 must not redefine AUTO.
+        aspect = aspect(initial.width, initial.height);
+        boolean rotated = (initial.width > initial.height) != (initial.signalWidth > initial.signalHeight);
+        correctedSignal = initial.hasAnisotropicSignal() ? new ExternalDisplayPolicy.DisplayModeInfo(
+                0, rotated ? initial.height : initial.width, rotated ? initial.width : initial.height,
+                initial.refreshRate) : null;
+        updateModes(initial);
+    }
+
+    public Preset preset() { return preset; }
+    public ExternalDisplayPolicy.DisplayModeInfo target() { return target; }
+    public List<ExternalDisplayPolicy.DisplayModeInfo> modes() { return modes; }
+    public int modeId() { return target == null ? 0 : target.modeId; }
+
+    public boolean highRefreshAvailable() {
+        for (ExternalDisplayPolicy.DisplayModeInfo mode : modes) if (mode.refreshRate > 60.1f) return true;
+        return false;
+    }
+
+    public boolean matches(ExternalDisplayPolicy.DisplayInfo info) {
+        return target != null && target.width == info.signalWidth && target.height == info.signalHeight
+                && Math.abs(target.refreshRate - info.refreshRate) < 0.01f;
+    }
+
+    /** Re-resolve after hotplug renegotiation, even when the active mode has not changed. */
+    public void updateModes(ExternalDisplayPolicy.DisplayInfo info) {
+        List<ExternalDisplayPolicy.DisplayModeInfo> sorted = new ArrayList<>();
+        for (ExternalDisplayPolicy.DisplayModeInfo mode : info.supportedModes) {
+            if (!ExternalDisplayPolicy.usable(mode)) continue;
+            // Only the matching timing is a correction. A faster real mode may share its dimensions.
+            if (sameSignal(mode, correctedSignal)) continue;
+            sorted.add(mode);
+        }
+        sorted.sort(BY_QUALITY.reversed().thenComparingInt(m -> m.modeId));
+        List<ExternalDisplayPolicy.DisplayModeInfo> unique = new ArrayList<>();
+        for (ExternalDisplayPolicy.DisplayModeInfo mode : sorted) {
+            int last = unique.size() - 1;
+            if (last < 0 || !sameSignal(mode, unique.get(last))) unique.add(mode);
+            else if (mode.modeId == info.activeModeId) unique.set(last, mode);
+        }
+        modes = Collections.unmodifiableList(unique);
+        if (!select(preset, target)) select(Preset.AUTO, null);
+    }
+
+    public boolean select(Preset choice, ExternalDisplayPolicy.DisplayModeInfo manual) {
+        if (choice == Preset.FAST && !highRefreshAvailable()) return false;
+        ExternalDisplayPolicy.DisplayModeInfo next = null;
+        if (choice == Preset.MANUAL) {
+            for (ExternalDisplayPolicy.DisplayModeInfo mode : modes) {
+                if (sameSignal(mode, manual)) { next = mode; break; }
+            }
+            if (next == null) return false;
+        } else if (choice != Preset.SYSTEM) {
+            for (ExternalDisplayPolicy.DisplayModeInfo mode : modes) {
+                if (next == null || better(choice, mode, next)) next = mode;
+            }
+        }
+        preset = choice;
+        target = next;
+        return true;
+    }
+
+    private boolean better(Preset choice, ExternalDisplayPolicy.DisplayModeInfo candidate, ExternalDisplayPolicy.DisplayModeInfo other) {
+        boolean fits = fitsPanel(candidate), otherFits = fitsPanel(other);
+        if (choice == Preset.FAST) {
+            // Prefer 4K119.88 over 720p120, but keep the two exact timings selectable.
+            int diff = Math.round(candidate.refreshRate) - Math.round(other.refreshRate);
+            if (diff != 0) return diff > 0;
+        }
+        if (choice == Preset.ECO) {
+            boolean low = candidate.refreshRate <= 60.1f, otherLow = other.refreshRate <= 60.1f;
+            if (low != otherLow) return low;
+            if (!low && candidate.refreshRate != other.refreshRate) return candidate.refreshRate < other.refreshRate;
+        }
+        if (fits != otherFits) return fits;
+        if (choice == Preset.ECO) {
+            int edge = Math.max(candidate.width, candidate.height);
+            int otherEdge = Math.max(other.width, other.height);
+            if (edge != otherEdge) {
+                if (edge > 1920) return otherEdge > 1920 && edge < otherEdge;
+                return otherEdge > 1920 || edge > otherEdge;
+            }
+        }
+        return BY_QUALITY.compare(candidate, other) > 0;
+    }
+
+    private boolean fitsPanel(ExternalDisplayPolicy.DisplayModeInfo mode) {
+        return Math.abs(aspect(mode.width, mode.height) - aspect) <= aspect * 0.045;
+    }
+
+    private static double aspect(int width, int height) {
+        return Math.max(width, height) / (double) Math.max(1, Math.min(width, height));
+    }
+
+    private static boolean sameSignal(ExternalDisplayPolicy.DisplayModeInfo a, ExternalDisplayPolicy.DisplayModeInfo b) {
+        return b != null && a.width == b.width && a.height == b.height
+                && Math.abs(a.refreshRate - b.refreshRate) < 0.01f;
+    }
+
+    public int canvasLimit(boolean capFourK) {
+        if (preset == Preset.ECO) return 1920;
+        return capFourK ? ExternalDisplayPolicy.FOUR_K_CANVAS_MAX_EDGE
+                : ExternalDisplayPolicy.UNLIMITED_CANVAS_MAX_EDGE;
+    }
+}

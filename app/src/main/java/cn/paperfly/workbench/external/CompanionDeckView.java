@@ -231,7 +231,7 @@ public final class CompanionDeckView extends FrameLayout {
 
     public void updateDisplayInfo(ExternalDisplayPolicy.DisplayInfo info, float sensitivity, boolean naturalScroll) {
         if (info != null) {
-            displayBadge.setText("外接大屏 · " + info.summary());
+            displayBadge.setText(info.summary());
             trackpad.setDisplaySize(info.width, info.height);
         }
         trackpad.setSensitivity(sensitivity);
@@ -574,7 +574,7 @@ public final class CompanionDeckView extends FrameLayout {
         column.addView(sectionHeading("本机屏幕与投屏模式"));
         column.addView(deckTileRow(context,
                 tileSpec("纯黑省电触控", "熄暗本机防烧屏，继续触控", () -> setBlackout(true)),
-                tileSpec("外接屏设置", "分辨率上限与触控板手感", actions::onOpenExternalSettings),
+                tileSpec("外接屏设置", "分辨率、刷新率与应用画质", actions::onOpenExternalSettings),
                 tileSpec("切回镜像模式", "恢复本机直控画面", actions::onSwitchToMirror)));
 
         scroll.addView(column);

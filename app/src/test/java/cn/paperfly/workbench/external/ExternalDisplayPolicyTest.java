@@ -44,7 +44,7 @@ public final class ExternalDisplayPolicyTest {
         assertEquals(1920, ExternalDisplayPolicy.canvasMaxEdge(1920, 1080, true));
         assertEquals(2560, ExternalDisplayPolicy.canvasMaxEdge(2560, 1440, true));
         assertEquals(2560, ExternalDisplayPolicy.canvasMaxEdge(3840, 2160, true));
-        assertEquals(3200, ExternalDisplayPolicy.canvasMaxEdge(3840, 2160, false));
+        assertEquals(3840, ExternalDisplayPolicy.canvasMaxEdge(3840, 2160, false));
         assertTrue(ExternalDisplayPolicy.isFourKOrHigher(3840, 2160));
         assertFalse(ExternalDisplayPolicy.isFourKOrHigher(2560, 1440));
     }
@@ -68,9 +68,31 @@ public final class ExternalDisplayPolicyTest {
                 new ExternalDisplayPolicy.DisplayModeInfo(222, 1920, 1080, 60f),
                 new ExternalDisplayPolicy.DisplayModeInfo(234, 3943, 2272, 60f)
         );
-        assertEquals(220, ExternalDisplayPolicy.chooseSquarePixelMode(216, 3408, 2272, 3943, 2272, modes));
-        // When already in native 2560x1440 (square pixels), no switch is needed.
-        assertEquals(0, ExternalDisplayPolicy.chooseSquarePixelMode(220, 2560, 1440, 2560, 1440, modes));
+        ExternalDisplayPolicy.DisplayInfo initial = new ExternalDisplayPolicy.DisplayInfo(
+                4, "HDMI", 3943, 2272, 3408, 2272, 384, 60f, 216, modes);
+        ExternalOutput output = new ExternalOutput(initial);
+        assertEquals(220, output.modeId());
+        assertEquals(5, output.modes().size());
+        assertEquals("3408×2272 · 60 Hz", initial.summary());
+        ExternalDisplayPolicy.DisplayInfo square = new ExternalDisplayPolicy.DisplayInfo(
+                4, "HDMI", 2560, 1440, 2560, 1440, 280, 120f, 220, modes);
+        output.updateModes(square);
+        assertEquals(220, output.modeId());
+        assertTrue(output.matches(square));
+        ExternalDisplayPolicy.DisplayInfo rotated = new ExternalDisplayPolicy.DisplayInfo(
+                4, "HDMI", 2272, 3943, 3408, 2272, 384, 60f, 216, modes);
+        assertEquals(220, new ExternalOutput(rotated).modeId());
+    }
+
+    @Test public void portraitPresentationUsesRotatedModeAndFillsEveryPixel() {
+        for (ExternalDisplayPolicy.AspectMode mode : ExternalDisplayPolicy.AspectMode.values()) {
+            ExternalDisplayPolicy.ViewportSpec spec = ExternalDisplayPolicy.computeViewport(
+                    1440, 2560, 2560, 1440, mode);
+            assertTrue(spec.stageHeight > spec.stageWidth);
+            assertEquals(1440, spec.stageWidth * spec.scaleX, 0.01f);
+            assertEquals(2560, spec.stageHeight * spec.scaleY, 0.01f);
+            if (mode == ExternalDisplayPolicy.AspectMode.AUTO) assertFalse(spec.compensated);
+        }
     }
 
     @Test public void computeViewportHandlesSquareAnisotropicAndUltrawideMonitorsUniversally() {

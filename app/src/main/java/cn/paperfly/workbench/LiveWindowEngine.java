@@ -176,17 +176,18 @@ final class LiveWindowEngine {
         ComponentName parsed = value == null ? null : ComponentName.unflattenFromString(value);
         boolean defaultIgnore = parsed != null && LiveCanvasPolicy.ignoreActivitySizeRestrictions(
                 Build.MANUFACTURER, Build.DEVICE, Build.VERSION.SDK_INT, parsed.getPackageName());
-        return openInstance(windowId,value,surface,width,height,density,hostTask,bufferEdge,targetUser,defaultIgnore);
+        return openInstance(windowId,value,surface,width,height,density,hostTask,bufferEdge,targetUser,defaultIgnore,0f);
     }
-    Bundle openInstance(String windowId,String value,Surface surface,int width,int height,int density,int hostTask,int bufferEdge,int targetUser,boolean ignoreSizeRestrictions){
+    Bundle openInstance(String windowId,String value,Surface surface,int width,int height,int density,int hostTask,
+            int bufferEdge,int targetUser,boolean ignoreSizeRestrictions,float outputHz){
         Bundle result = new Bundle();
         VirtualDisplay display = null;
         LiveCanvasArea area = null;
         boolean watchingLaunch = false;
         try {
             if (!stagePresented) throw new IllegalStateException("工作台已暂离");
-            if (surface == null || !surface.isValid() || width < 320 || height < 320
-                    || width > 3200 || height > 3200 || density < 100 || density > 640)
+            if (surface == null || !surface.isValid() || !CanvasSize.validLiveBounds(width, height)
+                    || density < 100 || density > 640)
                 throw new IllegalArgumentException("窗口画面参数无效");
             if(targetUser!=ownerUser&&!cloneApps.isCloneUser(targetUser))throw new SecurityException("目标用户不是本机分身");
             cn.paperfly.workbench.model.AppTarget target=new cn.paperfly.workbench.model.AppTarget(windowId,value,targetUser);
@@ -222,7 +223,7 @@ final class LiveWindowEngine {
             DisplayManager dm = context.getSystemService(DisplayManager.class);
             boolean effectiveIgnore = Build.VERSION.SDK_INT >= 36 && ignoreSizeRestrictions;
             LiveDisplay.Created createdDisplay = LiveDisplay.createResult(
-                    dm, component.getPackageName(), width, height, density, surface, flags, effectiveIgnore, playerSession);
+                    dm, component.getPackageName(), width, height, density, surface, flags, effectiveIgnore, playerSession, outputHz);
             display = createdDisplay == null ? null : createdDisplay.display;
             boolean ignoreSizeApplied = createdDisplay != null && createdDisplay.ignoreSizeRestrictionsApplied;
             if (display == null) throw new IllegalStateException("系统未创建应用显示器");
@@ -3111,7 +3112,7 @@ final class LiveWindowEngine {
     Bundle resizeOne(int id,int width,int height,int density,boolean fullscreen){
         Bundle result=new Bundle();result.putBoolean("resumed",false);Window w=windows.get(id);
         try{
-            if(w==null||width<320||height<320||width>3200||height>3200||density<100||density>640)throw new IllegalArgumentException("窗口参数无效");
+            if(w==null||!CanvasSize.validLiveBounds(width,height)||density<100||density>640)throw new IllegalArgumentException("窗口参数无效");
             if (!stagePresented) throw new IllegalStateException("工作台已暂离");
             boolean changed=w.width!=width||w.height!=height||w.density!=density;long[] frameAfter={0};
             LiveWindowActivity.Result resized=runResize(
@@ -3133,7 +3134,7 @@ final class LiveWindowEngine {
     }
     Bundle reconfigureOne(int id,int width,int height,int density,boolean fullscreen,boolean ignoreSizeRestrictions){
         Window w=windows.get(id);
-        if(w==null||width<320||height<320||width>3200||height>3200||density<100||density>640){
+        if(w==null||!CanvasSize.validLiveBounds(width,height)||density<100||density>640){
             Bundle invalid=new Bundle();invalid.putString("detail","窗口参数无效");return invalid;
         }
         if(!stagePresented){
@@ -3179,7 +3180,8 @@ final class LiveWindowEngine {
                             DisplayManager dm=context.getSystemService(DisplayManager.class);
                             LiveDisplay.Created createdDisplay=LiveDisplay.createResult(
                                     dm,component.getPackageName(),width,height,density,
-                                    wasAttached?w.surface:null,virtualDisplayFlagsForDevice(),targetIgnore,playerSession);
+                                    wasAttached?w.surface:null,virtualDisplayFlagsForDevice(),targetIgnore,playerSession,
+                                    oldDisplay.getDisplay().getRefreshRate());
                             newDisplay=createdDisplay==null?null:createdDisplay.display;
                             boolean ignoreSizeApplied=createdDisplay!=null&&createdDisplay.ignoreSizeRestrictionsApplied;
                             if(newDisplay==null)throw new IllegalStateException("系统未创建应用显示器");
@@ -3262,7 +3264,7 @@ final class LiveWindowEngine {
     Bundle resize(int width,int height,int density){
         Bundle result=new Bundle();result.putIntArray("resumedDisplays",new int[0]);List<Window> changed=new ArrayList<>();
         try{
-            if(width<320||height<320||width>3200||height>3200||density<100||density>640)throw new IllegalArgumentException("画布尺寸无效");
+            if(!CanvasSize.validLiveBounds(width,height)||density<100||density>640)throw new IllegalArgumentException("画布尺寸无效");
             if (!stagePresented) throw new IllegalStateException("工作台已暂离");
             List<Window> targets=new ArrayList<>(windows.values());int[] displays=new int[targets.size()];
             for(int i=0;i<displays.length;i++)displays[i]=targets.get(i).displayId();

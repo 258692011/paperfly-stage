@@ -80,12 +80,11 @@ public final class ExternalDisplayMonitor implements AutoCloseable {
         return ids == null ? Collections.emptySet() : ids;
     }
 
+    @SuppressWarnings("deprecation") // Presentation bounds, including the system's pixel correction.
     private static ExternalDisplayPolicy.DisplayInfo toInfo(Display display, Set<Integer> owned) {
         if (display == null) return null;
         Display.Mode mode = display.getMode();
         DisplayMetrics metrics = new DisplayMetrics();
-        @SuppressWarnings("deprecation")
-        int ignored = 0;
         display.getRealMetrics(metrics);
         int modeWidth = mode != null ? mode.getPhysicalWidth() : 0;
         int modeHeight = mode != null ? mode.getPhysicalHeight() : 0;
@@ -111,11 +110,9 @@ public final class ExternalDisplayMonitor implements AutoCloseable {
                 }
             }
         }
-        int recommendedModeId = ExternalDisplayPolicy.chooseSquarePixelMode(
-                activeModeId, modeWidth, modeHeight, width, height, modes);
         return new ExternalDisplayPolicy.DisplayInfo(
                 display.getDisplayId(), display.getName(), width, height, modeWidth, modeHeight, dpi, refresh,
-                activeModeId, recommendedModeId, modes);
+                activeModeId, modes);
     }
 
     @Override public void close() {

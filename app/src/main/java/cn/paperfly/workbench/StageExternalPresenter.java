@@ -22,6 +22,7 @@ import cn.paperfly.workbench.external.ExternalDisplayMonitor;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy;
 import cn.paperfly.workbench.external.ExternalDisplayPreferences;
 import cn.paperfly.workbench.external.ExternalInputRelay;
+import cn.paperfly.workbench.external.ExternalOutput;
 import cn.paperfly.workbench.external.ExternalStagePresentation;
 import cn.paperfly.workbench.external.TrackpadEngine;
 import cn.paperfly.workbench.model.WorkspaceMode;
@@ -84,8 +85,12 @@ final class StageExternalPresenter {
     private ExternalDisplayPolicy.DisplayInfo connectedDisplay;
     private ExternalDisplayPolicy.Mode mode = ExternalDisplayPolicy.Mode.MIRROR;
     private int stageWidth, stageHeight, densityDpi, windowWidth, windowHeight;
-    private int lastSignalWidth, lastSignalHeight, lastNativeDensityDpi, lastRecommendedModeId;
-    private float lastRefreshRate;
+    private ExternalOutput output;
+    private boolean metricsQueued;
+    private final Runnable commitMetrics = () -> {
+        metricsQueued = false;
+        commitExternalMetrics();
+    };
     private int promptedDisplayId = -1;
     private boolean resumeOnStart;
     private boolean privacyCurtainEnabled;
@@ -141,7 +146,7 @@ final class StageExternalPresenter {
         }
         host.syncTouchLayer();
         host.syncRefreshRate();
-        if (host.isAlive()) main.post(() -> host.onStageMetricsChanged(false));
+        postLocalMetrics();
         if (notify) host.notice("外接显示器已断开，已切回本机屏幕");
     }
 
@@ -203,11 +208,38 @@ final class StageExternalPresenter {
 
     float effectiveRefreshRate(float fallbackRate) {
         if (!isActive()) return fallbackRate;
-        return ExternalDisplayPolicy.effectiveRefreshRate(connectedDisplay, fallbackRate);
+        return Math.min(fallbackRate, ExternalDisplayPolicy.effectiveRefreshRate(connectedDisplay, fallbackRate));
+    }
+
+    float outputRefreshRate() {
+        return isActive() ? ExternalDisplayPolicy.effectiveRefreshRate(connectedDisplay, 0f) : 0f;
     }
 
     ExternalDisplayPolicy.AppScalePreset appScalePreset(String packageName) {
         return prefs.appScalePreset(packageName);
+    }
+
+    int canvasLimit() {
+        return output.canvasLimit(prefs.capFourKCanvas());
+    }
+
+    private void commitExternalMetrics() {
+        if (host.isAlive() && isActive()) host.onStageMetricsChanged(true);
+    }
+
+    private void postLocalMetrics() {
+        main.post(() -> {
+            if (host.isAlive() && !isActive()) host.onStageMetricsChanged(false);
+        });
+    }
+
+    // The child scene is laid out before the Presentation's root receives its new bounds.
+    // Consume both callbacks together so the old density is never applied to the new scene.
+    void onSceneResized() {
+        if (metricsQueued || !isActive()) return;
+        main.removeCallbacks(commitMetrics);
+        metricsQueued = true;
+        main.post(commitMetrics);
     }
 
     CanvasSize applyCanvasOverrides(CanvasSize size, String packageName) {
@@ -221,16 +253,7 @@ final class StageExternalPresenter {
                 adjusted = adjusted.portraitCompatibility ? rescaled.asPortraitCompatibility() : rescaled;
             }
         }
-        if (!prefs.capFourKCanvas()) return adjusted;
-        int maxEdge = ExternalDisplayPolicy.canvasMaxEdge(stageWidth, stageHeight, true);
-        int longest = Math.max(adjusted.width, adjusted.height);
-        if (longest <= maxEdge) return adjusted;
-        float ratio = maxEdge / (float) longest;
-        int w = Math.max(320, ((int) (adjusted.width * ratio / 2)) * 2);
-        int h = Math.max(320, ((int) (adjusted.height * ratio / 2)) * 2);
-        int dpi = Math.max(100, Math.min(640, Math.round(adjusted.density * ratio)));
-        CanvasSize capped = CanvasSize.nativeDisplay(w, h, dpi);
-        return adjusted.portraitCompatibility ? capped.asPortraitCompatibility() : capped;
+        return adjusted;
     }
 
     boolean handleBack() {
@@ -302,8 +325,9 @@ final class StageExternalPresenter {
         final String targetPkg = host.activeAppPackage() == null ? "" : host.activeAppPackage();
         settingsAppPkg = targetPkg;
         boolean privacyOn = presentation != null && presentation.isPrivacyCurtainEnabled();
+        ExternalOutput panelOutput = output;
         WorkbenchDialog dialog = ExternalDisplayPanel.create(
-                activity, anchor, connectedDisplay, mode, prefs, appName, prefs.appScalePreset(targetPkg), privacyOn,
+                activity, anchor, connectedDisplay, mode, panelOutput, prefs, appName, prefs.appScalePreset(targetPkg), privacyOn,
                 new ExternalDisplayPanel.Actions() {
                     @Override public void onSelectMode(ExternalDisplayPolicy.Mode selectedMode) {
                         prefs.setPreferredMode(selectedMode);
@@ -364,9 +388,33 @@ final class StageExternalPresenter {
                         setPrivacyCurtain(enabled);
                     }
 
+                    @Override public void onSelectOutput(ExternalOutput.Preset preset,
+                            ExternalDisplayPolicy.DisplayModeInfo manual) {
+                        if (!isActive() || panelOutput != output) return;
+                        int oldLimit = canvasLimit();
+                        if (!output.select(preset, manual)) {
+                            host.notice("该档位已不可用，请重新选择");
+                            return;
+                        }
+                        presentation.updateDisplayMode(output.modeId());
+                        syncOutputPanel();
+                        if (oldLimit != canvasLimit()) {
+                            // Use the actual layout change when possible. Still honour the canvas
+                            // limit if the system declines the mode request and sends no callback.
+                            if (output.target() == null || output.matches(connectedDisplay)) onSceneResized();
+                            else {
+                                main.removeCallbacks(commitMetrics);
+                                metricsQueued = false;
+                                main.postDelayed(commitMetrics, 650L);
+                            }
+                        }
+                    }
+
                     @Override public void onToggleCapFourK(boolean enabled) {
+                        if (prefs.capFourKCanvas() == enabled) return;
                         prefs.setCapFourKCanvas(enabled);
-                        if (isActive()) host.onStageMetricsChanged(true);
+                        syncOutputPanel();
+                        onSceneResized();
                     }
 
                     @Override public void onToggleNaturalScroll(boolean enabled) {
@@ -402,12 +450,27 @@ final class StageExternalPresenter {
         host.notice("已调整当前应用外屏缩放：" + preset.label);
     }
 
+    private void syncOutputPanel() {
+        ExternalDisplayPanel.syncOutput(settingsDialog, connectedDisplay, output, prefs.capFourKCanvas());
+    }
+
     private void onDisplaysChanged(List<ExternalDisplayPolicy.DisplayInfo> displays) {
         if (!host.isAlive()) return;
         int preferredId = connectedDisplay == null ? -1 : connectedDisplay.displayId;
         ExternalDisplayPolicy.DisplayInfo next = ExternalDisplayPolicy.choosePreferredDisplay(displays, preferredId);
         ExternalDisplayPolicy.DisplayInfo previous = connectedDisplay;
+        if (next == previous) return;
         connectedDisplay = next;
+        boolean changedDisplay = previous == null || next == null || previous.displayId != next.displayId;
+        if (changedDisplay && next != null) {
+            output = new ExternalOutput(next);
+        } else if (next != null && !previous.supportedModes.equals(next.supportedModes)) {
+            boolean manual = output.preset() == ExternalOutput.Preset.MANUAL;
+            output.updateModes(next);
+            if (manual && output.preset() != ExternalOutput.Preset.MANUAL && isActive()) {
+                host.notice("外屏可用档位已变，已恢复自动选择");
+            }
+        }
         if (next == null) {
             dismissPromptBanner();
             if (settingsDialog != null && settingsDialog.isShowing()) settingsDialog.dismiss();
@@ -419,35 +482,22 @@ final class StageExternalPresenter {
             } else if (resumeOnStart || phoneModeBeforeExternal != null) {
                 finishDisconnectedSession(host.isForeground());
             }
+            output = null;
             return;
         }
         if (isActive()) {
-            boolean changedDisplay = previous != null && previous.displayId != next.displayId;
-            boolean changedMetrics = next.width != windowWidth
-                    || next.height != windowHeight
-                    || next.signalWidth != lastSignalWidth
-                    || next.signalHeight != lastSignalHeight
-                    || next.nativeDensityDpi != lastNativeDensityDpi
-                    || next.recommendedModeId != lastRecommendedModeId
-                    || Math.abs(next.refreshRate - lastRefreshRate) >= 0.5f;
             if (changedDisplay) {
                 exitExtendedMode(false, false);
                 enterExtendedMode(next, false);
-            } else if (changedMetrics) {
-                applyMetrics(next);
-            } else if (companionDeck != null) {
-                companionDeck.updateDisplayInfo(stageDisplayInfo(next, stageWidth, stageHeight),
-                        prefs.touchpadSensitivity(), prefs.naturalScroll());
-            }
-            if (settingsDialog != null && settingsDialog.isShowing() && (changedDisplay || changedMetrics)) {
                 refreshOpenSettingsPanel();
+            } else {
+                presentation.updateDisplayMode(output.modeId());
+                applyMetrics(next);
+                syncOutputPanel();
             }
             return;
         }
-        if (settingsDialog != null && settingsDialog.isShowing()
-                && (previous == null || previous.displayId != next.displayId)) {
-            refreshOpenSettingsPanel();
-        }
+        refreshOpenSettingsPanel();
         if (host.isForeground() && prefs.promptOnConnect() && promptedDisplayId != next.displayId) {
             promptedDisplayId = next.displayId;
             showConnectPrompt(next);
@@ -481,7 +531,9 @@ final class StageExternalPresenter {
         extendBtn.setBackground(WorkbenchUi.touchBorder(activity, WorkbenchUi.ACCENT, 0x66ffffff, 16));
         extendBtn.setOnClickListener(v -> {
             dismissPromptBanner();
-            enterExtendedMode(info, true);
+            if (connectedDisplay != null && connectedDisplay.displayId == info.displayId) {
+                enterExtendedMode(connectedDisplay, true);
+            }
         });
         LinearLayout.LayoutParams extendLp = new LinearLayout.LayoutParams(-2, -2);
         extendLp.leftMargin = WorkbenchUi.dp(activity, 10);
@@ -521,7 +573,8 @@ final class StageExternalPresenter {
     }
 
     void enterExtendedMode(ExternalDisplayPolicy.DisplayInfo info, boolean notify) {
-        if (!host.isAlive() || info == null || monitor == null) return;
+        if (!host.isAlive() || info == null || monitor == null || output == null
+                || connectedDisplay == null || info.displayId != connectedDisplay.displayId) return;
         Display targetDisplay = monitor.findDisplay(info.displayId);
         if (targetDisplay == null) {
             host.notice("外接显示器已不可用");
@@ -538,11 +591,6 @@ final class StageExternalPresenter {
         prefs.setPreferredMode(ExternalDisplayPolicy.Mode.EXTENDED);
         windowWidth = info.width;
         windowHeight = info.height;
-        lastSignalWidth = info.signalWidth;
-        lastSignalHeight = info.signalHeight;
-        lastNativeDensityDpi = info.nativeDensityDpi;
-        lastRecommendedModeId = info.recommendedModeId;
-        lastRefreshRate = info.refreshRate;
         ExternalDisplayPolicy.ViewportSpec viewport = ExternalDisplayPolicy.computeViewport(
                 info.width, info.height, info.signalWidth, info.signalHeight, prefs.aspectMode());
         stageWidth = viewport.stageWidth;
@@ -550,12 +598,11 @@ final class StageExternalPresenter {
         densityDpi = ExternalDisplayPolicy.effectiveDensityDpi(
                 stageWidth, stageHeight, info.nativeDensityDpi, prefs.displayScale());
         float extDensity = densityDpi / 160f;
-        float extRefresh = ExternalDisplayPolicy.effectiveRefreshRate(info, 0f);
 
         backdropHost.setExternalDisplay(true);
 
         ExternalStagePresentation extPres = new ExternalStagePresentation(
-                activity, targetDisplay, extDensity, info.recommendedModeId, extRefresh,
+                activity, targetDisplay, extDensity, output.modeId(),
                 new ExternalStagePresentation.HostCallbacks() {
                     @Override public boolean dispatchExternalTouch(MotionEvent event) {
                         return host.dispatchExternalTouch(event);
@@ -569,29 +616,19 @@ final class StageExternalPresenter {
                         return host.dispatchExternalKey(event);
                     }
 
-                    @Override public void onPresentationSizeChanged(int width, int height) {
-                        if (presentation == null || !host.isAlive()) return;
-                        if (width != windowWidth || height != windowHeight) {
-                            windowWidth = width;
-                            windowHeight = height;
-                            if (connectedDisplay != null) {
-                                ExternalDisplayPolicy.DisplayInfo updated = new ExternalDisplayPolicy.DisplayInfo(
-                                        connectedDisplay.displayId, connectedDisplay.name,
-                                        width, height, connectedDisplay.signalWidth, connectedDisplay.signalHeight,
-                                        connectedDisplay.nativeDensityDpi, connectedDisplay.refreshRate,
-                                        connectedDisplay.activeModeId, connectedDisplay.recommendedModeId,
-                                        connectedDisplay.supportedModes);
-                                applyMetrics(updated);
-                                return;
-                            }
-                        }
-                        main.post(() -> host.onStageMetricsChanged(true));
+                    @Override public void onPresentationSizeChanged(ExternalStagePresentation source,
+                            int width, int height) {
+                        if (source != presentation || !host.isAlive()) return;
+                        if (width == windowWidth && height == windowHeight) return;
+                        windowWidth = width;
+                        windowHeight = height;
+                        applyMetrics(connectedDisplay);
                     }
 
-                    @Override public void onPresentationClosed() {
-                        if (host.isAlive() && presentation != null) {
-                            main.post(() -> exitExtendedMode(true, true));
-                        }
+                    @Override public void onPresentationClosed(ExternalStagePresentation source) {
+                        main.post(() -> {
+                            if (host.isAlive() && presentation == source) exitExtendedMode(true, true);
+                        });
                     }
                 });
         try {
@@ -633,41 +670,38 @@ final class StageExternalPresenter {
         deck.updateWorkspaceMode(host.currentWorkspaceMode());
         host.syncTouchLayer();
         host.syncRefreshRate();
-        main.post(() -> host.onStageMetricsChanged(true));
-        if (notify) host.notice("已切换至外接扩展大屏 · " + info.summary());
+        onSceneResized();
+        if (notify) host.notice("已扩展到外接屏，可在本机「设置」调整画质和刷新率");
     }
 
     private void applyMetrics(ExternalDisplayPolicy.DisplayInfo info) {
         if (!isActive() || info == null) return;
-        windowWidth = info.width;
-        windowHeight = info.height;
-        lastSignalWidth = info.signalWidth;
-        lastSignalHeight = info.signalHeight;
-        lastNativeDensityDpi = info.nativeDensityDpi;
-        lastRecommendedModeId = info.recommendedModeId;
-        lastRefreshRate = info.refreshRate;
+        // The actual Presentation can differ from both the mode timing and DisplayMetrics.
+        // Only a layout callback changes its bounds. Never lay out for an unconfirmed request.
         ExternalDisplayPolicy.ViewportSpec viewport = ExternalDisplayPolicy.computeViewport(
-                info.width, info.height, info.signalWidth, info.signalHeight, prefs.aspectMode());
+                windowWidth, windowHeight, info.signalWidth, info.signalHeight, prefs.aspectMode());
+        int dpi = ExternalDisplayPolicy.effectiveDensityDpi(
+                viewport.stageWidth, viewport.stageHeight, info.nativeDensityDpi, prefs.displayScale());
+        boolean geometryChanged = stageWidth != viewport.stageWidth || stageHeight != viewport.stageHeight
+                || densityDpi != dpi;
+        if (geometryChanged) host.cancelStageTouches();
         stageWidth = viewport.stageWidth;
         stageHeight = viewport.stageHeight;
-        densityDpi = ExternalDisplayPolicy.effectiveDensityDpi(
-                stageWidth, stageHeight, info.nativeDensityDpi, prefs.displayScale());
-        if (presentation != null) {
-            presentation.applyViewport(viewport);
-            presentation.updateCursorScale(densityDpi / 160f);
-            presentation.updateDisplayMode(info.recommendedModeId,
-                    ExternalDisplayPolicy.effectiveRefreshRate(info, 0f));
-        }
+        densityDpi = dpi;
+        presentation.applyViewport(viewport);
+        presentation.updateCursorScale(densityDpi / 160f);
         if (companionDeck != null) {
             companionDeck.updateDisplayInfo(stageDisplayInfo(info, stageWidth, stageHeight),
                     prefs.touchpadSensitivity(), prefs.naturalScroll());
             companionDeck.updateDisplayScale(prefs.displayScale());
         }
         host.syncRefreshRate();
-        host.onStageMetricsChanged(true);
+        if (geometryChanged) onSceneResized();
     }
 
     void exitExtendedMode(boolean persistMirror, boolean relayoutNow) {
+        main.removeCallbacks(commitMetrics);
+        metricsQueued = false;
         if (persistMirror) {
             mode = ExternalDisplayPolicy.Mode.MIRROR;
             privacyCurtainEnabled = false;
@@ -698,9 +732,7 @@ final class StageExternalPresenter {
 
         host.syncTouchLayer();
         host.syncRefreshRate();
-        if (relayoutNow && host.isAlive()) {
-            main.post(() -> host.onStageMetricsChanged(false));
-        }
+        if (relayoutNow) postLocalMetrics();
     }
 
     private void mountBackdropLocally() {
@@ -715,7 +747,7 @@ final class StageExternalPresenter {
             ExternalDisplayPolicy.DisplayInfo info, int stageW, int stageH) {
         return new ExternalDisplayPolicy.DisplayInfo(info.displayId, info.name, stageW, stageH,
                 info.signalWidth, info.signalHeight, info.nativeDensityDpi, info.refreshRate,
-                info.activeModeId, info.recommendedModeId, info.supportedModes);
+                info.activeModeId, info.supportedModes);
     }
 
     private void ensureInputRelay() {

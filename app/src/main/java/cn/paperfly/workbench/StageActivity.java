@@ -1019,6 +1019,7 @@ public final class StageActivity extends Activity {
         scene.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l!=or-ol||b-t!=ob-ot){
                 if(!started&&draft!=null&&service!=null&&backdropHost.isSceneReady()){relayout();connect();}
+                else if(started&&externalStageActive())externalPresenter.onSceneResized();
                 else relayout();
             }
         });
@@ -2476,12 +2477,13 @@ public final class StageActivity extends Activity {
             Surface surface=new Surface(texture);IWorkbenchService remote=service;
             int width=w.canvasWidth,height=w.canvasHeight,dpi=w.canvasDensity,bufferEdge=w.plannedBufferEdge;
             boolean ignoreRestrictions=w.plannedIgnoreRestrictions;
+            float outputHz=!rebind&&Build.VERSION.SDK_INT>=34&&externalStageActive()?externalPresenter.outputRefreshRate():0f;
             android.util.Log.i("WorkbenchLoad","START id="+w.id+" rebind="+rebind+" "+w.component);
             worker.execute(()->{
                 Bundle response;
                 try{
                     if(rebind)response=remote.rebindInstanceSurface(w.windowId,surface,session);
-                    else response=openConfiguredLiveWindow(remote,w,surface,width,height,dpi,bufferEdge,ignoreRestrictions);
+                    else response=openConfiguredLiveWindow(remote,w,surface,width,height,dpi,bufferEdge,ignoreRestrictions,outputHz);
                 }
                 catch(Exception error){response=new Bundle();response.putString("detail",error.toString());}
                 finally{surface.release();}
@@ -2625,7 +2627,16 @@ public final class StageActivity extends Activity {
         }
     }
     private Bundle openConfiguredLiveWindow(IWorkbenchService remote,AppWindow w,Surface surface,
-            int width,int height,int dpi,int bufferEdge,boolean ignoreRestrictions)throws RemoteException{
+            int width,int height,int dpi,int bufferEdge,boolean ignoreRestrictions,float outputHz)throws RemoteException{
+        if(outputHz>0f){
+            try{
+                Bundle result=remote.openLiveInstanceForOutput(w.windowId,w.component,w.userId,surface,
+                        width,height,dpi,getTaskId(),bufferEdge,ignoreRestrictions,outputHz,session);
+                if(result!=null)return result;
+            }catch(RemoteException ignored){
+                // A helper from before external mode selection still supports the configured call.
+            }
+        }
         try{
             Bundle configured=remote.openLiveInstanceConfigured(
                     w.windowId,w.component,w.userId,surface,width,height,dpi,getTaskId(),bufferEdge,ignoreRestrictions,session);
@@ -3176,7 +3187,10 @@ public final class StageActivity extends Activity {
         }));
     }
     private void onWorkspaceModeChanged(WorkspaceMode previous,WorkspaceMode current){
-        if(previous==WorkspaceMode.PARALLEL||current==WorkspaceMode.PARALLEL)dock.resetReveal();
+        // The local stage can make the Dock visible directly. Enter PC mode with only its
+        // taskbar, even on a second extension where the floating reveal target is already false.
+        if(previous==WorkspaceMode.PARALLEL||current==WorkspaceMode.PARALLEL
+                ||current==WorkspaceMode.PC_DESKTOP)dock.resetReveal();
         else if(previous==WorkspaceMode.OPEN_CANVAS||current==WorkspaceMode.OPEN_CANVAS)dock.syncRevealOnModeChange();
         if(previous==WorkspaceMode.WORKBENCH_WINDOWS||current==WorkspaceMode.WORKBENCH_WINDOWS){
             for(AppWindow w:windows)w.cover.setSplitStyle(current==WorkspaceMode.WORKBENCH_WINDOWS);
@@ -7458,7 +7472,10 @@ public final class StageActivity extends Activity {
         android.view.Window window=getWindow();
         if(window==null)return;
         // Sleep can change the available physical modes without a configuration change.
-        if(returningFromStop)refreshRatePolicy.setMaxRefreshRate(LiveDisplay.preferredRefreshRate(WindowCompat.activityDisplay(this)));
+        if(returningFromStop){
+            float local=LiveDisplay.preferredRefreshRate(WindowCompat.activityDisplay(this));
+            refreshRatePolicy.setMaxRefreshRate(externalStageActive()?externalPresenter.effectiveRefreshRate(local):local);
+        }
         long now=SystemClock.uptimeMillis();
         boolean activeMotion=isHostMotionActive();
         float targetRate=paused||stopped||ending?0f:refreshRatePolicy.targetRefreshRate(now,activeMotion);
@@ -9369,6 +9386,9 @@ public final class StageActivity extends Activity {
     }
     private void relayout(){relayout(liveReflow);}
     private void relayout(boolean animate){
+        relayout(animate,false);
+    }
+    private void relayout(boolean animate,boolean externalMetrics){
         portraitHint.hide();
         secureWindowBanner.hide();
         imeCompatBanner.hide();
@@ -9399,7 +9419,7 @@ public final class StageActivity extends Activity {
         }
         if(size.width!=logicalWidth||size.height!=logicalHeight||size.density!=density||layoutDirty){
             layoutDirty=false;presentation.clearPrimaryCanvasRequest();resizeCanvas(size,animate,workspaceFullscreen,false,
-                    null,sceneChanged&&!workspaceFullscreen&&!floatingControlsMode()&&!applyingFullscreenLayout);
+                    null,externalMetrics||sceneChanged&&!workspaceFullscreen&&!floatingControlsMode()&&!applyingFullscreenLayout);
         }
         arrange(animate);
         // Existing textures do not receive another surface-available callback on reflow.
@@ -9619,23 +9639,28 @@ public final class StageActivity extends Activity {
             });
         };
         boolean canvasResize=openCanvasMode();
-        if((hyperMode()||canvasResize)&&!paused&&!stopped&&!fullscreenToggle){
+        // An external mode or quality transition may briefly project the old image into a
+        // corner of the new buffer. Reuse the bounded, off-thread preview for visible panes.
+        boolean externalResize=externalStageActive()&&(sceneResize||fullscreenToggle&&!nonStageTiled);
+        if((externalResize||!fullscreenToggle&&(hyperMode()||canvasResize))&&!paused&&!stopped){
             for(CanvasUpdate update:updates){
                 AppWindow w=update.window;
                 // Present the texture or veil over the old mirror before resizing it.
                 if((canvasResize||update.veilResize)&&(ribbonRebalancing||w.mirror!=null&&w.mirror.isEngaged()))
                     hyperResize.waitForPreviewFrame();
-                if(!update.awaitFrame||w.bufferEdge!=0)continue;
+                if(!update.awaitFrame||update.legacyFullscreen||w.bufferEdge!=0)continue;
                 if(canvasResize&&w.railPreview!=null&&w.region==null&&!w.cropApplied
                         &&w.secureWindow.kind()==SecureWindowPolicy.KIND_NONE){
                     w.railPreview.beginOpenCanvasResize(update.size);
                     w.railPreview.setPaneSize((float)w.width.value,(float)w.height.value);
                     hyperResize.waitForPreviewFrame();
                 }
-                if(!w.canPreviewResize())continue;
+                if(!w.canPreviewResize()||externalResize&&(!w.isShown()||w.getAlpha()<=0f
+                        ||desktopMode()&&!desktop.visible(w.windowId)))continue;
                 SurfaceTexture source=w.activeSurface;
                 hyperResize.capture(source,w.canvasWidth,w.canvasHeight,image->{
-                    if(!ending&&(canvasResize?openCanvasMode():hyperMode())&&w.canPreviewResize()&&w.activeSurface==source
+                    if(!ending&&(externalResize?externalStageActive():canvasResize?openCanvasMode():hyperMode())
+                            &&w.canPreviewResize()&&w.activeSurface==source
                             &&w.display==update.display&&w.inputResize==update&&w.canvasRevision==update.revision){
                         w.showResizePreview(update,image,true);
                     }else image.recycle();
@@ -9886,21 +9911,29 @@ public final class StageActivity extends Activity {
         w.imeDisplayHeight=nativeBounds.height();
         w.imeDisplayDensity=displayDensity;
         boolean disallowPortraitWindow=floatingControlsMode()||(card!=null&&card.effectiveFreeform());
+        boolean external=externalStageActive();
+        int fixedEdge=w.bufferEdge>0?w.bufferEdge:w.plannedBufferEdge;
+        int nativeEdge=CanvasSize.renderEdgeLimit(external?externalPresenter.canvasLimit():0,fixedEdge);
         ViewportPlanner.Plan plan=ViewportPlanner.plan(
                 paneWidth,paneHeight,cardWidth,cardHeight,
                 nativeBounds.width(),nativeBounds.height(),displayDensity,
                 nativePixels,disallowPortraitWindow,
                 android.os.Build.MANUFACTURER,android.os.Build.DEVICE,android.os.Build.VERSION.SDK_INT,
-                w.capabilitySignals,w.displayProfile,w.portraitLayout);
+                w.capabilitySignals,w.displayProfile,w.portraitLayout,nativeEdge);
         CanvasSize baseline=externalPresenter!=null
                 ?externalPresenter.applyCanvasOverrides(plan.canvas(),w.packageName)
                 :plan.canvas();
+        boolean budgetExternal=external&&nativePixels&&fixedEdge==0
+                &&plan.tier()!=AppCapabilityProfiler.Tier.SPECIAL_NATIVE;
+        if(budgetExternal)baseline=canvasBudget.fitExternal(w.id,baseline);
         boolean localIme=w.bufferEdge==0&&w.plannedBufferEdge==0
                 &&!LiveCanvasPolicy.stableCanvasAllowed(android.os.Build.MANUFACTURER,android.os.Build.DEVICE,
                         android.os.Build.VERSION.SDK_INT,w.packageName);
         ImeCanvasCompat.Resolution imeCompat=currentImeCompat();
         CanvasSize size=ImeCanvasCompat.alignWidthIfNeeded(baseline,nativeBounds.width(),nativeBounds.height(),
                 displayDensity,nativePixels,localIme,card!=null&&card.effectiveFreeform(),standaloneCard,imeCompat);
+        if(budgetExternal&&size!=baseline&&(Math.max(size.width,size.height)>nativeEdge
+                ||!canvasBudget.canFitNative(w.id,(long)size.width*size.height)))size=baseline;
         boolean imeAligned=size!=baseline;
         boolean imeHeightClamped=imeCompat.clampHeightToDisplay&&ImeCanvasCompat.isHeightClamped(baseline,size);
         // Never multiply the phone and keyboard scale factors, or supersample an explicit 1:1 canvas.
@@ -10043,7 +10076,8 @@ public final class StageActivity extends Activity {
         if(w.qualityChosen)return;
         int displayDensity=stageDensityDpi();
         int cardWidth=Math.max(1,(int)Math.floor(cardCanvas.width())),cardHeight=Math.max(1,(int)Math.floor(cardCanvas.height()));
-        CanvasSize nativeFull=CanvasSize.nativePaneWithin(cardWidth,cardHeight,displayDensity,cardWidth,cardHeight);
+        int nativeEdge=externalStageActive()?externalPresenter.canvasLimit():CanvasSize.DEFAULT_MAX_EDGE;
+        CanvasSize nativeFull=CanvasSize.nativePaneWithin(cardWidth,cardHeight,displayDensity,cardWidth,cardHeight,nativeEdge);
         CanvasSize legacyFull=CanvasSize.paneWithin(cardWidth,cardHeight,displayDensity,cardWidth,cardHeight);
         android.graphics.Rect bounds=stageMaxBounds();
         boolean stable=LiveCanvasPolicy.stableCanvasAllowed(android.os.Build.MANUFACTURER,android.os.Build.DEVICE,
@@ -10051,6 +10085,7 @@ public final class StageActivity extends Activity {
         int edge=CanvasSize.stableBufferEdge(bounds.width(),bounds.height(),stageDensity(),slots.size(),style);
         CanvasSize budgetNative=stable?nativeFull:ImeCanvasCompat.alignWidthIfNeeded(
                 nativeFull,bounds.width(),bounds.height(),displayDensity,true,true,false,standaloneCard,currentImeCompat());
+        if(externalStageActive()&&Math.max(budgetNative.width,budgetNative.height)>nativeEdge)budgetNative=nativeFull;
         long nativeCost=stable?(long)edge*edge:(long)budgetNative.width*budgetNative.height;
         long legacyCost=stable?(long)LiveCanvasArea.BUFFER_EDGE*LiveCanvasArea.BUFFER_EDGE:(long)legacyFull.width*legacyFull.height;
         if(WindowCanvasPolicy.requiresNativeCanvas(android.os.Build.MANUFACTURER,w.component))
@@ -13577,7 +13612,7 @@ public final class StageActivity extends Activity {
                     w.explicitDensityChange=true;
                 }
                 geometry=null;normalCanvasGeometry=null;fullscreenCanvasGeometry=null;enlargedCanvasGeometry=null;enlargedFullscreenCanvasGeometry=null;layoutDirty=true;
-                relayout(false);
+                relayout(false,externalActive);
             }
             @Override public void onAppScaleChanged(String packageName){
                 for(AppWindow w:windows){

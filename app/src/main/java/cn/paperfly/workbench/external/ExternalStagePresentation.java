@@ -33,13 +33,12 @@ public final class ExternalStagePresentation extends Presentation {
         boolean dispatchExternalTouch(MotionEvent event);
         boolean dispatchExternalGenericMotion(MotionEvent event);
         boolean dispatchExternalKey(KeyEvent event);
-        void onPresentationSizeChanged(int width, int height);
-        void onPresentationClosed();
+        void onPresentationSizeChanged(ExternalStagePresentation source, int width, int height);
+        void onPresentationClosed(ExternalStagePresentation source);
     }
 
     private final HostCallbacks callbacks;
     private final float uiDensity;
-    private float preferredRefreshRate;
     private int preferredDisplayModeId;
     private ExternalDisplayPolicy.ViewportSpec viewportSpec;
     private FrameLayout root;
@@ -57,11 +56,10 @@ public final class ExternalStagePresentation extends Presentation {
     private boolean closingExplicitly;
 
     public ExternalStagePresentation(Context outerContext, Display display,
-            float uiDensity, int preferredDisplayModeId, float preferredRefreshRate, HostCallbacks callbacks) {
+            float uiDensity, int preferredDisplayModeId, HostCallbacks callbacks) {
         super(outerContext, display, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         this.uiDensity = uiDensity;
         this.preferredDisplayModeId = preferredDisplayModeId;
-        this.preferredRefreshRate = preferredRefreshRate;
         this.callbacks = callbacks;
     }
 
@@ -83,16 +81,14 @@ public final class ExternalStagePresentation extends Presentation {
             WindowManager.LayoutParams attrs = window.getAttributes();
             attrs.width = WindowManager.LayoutParams.MATCH_PARENT;
             attrs.height = WindowManager.LayoutParams.MATCH_PARENT;
+            attrs.format = android.graphics.PixelFormat.OPAQUE;
             attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
                 attrs.setFitInsetsTypes(0);
             }
-            if (preferredDisplayModeId > 0) {
-                attrs.preferredDisplayModeId = preferredDisplayModeId;
-            }
-            if (preferredRefreshRate > 0f) {
-                attrs.preferredRefreshRate = preferredRefreshRate;
-            }
+            attrs.preferredDisplayModeId = preferredDisplayModeId;
+            attrs.preferredRefreshRate = 0f;
             window.setAttributes(attrs);
         }
 
@@ -116,7 +112,7 @@ public final class ExternalStagePresentation extends Presentation {
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             int w = r - l, h = b - t;
             if (w > 0 && h > 0 && (w != or - ol || h != ob - ot) && callbacks != null) {
-                callbacks.onPresentationSizeChanged(w, h);
+                callbacks.onPresentationSizeChanged(this, w, h);
             }
         });
 
@@ -177,23 +173,20 @@ public final class ExternalStagePresentation extends Presentation {
         if (stageSlot != null && spec != null) applyViewportInternal(spec);
     }
 
-    public void updateDisplayMode(int modeId, float refreshRate) {
+    /** Request the entire supported timing on this window. Zero releases the preference. */
+    public void updateDisplayMode(int modeId) {
         preferredDisplayModeId = modeId;
-        preferredRefreshRate = refreshRate;
         Window window = getWindow();
         if (window == null) return;
         WindowManager.LayoutParams attrs = window.getAttributes();
-        boolean changed = false;
-        if (modeId >= 0 && attrs.preferredDisplayModeId != modeId) {
-            attrs.preferredDisplayModeId = modeId;
-            changed = true;
-        }
-        float targetRate = refreshRate > 0f ? refreshRate : 0f;
-        if (Math.abs(attrs.preferredRefreshRate - targetRate) >= 0.05f) {
-            attrs.preferredRefreshRate = targetRate;
-            changed = true;
-        }
-        if (changed) window.setAttributes(attrs);
+        if (attrs.preferredDisplayModeId == modeId) return;
+        attrs.preferredDisplayModeId = modeId;
+        window.setAttributes(attrs);
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideExternalSystemBars();
     }
 
     private void applyViewportInternal(ExternalDisplayPolicy.ViewportSpec spec) {
@@ -201,6 +194,7 @@ public final class ExternalStagePresentation extends Presentation {
         int targetW = spec.compensated ? spec.stageWidth : ViewGroup.LayoutParams.MATCH_PARENT;
         int targetH = spec.compensated ? spec.stageHeight : ViewGroup.LayoutParams.MATCH_PARENT;
         if (lp.width != targetW || lp.height != targetH) {
+            cancelDragIfNeeded();
             lp.width = targetW;
             lp.height = targetH;
             stageSlot.setLayoutParams(lp);
@@ -351,13 +345,13 @@ public final class ExternalStagePresentation extends Presentation {
 
     @Override public void onDisplayRemoved() {
         super.onDisplayRemoved();
-        if (!closingExplicitly && callbacks != null) callbacks.onPresentationClosed();
+        if (!closingExplicitly && callbacks != null) callbacks.onPresentationClosed(this);
     }
 
     @Override protected void onStop() {
         cancelDragIfNeeded();
         super.onStop();
-        if (!closingExplicitly && callbacks != null) callbacks.onPresentationClosed();
+        if (!closingExplicitly && callbacks != null) callbacks.onPresentationClosed(this);
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {

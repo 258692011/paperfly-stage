@@ -23,7 +23,7 @@ public final class ExternalDisplayPolicy {
     public static final int MIN_DISPLAY_HEIGHT = 240;
     /** Default canvas long-edge cap for 4K+ external monitors to protect GPU/RAM bandwidth. */
     public static final int FOUR_K_CANVAS_MAX_EDGE = 2560;
-    public static final int UNLIMITED_CANVAS_MAX_EDGE = 3200;
+    public static final int UNLIMITED_CANVAS_MAX_EDGE = 3840;
 
     public enum Mode {
         MIRROR("mirror", "系统镜像"),
@@ -139,6 +139,23 @@ public final class ExternalDisplayPolicy {
         return fallbackRate > 0f ? fallbackRate : 0f;
     }
 
+    static boolean usable(DisplayModeInfo mode) {
+        return mode != null && mode.modeId > 0 && mode.width >= MIN_DISPLAY_WIDTH
+                && mode.height >= MIN_DISPLAY_HEIGHT && mode.refreshRate > 0f
+                && Float.isFinite(mode.refreshRate);
+    }
+
+    public static String rateLabel(float hz) {
+        if (!Float.isFinite(hz) || hz <= 0f) return "";
+        return java.math.BigDecimal.valueOf(Math.round(hz * 100f), 2)
+                .stripTrailingZeros().toPlainString() + " Hz";
+    }
+
+    private static String signalLabel(int width, int height, float hz) {
+        String rate = rateLabel(hz);
+        return width + "×" + height + (rate.isEmpty() ? "" : " · " + rate);
+    }
+
     public enum AspectMode {
         AUTO("auto", "自动校正", 0f),
         SYSTEM("system", "系统原样", 0f),
@@ -208,9 +225,7 @@ public final class ExternalDisplayPolicy {
         }
 
         public String label() {
-            String ratio = aspectLabel(width, height);
-            String hz = refreshRate >= 1f ? " · " + Math.round(refreshRate) + "Hz" : "";
-            return width + "×" + height + " (" + ratio + ")" + hz;
+            return signalLabel(width, height, refreshRate);
         }
 
         @Override public boolean equals(Object other) {
@@ -236,19 +251,18 @@ public final class ExternalDisplayPolicy {
         public final int nativeDensityDpi;
         public final float refreshRate;
         public final int activeModeId;
-        public final int recommendedModeId;
         public final List<DisplayModeInfo> supportedModes;
 
         public DisplayInfo(int displayId, String name, int width, int height,
                 int nativeDensityDpi, float refreshRate) {
             this(displayId, name, width, height, width, height, nativeDensityDpi, refreshRate,
-                    0, 0, java.util.Collections.emptyList());
+                    0, java.util.Collections.emptyList());
         }
 
         public DisplayInfo(int displayId, String name, int width, int height,
                 int signalWidth, int signalHeight,
                 int nativeDensityDpi, float refreshRate,
-                int activeModeId, int recommendedModeId, List<DisplayModeInfo> supportedModes) {
+                int activeModeId, List<DisplayModeInfo> supportedModes) {
             this.displayId = displayId;
             this.name = name == null ? "" : name;
             this.width = width;
@@ -258,7 +272,6 @@ public final class ExternalDisplayPolicy {
             this.nativeDensityDpi = nativeDensityDpi;
             this.refreshRate = refreshRate;
             this.activeModeId = activeModeId;
-            this.recommendedModeId = recommendedModeId;
             this.supportedModes = supportedModes == null
                     ? java.util.Collections.emptyList()
                     : java.util.Collections.unmodifiableList(supportedModes);
@@ -267,14 +280,13 @@ public final class ExternalDisplayPolicy {
         public boolean hasAnisotropicSignal() {
             if (width <= 0 || height <= 0 || signalWidth <= 0 || signalHeight <= 0) return false;
             float logicalRatio = width / (float) height;
-            float signalRatio = signalWidth / (float) signalHeight;
+            float signalRatio = (width > height) == (signalWidth > signalHeight)
+                    ? signalWidth / (float) signalHeight : signalHeight / (float) signalWidth;
             return Math.abs(logicalRatio - signalRatio) / logicalRatio > 0.04f;
         }
 
         public String summary() {
-            String ratio = aspectLabel(width, height);
-            String hz = refreshRate >= 1f ? " · " + Math.round(refreshRate) + "Hz" : "";
-            return width + "×" + height + " (" + ratio + ")" + hz;
+            return signalLabel(signalWidth, signalHeight, refreshRate);
         }
 
         @Override public boolean equals(Object other) {
@@ -285,7 +297,6 @@ public final class ExternalDisplayPolicy {
                     && signalWidth == that.signalWidth && signalHeight == that.signalHeight
                     && nativeDensityDpi == that.nativeDensityDpi
                     && activeModeId == that.activeModeId
-                    && recommendedModeId == that.recommendedModeId
                     && Float.compare(refreshRate, that.refreshRate) == 0
                     && Objects.equals(name, that.name)
                     && Objects.equals(supportedModes, that.supportedModes);
@@ -293,7 +304,7 @@ public final class ExternalDisplayPolicy {
 
         @Override public int hashCode() {
             return Objects.hash(displayId, name, width, height, signalWidth, signalHeight,
-                    nativeDensityDpi, refreshRate, activeModeId, recommendedModeId, supportedModes);
+                    nativeDensityDpi, refreshRate, activeModeId, supportedModes);
         }
     }
 
@@ -303,10 +314,16 @@ public final class ExternalDisplayPolicy {
      */
     public static ViewportSpec computeViewport(int windowWidth, int windowHeight,
             int signalWidth, int signalHeight, AspectMode mode) {
-        int winW = Math.max(MIN_DISPLAY_WIDTH, windowWidth);
-        int winH = Math.max(MIN_DISPLAY_HEIGHT, windowHeight);
+        int winW = Math.max(1, windowWidth);
+        int winH = Math.max(1, windowHeight);
         int sigW = signalWidth > 0 ? signalWidth : winW;
         int sigH = signalHeight > 0 ? signalHeight : winH;
+        // Display.Mode uses the natural orientation. The Presentation has already been rotated.
+        if ((winW > winH) != (sigW > sigH)) {
+            int swap = sigW;
+            sigW = sigH;
+            sigH = swap;
+        }
         AspectMode chosen = mode == null ? AspectMode.AUTO : mode;
 
         if (chosen == AspectMode.SYSTEM) {
@@ -343,47 +360,6 @@ public final class ExternalDisplayPolicy {
         float sy = winH / (float) stageH;
         boolean compensated = Math.abs(sx - sy) > 0.01f || stageW != winW || stageH != winH;
         return new ViewportSpec(stageW, stageH, winW, winH, sx, sy, compensated);
-    }
-
-    /**
-     * Detects when an OEM HDMI driver negotiates a non-square mirroring mode (e.g. 3408x2272 3:2
-     * stretched with anisotropy correction to 3943x2272 on a 16:9 monitor) and selects the best
-     * native square-pixel mode (highest resolution, then highest refresh rate) matching the
-     * monitor's true physical aspect ratio. Returns 0 when the current mode is already square-pixel.
-     */
-    public static int chooseSquarePixelMode(int activeModeId, int activeModeWidth, int activeModeHeight,
-            int realWidth, int realHeight, List<DisplayModeInfo> supportedModes) {
-        if (activeModeWidth <= 0 || activeModeHeight <= 0 || realWidth <= 0 || realHeight <= 0
-                || supportedModes == null || supportedModes.isEmpty()) {
-            return 0;
-        }
-        float modeRatio = activeModeWidth / (float) activeModeHeight;
-        float realRatio = realWidth / (float) realHeight;
-        // Current mode already matches the physical display aspect ratio (square pixels).
-        if (Math.abs(modeRatio - realRatio) / realRatio <= 0.04f) {
-            return 0;
-        }
-        DisplayModeInfo best = null;
-        long bestArea = -1L;
-        for (DisplayModeInfo mode : supportedModes) {
-            if (mode == null || mode.modeId <= 0 || mode.width < MIN_DISPLAY_WIDTH || mode.height < MIN_DISPLAY_HEIGHT) {
-                continue;
-            }
-            // Skip synthetic anisotropy-corrected sibling modes that mirror realWidth x realHeight
-            // while still driving the underlying non-square HDMI timing.
-            if (mode.width == realWidth && mode.height == realHeight && activeModeWidth != realWidth) {
-                continue;
-            }
-            float candidateRatio = mode.width / (float) mode.height;
-            if (Math.abs(candidateRatio - realRatio) / realRatio > 0.045f) continue;
-            long area = (long) mode.width * mode.height;
-            if (best == null || area > bestArea
-                    || (area == bestArea && mode.refreshRate > best.refreshRate + 0.5f)) {
-                best = mode;
-                bestArea = area;
-            }
-        }
-        return best == null || best.modeId == activeModeId ? 0 : best.modeId;
     }
 
     private ExternalDisplayPolicy() {}

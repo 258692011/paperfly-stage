@@ -9,6 +9,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy;
 import cn.paperfly.workbench.external.ExternalDisplayPreferences;
+import cn.paperfly.workbench.external.ExternalOutput;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +29,7 @@ final class ExternalDisplayPanel {
         void onSelectSensitivity(float sensitivity);
         void onTogglePrivacyCurtain();
         default void onSetPrivacyCurtain(boolean enabled) { onTogglePrivacyCurtain(); }
+        void onSelectOutput(ExternalOutput.Preset preset, ExternalDisplayPolicy.DisplayModeInfo mode);
         void onToggleCapFourK(boolean enabled);
         void onToggleNaturalScroll(boolean enabled);
         void onTogglePromptOnConnect(boolean enabled);
@@ -52,22 +54,17 @@ final class ExternalDisplayPanel {
         }
     }
 
-    static WorkbenchDialog create(Activity activity,
-            ExternalDisplayPolicy.DisplayInfo connectedDisplay,
-            ExternalDisplayPolicy.Mode activeMode,
-            ExternalDisplayPreferences prefs,
-            String activeAppName,
-            ExternalDisplayPolicy.AppScalePreset activeAppScale,
-            boolean privacyCurtainActive,
-            Actions actions) {
-        return create(activity, null, connectedDisplay, activeMode, prefs, activeAppName, activeAppScale,
-                privacyCurtainActive, actions, null);
+    static void syncOutput(WorkbenchDialog dialog, ExternalDisplayPolicy.DisplayInfo info,
+            ExternalOutput output, boolean capFourK) {
+        if (dialog == null || !dialog.isShowing() || info == null || output == null) return;
+        ExternalOutputControls controls = dialog.findPanelViewWithTag(ExternalOutputControls.class);
+        if (controls != null) controls.bind(info, output, capFourK);
     }
 
     static WorkbenchDialog create(Activity activity,
             View anchor,
             ExternalDisplayPolicy.DisplayInfo connectedDisplay,
-            ExternalDisplayPolicy.Mode activeMode,
+            ExternalDisplayPolicy.Mode activeMode, ExternalOutput output,
             ExternalDisplayPreferences prefs,
             String activeAppName,
             ExternalDisplayPolicy.AppScalePreset activeAppScale,
@@ -75,38 +72,44 @@ final class ExternalDisplayPanel {
             Actions actions,
             Runnable onBack) {
         boolean connected = connectedDisplay != null;
+        boolean extended = connected && activeMode == ExternalDisplayPolicy.Mode.EXTENDED && output != null;
         String subtitle = connected
                 ? "已发现：" + (connectedDisplay.name.isEmpty() ? "外接显示器" : connectedDisplay.name)
-                + " · " + connectedDisplay.summary()
+                + (extended ? " · 扩展大屏" : " · " + connectedDisplay.summary())
                 : "通过 USB-C 视频线、HDMI 扩展坞或无线投屏接入显示器";
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "外接显示器", subtitle, 460).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onBack != null) dialog.backAction("全部设置", onBack);
         Context c = dialog.getContext();
 
-        // Status banner
-        LinearLayout statusCard = WorkbenchUi.column(c);
-        statusCard.setPadding(WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 11));
-        statusCard.setBackground(WorkbenchUi.touchBorder(c,
-                connected ? WorkbenchUi.SCOPE_BG : WorkbenchUi.GROUP_CARD,
-                connected ? 0x667bc9f0 : WorkbenchUi.LINE, 15));
-        TextView statusTitle = WorkbenchUi.text(c,
-                connected ? (activeMode == ExternalDisplayPolicy.Mode.EXTENDED
-                        ? "扩展大屏投屏中（本机为伴侣控制台）"
-                        : "已检测到外接显示器（系统镜像中）")
-                        : "未检测到独立的扩展显示器",
-                14, WorkbenchUi.INK);
-        statusTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        statusCard.addView(statusTitle);
-        TextView statusDetail = WorkbenchUi.text(c,
-                connected
-                        ? "扩展大屏按显示器原生比例 100% 铺满，窗口无缝迁移不重启；本机提供触控板、输入法接力与键盘。"
-                        : "接入支持视频输出的显示器后将自动提示切换；若设备默认锁定镜像，请先在系统设置中开启副屏扩展。",
-                12, WorkbenchUi.MUTED_READABLE);
-        statusDetail.setPadding(0, WorkbenchUi.dp(c, 4), 0, 0);
-        statusDetail.setLineSpacing(0f, 1.2f);
-        statusCard.addView(statusDetail);
-        dialog.body.addView(statusCard);
+        if (extended) {
+            LinearLayout group = dialog.settingsGroup("分辨率与刷新率", "本次连接");
+            ExternalOutputControls controls = new ExternalOutputControls(c, actions);
+            controls.setTag(ExternalOutputControls.class);
+            controls.bind(connectedDisplay, output, prefs.capFourKCanvas());
+            group.addView(controls, new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            LinearLayout statusCard = WorkbenchUi.column(c);
+            statusCard.setPadding(WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 11));
+            statusCard.setBackground(WorkbenchUi.touchBorder(c,
+                    connected ? WorkbenchUi.SCOPE_BG : WorkbenchUi.GROUP_CARD,
+                    connected ? 0x667bc9f0 : WorkbenchUi.LINE, 15));
+            TextView statusTitle = WorkbenchUi.text(c,
+                    connected ? "已检测到外接显示器（系统镜像中）"
+                            : "未检测到独立的扩展显示器",
+                    14, WorkbenchUi.INK);
+            statusTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            statusCard.addView(statusTitle);
+            TextView statusDetail = WorkbenchUi.text(c,
+                    connected
+                            ? "选择「扩展大屏」后，工作台将铺满外屏。可在本机设置中自选分辨率、刷新率和应用画质。"
+                            : "接入支持视频输出的显示器后将自动提示切换；若设备默认锁定镜像，请先在系统设置中开启副屏扩展。",
+                    12, WorkbenchUi.MUTED_READABLE);
+            statusDetail.setPadding(0, WorkbenchUi.dp(c, 4), 0, 0);
+            statusDetail.setLineSpacing(0f, 1.2f);
+            statusCard.addView(statusDetail);
+            dialog.body.addView(statusCard);
+        }
 
         // Group 1: Projection & Default Mode
         LinearLayout modeGroup = dialog.settingsGroup("投屏与默认模式", "外接显示");
@@ -225,9 +228,7 @@ final class ExternalDisplayPanel {
             dispPad.addView(appScaleTrack);
         }
 
-        String aspectHeading = connected && connectedDisplay.hasAnisotropicSignal()
-                ? "画面比例校正（非方形像素信号 " + connectedDisplay.signalWidth + "×" + connectedDisplay.signalHeight + "）"
-                : "外屏画面比例（防拉伸校正）";
+        String aspectHeading = "外屏画面比例（防拉伸校正）";
         dispPad.addView(fieldTitle(c, aspectHeading, true));
         ExternalDisplayPolicy.AspectMode[] aspectState = { prefs.aspectMode() };
         ExternalDisplayPolicy.AspectMode[] aspectModes = ExternalDisplayPolicy.AspectMode.values();
@@ -301,7 +302,7 @@ final class ExternalDisplayPanel {
                     });
             privacyRef[0].setTag(PRIVACY_SWITCH_TAG);
         }
-        dialog.switchRowLive(togglesGroup, WorkbenchIcon.Kind.MEMORY, "4K 画布上限保护",
+        if (!extended) dialog.switchRowLive(togglesGroup, WorkbenchIcon.Kind.MEMORY, "4K 画布上限保护",
                 "外屏超 2K 时应用画布封顶 2K 档，降低显存与发热（推荐）",
                 prefs.capFourKCanvas(), true, true,
                 on -> on ? "推荐已开" : "已关闭",

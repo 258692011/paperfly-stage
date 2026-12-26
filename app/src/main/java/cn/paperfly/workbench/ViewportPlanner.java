@@ -57,6 +57,15 @@ final class ViewportPlanner {
             AppCapabilitySignals signals,
             AppDisplayProfile profile,
             PortraitCompatibility.Window runtimeObservation) {
+        return plan(paneWidth, paneHeight, cardWidth, cardHeight, deviceWidth, deviceHeight, displayDensity,
+                nativePixels, freeformCard, manufacturer, device, sdk, signals, profile, runtimeObservation,
+                CanvasSize.DEFAULT_MAX_EDGE);
+    }
+
+    static Plan plan(int paneWidth, int paneHeight, int cardWidth, int cardHeight,
+            int deviceWidth, int deviceHeight, int displayDensity, boolean nativePixels, boolean freeformCard,
+            String manufacturer, String device, int sdk, AppCapabilitySignals signals, AppDisplayProfile profile,
+            PortraitCompatibility.Window runtimeObservation, int nativeEdge) {
         AppCapabilitySignals safeSignals = signals == null ? AppCapabilitySignals.unknown("", "") : signals;
         AppDisplayProfile safeProfile = profile == null ? AppDisplayProfile.DEFAULT : profile;
         AppCapabilityProfiler.Tier tier = AppCapabilityProfiler.classify(manufacturer, device, sdk, safeSignals);
@@ -83,14 +92,14 @@ final class ViewportPlanner {
                 shape = Shape.FULL_PANE;
             } else {
                 CanvasSize portrait = planPortraitCanvas(
-                        targetWidth, paneHeight, displayDensity, nativePixels, safeProfile.scale);
+                        targetWidth, paneHeight, displayDensity, nativePixels, safeProfile.scale, nativeEdge);
                 return new Plan(portrait, shape, tier, ignoreRestrictions);
             }
         }
 
         CanvasSize full = planFullCanvas(
                 paneWidth, paneHeight, cardWidth, cardHeight,
-                deviceWidth, deviceHeight, displayDensity, nativePixels, safeSignals, safeProfile);
+                deviceWidth, deviceHeight, displayDensity, nativePixels, safeSignals, safeProfile, nativeEdge);
         return new Plan(full, Shape.FULL_PANE, tier, ignoreRestrictions);
     }
 
@@ -137,9 +146,9 @@ final class ViewportPlanner {
             int paneHeight,
             int displayDensity,
             boolean nativePixels,
-            AppDisplayProfile.Scale scale) {
+            AppDisplayProfile.Scale scale, int nativeEdge) {
         CanvasSize base = nativePixels
-                ? CanvasSize.nativePaneWithin(targetWidth, paneHeight, displayDensity, targetWidth, paneHeight)
+                ? CanvasSize.nativePaneWithin(targetWidth, paneHeight, displayDensity, targetWidth, paneHeight, nativeEdge)
                 : CanvasSize.paneWithin(targetWidth, paneHeight, displayDensity, targetWidth, paneHeight);
         float pixelScale = base.height / (float) Math.max(1, paneHeight);
         int scaledNativeDpi = clampDpi(Math.round(displayDensity * pixelScale));
@@ -166,13 +175,14 @@ final class ViewportPlanner {
             int displayDensity,
             boolean nativePixels,
             AppCapabilitySignals signals,
-            AppDisplayProfile profile) {
+            AppDisplayProfile profile, int nativeEdge) {
         CanvasSize base = nativePixels
-                ? CanvasSize.nativePaneWithin(paneWidth, paneHeight, displayDensity, cardWidth, cardHeight)
+                ? CanvasSize.nativePaneWithin(paneWidth, paneHeight, displayDensity, cardWidth, cardHeight, nativeEdge)
                 : CanvasSize.paneWithin(paneWidth, paneHeight, displayDensity, cardWidth, cardHeight);
         float maxEdge = Math.max(Math.max(cardWidth, cardHeight), Math.max(paneWidth, paneHeight));
-        float limit = nativePixels ? 3200f : 1920f;
-        float pixelScale = Math.min(1f, limit / Math.max(1f, maxEdge));
+        float pixelScale = nativePixels
+                ? CanvasSize.nativeScale(paneWidth, paneHeight, cardWidth, cardHeight, nativeEdge)
+                : Math.min(1f, 1920f / Math.max(1f, maxEdge));
         int scaledNativeDpi = clampDpi(Math.round(displayDensity * pixelScale));
         int dpi = base.density;
 
