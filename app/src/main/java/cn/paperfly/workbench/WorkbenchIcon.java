@@ -13,7 +13,7 @@ final class WorkbenchIcon extends Drawable {
         REMOVE, EXIT, PLUS, CHECK, NEXT, SAVE, RENAME, SHORTCUT, TRASH, IMAGE, MENU, SWITCH_MODE, MULTITASK, LAYOUT_GRID,
         FREEFORM_WINDOWS, OPEN_CANVAS, ONE_STEP, SPATIAL_CANVAS, PC_DESKTOP, CLIPBOARD, CROP_CAPTURE, SHARE, PIN, PASTE, SWAP_SIDE, COLLAPSE,
         FOLDER, SEARCH, SORT, CHEVRON_DOWN, LIVE, DOCK, KEYBOARD, RESIZE, SCREEN_ON, SIDEBAR, PHYSICAL_SCREEN,
-        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND, ENLARGE, STAR, STAR_FILLED }
+        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND, ENLARGE, STAR, STAR_FILLED, LOCK, RESET, LOCATION, CHEVRON_UP }
     private static final float[] EXPAND_ARROWS = {
         13.5f,10.5f,17,7,  13.5f,7,17,7,  17,7,17,10.5f,
         10.5f,13.5f,7,17,  7,13.5f,7,17,  7,17,10.5f,17
@@ -26,6 +26,24 @@ final class WorkbenchIcon extends Drawable {
         int save=canvas.save();float size=Math.min(getBounds().width(),getBounds().height());
         canvas.translate(getBounds().exactCenterX()-size/2,getBounds().exactCenterY()-size/2);canvas.scale(size/24,size/24);paint.setStyle(Paint.Style.STROKE);
         switch(kind){
+            case LOCK:
+                canvas.drawRoundRect(7,3,17,16,5,5,paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawRoundRect(3.5f,10,20.5f,22,3,3,paint);
+                break;
+            case RESET:
+                canvas.drawArc(3,3,21,21,205,315,false,paint);
+                line(canvas,3.5f,3.5f,3.5f,9,9,9);
+                break;
+            case LOCATION:
+                path.rewind();
+                path.moveTo(12,22);
+                path.cubicTo(9,19,4,14,4,10);
+                path.arcTo(4,2,20,18,180,180,false);
+                path.cubicTo(20,14,15,19,12,22);
+                canvas.drawPath(path,paint);
+                canvas.drawCircle(12,10,2.8f,paint);
+                break;
             case BACK: line(canvas,14.5f,6.5f,9,12,14.5f,17.5f);break;
             case NEXT: line(canvas,9.5f,6.5f,15,12,9.5f,17.5f);break;
             case MORE: paint.setStyle(Paint.Style.FILL);for(int x=6;x<=18;x+=6)canvas.drawCircle(x,12,1.6f,paint);break;
@@ -198,6 +216,7 @@ final class WorkbenchIcon extends Drawable {
             case FOLDER: line(canvas,4,7,9.5f,7,11.5f,9,20,9,20,18.5f,4,18.5f,4,7);break;
             case SEARCH: canvas.drawCircle(10.5f,10.5f,6,paint);canvas.drawLine(15,15,19.5f,19.5f,paint);break;
             case SORT: line(canvas,4.5f,7,19.5f,7);line(canvas,4.5f,12,15,12);line(canvas,4.5f,17,10.5f,17);break;
+            case CHEVRON_UP: line(canvas,6.5f,14.5f,12,9,17.5f,14.5f);break;
             case CHEVRON_DOWN: line(canvas,6.5f,9.5f,12,15,17.5f,9.5f);break;
             case APPEARANCE: canvas.drawCircle(12,12,8,paint);paint.setStyle(Paint.Style.FILL);canvas.drawArc(4,4,20,20,-90,180,true,paint);break;
             case SPLIT: canvas.drawRoundRect(3.5f,5,20.5f,19,2.5f,2.5f,paint);canvas.drawLine(11.5f,5,11.5f,19,paint);break;

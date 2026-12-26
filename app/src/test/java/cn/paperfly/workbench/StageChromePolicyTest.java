@@ -113,6 +113,27 @@ public final class StageChromePolicyTest {
     }
 
     @Test
+    public void replacingOneBoundButtonKeepsTheOtherSlotsAndModePreferences() {
+        FloatingHubConfig full = FloatingHubConfig.DEFAULT
+                .withActions(Arrays.asList(Action.DOCK, Action.SWITCH_MODE, Action.MENU, Action.ADD_APP))
+                .withPlacement(FloatingHubConfig.Placement.BOTTOM_RIGHT)
+                .withIdleStyle(IdleStyle.TRANSLUCENT_CAPSULE)
+                .toggleQuickSwitchMode(WorkspaceMode.OPEN_CANVAS)
+                .withSwitchModeBehavior(FloatingHubConfig.SwitchModeBehavior.PICKER_MENU);
+        FloatingHubConfig changed = full.replaceAction(Action.SWITCH_MODE, Action.ENLARGE);
+        assertEquals(Arrays.asList(Action.DOCK, Action.ENLARGE, Action.MENU, Action.ADD_APP),
+                changed.actions);
+        assertEquals(Arrays.asList(Action.MENU, Action.DOCK, Action.ENLARGE, Action.ADD_APP),
+                changed.verticalOrderedActions());
+        assertEquals(full, changed.replaceAction(Action.ENLARGE, Action.SWITCH_MODE));
+        assertSame(full, full.replaceAction(Action.MENU, Action.ENLARGE));
+        assertSame(full, full.replaceAction(Action.DOCK, Action.ADD_APP));
+        assertSame(full, full.replaceAction(Action.DOCK, Action.MENU));
+        assertSame(full, full.replaceAction(Action.HOME, Action.ENLARGE));
+        assertSame(full, full.replaceAction(Action.SWITCH_MODE, null));
+    }
+
+    @Test
     public void floatingHubConfigEnforcesBoundsAndMandatoryMenuAction() {
         FloatingHubConfig def = FloatingHubConfig.DEFAULT;
         assertEquals(Arrays.asList(Action.MENU, Action.SWITCH_MODE, Action.ADD_APP), def.actions);
@@ -804,6 +825,14 @@ public final class StageChromePolicyTest {
         assertEquals(1600f - 16f, detachedSlot.railBottom(), 0.01f);
 
         // Live summary strings match active host geometry.
+        FloatingHubConfig free = FloatingHubConfig.DEFAULT.withPlacementAndPosition(
+                FloatingHubConfig.Placement.FREE_EDGE, true, .5f);
+        assertEquals("右侧边缘 · 长按可拖动", StageChromePolicy.livePlacementSummary(
+                WorkspaceMode.STAGE, true, false, false, free));
+        assertEquals("怀旧服顶栏", StageChromePolicy.livePlacementSummary(
+                WorkspaceMode.ONE_STEP, false, false, false, free));
+        assertEquals("桌面任务栏", StageChromePolicy.livePlacementSummary(
+                WorkspaceMode.PC_DESKTOP, false, false, false, free));
         assertEquals("左侧栏底部空档", StageChromePolicy.livePlacementSummary(
                 WorkspaceMode.STAGE, false, false, false,
                 FloatingHubConfig.DEFAULT.withPlacement(FloatingHubConfig.Placement.BOTTOM_LEFT)));
