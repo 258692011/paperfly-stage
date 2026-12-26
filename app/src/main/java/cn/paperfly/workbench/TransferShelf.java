@@ -16,9 +16,13 @@ final class TransferShelf {
     private final OneStepTrayState tray = new OneStepTrayState();
     private final Set<String> selected = new LinkedHashSet<>();
 
+    static float halfWidth(int width, float density) {
+        return Math.min(76f * density, width * 0.36f);
+    }
+
     static boolean atEdge(float x, float y, int width, float density) {
         return width > 0 && density > 0 && x >= 0 && x <= width
-                && Math.abs(x - width * 0.5f) <= Math.min(76f * density, width * 0.36f)
+                && Math.abs(x - width * 0.5f) <= halfWidth(width, density)
                 && y >= 0 && y <= 44f * density;
     }
 

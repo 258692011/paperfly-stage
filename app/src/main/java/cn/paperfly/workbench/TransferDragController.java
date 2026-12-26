@@ -19,7 +19,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 /**
  * Coordinates cross-window drag-and-drop across all workspace modes:
@@ -85,11 +84,8 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     private String grabSourcePackage;
     private String grabSourceWindowId;
     private TransferPayload grabbedImagePayload;
-    private Bitmap grabbedImageThumb;
-    private boolean grabbingImage;
-    private boolean imageCaptureFailed;
+    private final TransferImagePreview<Bitmap> imagePreview = new TransferImagePreview<>();
     private boolean grabbedImageRetained;
-    private final List<Consumer<Bitmap>> pendingImageCallbacks = new ArrayList<>();
 
     private TransferPayload activePayload;
     private Bitmap activePreview;
@@ -111,7 +107,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         float grabDragSlop = ContentGrabPolicy.DRAG_RELEASE_SLOP_DP * density;
         this.grabDragSlopPxSq = grabDragSlop * grabDragSlop;
         this.catcher = new VirtualDisplayDragCatcher(hostActivity, this, cache);
-        this.overlay = new TransferDragOverlay(hostActivity);
+        this.overlay = new TransferDragOverlay(hostActivity, adapter::iconForTarget, this::showShelf);
         this.overlay.setTranslationZ(110f * density);
         this.scene.addView(this.overlay, new android.widget.FrameLayout.LayoutParams(-1, -1));
         this.actionMenu = new TransferActionMenu(scene);
@@ -329,13 +325,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                         adoptedPreGrabGen = -1;
                         preGrabInFlight = false;
                         if (bmp == null || bmp.isRecycled()) {
-                            grabbingImage = false;
-                            imageCaptureFailed = true;
-                            notifyPendingImageCallbacks(null);
-                            if (state == TransferPolicy.State.CAPTURING) {
-                                resetToIdle();
-                                adapter.showNotice("未能截取该图片区域");
-                            }
+                            failImageCapture(generation, "未能截取该图片区域");
                             return;
                         }
                         encodeCapturedBitmapLocked(bmp, generation, grabSourceWindowId, grabSourcePackage);
@@ -420,7 +410,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         pendingDropTarget = null;
         pendingShelf = false;
         pendingSystemShare = false;
-        imageCaptureFailed = false;
+        if (grab.hasImage()) imagePreview.begin(generation);
         grabbedImageRetained = false;
 
         scene.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
@@ -433,27 +423,20 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         if (grab.primaryKind == ContentGrabPolicy.PrimaryKind.TEXT) {
             activePayload = makeTextPayload(grab.primaryText, pkg, windowId);
             activePreview = null;
-            overlay.showShelfTarget(true);
-            overlay.showGrabHighlight(highlight, startX, startY, activePayload.summary,
-                    "继续拖动跨窗发送 · 松手展开选择框", null);
-            // Persist the clean pre-popup image (or await the handed-off in-flight capture without re-copying).
-            if (grab.hasImage()) {
-                if (preCaptured != null && !preCaptured.isRecycled()) encodeGrabbedBitmap(preCaptured);
-                else if (adoptInFlight) grabbingImage = true;
-                else ensureGrabbedImageAsync(null);
-            } else if (preCaptured != null && !preCaptured.isRecycled()) {
-                preCaptured.recycle();
-            }
+            overlay.showGrabHighlight(highlight, startX, startY, activePayload.summary);
         } else {
-            // Image primary hit: use clean pre-popup frame or await handed-off in-flight capture.
             activePayload = null;
             activePreview = null;
-            overlay.showShelfTarget(true);
-            overlay.showGrabHighlight(highlight, startX, startY, "已抓取图片",
-                    "继续拖动跨窗发送 · 松手展开选择框", null);
-            if (preCaptured != null && !preCaptured.isRecycled()) encodeGrabbedBitmap(preCaptured);
-            else if (adoptInFlight) grabbingImage = true;
-            else ensureGrabbedImageAsync(null);
+            overlay.showGrabHighlight(highlight, startX, startY, "正在准备图片…");
+        }
+
+        // The preview and all subsequent actions must refer to this one frame.
+        if (!grab.hasImage()) {
+            if (preCaptured != null && !preCaptured.isRecycled()) preCaptured.recycle();
+        } else if (preCaptured != null && !preCaptured.isRecycled()) {
+            encodeCapturedBitmapLocked(preCaptured, generation, grabSourceWindowId, grabSourcePackage);
+        } else if (!adoptInFlight) {
+            captureGrabbedImage();
         }
     }
 
@@ -465,42 +448,27 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         }, CAPTURE_TIMEOUT_MS);
     }
 
-    private void enterImageCapturing(String title, String subtitle, float x, float y, boolean showShelfTarget) {
+    private void enterImageCapturing(String title, float x, float y, boolean showShelfTarget) {
         if (grabbedImagePayload != null) return;
-        if (imageCaptureFailed && !grabbingImage) {
-            // Retry once if the initial grab attempt failed while still in GRAB_READY.
-            imageCaptureFailed = false;
+        if (!imagePreview.pending()) {
+            resetToIdle();
+            adapter.showNotice("图片未保存，请重新长按");
+            return;
         }
         activePayload = null;
-        activePreview = null;
+        activePreview = imagePreview.thumbnail();
         state = TransferPolicy.State.CAPTURING;
-        if (showShelfTarget) overlay.showShelfTarget(true);
-        overlay.show(x, y, title, subtitle, 0, null);
-        ensureGrabbedImageAsync(null);
+        if (showShelfTarget) overlay.showShelfTarget(shelf.size());
+        overlay.show(x, y, title, 0, activePreview);
         scheduleImageCaptureTimeout(generation);
     }
 
-    private void ensureGrabbedImageAsync(Consumer<Bitmap> onPreview) {
-        if (onPreview != null) {
-            if (grabbedImageThumb != null && !grabbedImageThumb.isRecycled()) {
-                onPreview.accept(grabbedImageThumb);
-                return;
-            }
-            pendingImageCallbacks.add(onPreview);
-        }
-        if (grabbingImage || grabbedImagePayload != null) return;
+    private void captureGrabbedImage() {
         ContentGrabPolicy.GrabResult grab = activeGrab;
-        if (grab == null || !grab.hasImage() || grabSourceWindowId == null) {
-            imageCaptureFailed = true;
-            notifyPendingImageCallbacks(null);
-            if (state == TransferPolicy.State.CAPTURING) {
-                resetToIdle();
-                adapter.showNotice("未能截取该图片区域");
-            }
+        if (grabSourceWindowId == null) {
+            failImageCapture(generation, "未能截取该图片区域");
             return;
         }
-        grabbingImage = true;
-        imageCaptureFailed = false;
         final int myGen = generation;
         final String winId = grabSourceWindowId;
         final String pkg = grabSourcePackage;
@@ -511,43 +479,45 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                 return;
             }
             if (bitmap == null || bitmap.isRecycled()) {
-                grabbingImage = false;
-                imageCaptureFailed = true;
-                notifyPendingImageCallbacks(null);
-                if (state == TransferPolicy.State.CAPTURING) {
-                    resetToIdle();
-                    adapter.showNotice("未能截取该图片区域");
-                }
+                failImageCapture(myGen, "未能截取该图片区域");
                 return;
             }
             encodeCapturedBitmapLocked(bitmap, myGen, winId, pkg);
         });
     }
 
-    private void encodeGrabbedBitmap(Bitmap bitmap) {
-        if (grabbingImage || grabbedImagePayload != null || bitmap == null || bitmap.isRecycled()) {
-            if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
-            return;
+    private void failImageCapture(int myGen, String message) {
+        if (destroyed || generation != myGen || !imagePreview.finish(myGen, false)) return;
+        activePreview = null;
+        if (state == TransferPolicy.State.CAPTURING) {
+            resetToIdle();
+            adapter.showNotice(message + "，请重新长按");
+        } else if (state == TransferPolicy.State.GRAB_READY
+                && activeGrab.primaryKind == ContentGrabPolicy.PrimaryKind.IMAGE) {
+            overlay.updateContent("图片未保存，请重新长按", 0, null);
         }
-        grabbingImage = true;
-        imageCaptureFailed = false;
-        encodeCapturedBitmapLocked(bitmap, generation, grabSourceWindowId, grabSourcePackage);
     }
 
     private void encodeCapturedBitmapLocked(Bitmap bitmap, int myGen, String winId, String pkg) {
         String name = adapter.windowLabel(winId);
         String fileName = (name == null || name.isEmpty() ? "抓取图片" : name + "_图片") + ".png";
-        cache.captureBitmap(bitmap, fileName, pkg, winId, (payload, thumb) -> {
-            if (destroyed || generation != myGen) {
+        cache.captureBitmap(bitmap, fileName, pkg, winId, preview -> {
+            if (destroyed || generation != myGen || activeGrab == null) return;
+            if (!imagePreview.publish(myGen, preview)) return;
+            if ((state == TransferPolicy.State.GRAB_READY
+                    && activeGrab.primaryKind == ContentGrabPolicy.PrimaryKind.IMAGE)
+                    || (state == TransferPolicy.State.CAPTURING && !pendingShelf
+                    && pendingDropTarget == null && !pendingSystemShare)) {
+                activePreview = preview;
+                overlay.updateContent("", 1, preview);
+            }
+        }, (payload, thumb) -> {
+            if (destroyed || generation != myGen || !imagePreview.finish(myGen, true)) {
                 cache.discard(payload.uris);
-                if (thumb != null && !thumb.isRecycled()) thumb.recycle();
+                // An outgoing animation can still reference the preview.
                 return;
             }
-            grabbingImage = false;
-            imageCaptureFailed = false;
             grabbedImagePayload = payload;
-            grabbedImageThumb = thumb;
-            notifyPendingImageCallbacks(thumb);
 
             // If primary grab was image (or user already dragged/dropped waiting for capture), deliver!
             if (activeGrab != null && activeGrab.primaryKind == ContentGrabPolicy.PrimaryKind.IMAGE
@@ -555,9 +525,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                 activePayload = payload;
                 activePreview = thumb;
             }
-            if (state == TransferPolicy.State.GRAB_READY && activePayload == payload) {
-                overlay.updateContent(payload.summary, "继续拖动跨窗发送 · 松手展开选择框", 1, thumb);
-            } else if (state == TransferPolicy.State.CAPTURING) {
+            if (state == TransferPolicy.State.CAPTURING) {
                 activePayload = payload;
                 activePreview = thumb;
                 if (pendingShelf) {
@@ -581,25 +549,11 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                     return;
                 }
                 state = TransferPolicy.State.DRAGGING;
-                overlay.updateContent(payload.summary, "拖到窗口或顶部暂存架", 1, thumb);
             }
-        }, error -> {
-            if (destroyed || generation != myGen) return;
-            grabbingImage = false;
-            imageCaptureFailed = true;
-            notifyPendingImageCallbacks(null);
-            if (state == TransferPolicy.State.CAPTURING) {
-                resetToIdle();
-                adapter.showNotice(error);
+            if (activePayload == payload && imagePreview.needsSummary(state)) {
+                overlay.updateContent(payload.summary, 1, null);
             }
-        });
-    }
-
-    private void notifyPendingImageCallbacks(Bitmap thumb) {
-        if (pendingImageCallbacks.isEmpty()) return;
-        List<Consumer<Bitmap>> copy = new ArrayList<>(pendingImageCallbacks);
-        pendingImageCallbacks.clear();
-        for (Consumer<Bitmap> cb : copy) cb.accept(thumb);
+        }, error -> failImageCapture(myGen, error));
     }
 
     /**
@@ -632,17 +586,16 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                 float dy = y - holdStartSceneY;
                 if (dx * dx + dy * dy >= grabDragSlopPxSq) {
                     overlay.clearGrabHighlight();
+                    overlay.showShelfTarget(shelf.size());
                     if (activePayload != null) {
                         state = TransferPolicy.State.DRAGGING;
-                        overlay.updateContent(activePayload.summary, "拖到窗口或顶部暂存架",
-                                activePayload.itemCount(), activePreview);
                     } else if (grabbedImagePayload != null) {
                         activePayload = grabbedImagePayload;
-                        activePreview = grabbedImageThumb;
+                        activePreview = imagePreview.thumbnail();
                         state = TransferPolicy.State.DRAGGING;
-                        overlay.updateContent(activePayload.summary, "拖到窗口或顶部暂存架", 1, activePreview);
+                        overlay.updateContent(activePayload.summary, 1, activePreview);
                     } else {
-                        enterImageCapturing("正在准备图片…", "拖到窗口或顶部暂存架", x, y, true);
+                        enterImageCapturing("正在准备图片…", x, y, true);
                         if (state != TransferPolicy.State.CAPTURING) return true;
                     }
                     TransferPolicy.DropTarget hit = toShelf ? null : adapter.hitTest(x, y, armedWindowId);
@@ -692,18 +645,20 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         if (action == MotionEvent.ACTION_UP) {
             adapter.onDragEnded();
             if (toShelf) {
+                overlay.update(x, y, null);
                 if (activePayload != null) deposit();
                 else {
                     pendingShelf = true;
-                    overlay.updateContent("正在准备暂存…", "", 0, null);
+                    overlay.updateContent("正在准备暂存…", 0, activePreview);
                 }
                 return true;
             }
             TransferPolicy.DropTarget hit = adapter.hitTest(x, y, armedWindowId);
             if (hit == null) {
-                resetToIdle();
+                resetToIdle(TransferDragOverlay.End.CANCEL);
                 return true;
             }
+            overlay.update(x, y, hit);
             if (state == TransferPolicy.State.DRAGGING && activePayload != null) {
                 openActionMenuForDrop(x, y, hit, activePayload, activePreview);
             } else {
@@ -711,7 +666,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                 pendingDropTarget = hit;
                 pendingDropX = x;
                 pendingDropY = y;
-                overlay.updateContent("正在准备发送…", hit.label, 0, activePreview);
+                overlay.updateContent("正在准备发送…", 0, activePreview);
             }
             return true;
         }
@@ -746,19 +701,19 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                 new TransferPolicy.DropTarget(-1, TransferPolicy.DropTarget.Kind.LIVE_WINDOW,
                         grabSourceWindowId, grabSourcePackage, 0, armedDisplayId, srcLabel, 0, 0, 0, 0));
 
-        actionMenu.showSelectionBox(anchorX, anchorY, srcLabel, srcIcon, grab, grabbedImageThumb,
+        actionMenu.showSelectionBox(anchorX, anchorY, srcLabel, srcIcon, grab, imagePreview,
                 filtered, adapter::iconForTarget, resolver::loadAppIconAsync, new TransferActionMenu.SelectionActions() {
                     @Override public void onStartDrag(boolean imageSelected, String selectedText, float sx, float sy) {
                         actionMenu.dismiss(false);
                         if (imageSelected) {
                             if (grabbedImagePayload != null) {
                                 activePayload = grabbedImagePayload;
-                                activePreview = grabbedImageThumb;
+                                activePreview = imagePreview.thumbnail();
                                 state = TransferPolicy.State.DRAGGING;
-                                overlay.showShelfTarget(true);
-                                overlay.show(sx, sy, activePayload.summary, "拖到窗口或顶部暂存架", 1, activePreview);
+                                overlay.showShelfTarget(shelf.size());
+                                overlay.show(sx, sy, activePayload.summary, 1, activePreview);
                             } else {
-                                enterImageCapturing("正在截取图片…", "拖到窗口或顶部暂存架", sx, sy, true);
+                                enterImageCapturing("正在截取图片…", sx, sy, true);
                             }
                         } else {
                             TransferPayload payload = makeTextPayload(selectedText, grabSourcePackage, grabSourceWindowId);
@@ -766,8 +721,8 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                             activePayload = payload;
                             activePreview = null;
                             state = TransferPolicy.State.DRAGGING;
-                            overlay.showShelfTarget(true);
-                            overlay.show(sx, sy, payload.summary, "拖到窗口或顶部暂存架", 1, null);
+                            overlay.showShelfTarget(shelf.size());
+                            overlay.show(sx, sy, payload.summary, 1, null);
                         }
                     }
 
@@ -776,13 +731,13 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                         if (imageSelected) {
                             if (grabbedImagePayload != null) {
                                 activePayload = grabbedImagePayload;
-                                activePreview = grabbedImageThumb;
+                                activePreview = imagePreview.thumbnail();
                                 openActionMenuForDrop(target.centerX(), target.centerY(), target, activePayload, activePreview);
                             } else {
                                 pendingDropTarget = target;
                                 pendingDropX = target.centerX();
                                 pendingDropY = target.centerY();
-                                enterImageCapturing("正在准备图片…", target.label, target.centerX(), target.centerY(), false);
+                                enterImageCapturing("正在准备图片…", target.centerX(), target.centerY(), false);
                             }
                         } else {
                             TransferPayload payload = makeTextPayload(selectedText, grabSourcePackage, grabSourceWindowId);
@@ -807,7 +762,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                                 deposit();
                             } else {
                                 pendingShelf = true;
-                                enterImageCapturing("正在准备暂存…", "", anchorX, anchorY, false);
+                                enterImageCapturing("正在准备暂存…", anchorX, anchorY, false);
                             }
                         } else {
                             TransferPayload payload = makeTextPayload(selectedText, grabSourcePackage, grabSourceWindowId);
@@ -828,17 +783,13 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                                 adapter.openSystemChooser(payload);
                             } else {
                                 pendingSystemShare = true;
-                                enterImageCapturing("正在准备分享…", "", anchorX, anchorY, false);
+                                enterImageCapturing("正在准备分享…", anchorX, anchorY, false);
                             }
                         } else {
                             TransferPayload payload = makeTextPayload(selectedText, grabSourcePackage, grabSourceWindowId);
                             resetToIdle();
                             if (payload != null) adapter.openSystemChooser(payload);
                         }
-                    }
-
-                    @Override public void onRequestImagePreview(Consumer<Bitmap> onReady) {
-                        ensureGrabbedImageAsync(onReady);
                     }
 
                     @Override public void onDismiss() {
@@ -879,8 +830,8 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         state = TransferPolicy.State.CAPTURING;
         pendingDropTarget = null;
         String initialSummary = friendlyArmedSummary(armedMime);
-        overlay.show(x, y, initialSummary, "拖到窗口或顶部暂存架", 0, null);
-        overlay.showShelfTarget(true);
+        overlay.show(x, y, initialSummary, 0, null);
+        overlay.showShelfTarget(shelf.size());
         overlay.update(x, y, adapter.hitTest(x, y, armedWindowId));
 
         // Give SurfaceFlinger/WMS one frame to commit the expanded catcher bounds, then drop on source.
@@ -912,7 +863,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         armedDisplayId = displayId;
         armedWindowId = windowId;
         armedMime = primaryMime;
-        overlay.showShelfTarget(true);
+        overlay.showShelfTarget(shelf.size());
         return true;
     }
 
@@ -936,7 +887,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
             return;
         }
         state = TransferPolicy.State.DRAGGING;
-        overlay.updateContent(payload.summary, "拖到窗口或顶部暂存架", payload.itemCount(), preview);
+        overlay.updateContent(payload.summary, payload.itemCount(), preview);
     }
 
     @Override public void onCaptureFailed(int displayId, String reason) {
@@ -987,9 +938,10 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
             grabbedImageRetained = true;
         }
         notifyShelfChanged();
-        adapter.showNotice(retained ? "已放入跨窗暂存架 · " + shelf.size() + " 项，在工作台菜单取用"
-                : "暂存架最多存放 " + OneStepTrayState.MAX_STASH + " 项，请先移除部分素材");
-        resetToIdle();
+        if (!retained) {
+            adapter.showNotice("暂存架最多存放 " + OneStepTrayState.MAX_STASH + " 项，请先移除部分素材");
+        }
+        resetToIdle(retained ? TransferDragOverlay.End.SHELF : TransferDragOverlay.End.CANCEL);
     }
 
     int shelfCount() { return shelf.size(); }
@@ -1026,8 +978,14 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                 actionMenu.dismiss(false);
                 state = TransferPolicy.State.DRAGGING;
                 activePayload = payload;
-                overlay.show(x - pos[0], y - pos[1], payload.summary, "拖到目标窗口松手",
-                        payload.itemCount(), null);
+                overlay.show(x - pos[0], y - pos[1], payload.summary, payload.itemCount(), null);
+                if (payload.kind == TransferPayload.Kind.IMAGE && !payload.uris.isEmpty()) {
+                    cache.shelfPreview(payload.uris.get(0), bitmap -> {
+                        if (destroyed || activePayload != payload || state != TransferPolicy.State.DRAGGING) return;
+                        activePreview = bitmap;
+                        overlay.updateContent(payload.summary, payload.itemCount(), bitmap);
+                    });
+                }
             }
 
             @Override public void remove(String id) {
@@ -1053,7 +1011,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
 
     private void openActionMenuForDrop(float x, float y, TransferPolicy.DropTarget target,
                                        TransferPayload payload, Bitmap preview) {
-        overlay.hide();
+        overlay.finish(TransferDragOverlay.End.TARGET, 0);
         state = TransferPolicy.State.ACTION_MENU;
         activePayload = payload;
         activePreview = preview;
@@ -1146,6 +1104,10 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     }
 
     private void resetToIdle() {
+        resetToIdle(null);
+    }
+
+    private void resetToIdle(TransferDragOverlay.End visual) {
         cancelHoldTracking();
         // Always bump generation so any in-flight image crop, resolveAsync, or timeout callback expires cleanly.
         generation++;
@@ -1173,14 +1135,12 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         grabSourcePackage = null;
         grabSourceWindowId = null;
         grabbedImagePayload = null;
-        grabbedImageThumb = null;
-        grabbingImage = false;
-        imageCaptureFailed = false;
-        pendingImageCallbacks.clear();
+        imagePreview.clear();
         activePayload = null;
         activePreview = null;
         pendingDropTarget = null;
-        overlay.hide();
+        if (visual == null) overlay.hide();
+        else overlay.finish(visual, shelf.size());
     }
 
     void destroy() {

@@ -54,6 +54,17 @@ final class TransferImport {
         });
     }
 
+    /** Only re-open our own session copy. No provider IPC or image decoding in the drag path. */
+    void shelfPreview(String uri, Consumer<Bitmap> ready) {
+        IO.execute(() -> {
+            if (!files.contains(uri)) return;
+            String name = Uri.parse(uri).getLastPathSegment();
+            if (name == null || !TransferFileProvider.uriForFileName(context, name).toString().equals(uri)) return;
+            Bitmap preview = ShareRelayActivity.decodeThumbnail(new File(TransferFileProvider.cacheDir(context), name));
+            if (preview != null) main.post(() -> ready.accept(preview));
+        });
+    }
+
     void capture(List<Uri> sources, String rawMime, String text, String sourcePackage, String windowId,
                  Runnable release, BiConsumer<TransferPayload, Bitmap> complete, Consumer<String> failed) {
         IO.execute(() -> {
@@ -95,18 +106,34 @@ final class TransferImport {
         });
     }
 
+    // Detached from the source: the IO queue recycles the original after encoding.
+    private static Bitmap previewOf(Bitmap source) {
+        try {
+            int w = source.getWidth(), h = source.getHeight();
+            float scale = 320f / Math.max(w, h);
+            if (scale >= 1) return source.copy(Bitmap.Config.ARGB_8888, false);
+            return Bitmap.createScaledBitmap(source, Math.max(1, Math.round(w * scale)),
+                    Math.max(1, Math.round(h * scale)), true);
+        } catch (RuntimeException unavailable) {
+            // A failed preview must never block storing or handing off the original.
+            return null;
+        }
+    }
+
     void captureBitmap(Bitmap sourceBitmap, String displayName, String sourcePackage, String windowId,
+                       Consumer<Bitmap> onPreview,
                        BiConsumer<TransferPayload, Bitmap> complete, Consumer<String> failed) {
         IO.execute(() -> {
             String storedUri = null;
             try {
+                Bitmap preview = previewOf(sourceBitmap);
+                if (preview != null) main.post(() -> onPreview.accept(preview));
                 TransferFileProvider.StoredFile stored = TransferFileProvider.storeBitmap(context, sourceBitmap, displayName);
                 storedUri = stored.uri.toString();
                 List<String> uris = java.util.Collections.singletonList(storedUri);
                 String summary = TransferPolicy.summarize(TransferPayload.Kind.IMAGE, null, 1, stored.displayName);
                 TransferPayload payload = new TransferPayload(UUID.randomUUID().toString(),
                         TransferPayload.Kind.IMAGE, stored.mimeType, null, uris, summary, sourcePackage, windowId);
-                Bitmap preview = ShareRelayActivity.decodeThumbnail(stored.file);
                 files.add(storedUri);
                 main.post(() -> complete.accept(payload, preview));
             } catch (IOException | RuntimeException error) {

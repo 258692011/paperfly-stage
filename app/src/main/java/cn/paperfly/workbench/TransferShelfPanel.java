@@ -16,7 +16,7 @@ import android.widget.TextView;
 final class TransferShelfPanel extends LinearLayout {
     private static final ColorStateList CHECK_TINT = new ColorStateList(
             new int[][]{{android.R.attr.state_checked}, {}},
-            new int[]{WorkbenchUi.SUCCESS, WorkbenchUi.MUTED});
+            new int[]{TransferActionMenu.MINT, TransferActionMenu.MUTED});
 
     interface Actions {
         void send(String id, View dragOrigin, boolean system);
@@ -38,17 +38,17 @@ final class TransferShelfPanel extends LinearLayout {
         this.shelf = shelf;
         this.actions = actions;
         setOrientation(VERTICAL);
-        setBackground(WorkbenchUi.panel(context, 20));
+        setBackground(WorkbenchUi.shape(context, TransferActionMenu.PAPER, 26));
         setElevation(dp(12));
         setClickable(true);
         setPadding(dp(12), dp(4), dp(12), dp(12));
         LinearLayout header = new LinearLayout(context);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        title = WorkbenchUi.text(context, "", 16, WorkbenchUi.INK);
+        title = WorkbenchUi.text(context, "", 16, TransferActionMenu.INK);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setPadding(dp(6), 0, 0, 0);
         header.addView(title, new LayoutParams(0, -2, 1));
-        clear = WorkbenchUi.text(context, "清空", 14, WorkbenchUi.DANGER);
+        clear = WorkbenchUi.text(context, "清空", 14, 0xffb64235);
         clear.setGravity(Gravity.CENTER);
         clear.setBackground(WorkbenchUi.touch(context, 0, 12));
         clear.setOnClickListener(v -> {
@@ -60,7 +60,8 @@ final class TransferShelfPanel extends LinearLayout {
             }
         });
         header.addView(clear, new LayoutParams(dp(76), dp(48)));
-        View close = WorkbenchUi.iconButton(context, WorkbenchIcon.Kind.CLOSE, "收起暂存架");
+        android.widget.ImageView close = WorkbenchUi.iconButton(context, WorkbenchIcon.Kind.CLOSE, "收起暂存架");
+        close.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.CLOSE, TransferActionMenu.INK));
         close.setOnClickListener(v -> actions.dismiss());
         header.addView(close, new LayoutParams(dp(48), dp(48)));
         addView(header);
@@ -70,9 +71,13 @@ final class TransferShelfPanel extends LinearLayout {
         addView(scroller, new LayoutParams(-1, -2, 1));
         LinearLayout footer = new LinearLayout(context);
         share = WorkbenchUi.button(context, "系统分享", false);
+        share.setTextColor(TransferActionMenu.INK);
+        share.setBackground(WorkbenchUi.touch(context, TransferActionMenu.TILE, 16));
         share.setOnClickListener(v -> actions.send(null, null, true));
         footer.addView(share, new LayoutParams(0, -2, 1));
         choose = WorkbenchUi.button(context, "", true);
+        choose.setTextColor(TransferActionMenu.TILE);
+        choose.setBackground(WorkbenchUi.touch(context, TransferActionMenu.INK, 16));
         choose.setOnClickListener(v -> actions.send(null, null, false));
         choose.setOnLongClickListener(v -> { actions.send(null, v, false); return true; });
         LayoutParams lp = new LayoutParams(0, -2, 1.35f);
@@ -97,23 +102,24 @@ final class TransferShelfPanel extends LinearLayout {
     private void refresh() {
         Context context = getContext();
         boolean empty = shelf.size() == 0;
-        title.setText(empty ? "跨窗暂存架" : "跨窗暂存架 · " + shelf.size());
+        title.setText(empty ? "暂存架" : "暂存架 · " + shelf.size());
         clear.setVisibility(empty ? GONE : VISIBLE);
         ((View) choose.getParent()).setVisibility(empty ? GONE : VISIBLE);
         rows.removeAllViews();
         TextView tip = WorkbenchUi.text(context, empty
                 ? "将文字、图片或文件拖到工作台顶部中央，松手暂存。\n\n不支持拖出的应用，可在系统分享中选择「传到工作台窗口」，再点「暂存」。\n\n切换模式保留素材，退出工作台后清空。"
-                : "轻点选窗口，长按拖出。勾选多项后可一起发送，退出工作台后清空。", 13, WorkbenchUi.MUTED);
+                : "轻点选窗口，长按拖出。勾选多项后可一起发送，退出工作台后清空。", 13, TransferActionMenu.MUTED);
         tip.setPadding(dp(6), dp(4), dp(6), dp(12));
         rows.addView(tip);
         for (OneStepTrayState.TrayItem item : shelf.items()) {
             LinearLayout row = new LinearLayout(context);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackground(WorkbenchUi.shape(context, WorkbenchUi.FIELD, 12));
+            row.setBackground(WorkbenchUi.shape(context, TransferActionMenu.TILE, 12));
             CheckBox check = new CheckBox(context);
             check.setButtonTintList(CHECK_TINT);
             check.setContentDescription("选择 " + item.title);
             check.setChecked(shelf.selected(item.id));
+            check.setGravity(Gravity.CENTER);
             check.setOnCheckedChangeListener((button, checked) -> {
                 if (checked != shelf.selected(item.id)) shelf.toggle(item.id);
                 syncSelection();
@@ -125,16 +131,17 @@ final class TransferShelfPanel extends LinearLayout {
             itemView.setBackground(WorkbenchUi.touch(context, 0, 12));
             itemView.setMinimumHeight(dp(54));
             itemView.setPadding(0, dp(6), 0, dp(6));
-            TextView caption = WorkbenchUi.text(context, item.title, 14, WorkbenchUi.INK);
+            TextView caption = WorkbenchUi.text(context, item.title, 14, TransferActionMenu.INK);
             caption.setSingleLine(true);
             caption.setEllipsize(TextUtils.TruncateAt.END);
             itemView.addView(caption);
             String detail = item.hasText() ? "文字" : (item.isVisual() ? "图片" : "文件") + " · " + item.mimeType;
-            itemView.addView(WorkbenchUi.text(context, detail, 12, WorkbenchUi.MUTED));
+            itemView.addView(WorkbenchUi.text(context, detail, 12, TransferActionMenu.MUTED));
             itemView.setOnClickListener(v -> actions.send(item.id, null, false));
             itemView.setOnLongClickListener(v -> { actions.send(item.id, v, false); return true; });
             row.addView(itemView, new LayoutParams(0, -2, 1));
-            View remove = WorkbenchUi.iconButton(context, WorkbenchIcon.Kind.TRASH, "移除 " + item.title);
+            android.widget.ImageView remove = WorkbenchUi.iconButton(context, WorkbenchIcon.Kind.TRASH, "移除 " + item.title);
+            remove.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.TRASH, TransferActionMenu.MUTED));
             remove.setOnClickListener(v -> { actions.remove(item.id); refresh(); });
             row.addView(remove, new LayoutParams(dp(46), dp(46)));
             LayoutParams lp = new LayoutParams(-1, -2);

@@ -34,6 +34,12 @@ import java.util.function.Function;
  * Also renders a compact target-window picker when invoked via ShareRelayActivity.
  */
 final class TransferActionMenu {
+    static final int INK = 0xff181c23;
+    static final int MUTED = 0xff575f6c;
+    static final int PAPER = 0xfff3f5f8;
+    static final int TILE = 0xffffffff;
+    static final int MINT = 0xff08775f;
+
     private final StageScene scene;
     private final FrameLayout backdrop;
     private LinearLayout panel;
@@ -42,6 +48,7 @@ final class TransferActionMenu {
     TransferActionMenu(StageScene scene) {
         this.scene = scene;
         this.backdrop = new FrameLayout(scene.getContext());
+        this.backdrop.setBackgroundColor(0x370b1220);
         this.backdrop.setClipChildren(false);
         this.backdrop.setClipToPadding(false);
         this.backdrop.setTranslationZ(dp(120));
@@ -84,7 +91,6 @@ final class TransferActionMenu {
         void onCopyText(String selectedText);
         void onStash(boolean imageSelected, String selectedText);
         void onSystemShare(boolean imageSelected, String selectedText);
-        void onRequestImagePreview(Consumer<Bitmap> onReady);
         void onDismiss();
     }
 
@@ -97,7 +103,7 @@ final class TransferActionMenu {
     void showSelectionBox(float anchorX, float anchorY,
                           String sourceLabel, Drawable sourceIcon,
                           ContentGrabPolicy.GrabResult grab,
-                          Bitmap initialImagePreview,
+                          TransferImagePreview<Bitmap> imagePreview,
                           List<TransferPolicy.DropTarget> targets,
                           Function<TransferPolicy.DropTarget, Drawable> iconProvider,
                           BiConsumer<String, Consumer<Drawable>> asyncIconLoader,
@@ -111,7 +117,6 @@ final class TransferActionMenu {
         // State inside this selection box instance.
         final boolean[] imageMode = {grab.primaryKind == ContentGrabPolicy.PrimaryKind.IMAGE && grab.hasImage()};
         final String[] currentText = {grab.primaryText};
-        final Bitmap[] currentThumb = {initialImagePreview};
 
         // 1. Header
         LinearLayout header = new LinearLayout(ctx);
@@ -128,30 +133,33 @@ final class TransferActionMenu {
         LinearLayout titleCol = new LinearLayout(ctx);
         titleCol.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(ctx);
-        title.setText(sourceLabel == null || sourceLabel.isEmpty() ? "工作台内容抓取" : ("已从 " + sourceLabel + " 抓取"));
-        title.setTextColor(0xFFFFFFFF);
-        title.setTextSize(14.5f);
+        title.setText("选取内容");
+        title.setTextColor(INK);
+        title.setTextSize(18f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(title);
         TextView sub = new TextView(ctx);
-        sub.setText("按住下方内容拖出，或直接点选目标应用");
-        sub.setTextColor(0xB3DDE6F2);
+        sub.setText(TextUtils.isEmpty(sourceLabel) ? "拖到窗口或暂存架" : "来自" + sourceLabel);
+        sub.setTextColor(MUTED);
         sub.setTextSize(12f);
         sub.setSingleLine(true);
         sub.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(sub);
         header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        View closeBtn = WorkbenchUi.iconButton(ctx, WorkbenchIcon.Kind.CLOSE, "关闭选择框");
+        ImageView closeBtn = WorkbenchUi.iconButton(ctx, WorkbenchIcon.Kind.CLOSE, "关闭选择框");
+        closeBtn.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.CLOSE, INK));
+        closeBtn.setBackground(WorkbenchUi.touch(ctx, 0x0f151920, 22));
         closeBtn.setOnClickListener(v -> dismiss(true));
         header.addView(closeBtn, new LinearLayout.LayoutParams(dp(40), dp(40)));
         card.addView(header, new LinearLayout.LayoutParams(-1, -2));
         card.addView(divider(ctx), new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
 
         // 2. Smart Segment & Image Chips (shown when multiple choices exist)
-        List<TextView> chipViews = new ArrayList<>();
+        boolean compact = scene.getHeight() < dp(455);
+        LinearLayout body = WorkbenchUi.column(ctx);
         List<Runnable> chipRestylers = new ArrayList<>();
         boolean showChips = grab.segments.size() > 1 || (grab.hasText() && grab.hasImage());
 
@@ -160,31 +168,30 @@ final class TransferActionMenu {
         previewCard.setOrientation(LinearLayout.VERTICAL);
         previewCard.setPadding(dp(12), dp(10), dp(12), dp(10));
         GradientDrawable previewBg = new GradientDrawable();
-        previewBg.setColor(0x22FFFFFF);
+        previewBg.setColor(TILE);
         previewBg.setCornerRadius(dp(14));
-        previewBg.setStroke(Math.max(1, dp(1)), 0x557AD8FF);
         previewCard.setBackground(previewBg);
 
         LinearLayout previewMeta = new LinearLayout(ctx);
         previewMeta.setOrientation(LinearLayout.HORIZONTAL);
         previewMeta.setGravity(Gravity.CENTER_VERTICAL);
         TextView kindTag = new TextView(ctx);
-        kindTag.setTextColor(0xFF7AD8FF);
+        kindTag.setTextColor(MINT);
         kindTag.setTextSize(12f);
         kindTag.setTypeface(Typeface.DEFAULT_BOLD);
         previewMeta.addView(kindTag, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView dragCue = new TextView(ctx);
-        dragCue.setText("按住拖出 ⠿");
-        dragCue.setTextColor(0xCCE6F1FF);
+        dragCue.setText("按住拖出");
+        dragCue.setTextColor(MUTED);
         dragCue.setTextSize(12f);
         previewMeta.addView(dragCue);
         previewCard.addView(previewMeta, new LinearLayout.LayoutParams(-1, -2));
 
         TextView previewText = new TextView(ctx);
-        previewText.setTextColor(0xFFFFFFFF);
-        previewText.setTextSize(14f);
+        previewText.setTextColor(INK);
+        previewText.setTextSize(16f);
         previewText.setLineSpacing(0f, 1.25f);
-        previewText.setMaxLines(5);
+        previewText.setMaxLines(compact ? 2 : 4);
         previewText.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams ptp = new LinearLayout.LayoutParams(-1, -2);
         ptp.topMargin = dp(6);
@@ -193,40 +200,40 @@ final class TransferActionMenu {
         ImageView previewImage = new ImageView(ctx);
         previewImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
         previewImage.setAdjustViewBounds(true);
-        LinearLayout.LayoutParams pip = new LinearLayout.LayoutParams(-1, dp(112));
+        LinearLayout.LayoutParams pip = new LinearLayout.LayoutParams(-1, dp(compact ? 78 : 148));
         pip.topMargin = dp(8);
         previewCard.addView(previewImage, pip);
 
         // Footer Copy button (hidden in pure image mode)
         TextView copyBtn = buildFooterChip(ctx, "复制", false);
 
+        LinearLayout targetSection = new LinearLayout(ctx);
+        LinearLayout footer = new LinearLayout(ctx);
         Runnable syncPreview = () -> {
+            boolean unavailable = imageMode[0] && imagePreview.failed();
+            previewCard.setEnabled(!unavailable);
+            previewCard.setGravity(unavailable ? Gravity.CENTER_VERTICAL : Gravity.TOP);
+            previewCard.setMinimumHeight(unavailable && showChips ? dp(compact ? 112 : 242) : 0);
+            previewMeta.setVisibility(unavailable ? View.GONE : View.VISIBLE);
+            previewText.setGravity(unavailable ? Gravity.CENTER : Gravity.START);
+            if (unavailable) {
+                WorkbenchIcon icon = new WorkbenchIcon(WorkbenchIcon.Kind.IMAGE, MUTED);
+                icon.setBounds(0, 0, dp(36), dp(36));
+                previewText.setCompoundDrawables(null, icon, null, null);
+                previewText.setCompoundDrawablePadding(dp(12));
+            } else {
+                previewText.setCompoundDrawables(null, null, null, null);
+            }
+            targetSection.setVisibility(unavailable ? View.GONE : View.VISIBLE);
+            footer.setVisibility(unavailable ? View.GONE : View.VISIBLE);
+            Bitmap thumb = imagePreview.thumbnail();
+            previewImage.setImageBitmap(thumb);
             if (imageMode[0]) {
-                kindTag.setText("已选图片区域");
-                previewText.setVisibility(currentThumb[0] == null ? View.VISIBLE : View.GONE);
-                previewText.setText("正在截取高清图片…");
-                previewImage.setVisibility(currentThumb[0] != null ? View.VISIBLE : View.GONE);
-                if (currentThumb[0] != null && !currentThumb[0].isRecycled()) {
-                    previewImage.setImageBitmap(currentThumb[0]);
-                } else {
-                    actions.onRequestImagePreview(bmp -> {
-                        if (!isShowing()) return;
-                        if (bmp == null || bmp.isRecycled()) {
-                            if (imageMode[0]) {
-                                previewText.setVisibility(View.VISIBLE);
-                                previewText.setText("图片区域暂不可截取");
-                                previewImage.setVisibility(View.GONE);
-                            }
-                            return;
-                        }
-                        currentThumb[0] = bmp;
-                        if (imageMode[0]) {
-                            previewText.setVisibility(View.GONE);
-                            previewImage.setVisibility(View.VISIBLE);
-                            previewImage.setImageBitmap(bmp);
-                        }
-                    });
-                }
+                kindTag.setText("图片");
+                previewText.setVisibility(thumb == null ? View.VISIBLE : View.GONE);
+                previewText.setText(unavailable ? "图片未保存\n请关闭后重新长按原图"
+                        : imagePreview.pending() ? "正在准备图片…" : "图片已准备好");
+                previewImage.setVisibility(thumb != null ? View.VISIBLE : View.GONE);
                 copyBtn.setVisibility(View.GONE);
             } else {
                 String txt = currentText[0] == null ? "" : currentText[0];
@@ -247,7 +254,8 @@ final class TransferActionMenu {
             chipScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
             LinearLayout chipRow = new LinearLayout(ctx);
             chipRow.setOrientation(LinearLayout.HORIZONTAL);
-            chipRow.setPadding(dp(12), dp(8), dp(12), dp(2));
+            chipRow.setPadding(dp(4), dp(4), dp(4), dp(4));
+            chipRow.setBackground(WorkbenchUi.shape(ctx, 0x100f1620, 20));
 
             for (ContentGrabPolicy.TextSegment seg : grab.segments) {
                 TextView chip = new TextView(ctx);
@@ -267,12 +275,11 @@ final class TransferActionMenu {
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
                 if (chipRow.getChildCount() > 0) clp.leftMargin = dp(6);
                 chipRow.addView(chip, clp);
-                chipViews.add(chip);
                 chipRestylers.add(restyle);
             }
             if (grab.hasImage()) {
                 TextView imgChip = new TextView(ctx);
-                imgChip.setText("图片区域");
+                imgChip.setText("图片");
                 imgChip.setTextSize(12f);
                 imgChip.setPadding(dp(11), dp(6), dp(11), dp(6));
                 imgChip.setSingleLine(true);
@@ -284,14 +291,15 @@ final class TransferActionMenu {
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
                 if (chipRow.getChildCount() > 0) clp.leftMargin = dp(6);
                 chipRow.addView(imgChip, clp);
-                chipViews.add(imgChip);
                 chipRestylers.add(restyle);
             }
             chipScroll.addView(chipRow, new FrameLayout.LayoutParams(-2, -2));
-            card.addView(chipScroll, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams chips = new LinearLayout.LayoutParams(-1, -2);
+            chips.setMargins(dp(12), dp(8), dp(12), 0);
+            body.addView(chipScroll, chips);
         }
 
-        // Draggable content card: drag past touchSlop OR long-press lifts straight into cross-window DRAGGING!
+        // Draggable content card: motion past touchSlop starts a cross-window drag.
         final int slop = ViewConfiguration.get(ctx).getScaledTouchSlop();
         final float[] dragDown = new float[2];
         final boolean[] dragLifted = {false};
@@ -299,6 +307,7 @@ final class TransferActionMenu {
         previewCard.setOnTouchListener((v, ev) -> {
             int act = ev.getActionMasked();
             if (act == MotionEvent.ACTION_DOWN) {
+                v.getParent().requestDisallowInterceptTouchEvent(true);
                 dragDown[0] = ev.getRawX();
                 dragDown[1] = ev.getRawY();
                 dragLifted[0] = false;
@@ -323,18 +332,16 @@ final class TransferActionMenu {
         previewWrap.setOrientation(LinearLayout.VERTICAL);
         previewWrap.setPadding(dp(12), dp(8), dp(12), dp(8));
         previewWrap.addView(previewCard, new LinearLayout.LayoutParams(-1, -2));
-        card.addView(previewWrap, new LinearLayout.LayoutParams(-1, -2));
+        body.addView(previewWrap, new LinearLayout.LayoutParams(-1, -2));
 
-        // 3. Quick Target Apps Strip (one-tap delivery to any open window!)
-        card.addView(divider(ctx), new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
-        LinearLayout targetSection = new LinearLayout(ctx);
+        // Quick target strip stays in the scrollable body on short landscape screens.
         targetSection.setOrientation(LinearLayout.VERTICAL);
         targetSection.setPadding(dp(12), dp(8), dp(12), dp(8));
         TextView targetHeading = new TextView(ctx);
-        targetHeading.setText(targets != null && !targets.isEmpty() ? "发送到其他窗口" : "暂未打开其他目标窗口");
-        targetHeading.setTextColor(0xB3DDE6F2);
+        targetHeading.setText(targets != null && !targets.isEmpty() ? "发送到" : "暂未打开其他目标窗口");
+        targetHeading.setTextColor(MUTED);
         targetHeading.setTextSize(12f);
-        targetSection.addView(targetHeading);
+        if (!compact) targetSection.addView(targetHeading);
 
         if (targets != null && !targets.isEmpty()) {
             HorizontalScrollView appScroll = new HorizontalScrollView(ctx);
@@ -349,7 +356,7 @@ final class TransferActionMenu {
                 tile.setGravity(Gravity.CENTER_HORIZONTAL);
                 tile.setPadding(dp(8), dp(6), dp(8), dp(6));
                 GradientDrawable tileBg = new GradientDrawable();
-                tileBg.setColor(0x18FFFFFF);
+                tileBg.setColor(TILE);
                 tileBg.setCornerRadius(dp(12));
                 tile.setBackground(tileBg);
 
@@ -359,7 +366,7 @@ final class TransferActionMenu {
                     iv.setImageDrawable(icon);
                 } else {
                     GradientDrawable placeholder = new GradientDrawable();
-                    placeholder.setColor(0x28FFFFFF);
+                    placeholder.setColor(0x14233443);
                     placeholder.setShape(GradientDrawable.OVAL);
                     iv.setBackground(placeholder);
                     if (asyncIconLoader != null && t.packageName != null && !t.packageName.isEmpty()) {
@@ -375,7 +382,7 @@ final class TransferActionMenu {
 
                 TextView name = new TextView(ctx);
                 name.setText(t.label);
-                name.setTextColor(0xFFFFFFFF);
+                name.setTextColor(INK);
                 name.setTextSize(12f);
                 name.setSingleLine(true);
                 name.setEllipsize(TextUtils.TruncateAt.END);
@@ -394,17 +401,20 @@ final class TransferActionMenu {
         } else {
             TextView emptyHint = new TextView(ctx);
             emptyHint.setText("在工作台打开第二个应用即可直接拖放；现在可先点下方「暂存」或「系统分享」");
-            emptyHint.setTextColor(0x8CDCE4F0);
+            emptyHint.setTextColor(MUTED);
             emptyHint.setTextSize(12f);
             LinearLayout.LayoutParams ehp = new LinearLayout.LayoutParams(-1, -2);
             ehp.topMargin = dp(4);
             targetSection.addView(emptyHint, ehp);
         }
-        card.addView(targetSection, new LinearLayout.LayoutParams(-1, -2));
+        body.addView(targetSection, new LinearLayout.LayoutParams(-1, -2));
+        ScrollView selectionScroll = new ScrollView(ctx);
+        selectionScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        selectionScroll.addView(body);
+        card.addView(selectionScroll, new LinearLayout.LayoutParams(-1, -2, 1));
 
         // 4. Bottom Action Row: Copy / Stash / System Share
         card.addView(divider(ctx), new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
-        LinearLayout footer = new LinearLayout(ctx);
         footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setPadding(dp(10), dp(8), dp(10), dp(10));
 
@@ -412,63 +422,52 @@ final class TransferActionMenu {
             dismiss(false);
             actions.onCopyText(currentText[0]);
         });
-        TextView stashBtn = buildFooterChip(ctx, "暂存", false);
+        TextView stashBtn = buildFooterChip(ctx, "暂存", true);
         stashBtn.setOnClickListener(v -> {
             dismiss(false);
             actions.onStash(imageMode[0], currentText[0]);
         });
-        TextView shareBtn = buildFooterChip(ctx, "系统分享", true);
+        TextView shareBtn = buildFooterChip(ctx, "分享", false);
         shareBtn.setOnClickListener(v -> {
             dismiss(false);
             actions.onSystemShare(imageMode[0], currentText[0]);
         });
 
-        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, dp(44), 1f);
         b1.rightMargin = dp(6);
         footer.addView(copyBtn, b1);
-        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, dp(44), 1f);
         b2.rightMargin = dp(6);
         footer.addView(stashBtn, b2);
-        footer.addView(shareBtn, new LinearLayout.LayoutParams(0, dp(38), 1.15f));
+        footer.addView(shareBtn, new LinearLayout.LayoutParams(0, dp(44), 1.15f));
         card.addView(footer, new LinearLayout.LayoutParams(-1, -2));
 
+        // Reserve room for the asynchronous photo without enlarging text-only menus.
+        if (grab.hasImage()) {
+            if (showChips || !imagePreview.failed()) card.setMinimumHeight(dp(400));
+            imagePreview.observe(() -> {
+                if (panel == card) syncPreview.run();
+            });
+        }
         syncPreview.run();
-        presentCard(card, anchorX, anchorY, false, dp(336));
+        presentCard(card, anchorX, anchorY, true, dp(378));
     }
 
     private void styleChip(TextView chip, boolean active) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(14));
-        if (active) {
-            bg.setColor(0xFF42B8FF);
-            chip.setTextColor(0xFF0A141E);
-            chip.setTypeface(Typeface.DEFAULT_BOLD);
-        } else {
-            bg.setColor(0x1EFFFFFF);
-            bg.setStroke(Math.max(1, dp(1)), 0x33FFFFFF);
-            chip.setTextColor(0xE6EEF5FF);
-            chip.setTypeface(Typeface.DEFAULT);
-        }
-        chip.setBackground(bg);
+        chip.setSelected(active);
+        chip.setBackground(WorkbenchUi.touch(chip.getContext(), active ? TILE : 0, 16));
+        chip.setTextColor(active ? INK : MUTED);
+        chip.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        chip.setMinimumHeight(dp(34));
+        chip.setGravity(Gravity.CENTER);
     }
 
     private TextView buildFooterChip(Context ctx, String label, boolean accent) {
-        TextView tv = new TextView(ctx);
-        tv.setText(label);
-        tv.setTextSize(13f);
-        tv.setGravity(Gravity.CENTER);
-        tv.setTypeface(accent ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(11));
-        if (accent) {
-            bg.setColor(0xFF42B8FF);
-            tv.setTextColor(0xFF0A141E);
-        } else {
-            bg.setColor(0x1EFFFFFF);
-            tv.setTextColor(0xFFFFFFFF);
-        }
-        tv.setBackground(bg);
-        return tv;
+        TextView button = WorkbenchUi.text(ctx, label, 14, accent ? TILE : INK);
+        button.setGravity(Gravity.CENTER);
+        button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        button.setBackground(WorkbenchUi.touch(ctx, accent ? INK : TILE, 16));
+        return button;
     }
 
     /** Shows the Preference B drop action menu anchored near (anchorX, anchorY). */
@@ -504,7 +503,7 @@ final class TransferActionMenu {
         titleBox.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(ctx);
         title.setText(ctx.getString(R.string.transfer_send_to, target.label));
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(INK);
         title.setTextSize(14f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setSingleLine(true);
@@ -514,8 +513,8 @@ final class TransferActionMenu {
         if (payload != null && !payload.summary.isEmpty()) {
             TextView sub = new TextView(ctx);
             sub.setText(payload.summary);
-            sub.setTextColor(0x99DDE6F2);
-            sub.setTextSize(11.5f);
+            sub.setTextColor(MUTED);
+            sub.setTextSize(12f);
             sub.setSingleLine(true);
             sub.setEllipsize(TextUtils.TruncateAt.END);
             titleBox.addView(sub);
@@ -553,7 +552,7 @@ final class TransferActionMenu {
         card.addView(divider(ctx), new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
         TextView cancel = new TextView(ctx);
         cancel.setText("取消");
-        cancel.setTextColor(0xB3DCE4F0);
+        cancel.setTextColor(MUTED);
         cancel.setTextSize(13f);
         cancel.setGravity(Gravity.CENTER);
         cancel.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -594,14 +593,14 @@ final class TransferActionMenu {
         titleBox.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(ctx);
         title.setText("选择目标窗口");
-        title.setTextColor(0xFFFFFFFF);
+        title.setTextColor(INK);
         title.setTextSize(15f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         titleBox.addView(title);
         if (payload != null && !payload.summary.isEmpty()) {
             TextView sub = new TextView(ctx);
             sub.setText(payload.summary);
-            sub.setTextColor(0x99DDE6F2);
+            sub.setTextColor(MUTED);
             sub.setTextSize(12f);
             sub.setSingleLine(true);
             sub.setEllipsize(TextUtils.TruncateAt.END);
@@ -642,7 +641,7 @@ final class TransferActionMenu {
         card.addView(divider(ctx), new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
         TextView cancel = new TextView(ctx);
         cancel.setText("取消");
-        cancel.setTextColor(0xB3DCE4F0);
+        cancel.setTextColor(MUTED);
         cancel.setTextSize(13f);
         cancel.setGravity(Gravity.CENTER);
         cancel.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -656,11 +655,13 @@ final class TransferActionMenu {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFA161B24);
-        bg.setCornerRadius(dp(18));
+        bg.setColor(PAPER);
+        bg.setCornerRadius(dp(26));
         bg.setStroke(Math.max(1, dp(1)), 0x44FFFFFF);
         card.setBackground(bg);
-        card.setElevation(dp(16));
+        card.setElevation(dp(15));
+        card.setPadding(dp(4), dp(3), dp(4), dp(4));
+        card.setClipToOutline(true);
         card.setClickable(true);
         return card;
     }
@@ -673,7 +674,7 @@ final class TransferActionMenu {
         row.setMinimumHeight(dp(46));
 
         GradientDrawable rowBg = new GradientDrawable();
-        rowBg.setColor(0x18FFFFFF);
+        rowBg.setColor(TILE);
         rowBg.setCornerRadius(dp(12));
         row.setBackground(rowBg);
 
@@ -684,11 +685,9 @@ final class TransferActionMenu {
             ip.rightMargin = dp(10);
             row.addView(iv, ip);
         } else {
-            TextView glyph = new TextView(ctx);
-            glyph.setText(option.kind == TransferPolicy.ActionOption.Kind.PASTE_TEXT ? "⎘" : "↗");
-            glyph.setTextColor(0xFF6CD0FF);
-            glyph.setTextSize(16f);
-            glyph.setGravity(Gravity.CENTER);
+            ImageView glyph = WorkbenchUi.icon(ctx,
+                    option.kind == TransferPolicy.ActionOption.Kind.PASTE_TEXT
+                            ? WorkbenchIcon.Kind.PASTE : WorkbenchIcon.Kind.SHARE, MINT);
             LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(dp(24), dp(24));
             gp.rightMargin = dp(10);
             row.addView(glyph, gp);
@@ -698,7 +697,7 @@ final class TransferActionMenu {
         textCol.setOrientation(LinearLayout.VERTICAL);
         TextView label = new TextView(ctx);
         label.setText(option.label);
-        label.setTextColor(0xFFFFFFFF);
+        label.setTextColor(INK);
         label.setTextSize(14f);
         label.setSingleLine(true);
         label.setEllipsize(TextUtils.TruncateAt.END);
@@ -707,8 +706,8 @@ final class TransferActionMenu {
         if (!option.subtitle.isEmpty()) {
             TextView sub = new TextView(ctx);
             sub.setText(option.subtitle);
-            sub.setTextColor(0x8CDCE4F0);
-            sub.setTextSize(11f);
+            sub.setTextColor(MUTED);
+            sub.setTextSize(12f);
             sub.setSingleLine(true);
             sub.setEllipsize(TextUtils.TruncateAt.END);
             textCol.addView(sub);
@@ -731,7 +730,7 @@ final class TransferActionMenu {
         row.setMinimumHeight(dp(48));
 
         GradientDrawable rowBg = new GradientDrawable();
-        rowBg.setColor(0x18FFFFFF);
+        rowBg.setColor(TILE);
         rowBg.setCornerRadius(dp(12));
         row.setBackground(rowBg);
 
@@ -746,7 +745,7 @@ final class TransferActionMenu {
         textCol.setOrientation(LinearLayout.VERTICAL);
         TextView label = new TextView(ctx);
         label.setText(labelText);
-        label.setTextColor(0xFFFFFFFF);
+        label.setTextColor(INK);
         label.setTextSize(14f);
         label.setSingleLine(true);
         label.setEllipsize(TextUtils.TruncateAt.END);
@@ -754,8 +753,8 @@ final class TransferActionMenu {
 
         TextView hint = new TextView(ctx);
         hint.setText(hintText);
-        hint.setTextColor(0x8CDCE4F0);
-        hint.setTextSize(11f);
+        hint.setTextColor(MUTED);
+        hint.setTextSize(12f);
         hint.setSingleLine(true);
         hint.setEllipsize(TextUtils.TruncateAt.END);
         textCol.addView(hint);
@@ -772,7 +771,7 @@ final class TransferActionMenu {
 
     private View divider(Context ctx) {
         View line = new View(ctx);
-        line.setBackgroundColor(0x24FFFFFF);
+        line.setBackgroundColor(0x1417212b);
         return line;
     }
 
@@ -785,8 +784,8 @@ final class TransferActionMenu {
     private void presentCard(LinearLayout card, float anchorX, float anchorY, boolean centered, int preferredWidthPx) {
         int sceneW = Math.max(1, scene.getWidth());
         int sceneH = Math.max(1, scene.getHeight());
-        int cardW = Math.min(preferredWidthPx, Math.max(dp(220), sceneW - dp(32)));
-        int maxH = Math.max(dp(180), Math.round(sceneH * 0.72f));
+        int cardW = Math.min(preferredWidthPx, Math.max(1, sceneW - dp(24)));
+        int maxH = Math.max(1, Math.min(sceneH - dp(24), dp(590)));
 
         card.measure(
                 View.MeasureSpec.makeMeasureSpec(cardW, View.MeasureSpec.EXACTLY),
@@ -821,11 +820,13 @@ final class TransferActionMenu {
         backdrop.bringToFront();
 
         card.setAlpha(0f);
-        card.setScaleX(0.94f);
-        card.setScaleY(0.94f);
+        card.setPivotX(Math.max(0, Math.min(cardW, anchorX - left)));
+        card.setPivotY(Math.max(0, Math.min(measuredH, anchorY - top)));
+        card.setScaleX(.87f);
+        card.setScaleY(.87f);
         card.animate()
                 .alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(140L)
+                .setDuration(205L)
                 .setInterpolator(new DecelerateInterpolator())
                 .start();
     }
