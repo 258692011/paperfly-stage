@@ -29,6 +29,10 @@ import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.util.HashSet;
+import java.util.Set;
+import java.util.function.IntFunction;
+import java.util.List;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Locale;
@@ -53,6 +57,8 @@ final class DesktopTaskbar extends FrameLayout {
         void onAdd();
         void onArrange();
         void onSelectTask(String id);
+        void onTaskMenu(String id, StageDock.Item shortcut, View anchor);
+        void onShortcut(StageDock.Item shortcut);
         void onShowDesktop();
         void onTray();
     }
@@ -67,6 +73,8 @@ final class DesktopTaskbar extends FrameLayout {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final Date clockSample = new Date();
+    private final Map<String, TaskSlot> shortcuts = new HashMap<>();
+    private final Map<String, Integer> pinnedPositions = new HashMap<>();
     private TaskSlot active;
     private boolean revealPending;
     private boolean receiverRegistered;
@@ -241,7 +249,7 @@ final class DesktopTaskbar extends FrameLayout {
         if (task == null) {
             task = new TaskSlot(id);
             tasks.put(id, task);
-            row.addView(task, marginParams(dp(SLOT_W_DP), dp(SLOT_H_DP), dp(2)));
+            row.addView(task, Math.min(row.getChildCount(), pinnedPositions.getOrDefault(id, Integer.MAX_VALUE)), marginParams(dp(SLOT_W_DP), dp(SLOT_H_DP), dp(2)));
             separator.setVisibility(VISIBLE);
         }
         task.bind(title, icon, focused, minimized);
@@ -254,18 +262,62 @@ final class DesktopTaskbar extends FrameLayout {
         }
     }
 
+    // Closed pins have no running indicator or window identity. Reuse slots across icon loads.
+    void shortcuts(List<StageDock.Item> items, IntFunction<String> windowId) {
+        if (shortcuts.isEmpty() && pinnedPositions.isEmpty()
+                && (items.isEmpty() || items.get(0).section != DockModel.PINNED)) return;
+        pinnedPositions.clear();
+        Set<String> keep = new HashSet<>();
+        int index = 0;
+        for (StageDock.Item item : items) {
+            if (item.section != DockModel.PINNED || item.isFolder()) continue;
+            TaskSlot slot;
+            if (item.running) {
+                String id = windowId.apply(item.id);
+                if (id == null) continue;
+                pinnedPositions.put(id, index);
+                slot = tasks.get(id);
+            } else {
+                keep.add(item.key);
+                slot = shortcuts.get(item.key);
+                if (slot == null) {
+                    slot = new TaskSlot(null);
+                    shortcuts.put(item.key, slot);
+                }
+                slot.shortcut = item;
+                slot.bind(item.name, item.icon, false, false);
+            }
+            if (slot != null && row.indexOfChild(slot) != index) {
+                row.removeView(slot);
+                row.addView(slot, Math.min(index, row.getChildCount()),
+                        marginParams(dp(SLOT_W_DP), dp(SLOT_H_DP), dp(2)));
+            }
+            index++;
+        }
+        shortcuts.entrySet().removeIf(entry -> {
+            if (keep.contains(entry.getKey())) return false;
+            row.removeView(entry.getValue());
+            return true;
+        });
+        separator.setVisibility(row.getChildCount() == 0 ? GONE : VISIBLE);
+    }
+
+    static boolean isTaskAnchor(View anchor) { return anchor instanceof TaskSlot; }
+
     void remove(String id) {
         TaskSlot task = tasks.remove(id);
         if (task == null) return;
         if (task == active) active = null;
         row.removeView(task);
-        if (tasks.isEmpty()) separator.setVisibility(GONE);
+        if (row.getChildCount() == 0) separator.setVisibility(GONE);
     }
 
     void reset() {
         active = null;
         revealPending = false;
         tasks.clear();
+        shortcuts.clear();
+        pinnedPositions.clear();
         row.removeAllViews();
         separator.setVisibility(GONE);
         scroll.scrollTo(0, 0);
@@ -317,8 +369,8 @@ final class DesktopTaskbar extends FrameLayout {
         int centerMax = Math.max(0, fullBudget);
 
         // Keep centerZone truly centered when space permits; yield cleanly if many apps are open.
-        int fixedControlsW = dp(40 + 2 * ACTION_W_DP + 6) + (tasks.isEmpty() ? 0 : dp(9));
-        int desiredIconsW = tasks.size() * dp(SLOT_W_DP + 4);
+        int fixedControlsW = dp(40 + 2 * ACTION_W_DP + 6) + (row.getChildCount() == 0 ? 0 : dp(9));
+        int desiredIconsW = row.getChildCount() * dp(SLOT_W_DP + 4);
         int desiredCenterW = fixedControlsW + desiredIconsW;
         int centerBudget = desiredCenterW <= centeredBudget ? Math.max(0, centeredBudget) : centerMax;
 
@@ -539,6 +591,7 @@ final class DesktopTaskbar extends FrameLayout {
     /** Centered icon-only Win11 task slot with focused pill, running dot, and minimized dimming. */
     private final class TaskSlot extends View {
         private final String id;
+        private StageDock.Item shortcut;
         private Drawable source, icon;
         private String title = "";
         private boolean focused, minimized;
@@ -548,7 +601,17 @@ final class DesktopTaskbar extends FrameLayout {
             this.id = id;
             setBackground(WorkbenchUi.touch(getContext(), 0, 7));
             setFocusable(true);
-            setOnClickListener(v -> actions.onSelectTask(this.id));
+            setOnClickListener(v -> {
+                if (shortcut == null) actions.onSelectTask(this.id);
+                else actions.onShortcut(shortcut);
+            });
+            setOnLongClickListener(v -> showActions());
+            setOnContextClickListener(v -> showActions());
+        }
+
+        private boolean showActions() {
+            actions.onTaskMenu(id, shortcut, this);
+            return true;
         }
 
         void bind(String label, Drawable drawable, boolean isFocused, boolean isMinimized) {
@@ -568,7 +631,7 @@ final class DesktopTaskbar extends FrameLayout {
             setSelected(isFocused);
             String desc = safeLabel + (isMinimized ? "，已最小化，点按恢复"
                     : isFocused ? "，当前窗口，点按最小化" : "，点按置顶");
-            setContentDescription(desc);
+            setContentDescription((shortcut == null ? desc : safeLabel + "，已固定，点按打开") + "，长按管理");
             setTooltipText(safeLabel);
             invalidate();
         }
@@ -596,6 +659,7 @@ final class DesktopTaskbar extends FrameLayout {
                 icon.draw(canvas);
             }
 
+            if (shortcut != null) return;
             float cx = w * .5f;
             float indY = h - dp(3.5f);
             float indH = dp(2.4f);

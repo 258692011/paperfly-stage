@@ -136,8 +136,40 @@ public final class DesktopSessionTest {
         desk.drag(830, 420);
         assertEquals(DesktopSession.Snap.NONE, desk.preview());
         desk.commit(830, 420);
-        assertTrue(a.left >= 0 && a.left + a.width <= 800);
-        assertTrue(a.top >= desk.titleHeight() && a.top + a.height <= 600 - DesktopSession.TASKBAR_DP * 2.5f);
+        assertTrue(a.left + a.width > 800 && a.left <= 800 - 56 * 2.5f);
+        assertTrue(a.top >= desk.titleHeight() && a.top <= 600 - DesktopSession.TASKBAR_DP * 2.5f);
+    }
+
+    @Test public void compactCascadeKeepsCaptionControlsOnScreen() {
+        Window fourth = desk.add("d");
+        desk.viewport(320, 480, 1);
+        assertTrue(fourth.left + fourth.width <= 320);
+        desk.begin(fourth, false, fourth.left + 30, fourth.top - 15);
+        desk.commit(270, 220);
+        assertTrue(fourth.left + fourth.width > 320);
+        assertTrue(desk.arrange(false));
+        assertTrue(fourth.left + fourth.width <= 320);
+    }
+
+    @Test public void overflowSurvivesReleaseCancelAndRestoreWithoutResizing() {
+        float width = a.width, height = a.height;
+        desk.begin(a, false, a.left + 320, a.top - 16);
+        desk.commit(50, 680);
+        assertEquals(-270, a.left, 1);
+        assertTrue(a.top + a.height > 844);
+        StageLayout.Bounds moved = a.content();
+        desk.begin(a, false, 50, 680);
+        desk.drag(450, 240);
+        desk.cancel();
+        same(moved, a);
+        desk.toggleMax(a);
+        desk.toggleMax(a);
+        same(moved, a);
+        desk.begin(a, false, 50, 680);
+        desk.commit(440, 100);
+        assertEquals(120, a.left, 1);
+        assertEquals(width, a.width, 0);
+        assertEquals(height, a.height, 0);
     }
 
     @Test public void showDesktopMinimizesVisibleWindowsAndRestoresOnlyThatSet() {
