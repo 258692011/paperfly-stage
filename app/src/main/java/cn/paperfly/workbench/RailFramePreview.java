@@ -59,6 +59,15 @@ final class RailFramePreview extends View {
     }
 
     private OpenCanvasResizePreview canvasPreview;
+    private boolean fillPane;
+
+    // The retained preview may predate a pin or its removal. Fill the new pane until
+    // the first live frame arrives without stretching it or waking the side app.
+    void fillOneStepPane(boolean value) {
+        if (fillPane == value) return;
+        fillPane = value;
+        invalidate();
+    }
 
     // A resumed side card can have a different aspect from its old rail frame.
     // Until the resume gate releases it, do not expose a second app behind it.
@@ -235,6 +244,11 @@ final class RailFramePreview extends View {
         if (canvasPreview != null) {
             canvasPreview.setBounds(0, 0, getWidth(), getHeight());
             canvasPreview.draw(canvas);
+            return;
+        }
+        if (fillPane) {
+            destination.set(0, 0, getWidth(), getHeight());
+            drawInto(canvas, null, destination);
             return;
         }
         float scale = Math.min((float) getWidth() / contentWidth, (float) getHeight() / contentHeight);

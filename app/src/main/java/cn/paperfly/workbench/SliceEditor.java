@@ -55,7 +55,7 @@ final class SliceEditor extends Dialog {
     private CropRegion region;
 
     SliceEditor(Activity activity, View scene, Host host, int width, int height, CropRegion region,
-                SurfaceTexture source, ExecutorService worker) {
+                SurfaceTexture source, ExecutorService worker, boolean video) {
         super(activity, R.style.WorkbenchDialogTheme);
         this.scene = scene;
         this.host = host;
@@ -70,12 +70,13 @@ final class SliceEditor extends Dialog {
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         window.setWindowAnimations(0);
         LinearLayout container = WorkbenchUi.column(getContext());
-        container.setAccessibilityPaneTitle("自由拼装");
+        String label = video ? "框选视频画面" : "自由拼装";
+        container.setAccessibilityPaneTitle(label);
         area = new Area();
         LinearLayout bar = row();
         container.addView(bar);
         button(bar, "取消", this::dismiss);
-        TextView title = WorkbenchUi.text(getContext(), "自由拼装", 16, WorkbenchUi.INK);
+        TextView title = WorkbenchUi.text(getContext(), label, 16, WorkbenchUi.INK);
         title.setGravity(Gravity.CENTER);
         bar.addView(title, new LinearLayout.LayoutParams(0, dp(44), 2f));
         TextView done = button(bar, "完成", () -> {
@@ -98,6 +99,10 @@ final class SliceEditor extends Dialog {
             int index = i;
             ratios[i] = button(tools, labels[i], () -> chooseRatio(index, values[index]));
         }
+        if (video) button(tools, "整窗", () -> {
+            this.region = OneStepVideo.FULL;
+            chooseRatio(0, 0f);
+        });
         magnet = button(tools, "吸附", this::toggleSnap);
         active(magnet, true);
         active(ratios[0], true);

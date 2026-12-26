@@ -64,6 +64,13 @@ final class OneStepModeController implements StageModeController {
         boolean fullscreen();
         boolean isRailActive();
         int openCardCount();
+        OneStepVideo video();
+        boolean videoIsPrimary();
+        void onPinVideo();
+        void onEditVideo();
+        void onRestoreVideo();
+        void onVideoLayout(boolean commit);
+        void onVideoPreviewCancelled();
         int transferShelfCount();
         List<RunningApp> runningApps();
         List<String> priorityComponents();
@@ -87,6 +94,8 @@ final class OneStepModeController implements StageModeController {
     private final Activity activity;
     private final AppCatalog catalog;
     private final OneStepHeaderView headerView;
+    private OneStepVideoBar videoBar;
+    private TextView addBelowVideo;
     private final OneStepEmptySlotsView emptySlotsView;
     private final OneStepEmptySlotsView edgeHandleOverlay;
     private final OneStepSideBadgesView sideBadgesView;
@@ -180,6 +189,11 @@ final class OneStepModeController implements StageModeController {
                 host.onChromeInteraction();
             }
 
+            @Override public void onVideoPin() {
+                host.onPinVideo();
+                host.onChromeInteraction();
+            }
+
             @Override public void onToggleExpand() {
                 animateOpenProgress(openProgress >= 0.5f ? 0f : 1f);
                 host.onChromeInteraction();
@@ -234,6 +248,7 @@ final class OneStepModeController implements StageModeController {
 
     @Override public void onExit() {
         active = false;
+        hideVideoControls();
         detachCatalogObserver();
         cancelOpenAnimator();
         cornerGesture.cancel();
@@ -257,6 +272,7 @@ final class OneStepModeController implements StageModeController {
     }
 
     void onPause() {
+        cancelVideoDrag();
         cornerGesture.cancel();
         emptySlotDown = -1;
         edgeHandleDown = false;
@@ -270,6 +286,7 @@ final class OneStepModeController implements StageModeController {
 
     void release() {
         active = false;
+        hideVideoControls();
         detachCatalogObserver();
         cancelOpenAnimator();
         cornerGesture.cancel();
@@ -388,10 +405,94 @@ final class OneStepModeController implements StageModeController {
         return hb.width() > 0f && sx >= hb.left && sx <= hb.right && sy >= hb.top && sy <= hb.bottom;
     }
 
+    private int filledSideCount() {
+        return Math.max(0, host.openCardCount() - 1
+                - (host.video().active() && !host.videoIsPrimary() ? 1 : 0));
+    }
+
+    void showVideoDrop(boolean show) {
+        headerView.showVideoDrop(show);
+    }
+
+    void cancelVideoDrag() {
+        showVideoDrop(false);
+        if (videoBar != null) videoBar.cancelDrag();
+    }
+
+    private void hideVideoControls() {
+        cancelVideoDrag();
+        if (videoBar != null) videoBar.setVisibility(View.GONE);
+        if (addBelowVideo != null) addBelowVideo.setVisibility(View.GONE);
+    }
+
+    void videoChanged() {
+        cachedLayout = null;
+        if (active) applyChromeLayout();
+    }
+
+    private void updateVideo(OneStepLayout l) {
+        OneStepVideo video = host.video();
+        headerView.showVideoButton(!video.active());
+        if (!video.active()) {
+            hideVideoControls();
+            return;
+        }
+        if (videoBar == null) {
+            videoBar = new OneStepVideoBar(activity, new OneStepVideoBar.Listener() {
+                public void edit() { host.onEditVideo(); }
+                public void restore() { host.onRestoreVideo(); }
+                public void toggleHeight() { resize(layout().toggledVideoRatio(), true); }
+                public void cancelPreview() {
+                    if (!video.cancelPreview()) return;
+                    cachedLayout = null;
+                    if (!active || !video.active()) return;
+                    updateContent(layout());
+                    host.onVideoPreviewCancelled();
+                }
+                public void resize(float ratio, boolean commit) {
+                    if (!active || !video.active()) return;
+                    OneStepLayout previous = layout();
+                    int next = previous.videoHeight(ratio);
+                    if (commit || next != previous.videoBounds(1f).height()) {
+                        if (commit) video.resize((float) next / Math.max(1, host.scene().getWidth()));
+                        else video.preview(ratio);
+                        cachedLayout = null;
+                        if (!commit) updateContent(layout());
+                        host.onVideoLayout(commit);
+                    }
+                }
+            });
+            videoBar.style(theme);
+            videoBar.setTranslationZ(dp(47));
+            host.scene().addView(videoBar, new FrameLayout.LayoutParams(-1, dp(OneStepVideo.BAR_DP)));
+            addBelowVideo = WorkbenchUi.text(activity, "＋  添加下方应用", 15, 0xffefefef);
+            addBelowVideo.setGravity(Gravity.CENTER);
+            addBelowVideo.setOnClickListener(v -> host.onAddApp());
+            addBelowVideo.setTranslationZ(dp(3));
+            host.scene().addView(addBelowVideo, new FrameLayout.LayoutParams(dp(156), dp(48)));
+        }
+        videoBar.setVisibility(View.VISIBLE);
+        videoBar.place(l.videoBounds(openProgress));
+        boolean empty = host.videoIsPrimary();
+        addBelowVideo.setVisibility(empty ? View.VISIBLE : View.GONE);
+        if (empty) {
+            StageLayout.Bounds area = l.primaryBounds(openProgress);
+            addBelowVideo.setTranslationX(area.left + (area.width() - dp(156)) / 2f);
+            addBelowVideo.setTranslationY(area.top + (area.height() - dp(48)) / 2f);
+        }
+    }
+
+    private void updateContent(OneStepLayout l) {
+        int filled = filledSideCount();
+        emptySlotsView.update(l, filled, openProgress);
+        edgeHandleOverlay.update(l, filled, openProgress);
+        updateVideo(l);
+    }
+
     private int emptySlotAt(MotionEvent event) {
         OneStepLayout l = layout();
         int maxSlots = l.sideSlotCount();
-        int filled = Math.max(0, host.openCardCount() - 1);
+        int filled = filledSideCount();
         if (filled >= maxSlots || openProgress <= 0.85f || !chromeInteractive) return -1;
         host.scene().getLocationOnScreen(sceneLoc);
         float sx = event.getRawX() - sceneLoc[0];
@@ -412,13 +513,13 @@ final class OneStepModeController implements StageModeController {
         boolean fullscreen = host.fullscreen();
         boolean sideLeft = host.sideLeft();
         if (cachedLayout == null || !cachedLayout.matches(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f)) {
-            cachedLayout = new OneStepLayout(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f);
+            cachedLayout = new OneStepLayout(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f, host.video().heightRatio());
         }
         return cachedLayout;
     }
 
     OneStepLayout canvasLayout(int width, int height, float density, boolean fullscreen) {
-        return new OneStepLayout(width, height, density, fullscreen, host.sideLeft(), preferredSideSlots, 0f);
+        return new OneStepLayout(width, height, density, fullscreen, host.sideLeft(), preferredSideSlots, 0f, host.video().canvasRatio());
     }
 
     StageLayout.Bounds presentedPrimaryBounds() {
@@ -454,9 +555,7 @@ final class OneStepModeController implements StageModeController {
         headerView.applyLayout(l);
         headerView.applyOpenProgress(l, openProgress);
         headerView.setShelfCount(host.transferShelfCount());
-        int filledSide = Math.max(0, host.openCardCount() - 1);
-        emptySlotsView.update(l, filledSide, openProgress);
-        edgeHandleOverlay.update(l, filledSide, openProgress);
+        updateContent(l);
         host.syncGestureExclusions();
     }
 
@@ -465,10 +564,7 @@ final class OneStepModeController implements StageModeController {
         headerView.setShelfCount(host.transferShelfCount());
         rebuildHeaderApps();
         if (host.scene().getWidth() > 0 && host.scene().getHeight() > 0) {
-            int filledSide = Math.max(0, host.openCardCount() - 1);
-            OneStepLayout l = layout();
-            emptySlotsView.update(l, filledSide, openProgress);
-            edgeHandleOverlay.update(l, filledSide, openProgress);
+            updateContent(layout());
         }
     }
 
@@ -760,6 +856,7 @@ final class OneStepModeController implements StageModeController {
         if (this.theme == resolved) return;
         this.theme = resolved;
         headerView.setTheme(resolved);
+        if (videoBar != null) videoBar.style(resolved);
         emptySlotsView.setTheme(resolved);
         edgeHandleOverlay.setTheme(resolved);
         sideBadgesView.setTheme(resolved);
@@ -859,9 +956,7 @@ final class OneStepModeController implements StageModeController {
         if (active) {
             OneStepLayout l = layout();
             headerView.applyOpenProgress(l, openProgress);
-            int filledSide = Math.max(0, host.openCardCount() - 1);
-            emptySlotsView.update(l, filledSide, openProgress);
-            edgeHandleOverlay.update(l, filledSide, openProgress);
+            updateContent(l);
             if (wasCollapsed != nowCollapsed) host.syncGestureExclusions();
             host.onOpenProgressChanged(animatePrimary);
         }

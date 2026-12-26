@@ -20,7 +20,7 @@ pure_java = {
     'StageChromePolicy.java', 'StageSettingsSpec.java', 'WindowActionSpec.java', 'DividerActionSpec.java',
     'HyperRibbonSession.java', 'HyperQuickNavMath.java', 'ResizeVeilPolicy.java',
     'CardPlacement.java', 'ParallelSession.java', 'ParallelDividerPlan.java', 'OpenCanvasSession.java', 'OpenCanvasPair.java', 'OpenCanvasLayout.java', 'OpenCanvasPinchGesture.java', 'OpenCanvasPeekGesture.java',
-    'OneStepLayout.java', 'OneStepReplacement.java', 'OneStepTrayState.java', 'OneStepSharePolicy.java',
+    'OneStepLayout.java', 'OneStepVideo.java', 'OneStepReplacement.java', 'OneStepTrayState.java', 'OneStepSharePolicy.java',
     'TransferPolicy.java', 'TransferDelivery.java', 'ContentGrabPolicy.java',
     'StageReenterPolicy.java', 'StageRefreshRatePolicy.java', 'SceneDiagnosticsQueue.java', 'PreviewCopy.java', 'ScreenOffPolicy.java', 'PlayerBrightness.java', 'StandaloneWatchPolicy.java',
     'RailLazyLoadPolicy.java', 'CardSession.java', 'PaneLayout.java', 'WindowLoadQueue.java',
