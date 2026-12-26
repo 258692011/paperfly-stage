@@ -210,7 +210,9 @@ final class StageChromePolicy {
         if (cfg.placement.isCorner()) {
             return cfg.placement.label + " · 贴边悬浮";
         }
-        return cfg.effectiveDockedRight() ? "右侧边缘 · 自由贴边" : "左侧边缘 · 自由贴边";
+        String side = cfg.effectiveDockedRight() ? "右侧边缘" : "左侧边缘";
+        return side + (cfg.placement == FloatingHubConfig.Placement.FREE_EDGE
+                ? " · 长按可拖动" : " · 自由贴边");
     }
 
     /**

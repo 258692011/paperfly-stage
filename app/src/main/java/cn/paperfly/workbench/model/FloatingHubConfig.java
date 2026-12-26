@@ -303,6 +303,16 @@ public final class FloatingHubConfig {
         return new FloatingHubConfig(next, idleStyle, dockedRight, verticalFraction, quickSwitchModes, switchModeBehavior, placement);
     }
 
+    /** Change a single visible slot without dropping or reordering its neighbors. */
+    public FloatingHubConfig replaceAction(Action previous, Action replacement) {
+        if (previous == null || previous == Action.MENU || replacement == null
+                || !contains(previous) || contains(replacement)) return this;
+        // Legacy horizontal bars can have MENU in any slot. Pinning it is a presentation rule.
+        List<Action> next = new ArrayList<>(actions);
+        next.set(next.indexOf(previous), replacement);
+        return withActions(next);
+    }
+
     public FloatingHubConfig withActions(List<Action> next) {
         return new FloatingHubConfig(next, idleStyle, dockedRight, verticalFraction, quickSwitchModes, switchModeBehavior, placement);
     }

@@ -22,6 +22,7 @@ final class WorkbenchDialog extends Dialog {
     private View anchor;
     private boolean centerAnchor,centerBelowAnchor;
     private Runnable onBack;
+    private Runnable inlineBack;
     private HostModalSurface hostSurface;
     private boolean previewPeeking;
     private final java.util.List<View> peekDimmedViews=new java.util.ArrayList<>();
@@ -123,6 +124,12 @@ final class WorkbenchDialog extends Dialog {
         if(bottomScrollFade.getVisibility()!=target)bottomScrollFade.setVisibility(target);
     }
     Button action(String label,boolean primary,Runnable action){Button button=WorkbenchUi.button(getContext(),label,primary);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1);if(footer.getChildCount()>0)lp.leftMargin=dp(10);footer.addView(button,lp);footer.setVisibility(View.VISIBLE);button.setOnClickListener(v->action.run());return button;}
+    // Start both host animations in the same frame so the stage never appears between panels.
+    void replaceWith(Runnable showNext){
+        if(!inHost()){runAfterDismiss(showNext);return;}
+        dismiss();
+        showNext.run();
+    }
     void runAfterDismiss(Runnable action){dismiss();activity.getWindow().getDecorView().post(action);}
     void row(WorkbenchIcon.Kind icon,String label,String detail,boolean arrow,boolean danger,Runnable action){LinearLayout row=WorkbenchUi.row(getContext(),icon,label,detail,arrow,danger);body.addView(row);row.setOnClickListener(v->runAfterDismiss(action));}
     Switch switchRow(WorkbenchIcon.Kind icon,String label,String detail,boolean checked,Runnable action){
@@ -414,7 +421,11 @@ final class WorkbenchDialog extends Dialog {
         if(!inHost()){super.dismiss();return;}
         if(!isShowing())return;hostSurface.dismiss();if(dismissed!=null)dismissed.onDismiss(this);
     }
+    /** Dismiss a temporary in-panel choice before leaving the host dialog. */
+    void inlineBackAction(Runnable action){inlineBack=action;}
+    void scrollToStart(){scrollView.scrollTo(0,0);}
     @Override public void onBackPressed(){
+        if(inlineBack!=null){inlineBack.run();return;}
         if(onBack!=null){runAfterDismiss(onBack);return;}
         if(inHost())dismiss();else super.onBackPressed();
     }
