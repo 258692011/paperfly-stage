@@ -4,6 +4,12 @@ package cn.paperfly.workbench;
 final class WindowCanvasPolicy {
     private WindowCanvasPolicy(){}
 
+    // Insets and the first layout must not trigger a rotation capture.
+    static boolean axesFlipped(int oldWidth,int oldHeight,int width,int height){
+        return oldWidth>0&&oldHeight>0&&width>0&&height>0
+                &&(oldWidth<oldHeight&&width>height||oldWidth>oldHeight&&width<height);
+    }
+
     // An app opening in fullscreen can start at its eventual primary size. An existing rail
     // display keeps its canvas until the selection settles, even across fullscreen toggles.
     static boolean useFullscreenCanvas(boolean fullscreen,boolean primary,boolean parallel,

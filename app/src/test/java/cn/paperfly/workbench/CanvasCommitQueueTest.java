@@ -4,6 +4,25 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CanvasCommitQueueTest {
+    @Test public void failedCloseCancelsUnansweredResizeAndAlreadyCommittedPreview(){
+        CanvasCommitQueue queue=new CanvasCommitQueue();
+        assertTrue(queue.cancelForRecovery(true,false));
+        assertTrue(queue.cancelForRecovery(false,true));
+        assertFalse(queue.cancelForRecovery(false,false));
+    }
+    @Test public void lateRotationKeepsOldAspectBeyondPreviewAndInputTimeout(){
+        CanvasCommitQueue queue=new CanvasCommitQueue();
+        CanvasSize portrait=CanvasSize.nativeDisplay(1628,2560,320);
+        queue.add(portrait,500);
+        assertTrue(queue.deferInteraction());
+        assertNull(queue.ready(499));
+        assertFalse(queue.isEmpty());
+        StageLayout.Bounds fitted=StageLayout.fitCanvas(new StageLayout.Bounds(0,0,1628,2560),2270,1800);
+        assertEquals(2270f/1800,fitted.width()/fitted.height(),.0001f);
+        assertEquals(1280,(fitted.top+fitted.bottom)/2,.01f);
+        assertSame(portrait,queue.ready(500));
+        assertTrue(queue.isEmpty());
+    }
     @Test public void oldFramesKeepTheirGeometryUntilResizeHasDrawn(){
         CanvasCommitQueue queue=new CanvasCommitQueue();
         CanvasSize wide=CanvasSize.nativeDisplay(1600,1200,300);
