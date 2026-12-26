@@ -28,6 +28,13 @@ final class CanvasCommitQueue {
         return true;
     }
 
+    // A failed close may interrupt a resize before its reply, after its fence was
+    // queued, or while only the visual/input gate remains. Discard all three cases.
+    boolean cancelForRecovery(boolean requested, boolean blocked){
+        if(!requested&&!blocked&&pending.isEmpty())return false;
+        clear();
+        return true;
+    }
     boolean interactionDeferred(){return interactionDeferred;}
     void clear(){pending.clear();interactionDeferred=false;}
 }

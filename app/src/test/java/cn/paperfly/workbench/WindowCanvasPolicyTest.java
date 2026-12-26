@@ -2,6 +2,15 @@ package cn.paperfly.workbench;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class WindowCanvasPolicyTest {
+    @Test public void sceneRotationRequiresTwoValidOppositeAxes(){
+        assertTrue(WindowCanvasPolicy.axesFlipped(1800,2448,2560,1688));
+        assertTrue(WindowCanvasPolicy.axesFlipped(2560,1800,1800,2560));
+        assertFalse(WindowCanvasPolicy.axesFlipped(1800,2448,1800,2560));
+        assertFalse(WindowCanvasPolicy.axesFlipped(2560,1800,2560,1688));
+        assertFalse(WindowCanvasPolicy.axesFlipped(0,1200,2560,1800));
+        assertFalse(WindowCanvasPolicy.axesFlipped(2560,1800,0,1200));
+        assertFalse(WindowCanvasPolicy.axesFlipped(1200,1200,1800,1200));
+    }
     @Test public void fullscreenOnlyPreparesNewRailDisplaysThatWillActuallyOpen(){
         assertTrue(WindowCanvasPolicy.useFullscreenCanvas(true,false,false,-1,false,true));
         assertFalse(WindowCanvasPolicy.useFullscreenCanvas(true,false,false,-1,false,false));

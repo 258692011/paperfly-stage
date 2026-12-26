@@ -84,7 +84,7 @@ public final class WorkspaceModeSpecTest {
         WorkspaceModeSpec desktop = available.get(4);
         assertEquals(WorkspaceMode.PC_DESKTOP, desktop.mode);
         assertEquals("PC 多窗口", desktop.label);
-        assertFalse(desktop.requiresAllDisplaysActive());
+        assertTrue(desktop.requiresAllDisplaysActive());
         assertEquals(0, desktop.maxVisibleWindows);
         assertTrue(WorkspaceModeSpec.isAvailable(WorkspaceMode.STAGE));
         assertTrue(WorkspaceModeSpec.isAvailable(WorkspaceMode.PARALLEL));

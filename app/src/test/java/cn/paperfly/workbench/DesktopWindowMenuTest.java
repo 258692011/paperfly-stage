@@ -123,9 +123,12 @@ public final class DesktopWindowMenuTest {
         desk.toggleMax(a);
         assertTrue(Preset.PHONE.matches(a));
         desk.viewport(800, 360, 1, true);
+        assertTrue(desk.canResize(a));
         desk.snap(a, Snap.RIGHT);
+        assertFalse(desk.canResize(a));
         desk.begin(a, false, 610, 20);
         desk.commit(450, 70);
+        assertTrue(desk.canResize(a));
         assertTrue(Preset.PHONE.matches(a));
         desk.viewport(800, 360, 1, false);
         assertTrue(Preset.PHONE.matches(a));

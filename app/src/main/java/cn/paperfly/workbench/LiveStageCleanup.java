@@ -139,6 +139,10 @@ final class LiveStageCleanup {
             this.serverDisplayId = serverDisplayId;
             this.pendingCloseDisplayId = pendingCloseDisplayId;
         }
+
+        boolean needsCanvasReplan(boolean interruptedResize, boolean pendingLayout) {
+            return action == RecoveryAction.KEEP_READY && (interruptedResize || pendingLayout);
+        }
     }
 
     static boolean isSingleWindowClosedForRetry(String result) {

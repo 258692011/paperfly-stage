@@ -84,6 +84,11 @@ final class DesktopSession {
     boolean fillsWorkArea(Window window) {
         return window != null && (window.snap == Snap.FULL || (window.snap != Snap.NONE && !halvesFit()));
     }
+    // Snapping temporarily overrides the locked content ratio. Drag the title to restore it.
+    boolean canResize(Window window) {
+        return window != null && !window.minimized && !fillsWorkArea(window)
+                && (!window.locked || window.snap == Snap.NONE);
+    }
     boolean visible(String id) {
         Window window = get(id);
         return window != null && !window.minimized;

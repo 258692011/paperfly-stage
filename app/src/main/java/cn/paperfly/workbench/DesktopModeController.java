@@ -65,7 +65,6 @@ final class DesktopModeController implements StageModeController {
         void changed(String id, boolean sizeChanged);
         void close(String id);
         void arrange();
-        default void activityMenu(String id) {}
         void add();
         default void desktopMenu(Window window, View anchor) {}
         default void startMenu() {}
@@ -346,8 +345,7 @@ final class DesktopModeController implements StageModeController {
         if (more) ensureVeilAnim();
     }
 
-    void update(Window window, String label, Drawable icon, boolean focused, float z, float bottomRadiusPx,
-                RailActivityPolicy.CardOverride activity) {
+    void update(Window window, String label, Drawable icon, boolean focused, float z, float bottomRadiusPx) {
         Frame frame = frames.get(window.id);
         if (frame == null) {
             frame = new Frame(scene.getContext(), window);
@@ -361,7 +359,6 @@ final class DesktopModeController implements StageModeController {
         }
         frame.setVisibility(window.minimized ? View.GONE : View.VISIBLE);
         frame.setTranslationZ(z);
-        frame.activity = activity;
         frame.bind(label, icon, focused, bottomRadiusPx);
         bar.update(window.id, label, icon, focused, window.minimized);
     }
@@ -431,7 +428,7 @@ final class DesktopModeController implements StageModeController {
         return Math.max(start + half, Math.min(left + activityHandleCenter(width, buttonWidth, dp), end - half));
     }
 
-    private enum Hit { NONE, MOVE, MENU, ACTIVITY, RESIZE, MINIMIZE, MAXIMIZE, CLOSE }
+    private enum Hit { NONE, MOVE, MENU, RESIZE, MINIMIZE, MAXIMIZE, CLOSE }
 
     @SuppressLint("ViewConstructor")
     private final class Frame extends View implements ExternalPointerTarget, HostModalSurface.MenuAnchor {
@@ -451,8 +448,6 @@ final class DesktopModeController implements StageModeController {
         private float ellipsizedWidth = -1f, ellipsizedTextSize = -1f, fullTitleWidth = -1f;
         private float bottomRadiusPx = -1f;
         private boolean focused;
-        private final boolean canPause = PlatformCapabilities.supportsRailPause(android.os.Build.VERSION.SDK_INT);
-        private RailActivityPolicy.CardOverride activity = RailActivityPolicy.CardOverride.DEFAULT;
         private Hit hit = Hit.NONE;
         private int resizeEdges = DesktopSession.EDGE_NONE;
         private float startX, startY, tapX, tapY, startWidth, startHeight;
@@ -502,8 +497,7 @@ final class DesktopModeController implements StageModeController {
             float right = window.left + window.width, bottom = window.top + window.height;
             float titleTop = window.top - desktop.titleHeight();
             if (window.minimized || x < window.left || x >= right || y >= bottom || y < titleTop) return Hit.NONE;
-            int mask = resizeMaskFor(window.left, window.top, window.width, window.height,
-                    desktop.titleHeight(), buttonWidth(), dp, desktop.fillsWorkArea(window), x, y);
+            int mask = resizeMaskAt(x, y);
             if (mask != DesktopSession.EDGE_NONE) return Hit.RESIZE;
             if (y >= window.top) return Hit.NONE;
             float unit = buttonWidth();
@@ -515,7 +509,7 @@ final class DesktopModeController implements StageModeController {
 
         private int resizeMaskAt(float x, float y) {
             return resizeMaskFor(window.left, window.top, window.width, window.height,
-                    desktop.titleHeight(), buttonWidth(), dp, window.maximized(), x, y);
+                    desktop.titleHeight(), buttonWidth(), dp, !desktop.canResize(window), x, y);
         }
 
         private float buttonWidth() { return Math.min(40 * dp, window.width / 5); }
@@ -647,9 +641,6 @@ final class DesktopModeController implements StageModeController {
                             tapX = x;
                             tapY = y;
                         }
-                    } else if (target == Hit.MENU && canPause
-                            && event.getEventTime() - event.getDownTime() >= ViewConfiguration.getLongPressTimeout()) {
-                        activate(Hit.ACTIVITY);
                     } else activate(target);
                 }
             }
@@ -677,10 +668,6 @@ final class DesktopModeController implements StageModeController {
                     desktop.toggleMax(window);
                     host.changed(window.id, true);
                     break;
-                case ACTIVITY:
-                    lastTap = 0;
-                    if (canPause) host.activityMenu(window.id);
-                    break;
                 case MENU:
                     lastTap = 0;
                     host.desktopMenu(window, this);
@@ -694,8 +681,6 @@ final class DesktopModeController implements StageModeController {
         @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
             super.onInitializeAccessibilityNodeInfo(info);
             info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
-            if (canPause) info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
-                    android.R.id.toggle, "设置此窗口后台活跃"));
             info.addAction(new AccessibilityNodeInfo.AccessibilityAction(R.id.desktop_window_menu,
                     desktop.pinned(window) ? "窗口菜单，已置顶" : "窗口菜单"));
             info.addAction(new AccessibilityNodeInfo.AccessibilityAction(android.R.id.button1, "最小化"));
@@ -705,8 +690,7 @@ final class DesktopModeController implements StageModeController {
         }
 
         @Override public boolean performAccessibilityAction(int action, Bundle args) {
-            if (canPause && action == android.R.id.toggle) activate(Hit.ACTIVITY);
-            else if (action == R.id.desktop_window_menu) activate(Hit.MENU);
+            if (action == R.id.desktop_window_menu) activate(Hit.MENU);
             else if (action == android.R.id.button1) activate(Hit.MINIMIZE);
             else if (action == android.R.id.button2) activate(Hit.MAXIMIZE);
             else if (action == android.R.id.button3) activate(Hit.CLOSE);
@@ -796,10 +780,7 @@ final class DesktopModeController implements StageModeController {
                         textStart, mid - (textPaint.ascent() + textPaint.descent()) * .5f, textPaint);
             }
 
-            int dotTint = !canPause ? 0
-                    : activity == RailActivityPolicy.CardOverride.KEEP_ACTIVE ? WorkbenchUi.SUCCESS
-                    : activity == RailActivityPolicy.CardOverride.PAUSE ? 0xffffc579 : 0;
-            handle.draw(c, centerX, mid, dp, focused, hit == Hit.MENU, desktop.pinned(window), dotTint);
+            handle.draw(c, centerX, mid, dp, focused, hit == Hit.MENU, desktop.pinned(window), 0);
 
             float close = r - .5f * unit, max = close - unit, min = max - unit;
             float s = Math.min(4.6f * dp, unit * .16f);
@@ -840,7 +821,7 @@ final class DesktopModeController implements StageModeController {
                         Math.max(0f, topR - edge), Math.max(0f, botR - edge));
             }
 
-            if (!flushEdge) {
+            if (desktop.canResize(window)) {
                 paint.setStrokeWidth(2.6f * dp);
                 paint.setColor(0x44000000);
                 boolean compactGrip = window.width < DesktopSession.MIN_WIDTH_DP * dp;

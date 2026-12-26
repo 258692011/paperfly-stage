@@ -124,7 +124,7 @@ public final class WorkspaceModeSpec {
 
     // A hidden rail preference does not imply that every display must stay awake.
     boolean requiresAllDisplaysActive() {
-        return mode == WorkspaceMode.PARALLEL || mode == WorkspaceMode.OPEN_CANVAS;
+        return mode == WorkspaceMode.PARALLEL || mode == WorkspaceMode.OPEN_CANVAS || mode == WorkspaceMode.PC_DESKTOP;
     }
 
     static WorkspaceModeSpec of(WorkspaceMode mode) {

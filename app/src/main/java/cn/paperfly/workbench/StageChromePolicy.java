@@ -389,7 +389,6 @@ final class StageChromePolicy {
         if (WorkspaceModeSpec.of(resolved).requiresAllDisplaysActive()) {
             return "当前模式已保持全部应用实时运行";
         }
-        if (resolved == WorkspaceMode.PC_DESKTOP) return "请在开始菜单切换后台保持活跃";
         if (resolved == WorkspaceMode.SPATIAL_CANVAS) {
             return "当前模式按可视区域自动管理活跃状态";
         }

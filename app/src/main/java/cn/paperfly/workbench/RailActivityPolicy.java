@@ -205,17 +205,12 @@ final class RailActivityPolicy {
     }
     private final Set<Integer> paused=new HashSet<>(),pausing=new HashSet<>(),resumeRequired=new HashSet<>();
     private final Map<String,CardOverride> cardOverrides=new HashMap<>();
-    // A PC window and a Stage card can have the same ID. Only the global preference is shared.
-    private final Map<String,CardOverride> desktopOverrides=new HashMap<>();
-    private Map<String,CardOverride> overrides=cardOverrides;
     private boolean keepActive=false,interactive,supported=true,viewportOnly;
     private long generation;
     private String signature="";
     boolean keepActive(){return keepActive;}
     boolean effectiveKeepActive(){return !supported||(!viewportOnly&&(keepActive||interactive));}
     void setWorkspaceMode(WorkspaceMode mode){
-        Map<String,CardOverride> next=mode==WorkspaceMode.PC_DESKTOP?desktopOverrides:cardOverrides;
-        if(overrides!=next){overrides=next;generation++;}
         setViewportOnly(mode==WorkspaceMode.SPATIAL_CANVAS);
         setInteractive(WorkspaceModeSpec.of(mode).requiresAllDisplaysActive());
     }
@@ -226,7 +221,7 @@ final class RailActivityPolicy {
     void setSupported(boolean value){if(supported!=value){supported=value;generation++;}}
     CardOverride cardOverride(String cardId){
         if(cardId==null)return CardOverride.DEFAULT;
-        CardOverride value=overrides.get(cardId);
+        CardOverride value=cardOverrides.get(cardId);
         return value==null?CardOverride.DEFAULT:value;
     }
     boolean setCardOverride(String cardId,CardOverride value){
@@ -234,8 +229,8 @@ final class RailActivityPolicy {
         CardOverride next=value==null?CardOverride.DEFAULT:value;
         CardOverride previous=cardOverride(cardId);
         if(previous==next)return false;
-        if(next==CardOverride.DEFAULT)overrides.remove(cardId);
-        else overrides.put(cardId,next);
+        if(next==CardOverride.DEFAULT)cardOverrides.remove(cardId);
+        else cardOverrides.put(cardId,next);
         generation++;
         return true;
     }
@@ -265,14 +260,10 @@ final class RailActivityPolicy {
     void forgetCard(String cardId){
         if(cardId!=null&&cardOverrides.remove(cardId)!=null)generation++;
     }
-    void forgetDesktopWindow(String windowId){
-        if(desktopOverrides.remove(windowId)!=null)generation++;
-    }
     // A failed handoff restores the old windows, sometimes on new displays.
     void finishDefinitionSwitch(boolean completed){
-        if(!completed||(cardOverrides.isEmpty()&&desktopOverrides.isEmpty()))return;
+        if(!completed||cardOverrides.isEmpty())return;
         cardOverrides.clear();
-        desktopOverrides.clear();
         generation++;
     }
     Request sync(List<Card> cards,boolean settled){
