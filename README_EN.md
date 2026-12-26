@@ -103,7 +103,7 @@ On narrow screens such as phones in portrait orientation, PaperFly Stage automat
 
 - **Full-Width 1:1 Main View**: The primary app fills the entire screen width, and extends all the way to the bottom when the Dock is hidden with virtually zero wasted space.
 - **Intuitive One-Handed Gestures**: Swipe horizontally across the top rail to browse cards, **tap to swap seamlessly**, **drag downward into the main stage for top/bottom split-screen**, and **swipe upward to dismiss a card**. A compact `···` menu pill sits centered along the top edge of the main card.
-- **Automatic Orientation Switching**: Automatically stays on the left/right side rail on tablets or landscape phones, and can be switched manually anytime under **Appearance & Scale**.
+- **Move the rail.** In Stage mode, open the workspace menu and choose **应用栏 → 方向** to position the rail at the top, bottom, left or right.
 
 <div align="center">
 <table>
