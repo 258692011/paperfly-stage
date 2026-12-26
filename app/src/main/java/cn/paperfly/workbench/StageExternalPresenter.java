@@ -5,6 +5,7 @@ import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Display;
 import android.view.Gravity;
@@ -22,6 +23,7 @@ import cn.paperfly.workbench.external.ExternalDisplayMonitor;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy;
 import cn.paperfly.workbench.external.ExternalDisplayPreferences;
 import cn.paperfly.workbench.external.ExternalInputRelay;
+import cn.paperfly.workbench.external.ExternalReconnect;
 import cn.paperfly.workbench.external.ExternalStagePresentation;
 import cn.paperfly.workbench.model.TrackpadConfig;
 import cn.paperfly.workbench.model.TrackpadConfig.SwipeDirection;
@@ -85,6 +87,10 @@ final class StageExternalPresenter {
     private ExternalStagePresentation presentation;
     private CompanionDeckView companionDeck;
     private ExternalOutputController output;
+    private ExternalReconnect reconnect;
+    private final ExternalReconnect.Reopens reopens = new ExternalReconnect.Reopens();
+    private final Runnable reopen = () -> tryReopen(null);
+    private final Runnable giveUp = this::onRecoveryTimeout;
     private View promptBanner;
     private WorkbenchDialog settingsDialog;
     private boolean settingsPreferLocalPhone;
@@ -123,7 +129,7 @@ final class StageExternalPresenter {
         if (monitor != null) monitor.start();
     }
 
-    boolean connected() { return connectedDisplay != null; }
+    boolean connected() { return connectedDisplay != null && reconnect == null; }
 
     void cancelInput() {
         if (companionDeck != null) companionDeck.cancelInput();
@@ -180,7 +186,7 @@ final class StageExternalPresenter {
 
     void syncDragPriority() {
         if (companionDeck == null && !priority.requested()) return;
-        int display = isActive() && connectedDisplay != null ? connectedDisplay.displayId : 0;
+        int display = isActive() && connected() ? connectedDisplay.displayId : 0;
         // Shared input focus normally belongs to the external app while the phone pad is in use.
         priority.update(display, prefs.trackpad(), resumed && host.isForeground(),
                 companionDeck != null && companionDeck.touchpadVisible(),
@@ -197,6 +203,10 @@ final class StageExternalPresenter {
         resumed = true;
         syncDragPriority();
         if (monitor != null) monitor.refresh();
+        if (reconnect != null) {
+            scheduleReopen();
+            return;
+        }
         if (connectedDisplay != null) detectGestureConflict();
         if (resumeOnStart) {
             resumeOnStart = false;
@@ -237,7 +247,9 @@ final class StageExternalPresenter {
     }
 
     void onStop(boolean preserveForResume) {
-        if (preserveForResume && isActive()) {
+        if (reconnect != null) {
+            exitExtendedMode(true, false);
+        } else if (preserveForResume && isActive()) {
             resumeOnStart = true;
             exitExtendedMode(false, false);
         }
@@ -329,6 +341,10 @@ final class StageExternalPresenter {
     }
 
     boolean handleBack() {
+        if (reconnect != null) {
+            exitExtendedMode(true, true);
+            return true;
+        }
         if (output != null && output.handleBack()) return true;
         if (companionDeck != null && companionDeck.dismissTrackpadGuide()) return true;
         if (companionDeck != null && companionDeck.isBlackout()) {
@@ -413,6 +429,7 @@ final class StageExternalPresenter {
 
     void showPanel(boolean preferLocalPhone, View anchor, Runnable onBack) {
         if (monitor != null) monitor.refresh();
+        if (reconnect != null) return;
         cancelInput();
         settingsPreferLocalPhone = preferLocalPhone;
         settingsAnchor = anchor;
@@ -424,6 +441,10 @@ final class StageExternalPresenter {
         WorkbenchDialog dialog = ExternalDisplayPanel.create(
                 activity, anchor, connectedDisplay, mode, prefs, appName, prefs.appScalePreset(targetPkg), privacyOn,
                 new ExternalDisplayPanel.Actions() {
+                    @Override public void onRecoverPicture() {
+                        beginRecovery(true);
+                    }
+
                     @Override public void onOutputMode() {
                         if (output == null) return;
                         output.showPicker(preferLocalPhone, () -> showPanel(preferLocalPhone, anchor, onBack));
@@ -532,9 +553,24 @@ final class StageExternalPresenter {
 
     private void onDisplaysChanged(List<ExternalDisplayPolicy.DisplayInfo> displays) {
         if (!host.isAlive()) return;
+        if (reconnect != null) {
+            // Discard a pending tap before presenting a different target.
+            companionDeck.updateReconnectNotice(null, null);
+            scheduleReopen();
+            return;
+        }
         int preferredId = connectedDisplay == null ? -1 : connectedDisplay.displayId;
         ExternalDisplayPolicy.DisplayInfo next = ExternalDisplayPolicy.choosePreferredDisplay(displays, preferredId);
         ExternalDisplayPolicy.DisplayInfo previous = connectedDisplay;
+        if (previous != null && (next == null || previous.displayId != next.displayId
+                || !previous.name.equals(next.name))) {
+            if (isActive()) {
+                beginRecovery(false);
+                return;
+            }
+            // If another monitor replaced ours in the background, ask again on the phone.
+            if (resumeOnStart && next != null) finishDisconnectedSession(false);
+        }
         connectedDisplay = next;
         if (next != null && previous == null && resumed) detectGestureConflict();
         if (next == null) {
@@ -543,39 +579,31 @@ final class StageExternalPresenter {
             dismissPromptBanner();
             if (settingsDialog != null && settingsDialog.isShowing()) settingsDialog.dismiss();
             promptedDisplayId = -1;
-            if (isActive()) {
-                resumeOnStart = false;
-                exitExtendedMode(true, true);
-                host.notice("外接显示器已断开，已切回本机屏幕");
-            } else if (resumeOnStart || phoneModeBeforeExternal != null) {
+            if (resumeOnStart || phoneModeBeforeExternal != null) {
                 finishDisconnectedSession(host.isForeground());
             }
             return;
         }
         if (isActive()) {
-            boolean changedDisplay = previous != null && previous.displayId != next.displayId;
             boolean changedMetrics = next.width != windowWidth
                     || next.height != windowHeight
                     || next.signalWidth != lastSignalWidth
                     || next.signalHeight != lastSignalHeight
                     || next.nativeDensityDpi != lastNativeDensityDpi;
             boolean changedRate = Math.abs(next.refreshRate - lastRefreshRate) >= 0.5f;
-            if (changedDisplay) {
-                exitExtendedMode(false, false);
-                enterExtendedMode(next, false);
-            } else if (changedMetrics) {
+            if (changedMetrics) {
                 applyMetrics(next);
             } else if (companionDeck != null) {
                 companionDeck.updateDisplayInfo(stageDisplayInfo(next, stageWidth, stageHeight),
                         prefs.touchpadSensitivity(), prefs.naturalScroll());
             }
-            if (!changedDisplay && output != null) output.onDisplayChanged(next);
-            if (!changedDisplay && !changedMetrics && changedRate) {
+            if (output != null) output.onDisplayChanged(next);
+            if (!changedMetrics && changedRate) {
                 // A rate-only change needs no app relayout, input cancel or surface resize.
                 lastRefreshRate = next.refreshRate;
                 host.syncRefreshRate();
             }
-            if (settingsDialog != null && settingsDialog.isShowing() && (changedDisplay || changedMetrics || changedRate)) {
+            if (settingsDialog != null && settingsDialog.isShowing() && (changedMetrics || changedRate)) {
                 refreshOpenSettingsPanel();
             }
             return;
@@ -588,6 +616,121 @@ final class StageExternalPresenter {
             promptedDisplayId = next.displayId;
             showConnectPrompt(next);
         }
+    }
+
+    private void beginRecovery(boolean manual) {
+        if (reconnect != null || monitor == null || !host.isAlive() || !isActive() || connectedDisplay == null) return;
+        long now = SystemClock.uptimeMillis();
+        reconnect = new ExternalReconnect(connectedDisplay, now);
+        conflictGeneration++;
+        if (trackpadDialog != null && trackpadDialog.isShowing()) trackpadDialog.dismiss();
+        if (settingsDialog != null && settingsDialog.isShowing()) settingsDialog.dismiss();
+        if (output != null) output.close();
+        output = null;
+        host.cancelStageTouches();
+        companionDeck.setReconnecting(true);
+        syncDragPriority();
+        Log.i("WorkbenchExternal", manual ? "Refreshing external picture" : "Waiting for display to return");
+        main.postDelayed(giveUp, ExternalReconnect.GRACE_MS);
+        if (manual) {
+            reopens.reset();
+            tryReopen(null);
+            if (reconnect == null && isActive()) host.notice("已请求刷新外屏，若仍无信号请检查连接");
+        } else {
+            scheduleReopen();
+        }
+    }
+
+    private void scheduleReopen() {
+        if (!main.hasCallbacks(reopen)) main.postDelayed(reopen, ExternalReconnect.SETTLE_MS);
+    }
+
+    private void tryReopen(ExternalDisplayPolicy.DisplayInfo confirmed) {
+        if (reconnect == null || monitor == null || !resumed || !host.isForeground()) return;
+        // A Presentation can stop without an accompanying DisplayManager notification.
+        monitor.refresh();
+        long now = SystemClock.uptimeMillis();
+        ExternalDisplayPolicy.DisplayInfo target = reconnect.target(monitor.displays(), now, confirmed);
+        if (target == null) {
+            showRecoveryOptions(now);
+            return;
+        }
+        Display display = monitor.findDisplay(target.displayId);
+        if (display == null) {
+            showRecoveryOptions(now);
+            return;
+        }
+        if (confirmed != null) reopens.reset();
+        boolean refresh = target.displayId == connectedDisplay.displayId && presentation.refreshSystemOutput();
+        if (!refresh) {
+            long delay = reopens.delayMillis(now);
+            if (delay < 0) {
+                showRecoveryOptions(now);
+                return;
+            }
+            if (delay > 0) {
+                // A second stop may be the last notification. Wake once at the end of cooldown.
+                main.removeCallbacks(reopen);
+                main.postDelayed(reopen, delay);
+                return;
+            }
+            reopens.record(now);
+        }
+        connectedDisplay = target;
+        promptedDisplayId = target.displayId;
+        clearRecovery();
+        // Keep this session's workspace, privacy curtain, canvas and pad preferences. Avoid
+        // repeating a potentially unstable mode request, without overwriting the saved choice.
+        if (refresh) {
+            output = new ExternalOutputController(activity, host, prefs, presentation, monitor, target, worker);
+            applyMetrics(target);
+        } else {
+            presentation.closeExplicitly();
+            if (!openPresentation(display, target)) return;
+            companionDeck.updateDisplayInfo(stageDisplayInfo(target, stageWidth, stageHeight),
+                    prefs.touchpadSensitivity(), prefs.naturalScroll());
+            finishOpening(target, false);
+        }
+        companionDeck.setReconnecting(false);
+        syncDragPriority();
+        Log.i("WorkbenchExternal", refresh ? "External window refreshed" : "External window reopened");
+    }
+
+    private void clearRecovery() {
+        main.removeCallbacks(reopen);
+        main.removeCallbacks(giveUp);
+        reconnect = null;
+    }
+
+    private void onRecoveryTimeout() {
+        if (reconnect == null || monitor == null) return;
+        monitor.refresh();
+        showRecoveryOptions(SystemClock.uptimeMillis());
+    }
+
+    private void showRecoveryOptions(long now) {
+        List<ExternalDisplayPolicy.DisplayInfo> screens = monitor.displays();
+        if (screens.isEmpty()) {
+            if (reconnect.expired(now)) {
+                exitExtendedMode(true, true);
+                if (host.isForeground()) host.notice("外屏连接未恢复，已切回手机");
+            } else {
+                companionDeck.updateReconnectNotice(null, null);
+            }
+            return;
+        }
+        // Returning to local controls may itself cause system mirroring. Keep the neutral
+        // phone surface until the user chooses what to show on a different connection.
+        if (screens.size() != 1) {
+            companionDeck.updateReconnectNotice("检测到多个外屏，请只连接要使用的一台", null);
+            return;
+        }
+        ExternalDisplayPolicy.DisplayInfo candidate = screens.get(0);
+        ExternalReconnect session = reconnect;
+        String label = candidate.name.trim().isEmpty() ? "当前外屏" : "「" + candidate.name + "」";
+        companionDeck.updateReconnectNotice("继续在" + label + "显示工作台？", () -> {
+            if (session == reconnect) tryReopen(candidate);
+        });
     }
 
     private void showConnectPrompt(ExternalDisplayPolicy.DisplayInfo info) {
@@ -659,7 +802,7 @@ final class StageExternalPresenter {
     }
 
     void enterExtendedMode(ExternalDisplayPolicy.DisplayInfo info, boolean notify) {
-        if (!host.isAlive() || info == null || monitor == null) return;
+        if (!host.isAlive() || info == null || monitor == null || reconnect != null) return;
         Display targetDisplay = monitor.findDisplay(info.displayId);
         if (targetDisplay == null) {
             host.notice("外接显示器已不可用");
@@ -674,81 +817,8 @@ final class StageExternalPresenter {
         }
         mode = ExternalDisplayPolicy.Mode.EXTENDED;
         prefs.setPreferredMode(ExternalDisplayPolicy.Mode.EXTENDED);
-        windowWidth = info.width;
-        windowHeight = info.height;
-        lastSignalWidth = info.signalWidth;
-        lastSignalHeight = info.signalHeight;
-        lastNativeDensityDpi = info.nativeDensityDpi;
-        lastRefreshRate = info.refreshRate;
-        ExternalDisplayPolicy.ViewportSpec viewport = ExternalDisplayPolicy.computeViewport(
-                info.width, info.height, info.signalWidth, info.signalHeight, prefs.aspectMode());
-        stageWidth = viewport.stageWidth;
-        stageHeight = viewport.stageHeight;
-        densityDpi = ExternalDisplayPolicy.effectiveDensityDpi(
-                stageWidth, stageHeight, info.nativeDensityDpi, prefs.displayScale());
-        float extDensity = densityDpi / 160f;
-
-        backdropHost.setExternalDisplay(true);
-
-        ExternalStagePresentation extPres = new ExternalStagePresentation(
-                activity, targetDisplay, extDensity, 0, 0f,
-                new ExternalStagePresentation.HostCallbacks() {
-                    @Override public boolean dispatchExternalTouch(MotionEvent event) {
-                        return host.dispatchExternalTouch(event);
-                    }
-
-                    @Override public boolean dispatchExternalGenericMotion(MotionEvent event) {
-                        return host.dispatchExternalGenericMotion(event);
-                    }
-
-                    @Override public boolean dispatchExternalKey(KeyEvent event) {
-                        return host.dispatchExternalKey(event);
-                    }
-
-                    @Override public void onPresentationSizeChanged(int width, int height) {
-                        if (presentation == null || !host.isAlive()) return;
-                        if (width != windowWidth || height != windowHeight) {
-                            windowWidth = width;
-                            windowHeight = height;
-                            if (connectedDisplay != null) {
-                                applyMetrics(connectedDisplay.withWindowSize(width, height));
-                            }
-                        }
-                    }
-
-                    @Override public void onNativePress() { cancelInput(); }
-
-                    @Override public void onPresentationClosed() {
-                        ExternalStagePresentation closed = presentation;
-                        if (host.isAlive() && closed != null) {
-                            main.post(() -> {
-                                if (presentation == closed) exitExtendedMode(true, true);
-                            });
-                        }
-                    }
-                });
-        try {
-            extPres.applyViewport(viewport);
-            extPres.setPrivacyCurtain(privacyCurtainEnabled);
-            extPres.attachStageView(backdropHost);
-            extPres.show();
-            presentation = extPres;
-        } catch (RuntimeException failure) {
-            Log.w("WorkbenchExternal", "Failed to open external presentation", failure);
-            backdropHost.setExternalDisplay(false);
-            mountBackdropLocally();
-            stageWidth = stageHeight = densityDpi = windowWidth = windowHeight = 0;
-            mode = ExternalDisplayPolicy.Mode.MIRROR;
-            privacyCurtainEnabled = false;
-            WorkspaceMode restoreMode = phoneModeBeforeExternal;
-            phoneModeBeforeExternal = null;
-            if (restoreMode != null && host.isAlive() && restoreMode != host.currentWorkspaceMode()) {
-                host.switchWorkspaceMode(restoreMode);
-            }
-            host.notice("无法在外接显示器打开扩展工作台，已保留系统镜像");
-            return;
-        }
-
+        reopens.reset();
+        if (!openPresentation(targetDisplay, info)) return;
         ensureInputRelay();
         CompanionDeckView deck = createCompanionDeck();
         deck.updateDisplayInfo(stageDisplayInfo(info, stageWidth, stageHeight),
@@ -765,12 +835,86 @@ final class StageExternalPresenter {
             host.switchWorkspaceMode(desiredMode);
         }
         deck.updateWorkspaceMode(host.currentWorkspaceMode());
+        finishOpening(info, true);
+        if (notify) host.notice("已切换至外接扩展大屏");
+    }
+
+    private void finishOpening(ExternalDisplayPolicy.DisplayInfo info, boolean applyOutputChoice) {
+        ExternalStagePresentation opened = presentation;
         host.syncTouchLayer();
         host.syncRefreshRate();
-        main.post(() -> host.onStageMetricsChanged(true));
-        output = new ExternalOutputController(activity, host, prefs, extPres, monitor, info, worker);
-        output.start();
-        if (notify) host.notice("已切换至外接扩展大屏");
+        main.post(() -> {
+            if (host.isAlive() && presentation == opened && reconnect == null) host.onStageMetricsChanged(true);
+        });
+        output = new ExternalOutputController(activity, host, prefs, opened, monitor, info, worker);
+        if (applyOutputChoice) output.start();
+    }
+
+    private boolean openPresentation(Display targetDisplay, ExternalDisplayPolicy.DisplayInfo info) {
+        windowWidth = info.width;
+        windowHeight = info.height;
+        lastSignalWidth = info.signalWidth;
+        lastSignalHeight = info.signalHeight;
+        lastNativeDensityDpi = info.nativeDensityDpi;
+        lastRefreshRate = info.refreshRate;
+        ExternalDisplayPolicy.ViewportSpec viewport = ExternalDisplayPolicy.computeViewport(
+                info.width, info.height, info.signalWidth, info.signalHeight, prefs.aspectMode());
+        stageWidth = viewport.stageWidth;
+        stageHeight = viewport.stageHeight;
+        densityDpi = ExternalDisplayPolicy.effectiveDensityDpi(
+                stageWidth, stageHeight, info.nativeDensityDpi, prefs.displayScale());
+        float extDensity = densityDpi / 160f;
+
+        backdropHost.setExternalDisplay(true);
+
+        ExternalStagePresentation extPres = null;
+        try {
+            extPres = new ExternalStagePresentation(activity, targetDisplay, extDensity, 0, 0f,
+                    new ExternalStagePresentation.HostCallbacks() {
+                        @Override public boolean dispatchExternalTouch(MotionEvent event) {
+                            return host.dispatchExternalTouch(event);
+                        }
+
+                        @Override public boolean dispatchExternalGenericMotion(MotionEvent event) {
+                            return host.dispatchExternalGenericMotion(event);
+                        }
+
+                        @Override public boolean dispatchExternalKey(KeyEvent event) {
+                            return host.dispatchExternalKey(event);
+                        }
+
+                        @Override public void onPresentationSizeChanged(ExternalStagePresentation source, int width, int height) {
+                            if (presentation != source || reconnect != null || !host.isAlive()) return;
+                            if (width != windowWidth || height != windowHeight) {
+                                windowWidth = width;
+                                windowHeight = height;
+                                if (connectedDisplay != null) {
+                                    applyMetrics(connectedDisplay.withWindowSize(width, height));
+                                }
+                            }
+                        }
+
+                        @Override public void onNativePress() { cancelInput(); }
+
+                        @Override public void onPresentationClosed(ExternalStagePresentation closed) {
+                            main.post(() -> {
+                                if (presentation == closed) beginRecovery(false);
+                            });
+                        }
+                    });
+            extPres.applyViewport(viewport);
+            extPres.setPrivacyCurtain(privacyCurtainEnabled);
+            extPres.attachStageView(backdropHost);
+            extPres.show();
+            presentation = extPres;
+            return true;
+        } catch (RuntimeException failure) {
+            Log.w("WorkbenchExternal", "Failed to open external presentation", failure);
+            if (extPres != null) extPres.closeExplicitly();
+            exitExtendedMode(true, true);
+            host.notice("无法打开外屏画面，已切回手机");
+            return false;
+        }
     }
 
     private void applyMetrics(ExternalDisplayPolicy.DisplayInfo info) {
@@ -802,6 +946,12 @@ final class StageExternalPresenter {
     }
 
     void exitExtendedMode(boolean persistMirror, boolean relayoutNow) {
+        if (reconnect != null) {
+            clearRecovery();
+            connectedDisplay = monitor == null ? null
+                    : ExternalDisplayPolicy.choosePreferredDisplay(monitor.displays(), connectedDisplay.displayId);
+            promptedDisplayId = -1;
+        }
         if (output != null) output.close();
         output = null;
         if (persistMirror) {
@@ -837,7 +987,9 @@ final class StageExternalPresenter {
         host.syncTouchLayer();
         host.syncRefreshRate();
         if (relayoutNow && host.isAlive()) {
-            main.post(() -> host.onStageMetricsChanged(false));
+            main.post(() -> {
+                if (host.isAlive() && !isActive()) host.onStageMetricsChanged(false);
+            });
         }
     }
 

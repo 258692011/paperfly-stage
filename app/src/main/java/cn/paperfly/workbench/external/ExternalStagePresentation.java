@@ -33,8 +33,8 @@ public final class ExternalStagePresentation extends Presentation {
         boolean dispatchExternalTouch(MotionEvent event);
         boolean dispatchExternalGenericMotion(MotionEvent event);
         boolean dispatchExternalKey(KeyEvent event);
-        void onPresentationSizeChanged(int width, int height);
-        void onPresentationClosed();
+        void onPresentationSizeChanged(ExternalStagePresentation source, int width, int height);
+        void onPresentationClosed(ExternalStagePresentation source);
         void onNativePress();
     }
 
@@ -122,7 +122,7 @@ public final class ExternalStagePresentation extends Presentation {
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             int w = r - l, h = b - t;
             if (w > 0 && h > 0 && (w != or - ol || h != ob - ot) && callbacks != null) {
-                callbacks.onPresentationSizeChanged(w, h);
+                callbacks.onPresentationSizeChanged(this, w, h);
             }
         });
 
@@ -205,6 +205,21 @@ public final class ExternalStagePresentation extends Presentation {
             changed = true;
         }
         if (changed) window.setAttributes(attrs);
+    }
+
+    /** A live window can request a fresh composition without a gap that mirrors the phone. */
+    public boolean refreshSystemOutput() {
+        if (closingExplicitly || !isShowing() || root == null || !root.isAttachedToWindow()) return false;
+        try {
+            updateDisplayMode(0, 0f);
+            hideExternalSystemBars();
+            root.requestApplyInsets();
+            root.requestLayout();
+            root.invalidate();
+            return true;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
     }
 
     private void applyViewportInternal(ExternalDisplayPolicy.ViewportSpec spec) {
@@ -403,13 +418,13 @@ public final class ExternalStagePresentation extends Presentation {
 
     @Override public void onDisplayRemoved() {
         super.onDisplayRemoved();
-        if (!closingExplicitly && callbacks != null) callbacks.onPresentationClosed();
+        if (!closingExplicitly && callbacks != null) callbacks.onPresentationClosed(this);
     }
 
     @Override protected void onStop() {
         cancelSyntheticInput();
         super.onStop();
-        if (!closingExplicitly && callbacks != null) callbacks.onPresentationClosed();
+        if (!closingExplicitly && callbacks != null) callbacks.onPresentationClosed(this);
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {

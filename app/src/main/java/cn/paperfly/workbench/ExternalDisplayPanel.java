@@ -21,6 +21,7 @@ import java.util.List;
 final class ExternalDisplayPanel {
     interface Actions {
         void onOutputMode();
+        void onRecoverPicture();
         void onTrackpad();
         void onSelectMode(ExternalDisplayPolicy.Mode mode);
         void onSelectDefaultWorkspaceMode(WorkspaceMode mode);
@@ -87,62 +88,41 @@ final class ExternalDisplayPanel {
         if (onBack != null) dialog.backAction("全部设置", onBack);
         Context c = dialog.getContext();
 
-        // Status banner
-        LinearLayout statusCard = WorkbenchUi.column(c);
-        statusCard.setPadding(WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 11));
-        statusCard.setBackground(WorkbenchUi.touchBorder(c,
-                connected ? WorkbenchUi.SCOPE_BG : WorkbenchUi.GROUP_CARD,
-                connected ? 0x667bc9f0 : WorkbenchUi.LINE, 15));
-        TextView statusTitle = WorkbenchUi.text(c,
-                connected ? (extended ? "正在扩展大屏" : "正在使用系统镜像")
-                        : "未检测到独立的扩展显示器",
-                14, WorkbenchUi.INK);
-        statusTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        statusCard.addView(statusTitle);
-        TextView statusDetail = WorkbenchUi.text(c,
-                connected
-                        ? (extended ? "外屏有黑边时，可在「分辨率与刷新率」中查看可用的校准和输出选项。"
-                                : "切换到「扩展大屏」后，可调整外屏分辨率和刷新率，用手机控制光标和输入文字。")
-                        : "接入支持视频输出的显示器后可切换投屏模式。若系统锁定镜像，请先在系统设置中开启副屏扩展。",
-                12, WorkbenchUi.MUTED_READABLE);
-        statusDetail.setPadding(0, WorkbenchUi.dp(c, 4), 0, 0);
-        statusDetail.setLineSpacing(0f, 1.2f);
-        statusCard.addView(statusDetail);
-        dialog.body.addView(statusCard);
-
-        LinearLayout controls = dialog.settingsGroup(extended ? "显示与操控" : "伴侣触控板", null);
+        // Keep the action needed with a blank monitor within the first phone viewport.
+        if (!connected) {
+            TextView hint = WorkbenchUi.text(c,
+                    "未检测到独立外屏。请检查视频线或投屏连接，并确认系统允许扩展显示。",
+                    13, WorkbenchUi.MUTED_READABLE);
+            hint.setPadding(WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 10));
+            hint.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.GROUP_CARD, WorkbenchUi.LINE, 15));
+            dialog.body.addView(hint);
+        }
+        LinearLayout controls = dialog.settingsGroup(connected ? "显示与操控" : "伴侣触控板",
+                !connected ? null : extended ? "正在扩展大屏" : "正在使用系统镜像");
         if (extended) {
+            dialog.settingsRow(controls, WorkbenchIcon.Kind.SWITCH_MODE, "恢复画面",
+                    "黑屏时刷新外屏画面，本次使用系统输出",
+                    null, true, false, true, true, actions::onRecoverPicture);
             dialog.settingsRow(controls, WorkbenchIcon.Kind.DISPLAY, "分辨率与刷新率",
-                    "当前输出 " + connectedDisplay.signalLabel(),
+                    "当前输出 " + connectedDisplay.signalLabel() + " · 可调整黑边",
                     null, true, true, true, true, actions::onOutputMode);
+        } else if (connected) {
+            dialog.settingsRow(controls, WorkbenchIcon.Kind.DISPLAY, "扩展大屏",
+                    "将工作台移到外屏，用手机触控和输入",
+                    null, true, true, true, true, () -> actions.onSelectMode(ExternalDisplayPolicy.Mode.EXTENDED));
         }
         dialog.settingsRow(controls, WorkbenchIcon.Kind.SHORTCUT, "触控板手势",
                 "三指拖移、捏合缩放、轻扫快捷操作与纯触控板",
                 prefs.trackpad().preset.label, true, true, false, true, actions::onTrackpad);
 
-        // Group 1: Projection & Default Mode
-        LinearLayout modeGroup = dialog.settingsGroup("投屏与默认模式", "外接显示");
-        LinearLayout modePad = paddedColumn(c);
-        modePad.addView(fieldTitle(c, "投屏模式（切换会重置宿主显示）", false));
-        LinearLayout modeTrack = buildTrack(c);
-        for (ExternalDisplayPolicy.Mode mode : new ExternalDisplayPolicy.Mode[] {
-                ExternalDisplayPolicy.Mode.EXTENDED, ExternalDisplayPolicy.Mode.MIRROR }) {
-            boolean selected = connected && activeMode == mode;
-            boolean enabled = connected || mode == ExternalDisplayPolicy.Mode.MIRROR;
-            TextView option = buildSegOption(c,
-                    mode == ExternalDisplayPolicy.Mode.EXTENDED ? "扩展大屏 + 触控板" : "系统镜像（本机直控）",
-                    selected, enabled);
-            option.setOnClickListener(v -> {
-                if (selected) return;
-                dialog.runAfterDismiss(() -> actions.onSelectMode(mode));
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, WorkbenchUi.dp(c, 38), 1f);
-            if (modeTrack.getChildCount() > 0) lp.leftMargin = WorkbenchUi.dp(c, 3);
-            modeTrack.addView(option, lp);
+        LinearLayout modeGroup = dialog.settingsGroup(extended ? "投屏与默认模式" : "默认模式", "外接显示");
+        if (extended) {
+            dialog.settingsRow(modeGroup, WorkbenchIcon.Kind.PHYSICAL_SCREEN, "切回系统镜像",
+                    "在手机上直接操作工作台",
+                    null, false, false, true, true, () -> actions.onSelectMode(ExternalDisplayPolicy.Mode.MIRROR));
         }
-        modePad.addView(modeTrack);
-
-        modePad.addView(fieldTitle(c, "进入外屏默认模式（大屏内仍可随时切换）", true));
+        LinearLayout modePad = paddedColumn(c);
+        modePad.addView(fieldTitle(c, "进入外屏默认模式（大屏内仍可随时切换）", false));
         WorkspaceMode[] defaultModeState = { prefs.externalWorkspaceMode() };
         WorkspaceMode[] modeChoices = new WorkspaceMode[] {
                 WorkspaceMode.PC_DESKTOP, WorkspaceMode.SPATIAL_CANVAS, WorkspaceMode.WORKBENCH_WINDOWS,

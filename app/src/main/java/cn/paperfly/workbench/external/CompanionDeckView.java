@@ -106,7 +106,11 @@ public final class CompanionDeckView extends FrameLayout {
     private final FrameLayout blackoutOverlay;
     private final FrameLayout pureOverlay;
     private final LinearLayout pureToolbar;
-    private TextView pureHold;
+    private TextView pureHold, toolsToggle, padToggle;
+    private LinearLayout tools;
+    private boolean landscape, consoleOpen;
+    private LinearLayout reconnectNotice;
+    private TextView reconnectTitle, reconnectConfirm, reconnectHint;
     private TrackpadGuide guide;
     private TrackpadConfig config;
     private boolean pure;
@@ -258,7 +262,21 @@ public final class CompanionDeckView extends FrameLayout {
             return insets;
         });
 
+        landscape = getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         selectTab(ExternalDisplayPolicy.DeckTab.TOUCHPAD);
+    }
+
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        int w = MeasureSpec.getSize(widthSpec), h = MeasureSpec.getSize(heightSpec);
+        // Switch before measuring children: a newly visible toggle has no previous width.
+        if (w > 0 && h > 0 && landscape != (w > h)) {
+            landscape = w > h;
+            consoleOpen = false;
+            cancelInput();
+            updatePadLayout();
+        }
+        super.onMeasure(widthSpec, heightSpec);
     }
 
     @Override protected void onAttachedToWindow() {
@@ -290,7 +308,7 @@ public final class CompanionDeckView extends FrameLayout {
 
     private void armDim() {
         removeCallbacks(dim);
-        if (isAttachedToWindow() && activeTab == ExternalDisplayPolicy.DeckTab.TOUCHPAD
+        if (reconnectNotice == null && isAttachedToWindow() && activeTab == ExternalDisplayPolicy.DeckTab.TOUCHPAD
                 && !blackoutActive && guide == null) postDelayed(dim, 25000L);
     }
 
@@ -462,7 +480,7 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     public boolean touchpadVisible() {
-        return isAttachedToWindow() && guide == null
+        return reconnectNotice == null && isAttachedToWindow() && guide == null
                 && (blackoutActive || activeTab == ExternalDisplayPolicy.DeckTab.TOUCHPAD);
     }
 
@@ -494,6 +512,69 @@ public final class CompanionDeckView extends FrameLayout {
         }
     }
 
+    public void setReconnecting(boolean waiting) {
+        if (waiting == (reconnectNotice != null)) return;
+        if (waiting) {
+            releaseSession();
+            setForeground(null);
+            reconnectNotice = new LinearLayout(getContext());
+            reconnectNotice.setOrientation(LinearLayout.VERTICAL);
+            reconnectNotice.setGravity(Gravity.CENTER);
+            reconnectNotice.setClickable(true);
+            reconnectNotice.setBackgroundColor(BG_SURFACE);
+            reconnectNotice.setPadding(dp(24), dp(12), dp(24), dp(12));
+            reconnectTitle = label("", 16, INK, true);
+            reconnectTitle.setGravity(Gravity.CENTER);
+            reconnectTitle.setMaxLines(2);
+            reconnectTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            reconnectNotice.addView(reconnectTitle, new LinearLayout.LayoutParams(-2, -2));
+            reconnectHint = label("切回手机后，系统可能会镜像手机画面", 13, MUTED, false);
+            reconnectHint.setPadding(0, dp(6), 0, 0);
+            reconnectHint.setGravity(Gravity.CENTER);
+            reconnectHint.setVisibility(GONE);
+            reconnectNotice.addView(reconnectHint, new LinearLayout.LayoutParams(-2, -2));
+            LinearLayout choices = new LinearLayout(getContext());
+            TextView back = pillButton("切回手机", BG_TILE, INK, actions::onSwitchToMirror);
+            choices.addView(back, new LinearLayout.LayoutParams(-2, dp(44)));
+            reconnectConfirm = label("继续扩展", 13, ON_ACCENT, true);
+            reconnectConfirm.setBackground(rounded(ACCENT, 0, 18));
+            reconnectConfirm.setPadding(dp(18), 0, dp(18), 0);
+            reconnectConfirm.setGravity(Gravity.CENTER);
+            reconnectConfirm.setVisibility(GONE);
+            LinearLayout.LayoutParams confirmLp = new LinearLayout.LayoutParams(-2, dp(44));
+            confirmLp.leftMargin = dp(12);
+            choices.addView(reconnectConfirm, confirmLp);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.topMargin = dp(16);
+            reconnectNotice.addView(choices, lp);
+            mainColumn.setVisibility(GONE);
+            pureOverlay.setVisibility(GONE);
+            if (guide != null) guide.setVisibility(GONE);
+            addView(reconnectNotice, new LayoutParams(-1, -1));
+            updateReconnectNotice(null, null);
+        } else {
+            removeView(reconnectNotice);
+            reconnectNotice = null;
+            reconnectTitle = reconnectConfirm = reconnectHint = null;
+            if (guide != null) guide.setVisibility(VISIBLE);
+            updatePadLayout();
+            armDim();
+        }
+        actions.onTouchpadVisibilityChanged();
+    }
+
+    public void updateReconnectNotice(String title, Runnable confirm) {
+        if (reconnectNotice == null) return;
+        reconnectTitle.setText(title == null ? "正在等待外屏恢复…" : title);
+        reconnectHint.setVisibility(title == null ? GONE : VISIBLE);
+        if (confirm == null) {
+            reconnectConfirm.cancelPendingInputEvents();
+            reconnectConfirm.setPressed(false);
+        }
+        reconnectConfirm.setVisibility(confirm != null ? VISIBLE : GONE);
+        reconnectConfirm.setOnClickListener(confirm == null ? null : v -> confirm.run());
+    }
+
     public void releaseSession() {
         if (blackoutActive) setBlackout(false);
         clearLocalImeFocus();
@@ -510,10 +591,8 @@ public final class CompanionDeckView extends FrameLayout {
     private void selectTab(ExternalDisplayPolicy.DeckTab tab) {
         if (config != null) cancelInput();
         activeTab = tab;
-        boolean fullPad = pure && tab == ExternalDisplayPolicy.DeckTab.TOUCHPAD;
-        pureOverlay.setVisibility(fullPad ? VISIBLE : GONE);
-        mainColumn.setVisibility(fullPad ? GONE : VISIBLE);
-        tabButtons.get(ExternalDisplayPolicy.DeckTab.TOUCHPAD).setText(pure ? "纯触控板" : "触控板");
+        consoleOpen = false;
+        updatePadLayout();
         armDim();
         if (tab != ExternalDisplayPolicy.DeckTab.KEYBOARD) clearLocalImeFocus();
         touchpadTab.setVisibility(tab == ExternalDisplayPolicy.DeckTab.TOUCHPAD ? VISIBLE : GONE);
@@ -525,6 +604,34 @@ public final class CompanionDeckView extends FrameLayout {
             entry.getValue().setTextColor(selected ? ON_ACCENT : MUTED);
         }
         if (config != null) actions.onTouchpadVisibilityChanged();
+    }
+
+    // Landscape is a temporary layout. Rotating the phone must not rewrite the portrait preference.
+    private void updatePadLayout() {
+        if (reconnectNotice != null) return;
+        boolean fullPad = activeTab == ExternalDisplayPolicy.DeckTab.TOUCHPAD
+                && (landscape ? !consoleOpen : pure);
+        pureOverlay.setVisibility(fullPad ? VISIBLE : GONE);
+        mainColumn.setVisibility(fullPad ? GONE : VISIBLE);
+        tabButtons.get(ExternalDisplayPolicy.DeckTab.TOUCHPAD).setText(!landscape && pure ? "纯触控板" : "触控板");
+        padToggle.setText(landscape ? "收起控制台" : "纯触控板");
+        toolsToggle.setVisibility(landscape ? VISIBLE : GONE);
+        setToolsOpen(!landscape);
+    }
+
+    private void setToolsOpen(boolean open) {
+        tools.setVisibility(open ? VISIBLE : GONE);
+        toolsToggle.setText(open ? "收起" : "工具");
+        toolsToggle.setContentDescription(open ? "收起触控板工具" : "展开触控板工具");
+    }
+
+    private void showConsole() {
+        if (!landscape) {
+            usePure(false);
+            return;
+        }
+        consoleOpen = true;
+        updatePadLayout();
     }
 
     private LinearLayout buildTouchpadTab(Context context) {
@@ -540,7 +647,10 @@ public final class CompanionDeckView extends FrameLayout {
         LinearLayout strip = new LinearLayout(context);
         strip.setOrientation(LinearLayout.HORIZONTAL);
         strip.setGravity(Gravity.CENTER_VERTICAL);
-        addStripAction(strip, "纯触控板", () -> usePure(true));
+        padToggle = addStripAction(strip, "纯触控板", () -> {
+            if (landscape) selectTab(ExternalDisplayPolicy.DeckTab.TOUCHPAD);
+            else usePure(true);
+        });
         addStripAction(strip, "手势", this::showGuide);
         addStripAction(strip, "返回", actions::onBackApp);
         addStripAction(strip, "上个应用", () -> actions.onCycleWindow(true));
@@ -781,13 +891,17 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     private LinearLayout buildPureToolbar(Context context) {
+        LinearLayout container = new LinearLayout(context);
+        container.setGravity(Gravity.CENTER_VERTICAL);
+        container.setClickable(true);
+        container.setMotionEventSplittingEnabled(false);
+        container.setPadding(dp(4), dp(3), dp(4), dp(3));
+        container.setBackground(rounded(BG_SURFACE, STROKE_SUBTLE, 20));
         LinearLayout bar = new LinearLayout(context);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setClickable(true);
+        tools = bar;
         bar.setMotionEventSplittingEnabled(false);
-        bar.setPadding(dp(4), dp(3), dp(4), dp(3));
-        bar.setBackground(rounded(BG_SURFACE, STROKE_SUBTLE, 20));
-        addTool(bar, "控制台", () -> usePure(false));
+        container.addView(bar, new LinearLayout.LayoutParams(-2, -1, 1f));
+        addTool(bar, "控制台", this::showConsole);
         addTool(bar, "返回", actions::onBackApp);
         addTool(bar, "切窗", () -> actions.onCycleWindow(false));
         // Hold the primary button across strokes for native long press and cross-window grab.
@@ -801,7 +915,14 @@ public final class CompanionDeckView extends FrameLayout {
         addTool(bar, "键盘", () -> selectTab(ExternalDisplayPolicy.DeckTab.KEYBOARD));
         addTool(bar, "手势", this::showGuide);
         addTool(bar, "设置", actions::onOpenExternalSettings);
-        return bar;
+        toolsToggle = label("工具", 13, INK, true);
+        toolsToggle.setGravity(Gravity.CENTER);
+        toolsToggle.setOnClickListener(v -> {
+            if (trackpad.isDragLocked()) cancelInput();
+            setToolsOpen(tools.getVisibility() != VISIBLE);
+        });
+        container.addView(toolsToggle, new LinearLayout.LayoutParams(dp(48), -1));
+        return container;
     }
 
     private TextView addTool(LinearLayout bar, String name, Runnable action) {
@@ -813,6 +934,7 @@ public final class CompanionDeckView extends FrameLayout {
         if (first) button.setBackground(rounded(ACCENT, 0, 17));
         if (action != null) button.setOnClickListener(v -> {
             cancelInput();
+            if (landscape) setToolsOpen(false);
             action.run();
         });
         bar.addView(button, new LinearLayout.LayoutParams(dp(first ? 68 : 48), -1, first ? 1.35f : 1f));
@@ -930,11 +1052,12 @@ public final class CompanionDeckView extends FrameLayout {
         return tv;
     }
 
-    private void addStripAction(LinearLayout strip, String title, Runnable onClick) {
+    private TextView addStripAction(LinearLayout strip, String title, Runnable onClick) {
         TextView btn = pillButton(title, BG_TILE, INK, onClick);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
         if (strip.getChildCount() > 0) lp.leftMargin = dp(6);
         strip.addView(btn, lp);
+        return btn;
     }
 
     private TextView sectionHeading(String title) {
