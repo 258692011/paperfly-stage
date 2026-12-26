@@ -4,6 +4,16 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class InputFocusGateTest {
+    @Test public void phonePadKeepsSharedFocusButLocalEditorsAndDialogsCanAcquireIt() {
+        assertTrue(InputFocusGate.proxyTouch(true, true, true, true, false));
+        assertFalse(InputFocusGate.proxyTouch(true, true, true, false, false));
+        assertFalse(InputFocusGate.proxyTouch(true, true, true, true, true));
+        assertFalse(InputFocusGate.proxyTouch(false, true, true, true, false));
+        assertFalse(InputFocusGate.proxyTouch(true, true, false, true, false));
+        assertTrue(InputFocusGate.proxyTouch(true, false, false, false, false));
+        assertFalse(InputFocusGate.proxyTouch(false, false, false, false, false));
+    }
+
     @Test public void initialOrInvalidDisplayRequiresFocusOnTouch() {
         InputFocusGate gate = new InputFocusGate();
         assertEquals(-1, gate.currentDisplay());

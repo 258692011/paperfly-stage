@@ -7,6 +7,13 @@ final class InputFocusGate {
     private int focusedDisplay = -1;
     private long handoffStartedAt = -1;
 
+    // The phone pad only points at the remote editor. Let a real phone editor or
+    // modal receive its own DOWN directly so Android can give it window focus.
+    static boolean proxyTouch(boolean interactive, boolean external, boolean phoneKeyboard,
+                              boolean padVisible, boolean editingOnHost) {
+        return interactive && (!external || (phoneKeyboard && padVisible && !editingOnHost));
+    }
+
     boolean shouldRequestFocusOnTouch(int displayId) {
         return displayId <= 0 || focusedDisplay != displayId;
     }
