@@ -38,6 +38,18 @@ final class TransferActionMenu {
     private final FrameLayout backdrop;
     private LinearLayout panel;
     private Runnable dismissCallback;
+    private boolean twoFingerDrag;
+    private final TransferMenuDrag handles = new TransferMenuDrag();
+
+    void setTwoFingerDrag(boolean enabled) { twoFingerDrag = enabled; }
+
+    private boolean usePair() {
+        return twoFingerDrag && scene.getDisplay() != null
+                && scene.getDisplay().getDisplayId() == android.view.Display.DEFAULT_DISPLAY;
+    }
+
+    boolean canDrag(MotionEvent event, int first) { return isShowing() && handles.matches(event, first); }
+    void startDrag(float x, float y) { handles.start(x, y); }
 
     TransferActionMenu(StageScene scene) {
         this.scene = scene;
@@ -55,6 +67,7 @@ final class TransferActionMenu {
     void dismiss(boolean notify) {
         Runnable cb = notify ? dismissCallback : null;
         dismissCallback = null;
+        handles.clear();
         if (panel != null) {
             panel.animate().cancel();
             backdrop.removeAllViews();
@@ -70,7 +83,7 @@ final class TransferActionMenu {
     void showShelf(TransferShelf shelf, TransferShelfPanel.Actions actions) {
         dismiss(false);
         dismissCallback = actions::dismiss;
-        TransferShelfPanel content = new TransferShelfPanel(scene.getContext(), shelf, actions);
+        TransferShelfPanel content = new TransferShelfPanel(scene.getContext(), shelf, actions, usePair() ? handles : null);
         int width = Math.min(dp(376), Math.max(1, scene.getWidth() - dp(24)));
         panel = content;
         backdrop.addView(content, new FrameLayout.LayoutParams(width, -2, Gravity.CENTER));
@@ -136,7 +149,7 @@ final class TransferActionMenu {
         title.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(title);
         TextView sub = new TextView(ctx);
-        sub.setText("按住下方内容拖出，或直接点选目标应用");
+        sub.setText(usePair() ? "双指拖出下方内容，或点选目标应用" : "按住下方内容拖出，或直接点选目标应用");
         sub.setTextColor(0xB3DDE6F2);
         sub.setTextSize(12f);
         sub.setSingleLine(true);
@@ -174,7 +187,7 @@ final class TransferActionMenu {
         kindTag.setTypeface(Typeface.DEFAULT_BOLD);
         previewMeta.addView(kindTag, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView dragCue = new TextView(ctx);
-        dragCue.setText("按住拖出 ⠿");
+        dragCue.setText(usePair() ? "双指拖出 ⠿" : "按住拖出 ⠿");
         dragCue.setTextColor(0xCCE6F1FF);
         dragCue.setTextSize(12f);
         previewMeta.addView(dragCue);
@@ -296,7 +309,7 @@ final class TransferActionMenu {
         final float[] dragDown = new float[2];
         final boolean[] dragLifted = {false};
         final int[] sceneLoc = new int[2];
-        previewCard.setOnTouchListener((v, ev) -> {
+        View.OnTouchListener singleDrag = (v, ev) -> {
             int act = ev.getActionMasked();
             if (act == MotionEvent.ACTION_DOWN) {
                 dragDown[0] = ev.getRawX();
@@ -317,7 +330,10 @@ final class TransferActionMenu {
                 }
             }
             return true;
-        });
+        };
+        if (usePair()) {
+            handles.bind(previewCard, (x, y) -> actions.onStartDrag(imageMode[0], currentText[0], x, y), singleDrag);
+        } else previewCard.setOnTouchListener(singleDrag);
 
         LinearLayout previewWrap = new LinearLayout(ctx);
         previewWrap.setOrientation(LinearLayout.VERTICAL);

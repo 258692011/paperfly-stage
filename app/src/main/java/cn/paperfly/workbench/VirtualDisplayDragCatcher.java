@@ -114,6 +114,17 @@ final class VirtualDisplayDragCatcher {
         return entries.containsKey(displayId);
     }
 
+    /** Use the actual location, including RTL gravity and display insets. */
+    boolean capturePoint(int displayId, String windowId, int[] out) {
+        Entry entry = entries.get(displayId);
+        if (destroyed || entry == null || !entry.windowId.equals(windowId)
+                || !entry.view.isShown() || entry.view.getWidth() < 2 || entry.view.getHeight() < 2) return false;
+        entry.view.getLocationOnScreen(out);
+        out[0] += entry.view.getWidth() / 2;
+        out[1] += entry.view.getHeight() / 2;
+        return true;
+    }
+
     /** Expands the target display's catcher to full screen to receive a synthetic drop. */
     boolean expandForCapture(int displayId) {
         Entry entry = entries.get(displayId);

@@ -209,7 +209,7 @@ final class StageSettingsSpec {
                                 row.command,
                                 "手势与快捷键",
                                 "触控 · 键盘",
-                                "多指全局手势、外接键盘与 URL 调用",
+                                "跨窗拖放、多指手势、外接键盘与 URL 调用",
                                 gesturesSummary(s.touchGesturesEnabled),
                                 s.touchGesturesEnabled, false, false, true));
                         break;

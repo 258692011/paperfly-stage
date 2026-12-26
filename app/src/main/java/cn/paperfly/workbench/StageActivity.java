@@ -285,6 +285,7 @@ public final class StageActivity extends Activity {
     private final ActivityProbePolicy activityProbe=new ActivityProbePolicy();
     private final Runnable portraitTick=this::checkPortraitCompatibility;
     private final Runnable checkInputStatusTask=this::checkInputStatus;
+    private final java.util.function.Predicate<MotionEvent> dispatchAfterTransferFingersRef=this::dispatchAfterTransferFingers;
     private final java.util.function.Predicate<MotionEvent> dispatchStageTouchRef=this::dispatchStageTouch;
     private final java.util.function.Predicate<MotionEvent> dispatchBackTouchRef=this::dispatchBackTouch;
     private final java.util.function.Predicate<MotionEvent> superDispatchTouchRef=super::dispatchTouchEvent;
@@ -3071,11 +3072,12 @@ public final class StageActivity extends Activity {
             }
             forwardVerified(w,toForward);
             if(transferController!=null){
-                if(down&&event.getPointerCount()==1&&!scrollLink.contains(w)){
-                    if(!externalStageActive()&&scene!=null)scene.getLocationOnScreen(transferSceneLoc);
+                if(down&&event.getPointerCount()==1){
+                    boolean local=!externalStageActive();
+                    if(local&&scene!=null)scene.getLocationOnScreen(transferSceneLoc);
                     float sx=windowTouchSceneX(w,event),sy=windowTouchSceneY(w,event);
                     transferController.onWindowTouchDown(w.display,w.windowId,w.packageName,sx,sy,
-                            Math.round(toForward.getX()),Math.round(toForward.getY()));
+                            Math.round(toForward.getX()),Math.round(toForward.getY()),event,local,scrollLink.contains(w));
                 }else if(action==MotionEvent.ACTION_MOVE){
                     if(event.getPointerCount()>1)transferController.onWindowTouchEnd();
                     else transferController.onWindowTouchMove(windowTouchSceneX(w,event),windowTouchSceneY(w,event));
@@ -6440,6 +6442,11 @@ public final class StageActivity extends Activity {
     }
     private boolean dispatchStageTouchPipeline(MotionEvent event){
         if(ending||switchingDefinition)return true;
+        if(transferController!=null&&deepPressDragConfig.twoFingerDrag&&!externalStageActive()
+                &&transferController.dispatchFingers(event,dispatchAfterTransferFingersRef))return true;
+        return dispatchAfterTransferFingers(event);
+    }
+    private boolean dispatchAfterTransferFingers(MotionEvent event){
         boolean stageLocal=externalStageActive();
         if(transferController!=null&&transferController.isArmedOrActive()){
             float tx,ty;
@@ -13381,7 +13388,7 @@ public final class StageActivity extends Activity {
                 if(source!=null&&source.display==displayId&&source.touching)source.cancelTouch();
             }
 
-            @Override public void completeSyntheticDropOnSource(String windowId,int displayId,int canvasWidth,int canvasHeight){
+            @Override public void completeSyntheticDropOnSource(String windowId,int displayId,float cx,float cy){
                 IWorkbenchService remote=service;
                 AppWindow source=byWindowId(windowId);
                 if(remote==null||displayId<=0||source==null||source.display!=displayId
@@ -13389,7 +13396,6 @@ public final class StageActivity extends Activity {
                 MotionEvent saved=source.lastTouch;
                 if(saved.getPointerCount()!=1){source.cancelTouch();return;}
                 long downTime=saved.getDownTime();
-                float cx=Math.max(1f,canvasWidth*0.5f),cy=Math.max(1f,canvasHeight*0.5f);
                 // Keep the original device, pointer id and nanosecond down time. A synthetic
                 // reposition is only for the native drag catcher, never for the linked peer.
                 MotionEvent move=MotionEvent.obtainNoHistory(saved);

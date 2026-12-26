@@ -39,15 +39,21 @@ final class ShortcutsPanel {
         DeepPressDragConfig initialGrab = deepPressConfig == null ? DeepPressDragConfig.DEFAULT : deepPressConfig;
         final DeepPressDragConfig[] grabState = {initialGrab};
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "手势与快捷键",
-                "触控手势、跨窗抓屏与外接键盘", 480).panelSurface();
+                "跨窗拖放、触控手势与外接键盘", 480).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onBack != null) dialog.backAction(parentTitle, onBack);
         Context c = dialog.getContext();
 
-        LinearLayout grabGroup = dialog.settingsGroup("跨窗抓屏拖放", "全应用二段长按");
+        LinearLayout grabGroup = dialog.settingsGroup("跨窗拖放", "触屏操作");
+        dialog.switchRowLive(grabGroup, WorkbenchIcon.Kind.SHORTCUT, "双指拖移",
+                "第一指按住文件或图片，第二指在旁边按住。出现提示后用第一指拖动，松开任一指放下。关闭后用单指拖移。",
+                grabState[0].twoFingerDrag, true, checked -> {
+                    grabState[0] = grabState[0].withTwoFingerDrag(checked);
+                    if (setDeepPress != null) setDeepPress.accept(grabState[0]);
+                });
         final LinearLayout[] durationBoxHolder = new LinearLayout[1];
         dialog.switchRowLive(grabGroup, WorkbenchIcon.Kind.SPLIT, "二段长按抓取文字与图片",
-                "按住应用内文字或图片超过阈值浮出抓起框，拖走即投递、松手展开选择框；自动避让按住说话与视频倍速",
+                "长按出现抓取框后，拖到其他窗口，或原地松手选择内容。支持原生拖放的文件不受此开关影响。",
                 grabState[0].enabled, true, checked -> {
                     grabState[0] = grabState[0].withEnabled(checked);
                     if (durationBoxHolder[0] != null) {
@@ -117,7 +123,7 @@ final class ShortcutsPanel {
                 () -> UrlSchemePanel.show(activity, null, show));
 
         LinearLayout gestures = dialog.settingsGroup("触控与控件手势", "按屏幕区域");
-        gestureRow(c, gestures, "应用内文字 / 图片 · 持续长按", "先正常弹出原应用菜单，继续按住后浮出工作台抓起框；直接拖走跨窗投递，原地松手展开选择框", true);
+        gestureRow(c, gestures, "文件与图片 · 跨窗拖放", "按上方选定的指法拖到目标窗口，或拖到顶部中央暂存。原文件需应用支持拖出，也可通过系统分享传到工作台。", true);
         gestureRow(c, gestures, "贴边银条 · 轻点 / 向内轻滑", "展开悬浮胶囊，向边缘推回收起", true);
         gestureRow(c, gestures, "银条或按钮 · 长按", "拖动调高度或换边，原地松手编辑按钮", true);
         gestureRow(c, gestures, "连排分屏 · 轻点银条再按住", "横向滑动快速切窗", true);
