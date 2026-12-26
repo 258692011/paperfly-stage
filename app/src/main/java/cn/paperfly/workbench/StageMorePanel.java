@@ -68,9 +68,11 @@ final class StageMorePanel {
                     bindLiveToggle(dialog, group, item, dividerBelow, actions);
                 } else {
                     boolean isWindowAction = section.kind == StageSettingsSpec.SectionKind.CURRENT_WINDOW;
+                    boolean editHub = item.command == StageMenuPresentation.Command.FLOATING_HUB_SETTINGS;
+                    Runnable open = actionFor(item.command, actions);
                     dialog.settingsRow(group, iconFor(item.command), item.title, item.description,
-                            item.statusPill, item.statusActive, !isWindowAction, dividerBelow, true,
-                            actionFor(item.command, actions));
+                            item.statusPill, item.statusActive, !isWindowAction, dividerBelow, !editHub,
+                            editHub ? () -> dialog.replaceWith(open) : open);
                 }
             }
         }
