@@ -36,4 +36,5 @@
     <string name="ime_compat_banner_keep_native">保持 1:1</string>
     <string name="stage_custom_rail_summary">自定义 · %1$s</string>
     <item name="stage_direct_style" type="id" />
+    <item name="stage_floating_dock" type="id" />
 </resources>

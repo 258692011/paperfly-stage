@@ -28,11 +28,13 @@ final class StageMenuPresentation {
         PARALLEL_PAIR_AXIS,
         HYPER_ARRANGE,
         SPATIAL_SETTINGS,
-        DESKTOP_SETTINGS,
+        DESKTOP_TILE,
+        DESKTOP_CASCADE,
         OPEN_CANVAS_OVERVIEW,
         OPEN_CANVAS_LAYOUT,
         FOCUS_WORKBENCH,
         REVEAL_DOCK,
+        HIDE_DOCK,
         REPLACE_TILE,
         OPEN_ON_PHYSICAL,
         BACK_APP,
@@ -178,6 +180,37 @@ final class StageMenuPresentation {
         }
     }
 
+    /** Only the main menu needs live layout details. The settings panel shares its command list. */
+    record LayoutInfo(int count, boolean landscape, boolean verticalRibbon) {
+        static final LayoutInfo UNKNOWN = new LayoutInfo(0, false, false);
+
+        String modeHint(WorkspaceMode mode) {
+            return switch (mode) {
+                case STAGE -> "侧栏切换，主窗聚焦";
+                case PARALLEL -> "多个应用同屏操作";
+                case WORKBENCH_WINDOWS -> landscape && verticalRibbon ? "上下滑动切换窗口" : "左右滑动切换窗口";
+                case OPEN_CANVAS -> "轻点露边切换窗口";
+                case ONE_STEP -> "顶栏快启，侧窗切换";
+                case SPATIAL_CANVAS -> "双指漫游与缩放";
+                case PC_DESKTOP -> "拖动标题栏移动窗口";
+            };
+        }
+
+        String ribbonHint() {
+            if (landscape) return "左右连排 · 上下连排";
+            if (count == 1) return "添加第二个应用";
+            return count > 2 ? "恢复列宽 · 平铺适屏" : "添加应用 · 恢复窗宽";
+        }
+
+        String canvasHint() {
+            return switch (count) {
+                case 1 -> "大窗与空位";
+                case 2 -> "大窗露边 · 双窗分屏";
+                default -> "大窗露边 · 全景三格";
+            };
+        }
+    }
+
     static final class Row {
         private static final int ON_ACCENT = WorkbenchUi.ON_ACCENT;
         static final int WARN_BORDER = 0x5cf5b85c;
@@ -222,6 +255,7 @@ final class StageMenuPresentation {
             return new Row(command, label, badge, subtitle, toggle, checked, enabled, warmHint, index);
         }
 
+        boolean isFloatingDock() { return command == Command.HIDE_DOCK || command == Command.REVEAL_DOCK; }
         boolean accentBackground() { return toggle && checked && enabled; }
         int backgroundColor() { return accentBackground() ? WorkbenchUi.ACCENT : WorkbenchUi.TILE; }
         int borderColor() {
@@ -299,6 +333,16 @@ final class StageMenuPresentation {
                           boolean showPairAxis, ScreenOnMode screenOnMode, boolean powerOverlay,
                           boolean parallelMenusPinned, WorkspaceStyle style, boolean supportsTopRail,
                           MenuSlots slots, boolean dockVisible, boolean stageEnlarged) {
+        this(hasApp, multiMember, fullscreen, railActive, sdkInt, cardCommands, mode,
+                showPairAxis, screenOnMode, powerOverlay, parallelMenusPinned, style, supportsTopRail,
+                slots, dockVisible, stageEnlarged, LayoutInfo.UNKNOWN);
+    }
+
+    StageMenuPresentation(boolean hasApp, boolean multiMember, boolean fullscreen, boolean railActive,
+                          int sdkInt, boolean cardCommands, WorkspaceMode mode,
+                          boolean showPairAxis, ScreenOnMode screenOnMode, boolean powerOverlay,
+                          boolean parallelMenusPinned, WorkspaceStyle style, boolean supportsTopRail,
+                          MenuSlots slots, boolean dockVisible, boolean stageEnlarged, LayoutInfo layout) {
         boolean canReturnToPhysical = PlatformCapabilities.supportsWindowTransactions(sdkInt);
         this.mode = mode == null ? WorkspaceMode.DEFAULT : mode;
         this.hasApp = hasApp;
@@ -319,7 +363,7 @@ final class StageMenuPresentation {
         this.railTilt = RailTiltOption.resolve(resolvedStyle.flatRail);
         this.aspectOption = AspectOption.resolve(resolvedStyle.aspectRatio);
 
-        this.modeRow = new Row(Command.WORKSPACE_MODE, spec.label, "切换模式", spec.description,
+        this.modeRow = new Row(Command.WORKSPACE_MODE, spec.label, "切换模式", layout.modeHint(this.mode),
                 false, nonStage, true, false);
 
         Set<MenuSlotAction> heroActions = EnumSet.noneOf(MenuSlotAction.class);
@@ -337,62 +381,58 @@ final class StageMenuPresentation {
             }
         } else if (this.mode == WorkspaceMode.PC_DESKTOP) {
             if (hasApp) {
-                heroes.add(new Row(Command.DESKTOP_SETTINGS, "排列窗口", null, "层叠或平铺所有窗口",
+                heroes.add(new Row(Command.DESKTOP_TILE, "平铺窗口", null, "并排显示可见窗口",
                         false, false, true, false));
-                if (canReturnToPhysical) {
-                    heroes.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "当前应用移至物理主屏",
-                            false, false, true, false));
-                }
+                heroes.add(new Row(Command.DESKTOP_CASCADE, "层叠窗口", null, "窗口依次错开",
+                        false, false, true, false));
             }
         } else {
             heroes.add(fullscreenRow(fullscreen, hasApp, true, spec.fullscreenLabel));
-            if (spec.hasRail && spec.railActivityEditable) {
-                heroes.add(railActivityRow(railActive, false, sdkInt));
+            switch (this.mode) {
+                case WORKBENCH_WINDOWS -> heroes.add(new Row(Command.HYPER_ARRANGE, "整理连排", null,
+                        hasApp ? layout.ribbonHint() : "打开应用后可整理", false, false, hasApp, false));
+                case OPEN_CANVAS -> heroes.add(new Row(Command.OPEN_CANVAS_LAYOUT, "全景排布", null,
+                        hasApp ? layout.canvasHint() : "打开应用后可排布", false, false, hasApp, false));
+                case SPATIAL_CANVAS -> heroes.add(new Row(Command.SPATIAL_SETTINGS,
+                        WorkspaceModeSpec.SPATIAL_LABEL + "设置", null, "缩放 · 小地图 · 外屏", false, false, true, false));
+                case ONE_STEP -> heroes.add(railActivityRow(railActive, false, sdkInt));
             }
         }
         this.heroRows = Collections.unmodifiableList(heroes);
 
         List<Row> modeActions = new ArrayList<>();
-        if (hasApp && parallel) {
-            if (showPairAxis) modeActions.add(new Row(Command.PARALLEL_PAIR_AXIS, "多窗布局", null, "12 种排布", false, false, true, false));
-            modeActions.add(new Row(Command.REPLACE_TILE, "替换此格", null, "换其他应用", false, false, true, false));
-        } else if (this.mode == WorkspaceMode.SPATIAL_CANVAS) {
-            modeActions.add(new Row(Command.SPATIAL_SETTINGS, WorkspaceModeSpec.SPATIAL_LABEL + "设置", null, "缩放 / 外屏", false, false, true, false));
-        } else if (hasApp && this.mode == WorkspaceMode.WORKBENCH_WINDOWS) {
-            modeActions.add(new Row(Command.HYPER_ARRANGE, "整理连排", null, "左右 / 上下 · 适屏", false, false, true, false));
-        } else if (hasApp && this.mode == WorkspaceMode.OPEN_CANVAS) {
+        List<Row> windowActions = new ArrayList<>();
+        if (hasApp && (parallel || this.mode == WorkspaceMode.OPEN_CANVAS)) {
             if (showPairAxis) {
-                modeActions.add(new Row(Command.OPEN_CANVAS_OVERVIEW, "全景总览", null, "一览全局", false, false, true, false));
-                modeActions.add(new Row(Command.OPEN_CANVAS_LAYOUT, "全景排布", null, "大窗 / 露边", false, false, true, false));
+                modeActions.add(parallel
+                        ? new Row(Command.PARALLEL_PAIR_AXIS, "多窗布局", false, false)
+                        : new Row(Command.OPEN_CANVAS_OVERVIEW, "全景总览", false, false));
             }
-            modeActions.add(new Row(Command.REPLACE_TILE, "替换此格", null, "换其他应用", false, false, true, false));
-        }
-        if (hasApp && spec.usesFloatingControls) {
-            modeActions.add(new Row(Command.FOCUS_WORKBENCH, "切回台前", null, "聚焦此应用", false, false, true, false));
-        }
-        if (spec.usesFloatingControls && this.mode != WorkspaceMode.PC_DESKTOP) {
-            modeActions.add(new Row(Command.REVEAL_DOCK, "展开 Dock", null, "底部应用栏", false, false, true, false));
+            // A single tile needs no separate full-width row for its replace action.
+            (showPairAxis ? modeActions : windowActions).add(new Row(Command.REPLACE_TILE, "替换此格", false, false));
         }
         this.modeActionRows = Collections.unmodifiableList(modeActions);
 
-        // Current window compact action bar (integrates Split/Layout + Slice + Stage Enlarge + Physical/New Window).
-        List<Row> windowActions = new ArrayList<>();
+        if (hasApp && cardCommands && spec.supportsCardCommands) {
+            windowActions.add(multiMember
+                    ? new Row(Command.LAYOUT, "分屏与布局", null, "分屏 / 自由", false, false, true, false)
+                    : new Row(Command.SPLIT_CARD, "分屏卡片", null, "合并应用", false, false, true, false));
+        }
+        if (hasApp && this.mode == WorkspaceMode.SPATIAL_CANVAS) {
+            windowActions.add(new Row(Command.SLICE_WINDOW, "自由拼装", null, "框选局部画面", false, false, true, false));
+        }
+        if (spec.usesFloatingControls && this.mode != WorkspaceMode.PC_DESKTOP
+                && !heroActions.contains(MenuSlotAction.DOCK_VISIBLE)) {
+            windowActions.add(floatingDockRow(dockVisible, -1));
+        }
         if (hasApp) {
-            if (cardCommands && spec.supportsCardCommands) {
-                if (multiMember) {
-                    windowActions.add(new Row(Command.LAYOUT, "分屏与布局", null, "分屏 / 自由", false, false, true, false));
-                } else {
-                    windowActions.add(new Row(Command.SPLIT_CARD, "分屏卡片", null, "合并应用", false, false, true, false));
-                }
-            }
-            if (this.mode == WorkspaceMode.SPATIAL_CANVAS) {
-                windowActions.add(new Row(Command.SLICE_WINDOW, "自由拼装", null, "框选局部画面", false, false, true, false));
+            if (spec.usesFloatingControls) {
+                windowActions.add(new Row(Command.FOCUS_WORKBENCH, "切回台前", null, "聚焦此应用", false, false, true, false));
             }
             if (this.mode == WorkspaceMode.STAGE) {
                 windowActions.add(stageEnlargeRow(resolvedStyle, fullscreen, this.stageEnlarged));
             }
-            boolean physicalInHero = heroActions.contains(MenuSlotAction.OPEN_ON_PHYSICAL) || this.mode == WorkspaceMode.PC_DESKTOP;
-            if (!physicalInHero && canReturnToPhysical) {
+            if (!heroActions.contains(MenuSlotAction.OPEN_ON_PHYSICAL) && canReturnToPhysical) {
                 windowActions.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "移回物理主屏", false, false, true, false));
             } else if (!multiMember && cardCommands && spec.supportsCardCommands) {
                 windowActions.add(new Row(Command.NEW_WINDOW, "多开窗口", null, "新建同应用窗", false, false, true, false));
@@ -503,7 +543,8 @@ final class StageMenuPresentation {
             case PIN_PARALLEL_MENUS:
                 return parallelMenusRow(parallelMenusPinned).withSlotIndex(slotIndex);
             case DOCK_VISIBLE:
-                return dockVisibleRow(dockVisible, fullscreen, parallelMode, stageEnlarged).withSlotIndex(slotIndex);
+                return parallelMode ? floatingDockRow(dockVisible, slotIndex)
+                        : dockVisibleRow(dockVisible, fullscreen, stageEnlarged).withSlotIndex(slotIndex);
             case POWER_OVERLAY:
                 return powerOverlayRow(powerOverlay).withSlotIndex(slotIndex);
             case KEEP_SCREEN_ON:
@@ -595,31 +636,8 @@ final class StageMenuPresentation {
     }
 
     private static String moreSummary(List<Row> moreRows) {
-        StringBuilder sb = new StringBuilder();
-        int count = 0;
-        for (Row row : moreRows) {
-            if (row.command == Command.CUSTOMIZE_MENU) continue;
-            String shortName;
-            switch (row.command) {
-                case DOCK_SETTINGS: shortName = "Dock"; break;
-                case FLOATING_HUB_SETTINGS: shortName = "悬浮胶囊"; break;
-                case EXTERNAL_DISPLAY: shortName = "外屏"; break;
-                case KEEP_SCREEN_ON: shortName = "息屏"; break;
-                case POWER_OVERLAY: shortName = "功耗"; break;
-                case NOTIFICATION_ROUTING: shortName = "通知"; break;
-                case SHORTCUTS: shortName = "手势"; break;
-                case WORKSPACE_FULLSCREEN: shortName = "全屏"; break;
-                case RAIL_ACTIVITY: shortName = "活跃"; break;
-                case PIN_PARALLEL_MENUS: shortName = "三点"; break;
-                case NEW_WINDOW: shortName = "多开"; break;
-                case OPEN_ON_PHYSICAL: shortName = "原屏"; break;
-                default: shortName = row.label; break;
-            }
-            if (count > 0) sb.append(" · ");
-            sb.append(shortName);
-            if (++count == 4) break;
-        }
-        return count > 0 ? sb.toString() : "外露控件 · 显示 · 手势";
+        return containsCommand(moreRows, Command.DOCK_SETTINGS)
+                ? "外屏 · Dock · 悬浮胶囊" : "外屏 · 悬浮胶囊";
     }
 
     static String screenOnLabel(ScreenOnMode mode, int sdkInt) {
@@ -681,7 +699,7 @@ final class StageMenuPresentation {
         if (PlatformCapabilities.isRailActivityEditable(parallelMode, sdkInt)) {
             return new Row(Command.RAIL_ACTIVITY, "应用栏活跃",
                     railActive ? "实时" : "省电",
-                    railActive ? "实时运行中 · 耗电略增" : "退栏自动暂停 · 点击实时动",
+                    railActive ? "实时运行中 · 耗电略增" : "退栏自动暂停",
                     true, railActive, true, !railActive);
         }
         return new Row(Command.RAIL_ACTIVITY, "应用栏活跃",
@@ -693,34 +711,33 @@ final class StageMenuPresentation {
         return fullscreenRow(fullscreen, hasApp, parallelMode, parallelMode ? "沉浸全屏" : "工作台全屏");
     }
 
-    static Row fullscreenRow(boolean fullscreen, boolean hasApp, boolean parallelMode, String label) {
-        String sub = parallelMode
-                ? (fullscreen ? "已隐藏顶部状态栏" : "隐藏顶部状态栏全屏")
+    static Row fullscreenRow(boolean fullscreen, boolean hasApp, boolean immersive, String label) {
+        String sub = immersive
+                ? (fullscreen ? "已隐藏顶部状态栏" : "隐藏顶部状态栏")
                 : (fullscreen ? "已铺满全屏 · Dock 已隐藏" : "隐藏状态栏与 Dock 铺满");
         return new Row(Command.WORKSPACE_FULLSCREEN, label,
                 fullscreen ? "已开" : "关", sub,
                 true, fullscreen, hasApp || fullscreen, false);
     }
 
-    static Row dockVisibleRow(boolean dockVisible, boolean fullscreen, boolean parallelMode) {
-        return dockVisibleRow(dockVisible, fullscreen, parallelMode, false);
+    static Row floatingDockRow(boolean visible, int slotIndex) {
+        Command command = visible ? Command.HIDE_DOCK : Command.REVEAL_DOCK;
+        if (slotIndex < 0) return new Row(command, visible ? "收起 Dock" : "展开 Dock", false, false);
+        return new Row(command, "Dock 显示", visible ? "展开" : "收起",
+                visible ? "平铺 Dock 已展开" : "平铺 Dock 已收起", true, visible, true, false, slotIndex);
     }
 
-    static Row dockVisibleRow(boolean dockVisible, boolean fullscreen, boolean parallelMode, boolean stageEnlarged) {
-        if (!parallelMode && fullscreen) {
+    static Row dockVisibleRow(boolean dockVisible, boolean fullscreen, boolean stageEnlarged) {
+        if (fullscreen) {
             return new Row(Command.DOCK_VISIBLE, "Dock 显示", "全屏",
                     "全屏时自动隐藏 Dock", true, false, false, false);
         }
-        if (!parallelMode && stageEnlarged) {
+        if (stageEnlarged) {
             return new Row(Command.DOCK_VISIBLE, "Dock 显示", "放大",
                     "放大时临时隐藏 Dock", true, false, false, false);
         }
-        String badge = parallelMode ? (dockVisible ? "展开" : "收起") : (dockVisible ? "显示" : "隐藏");
-        String sub = parallelMode
-                ? (dockVisible ? "平铺 Dock 已展开" : "平铺 Dock 已收起")
-                : (dockVisible ? "已启用 · 点此隐藏" : "已隐藏 · 点此显示");
-        return new Row(Command.DOCK_VISIBLE, "Dock 显示", badge, sub,
-                true, dockVisible, true, false);
+        return new Row(Command.DOCK_VISIBLE, "Dock 显示", dockVisible ? "显示" : "隐藏",
+                dockVisible ? "已启用 · 点此隐藏" : "已隐藏 · 点此显示", true, dockVisible, true, false);
     }
 
     static Row powerOverlayRow(boolean powerOverlay) {

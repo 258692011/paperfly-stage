@@ -6959,12 +6959,16 @@ public final class StageActivity extends Activity {
             public void openOnPhysicalDisplay(){if(w!=null)StageActivity.this.openOnPhysicalDisplay(w);}
             public void pairAxis(){showParallelPairLayout();}
             public void hyperArrange(){showHyperArrangeMenu(anchor);}
-            public void desktopSettings(){showDesktopSettings();}
+            public void arrangeDesktop(boolean tile){StageActivity.this.arrangeDesktop(tile);}
+            public void setFloatingDockVisible(boolean visible){setFloatingControlsVisible(visible);}
+            public StageMenuPresentation.LayoutInfo layoutInfo(){
+                int count=hyperMode()?hyperSession.size():openCanvasMode()?openCanvas.size():0;
+                return new StageMenuPresentation.LayoutInfo(count,!isPortraitSceneNow(),hyperLandscapeVertical);
+            }
             public void spatialSettings(){showSpatialSettings(anchor,()->windowMenu(anchor));}
             public void openCanvasOverview(){toggleOpenCanvasOverview();}
             public void openCanvasLayout(){showOpenCanvasLayoutPicker(null);}
             public void focusWorkbench(){if(w!=null){slots.select(w.id);switchWorkspaceMode(WorkspaceMode.STAGE);}}
-            public void revealDock(){setFloatingControlsVisible(true);}
             public void replaceTile(){
                 if(parallelMode()&&parallelTiles.pinned(currentCardId)){notice("请先取消固定此格");return;}
                 restoreParallelGrid();
@@ -7093,6 +7097,7 @@ public final class StageActivity extends Activity {
             else hyperQuickNav.hide();
         }
         if(!presentation.setFloatingControlsVisible(visible))return;
+        if(stageMenuDialog instanceof WorkbenchDialog menu)StageMenu.updateFloatingDock(menu,visible);
         refreshDock();
         if(parallelMode()){
             updateParallelDropHighlight(lastFrameNanos==0?parallelLayout(true):null);
@@ -9577,7 +9582,8 @@ public final class StageActivity extends Activity {
                 int[] vp=menuUsableViewportDp();
                 AppWindow target=spatialMode()?inputTarget():null;
                 boolean sliceChanged=spatialMode()&&StageMenu.showsSliceRestore(menuDlg)!=(target!=null&&target.region!=null);
-                if(sliceChanged||StageMenuPresentation.useTwoColumnLayout(vp[0],vp[1])!=StageMenu.isTwoColumn(menuDlg)){
+                boolean twoColumn=StageMenuPresentation.useTwoColumnLayout(vp[0],vp[1]);
+                if(sliceChanged||StageMenu.needsLayoutRefresh(menuDlg,twoColumn,hyperMode(),!isPortraitSceneNow())){
                     StageMenu.cancelActiveSliderPreview(menuDlg);
                     menuDlg.dismiss();
                     windowMenu();

@@ -244,9 +244,9 @@ final class StageMenuCustomization {
         switch (action) {
             case OPEN_ON_PHYSICAL: return "将当前应用移至物理主屏继续使用";
             case RAIL_ACTIVITY: return "切换应用栏后台实时运行或省电暂停";
-            case WORKSPACE_FULLSCREEN: return "一键隐藏系统栏与 Dock 铺满全屏";
+            case WORKSPACE_FULLSCREEN: return target.isParallel() ? "隐藏顶部状态栏" : "一键隐藏系统栏与 Dock 铺满全屏";
             case PIN_PARALLEL_MENUS: return "控制多任务窗口三点按钮始终显示或随 Dock 显示";
-            case DOCK_VISIBLE: return "原地一键显示或隐藏底部 Dock 栏";
+            case DOCK_VISIBLE: return target.isParallel() ? "关闭菜单并展开或收起 Dock" : "原地一键显示或隐藏底部 Dock 栏";
             case POWER_OVERLAY: return "在角落悬浮显示实时功耗与温度";
             case KEEP_SCREEN_ON: return "切换跟随主应用、所有可见应用或始终常亮";
             case SPLIT_OR_LAYOUT: return "合并其他应用到主卡，或切换分屏/自由布局";
