@@ -202,7 +202,7 @@ final class StageChromePolicy {
             return "顶部居中把手";
         }
         if (ctrl == GlobalControl.ONE_STEP_HEADER) {
-            return "一步顶栏";
+            return WorkspaceModeSpec.ONE_STEP_LABEL + "顶栏";
         }
         if (ctrl == GlobalControl.NONE) {
             return "桌面任务栏";

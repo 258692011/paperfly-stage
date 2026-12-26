@@ -109,18 +109,18 @@ final class OneStepHeaderView extends FrameLayout {
         controlRow.setOrientation(LinearLayout.HORIZONTAL);
         controlRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        // Mode switcher keycap: [icon 一步 ▾]
+        // Mode switcher keycap: [icon label ▾]
         modeKey = new LinearLayout(context);
         modeKey.setOrientation(LinearLayout.HORIZONTAL);
         modeKey.setGravity(Gravity.CENTER_VERTICAL);
         modeKey.setBackground(OneStepCraftUi.keycap(context, 7, theme));
         modeKey.setPadding(dp(8), 0, dp(7), 0);
         modeKey.setFocusable(true);
-        modeKey.setContentDescription("一步工作台，点按切换工作台模式");
+        modeKey.setContentDescription(WorkspaceModeSpec.ONE_STEP_LABEL + "，点按切换工作台模式");
         modeKey.setTooltipText("切换工作台模式");
         modeIcon = WorkbenchUi.icon(context, WorkbenchIcon.Kind.ONE_STEP, OneStepCraftUi.ink(theme));
         modeKey.addView(modeIcon, new LinearLayout.LayoutParams(dp(14), dp(14)));
-        modeLabel = WorkbenchUi.text(context, "一步", 12, OneStepCraftUi.ink(theme));
+        modeLabel = WorkbenchUi.text(context, WorkspaceModeSpec.ONE_STEP_LABEL, 12, OneStepCraftUi.ink(theme));
         modeLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         LinearLayout.LayoutParams mlLp = new LinearLayout.LayoutParams(-2, -2);
         mlLp.setMarginStart(dp(5));
@@ -160,7 +160,7 @@ final class OneStepHeaderView extends FrameLayout {
             if (listener != null) listener.onToggleSide();
         });
 
-        settingsBtn = keycapButton(context, WorkbenchIcon.Kind.SLIDERS, "一步精工布局设置");
+        settingsBtn = keycapButton(context, WorkbenchIcon.Kind.SLIDERS, WorkspaceModeSpec.ONE_STEP_LABEL + "精工布局设置");
         settingsBtn.setOnClickListener(v -> {
             if (listener != null) listener.onOpenSettings(v);
         });
@@ -174,8 +174,8 @@ final class OneStepHeaderView extends FrameLayout {
         cornerKey = new FrameLayout(context);
         cornerKey.setBackground(OneStepCraftUi.cornerKeycap(context, 7, theme));
         cornerKey.setFocusable(true);
-        cornerKey.setContentDescription("收起一步展开主窗口");
-        cornerKey.setTooltipText("收起一步（斜滑可拉回）");
+        cornerKey.setContentDescription("收起" + WorkspaceModeSpec.ONE_STEP_LABEL + "，展开主窗口");
+        cornerKey.setTooltipText("收起" + WorkspaceModeSpec.ONE_STEP_LABEL + "（斜滑可拉回）");
         cornerArrow = WorkbenchUi.icon(context, WorkbenchIcon.Kind.CORNER_EXPAND, OneStepCraftUi.ink(theme));
         cornerKey.addView(cornerArrow, new LayoutParams(dp(15), dp(15), Gravity.CENTER));
         cornerLed = new View(context);

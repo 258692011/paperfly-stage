@@ -562,7 +562,7 @@ final class OneStepModeController implements StageModeController {
         int activeCount = currentLayout.sideSlotCount();
         int maxSlots = currentLayout.maxSideSlots();
         String subtitle = layoutSubtitle(activeCount);
-        WorkbenchDialog d = new WorkbenchDialog(activity, "一步精工布局", subtitle, 336).menuSurface();
+        WorkbenchDialog d = new WorkbenchDialog(activity, WorkspaceModeSpec.ONE_STEP_LABEL + "精工布局", subtitle, 336).menuSurface();
         Context c = d.getContext();
         d.customSurface(OneStepCraftUi.panelSurface(c, theme));
         if (anchor != null) d.anchoredTo(anchor);
@@ -572,14 +572,14 @@ final class OneStepModeController implements StageModeController {
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(4), 0, dp(2), dp(8));
         LinearLayout titles = WorkbenchUi.column(c);
-        TextView title = WorkbenchUi.text(c, "一步精工布局", 15, OneStepCraftUi.ink(theme));
+        TextView title = WorkbenchUi.text(c, WorkspaceModeSpec.ONE_STEP_LABEL + "精工布局", 15, OneStepCraftUi.ink(theme));
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         titles.addView(title);
         TextView sub = WorkbenchUi.text(c, subtitle, 11, OneStepCraftUi.muted(theme));
         sub.setPadding(0, dp(2), 0, 0);
         titles.addView(sub);
         topBar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
-        android.widget.ImageButton closeBtn = WorkbenchUi.iconButton(c, WorkbenchIcon.Kind.CLOSE, "关闭一步设置");
+        android.widget.ImageButton closeBtn = WorkbenchUi.iconButton(c, WorkbenchIcon.Kind.CLOSE, "关闭" + WorkspaceModeSpec.ONE_STEP_LABEL + "设置");
         closeBtn.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.CLOSE, OneStepCraftUi.ink(theme)));
         closeBtn.setBackground(OneStepCraftUi.subtleKeycap(c, 16, theme));
         closeBtn.setPadding(dp(7), dp(7), dp(7), dp(7));

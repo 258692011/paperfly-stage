@@ -11,6 +11,7 @@ import java.util.Objects;
 
 /** Pure-Java metadata and capability specification for each top-level workspace mode. */
 public final class WorkspaceModeSpec {
+    public static final String ONE_STEP_LABEL = "怀旧服";
     public static final String SPATIAL_LABEL = "无限屏";
 
     final WorkspaceMode mode;
@@ -52,8 +53,9 @@ public final class WorkspaceModeSpec {
     private static final List<WorkspaceModeSpec> AVAILABLE;
 
     static {
-        EnumMap<WorkspaceMode, WorkspaceModeSpec> map = new EnumMap<>(WorkspaceMode.class);
-        map.put(WorkspaceMode.STAGE, new WorkspaceModeSpec(
+        // Registration order drives the picker and the default cycle, independent of enum ordinals.
+        List<WorkspaceModeSpec> all = new ArrayList<>();
+        all.add(new WorkspaceModeSpec(
                 WorkspaceMode.STAGE,
                 "台前调度",
                 "台前调度",
@@ -61,7 +63,7 @@ public final class WorkspaceModeSpec {
                 "侧栏聚焦",
                 "工作台全屏",
                 true, true, true, false, true, 0, true));
-        map.put(WorkspaceMode.PARALLEL, new WorkspaceModeSpec(
+        all.add(new WorkspaceModeSpec(
                 WorkspaceMode.PARALLEL,
                 "多任务平铺",
                 "多任务",
@@ -69,7 +71,7 @@ public final class WorkspaceModeSpec {
                 "最多 4 窗",
                 "沉浸全屏",
                 false, false, false, true, false, 4, true));
-        map.put(WorkspaceMode.WORKBENCH_WINDOWS, new WorkspaceModeSpec(
+        all.add(new WorkspaceModeSpec(
                 WorkspaceMode.WORKBENCH_WINDOWS,
                 "连排分屏",
                 "连排分屏",
@@ -77,7 +79,7 @@ public final class WorkspaceModeSpec {
                 "不限窗口",
                 "沉浸全屏",
                 false, false, false, true, false, 0, true));
-        map.put(WorkspaceMode.OPEN_CANVAS, new WorkspaceModeSpec(
+        all.add(new WorkspaceModeSpec(
                 WorkspaceMode.OPEN_CANVAS,
                 "全景屏",
                 "全景屏",
@@ -85,23 +87,7 @@ public final class WorkspaceModeSpec {
                 "2~3 应用",
                 "沉浸全屏",
                 false, false, false, true, false, 3, true));
-        map.put(WorkspaceMode.ONE_STEP, new WorkspaceModeSpec(
-                WorkspaceMode.ONE_STEP,
-                "一步工作台",
-                "一步",
-                "经典精工顶栏快启与等比多活窗，支持跨窗暂存与拖拽",
-                "3–5 活窗",
-                "沉浸全屏",
-                true, true, true, false, true, 0, true));
-        map.put(WorkspaceMode.SPATIAL_CANVAS, new WorkspaceModeSpec(
-                WorkspaceMode.SPATIAL_CANVAS,
-                SPATIAL_LABEL,
-                SPATIAL_LABEL,
-                "拖动三点移窗，轻点管理，双指缩放",
-                "不限窗口",
-                "沉浸全屏",
-                false, false, false, true, false, 0, true));
-        map.put(WorkspaceMode.PC_DESKTOP, new WorkspaceModeSpec(
+        all.add(new WorkspaceModeSpec(
                 WorkspaceMode.PC_DESKTOP,
                 "PC 多窗口",
                 "PC 多窗口",
@@ -109,14 +95,29 @@ public final class WorkspaceModeSpec {
                 "自由叠放",
                 "沉浸全屏",
                 false, false, false, true, false, 0, true));
-        SPECS = Collections.unmodifiableMap(map);
-        List<WorkspaceModeSpec> all = new ArrayList<>(map.size());
-        List<WorkspaceModeSpec> available = new ArrayList<>(map.size());
-        for (WorkspaceMode mode : WorkspaceMode.values()) {
-            WorkspaceModeSpec spec = map.get(mode);
-            all.add(spec);
+        all.add(new WorkspaceModeSpec(
+                WorkspaceMode.SPATIAL_CANVAS,
+                SPATIAL_LABEL,
+                SPATIAL_LABEL,
+                "拖动三点移窗，轻点管理，双指缩放",
+                "不限窗口",
+                "沉浸全屏",
+                false, false, false, true, false, 0, true));
+        all.add(new WorkspaceModeSpec(
+                WorkspaceMode.ONE_STEP,
+                ONE_STEP_LABEL,
+                ONE_STEP_LABEL,
+                "经典精工顶栏快启与等比多活窗，支持跨窗暂存与拖拽",
+                "3–5 活窗",
+                "沉浸全屏",
+                true, true, true, false, true, 0, true));
+        EnumMap<WorkspaceMode, WorkspaceModeSpec> map = new EnumMap<>(WorkspaceMode.class);
+        List<WorkspaceModeSpec> available = new ArrayList<>(all.size());
+        for (WorkspaceModeSpec spec : all) {
+            map.put(spec.mode, spec);
             if (spec.implemented) available.add(spec);
         }
+        SPECS = Collections.unmodifiableMap(map);
         ALL = Collections.unmodifiableList(all);
         AVAILABLE = Collections.unmodifiableList(available);
     }

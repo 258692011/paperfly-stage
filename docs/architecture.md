@@ -2,6 +2,10 @@
 
 运行 `python3 scripts/check-architecture.py` 可刷新本地架构健康图。打开 `.runtime/architecture-health.html` 查看职责分布、边界检查结果和近期频繁改动的大文件。
 
+## 工作台模式顺序
+
+`WorkspaceModeSpec` 按注册顺序生成模式选择列表、胶囊快捷切换候选项和默认轮换顺序。全景屏之后依次为 PC 多窗口、无限屏、怀旧服。怀旧服继续使用 `WorkspaceMode.ONE_STEP` 和 `onestep` 链接参数。用户配置的快捷切换仍按所选顺序执行。
+
 ## 无限屏与窗口拼装
 
 `WorkspaceMode.SPATIAL_CANVAS` 在本机和外接屏统一显示为「无限屏」。`StageMenuPresentation` 和 `WindowActionSpec` 只在该模式列出拼装操作。Dock 和窗口操作按当前模式构建，分隔条不提供拼装。执行编辑、确认和还原时再次核对模式。旋转后按当前方向刷新选区与主菜单。

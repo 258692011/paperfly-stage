@@ -48,8 +48,8 @@ public final class WorkspaceModeSpecTest {
 
     @Test public void oneStepDescribesTheLauncherAndSideSlots() {
         WorkspaceModeSpec spec = WorkspaceModeSpec.of(WorkspaceMode.ONE_STEP);
-        assertEquals("一步工作台", spec.label);
-        assertEquals("一步", spec.shortLabel);
+        assertEquals("怀旧服", spec.label);
+        assertEquals(spec.label, spec.shortLabel);
         assertEquals("经典精工顶栏快启与等比多活窗，支持跨窗暂存与拖拽", spec.description);
         assertEquals("3–5 活窗", spec.capacityBadge);
         assertEquals("沉浸全屏", spec.fullscreenLabel);
@@ -72,7 +72,7 @@ public final class WorkspaceModeSpecTest {
         assertEquals(WorkspaceMode.PARALLEL, available.get(1).mode);
         assertEquals(WorkspaceMode.WORKBENCH_WINDOWS, available.get(2).mode);
         assertEquals(WorkspaceMode.OPEN_CANVAS, available.get(3).mode);
-        assertEquals(WorkspaceMode.ONE_STEP, available.get(4).mode);
+        assertEquals(WorkspaceMode.ONE_STEP, available.get(6).mode);
 
         WorkspaceModeSpec spatial = available.get(5);
         assertEquals(WorkspaceMode.SPATIAL_CANVAS, spatial.mode);
@@ -81,7 +81,7 @@ public final class WorkspaceModeSpecTest {
         assertTrue(spatial.usesFloatingControls);
         assertFalse(spatial.requiresAllDisplaysActive());
         assertEquals(0, spatial.maxVisibleWindows);
-        WorkspaceModeSpec desktop = available.get(6);
+        WorkspaceModeSpec desktop = available.get(4);
         assertEquals(WorkspaceMode.PC_DESKTOP, desktop.mode);
         assertEquals("PC 多窗口", desktop.label);
         assertFalse(desktop.requiresAllDisplaysActive());
@@ -104,9 +104,14 @@ public final class WorkspaceModeSpecTest {
         assertEquals(WorkspaceMode.PARALLEL, WorkspaceModeSpec.nextAvailable(WorkspaceMode.STAGE));
         assertEquals(WorkspaceMode.WORKBENCH_WINDOWS, WorkspaceModeSpec.nextAvailable(WorkspaceMode.PARALLEL));
         assertEquals(WorkspaceMode.OPEN_CANVAS, WorkspaceModeSpec.nextAvailable(WorkspaceMode.WORKBENCH_WINDOWS));
-        assertEquals(WorkspaceMode.ONE_STEP, WorkspaceModeSpec.nextAvailable(WorkspaceMode.OPEN_CANVAS));
-        assertEquals(WorkspaceMode.SPATIAL_CANVAS, WorkspaceModeSpec.nextAvailable(WorkspaceMode.ONE_STEP));
-        assertEquals(WorkspaceMode.PC_DESKTOP, WorkspaceModeSpec.nextAvailable(WorkspaceMode.SPATIAL_CANVAS));
-        assertEquals(WorkspaceMode.STAGE, WorkspaceModeSpec.nextAvailable(WorkspaceMode.PC_DESKTOP));
+        assertEquals(WorkspaceMode.PC_DESKTOP, WorkspaceModeSpec.nextAvailable(WorkspaceMode.OPEN_CANVAS));
+        assertEquals(WorkspaceMode.SPATIAL_CANVAS, WorkspaceModeSpec.nextAvailable(WorkspaceMode.PC_DESKTOP));
+        assertEquals(WorkspaceMode.ONE_STEP, WorkspaceModeSpec.nextAvailable(WorkspaceMode.SPATIAL_CANVAS));
+        assertEquals(WorkspaceMode.STAGE, WorkspaceModeSpec.nextAvailable(WorkspaceMode.ONE_STEP));
+    }
+
+    @Test public void quickSwitchSummaryKeepsCustomOrderWithCurrentLabels() {
+        assertEquals("怀旧服 → 无限屏 → PC 多窗口", WorkspaceModeSpec.formatQuickSwitchChain(
+                Arrays.asList(WorkspaceMode.ONE_STEP, WorkspaceMode.SPATIAL_CANVAS, WorkspaceMode.PC_DESKTOP)));
     }
 }

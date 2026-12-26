@@ -425,7 +425,7 @@ class Regression:
         self.cancel_share()
 
         for mode, label in (("PC_DESKTOP", "PC 多窗口"), ("PARALLEL", "多任务平铺"), ("WORKBENCH_WINDOWS", "连排分屏"),
-                            ("OPEN_CANVAS", "全景屏"), ("ONE_STEP", "一步工作台")):
+                            ("OPEN_CANVAS", "全景屏"), ("ONE_STEP", "怀旧服")):
             self.shell("input tap 155 95; sleep .6")
             self.menu_action(label + "，")
             state = self.check(mode, mode, condition=initial_layout)

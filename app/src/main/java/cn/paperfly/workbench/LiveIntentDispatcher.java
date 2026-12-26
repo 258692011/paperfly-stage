@@ -263,7 +263,7 @@ final class LiveIntentDispatcher {
         } else {
             intent.putExtra(Intent.EXTRA_STREAM, streams.get(0));
         }
-        ClipData clip = new ClipData("一步工作台", new String[]{intent.getType()}, new ClipData.Item(streams.get(0)));
+        ClipData clip = new ClipData(WorkspaceModeSpec.ONE_STEP_LABEL, new String[]{intent.getType()}, new ClipData.Item(streams.get(0)));
         for (int i = 1; i < streams.size(); i++) clip.addItem(new ClipData.Item(streams.get(i)));
         intent.setClipData(clip);
         return true;
