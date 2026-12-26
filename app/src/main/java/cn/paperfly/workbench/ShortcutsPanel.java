@@ -122,7 +122,8 @@ final class ShortcutsPanel {
         gestureRow(c, gestures, "银条或按钮 · 长按", "拖动调高度或换边，原地松手编辑按钮", true);
         gestureRow(c, gestures, "连排分屏 · 轻点银条再按住", "横向滑动快速切窗", true);
         gestureRow(c, gestures, "窗口顶边三点 · 轻点", "打开当前单窗菜单；拖动可调换或移窗", true);
-        gestureRow(c, gestures, "分隔条 · 轻点 / 拖动", "轻点管理相邻双窗；拖动实时调比例", true);
+        gestureRow(c, gestures, "分隔条 · 轻点 / 双击 / 拖动", "轻点管理相邻双窗，拖动调比例。台前调度中双击可交换两窗位置", true);
+        gestureRow(c, gestures, "台前调度 · 拖入分屏", "从应用栏或 Dock 拖到主窗，高亮处就是松手后的位置", true);
         gestureRow(c, gestures, "Dock 图标 · 长按 / 向上拖", "管理应用或拖入分屏与替换格位", true);
         gestureRow(c, gestures, "四指 / 五指横滑与捏合", "切换相邻应用窗口或回到系统桌面", false);
 

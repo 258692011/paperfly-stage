@@ -490,11 +490,22 @@ final class StageLayout {
     }
     boolean railScrollable() { return RailLayout.maxOffset(railEntries(), railItem(), railViewport()) > 0.5f; }
 
+    private boolean horizontalSplit(int axis) {
+        return axis == 1 || (axis == 0 && !portrait());
+    }
+    record SplitArea(Bounds bounds, boolean horizontal, float gap) {}
+    SplitArea splitArea(Bounds target, int axis) {
+        Bounds reference = canvasTarget(0, 0);
+        Bounds area = fullscreen || enlarged ? target : mapMember(target, reference, reference);
+        boolean horizontal = horizontalSplit(axis);
+        float scale = horizontal ? area.width() / reference.width() : area.height() / reference.height();
+        return new SplitArea(area, horizontal, dp(4) * scale);
+    }
     Bounds member(Bounds card, int index, int count, float firstWeight, int axis) {
-        return PaneLayout.member(card, index, count, firstWeight, axis == 0 ? (portrait() ? 2 : 1) : axis, dp(4));
+        return PaneLayout.member(card, index, count, firstWeight, horizontalSplit(axis) ? 1 : 2, dp(4));
     }
     Bounds member(Bounds card,int index,java.util.List<Float> weights,int axis) {
-        return PaneLayout.member(card,index,weights,axis==0?(portrait()?2:1):axis,dp(4));
+        return PaneLayout.member(card,index,weights,horizontalSplit(axis)?1:2,dp(4));
     }
 
     /** Map a whole split card together, so fullscreen/rail previews cannot add gaps per member. */

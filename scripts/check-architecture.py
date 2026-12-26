@@ -14,7 +14,7 @@ android_storage = {
 pure_java = {
     'DiagnosticRedactor.java', 'FreeformGestureExclusion.java', 'LiveStageCleanup.java',
     'PlatformCapabilities.java', 'SecureWindowPolicy.java', 'ShellV2Result.java',
-    'StylusInputPolicy.java', 'SyncScrollPolicy.java', 'SplitEmphasis.java',
+    'StylusInputPolicy.java', 'SyncScrollPolicy.java', 'SplitEmphasis.java', 'SplitDrop.java',
     'DesktopSession.java', 'SpatialCanvasSession.java', 'SpatialDisplayPolicy.java', 'SliceGeometry.java', 'SliceSnap.java', 'TransferShelf.java',
     'StageLayout.java', 'StagePresentation.java', 'StageMenuCustomization.java', 'StageSelection.java', 'WorkspaceModeSpec.java',
     'StageChromePolicy.java', 'StageSettingsSpec.java', 'WindowActionSpec.java', 'DividerActionSpec.java',

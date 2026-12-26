@@ -322,6 +322,15 @@ public final class StageChromePolicyTest {
         assertTrue(stageSplit.showReturnToRailHint);
         assertEquals("左侧", stageSplit.firstPositionLabel());
         assertEquals("右侧", stageSplit.secondPositionLabel());
+        assertEquals("交换左右", stageSplit.swapLabel());
+        assertTrue(DividerActionSpec.supportsDoubleTapSwap(stageSplit.mode));
+
+        DividerActionSpec oneStep = DividerActionSpec.build(
+                WorkspaceMode.ONE_STEP, true, true, true, false, false, true, false, false);
+        assertFalse(DividerActionSpec.supportsDoubleTapSwap(oneStep.mode));
+        assertFalse(oneStep.compactRelationshipOnly);
+        assertEquals("分屏布局", oneStep.secondaryCardTitle);
+        assertEquals("交换左右", oneStep.swapLabel());
 
         DividerActionSpec parallelDivider = DividerActionSpec.build(
                 WorkspaceMode.PARALLEL, false, true, true, true, true, false, true, false);
@@ -330,6 +339,7 @@ public final class StageChromePolicyTest {
         assertFalse(parallelDivider.showReturnToRailHint);
         assertEquals("上方", parallelDivider.firstPositionLabel());
         assertEquals("下方", parallelDivider.secondPositionLabel());
+        assertEquals("交换上下", parallelDivider.swapLabel());
     }
 
     @Test

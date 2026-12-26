@@ -156,9 +156,12 @@ final class CardSession {
         draft.replace(draft.snapshot().withCards(ordered));
         return true;
     }
-    void mergeIntoPrimary(int id){
+    void mergeIntoPrimary(int id){mergeIntoPrimary(id,-1);}
+    void mergeIntoPrimary(int id,int insertAt){
         WorkspaceCard other=card(id),main=card(primary());if(other==null||main==null||other.id.equals(main.id))return;
-        List<AppTarget> apps=new ArrayList<>(main.apps);apps.addAll(other.apps);
+        if(insertAt < -1 || insertAt > main.apps.size())return;
+        List<AppTarget> apps=new ArrayList<>(main.apps);
+        apps.addAll(insertAt<0?apps.size():insertAt,other.apps);
         List<WorkspaceCard> cards=new ArrayList<>(draft.snapshot().cards);cards.remove(other);
         cards.set(cards.indexOf(main),main.withApps(apps,main.focusedWindowId,SplitWeights.join(main.paneWeights,other.paneWeights)));
         draft.replace(draft.snapshot().withCards(cards));
@@ -203,12 +206,15 @@ final class CardSession {
         cards.add(at+1,WorkspaceCard.single(UUID.randomUUID().toString(),target).withFreeform(card.freeform));
         draft.replace(draft.snapshot().withCards(cards));return true;
     }
-    void moveMember(int id,int targetId){
+    void moveMember(int id,int targetId){moveMember(id,targetId,-1);}
+    void moveMember(int id,int targetId,int insertAt){
         WorkspaceCard source=card(id),target=card(targetId);if(source==null||target==null||source.id.equals(target.id))return;
+        if(insertAt < -1 || insertAt > target.apps.size())return;
         String component=bindings.get(id);AppTarget app=source.apps.stream().filter(a->a.id.equals(component)).findFirst().get();
         List<WorkspaceCard> cards=new ArrayList<>(draft.snapshot().cards);List<AppTarget> remaining=new ArrayList<>(source.apps);remaining.remove(app);
         if(remaining.isEmpty())cards.remove(source);else cards.set(cards.indexOf(source),source.withApps(remaining,source.focusedWindowId.equals(component)?remaining.get(0).id:source.focusedWindowId));
-        List<AppTarget> joined=new ArrayList<>(target.apps);joined.add(app);cards.set(cards.indexOf(target),target.withApps(joined,component));
+        List<AppTarget> joined=new ArrayList<>(target.apps);joined.add(insertAt<0?joined.size():insertAt,app);
+        cards.set(cards.indexOf(target),target.withApps(joined,component));
         draft.replace(draft.snapshot().withCards(cards));
     }
     List<Integer> ids(){return new ArrayList<>(bindings.keySet());}

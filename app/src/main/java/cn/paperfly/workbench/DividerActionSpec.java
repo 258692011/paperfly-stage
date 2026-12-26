@@ -9,7 +9,7 @@ import cn.paperfly.workbench.model.WorkspaceMode;
 final class DividerActionSpec {
     final WorkspaceMode mode;
     final boolean horizontal;
-    /** Modes with top 3-dot window handles show the ultra-clean relationship menu; Stage split shows dual pane cards. */
+    /** Stage and One Step share the two-pane controls for a split card. */
     final boolean compactRelationshipOnly;
     final boolean canSwap;
     final boolean canSyncScroll;
@@ -51,11 +51,11 @@ final class DividerActionSpec {
                                    boolean canEditSplitLayout, boolean showReturnToRailHint,
                                    boolean enlarged) {
         WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
-        boolean compact = resolved != WorkspaceMode.STAGE;
+        boolean compact = resolved != WorkspaceMode.STAGE && resolved != WorkspaceMode.ONE_STEP;
         String secTitle;
         String secSub;
         boolean hasSec;
-        if (resolved == WorkspaceMode.STAGE && canEditSplitLayout) {
+        if (!compact && canEditSplitLayout) {
             secTitle = "分屏布局";
             secSub = "比例 / 方向";
             hasSec = true;
@@ -73,8 +73,16 @@ final class DividerActionSpec {
                 secTitle, secSub, hasSec, resolved == WorkspaceMode.STAGE && showReturnToRailHint, enlarged);
     }
 
+    static boolean supportsDoubleTapSwap(WorkspaceMode mode) {
+        return mode == WorkspaceMode.STAGE;
+    }
+
     String firstPositionLabel() {
         return horizontal ? "左侧" : "上方";
+    }
+
+    String swapLabel() {
+        return horizontal ? "交换左右" : "交换上下";
     }
 
     String secondPositionLabel() {
