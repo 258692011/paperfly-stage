@@ -12,6 +12,12 @@
     <string name="stage_menu_current_app">工作台菜单，当前应用：%1$s</string>
     <string name="stage_menu_tooltip">工作台菜单 · %1$s</string>
     <string name="stage_workspace_fullscreen">工作台全屏</string>
+    <string name="external_output_current">当前输出　%1$s</string>
+    <string name="external_output_matching">目标　%1$s · 已匹配</string>
+    <string name="external_output_pending">目标　%1$s · 系统尚未切换</string>
+    <string name="external_output_system">由系统选择输出档位</string>
+    <string name="external_output_sharp">清晰 · %1$d</string>
+    <string name="external_output_choices">自选分辨率与刷新率 · %1$d 档</string>
     <string name="stage_leave_workspace_fullscreen">退出工作台全屏</string>
     <string name="stage_leave_fullscreen">退出全屏</string>
     <string name="app_picker_sort_label">%1$s ▾</string>

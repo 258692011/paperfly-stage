@@ -92,4 +92,15 @@ public class OutputPreferencesTest {
         assertNull(reopened.get(second));
         assertSame(OutputChoice.HIGH_REFRESH, reopened.get(new UUID(1, 1)));
     }
+
+    @Test public void energySavingDoesNotReplaceAConfirmedMonitorProfile() {
+        OutputPreferences prefs = open();
+        OutputChoice manual = OutputChoice.manual(2560, 1440, 119.88f);
+        assertTrue(prefs.set(first, manual));
+        String original = data.get();
+        assertFalse(prefs.set(first, OutputChoice.ECO));
+        assertEquals(original, data.get());
+        assertEquals(manual, prefs.get(first));
+        assertEquals(manual, open().get(first));
+    }
 }

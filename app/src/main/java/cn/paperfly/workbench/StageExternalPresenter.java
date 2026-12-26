@@ -42,11 +42,14 @@ final class StageExternalPresenter {
         boolean isAlive();
         boolean isForeground();
         android.os.IBinder stageSession();
+        boolean hasProtectedContent();
+        void setScreenshotFrame(boolean enabled);
         Set<Integer> ownedLiveDisplayIds();
         WorkspaceMode currentWorkspaceMode();
         String activeAppName();
         String activeAppPackage();
         void switchWorkspaceMode(WorkspaceMode mode);
+        void setImeOnPhone(boolean enabled);
         void onStageMetricsChanged(boolean externalActive);
         void onAppScaleChanged(String packageName);
         boolean dispatchExternalTouch(MotionEvent event);
@@ -87,9 +90,11 @@ final class StageExternalPresenter {
     private ExternalInputRelay inputRelay;
     private ExternalStagePresentation presentation;
     private CompanionDeckView companionDeck;
+    private ExternalScreenshot screenshot;
     private StageTouchScroll touchScroll;
 
     private ExternalOutputController output;
+    private int serviceCanvasEdge = CanvasSize.DEFAULT_MAX_EDGE;
     private ExternalReconnect reconnect;
     private final ExternalReconnect.Reopens reopens = new ExternalReconnect.Reopens();
     private final Runnable reopen = () -> tryReopen(null);
@@ -106,6 +111,11 @@ final class StageExternalPresenter {
     private int stageWidth, stageHeight, densityDpi, windowWidth, windowHeight;
     private int lastSignalWidth, lastSignalHeight, lastNativeDensityDpi;
     private float lastRefreshRate;
+    private boolean metricsQueued;
+    private final Runnable commitMetrics = () -> {
+        metricsQueued = false;
+        commitExternalMetrics();
+    };
     private int promptedDisplayId = -1;
     private boolean resumeOnStart;
     private boolean privacyCurtainEnabled;
@@ -253,11 +263,12 @@ final class StageExternalPresenter {
         }
         host.syncTouchLayer();
         host.syncRefreshRate();
-        if (host.isAlive()) main.post(() -> host.onStageMetricsChanged(false));
+        postLocalMetrics();
         if (notify) host.notice("外接显示器已断开，已切回本机屏幕");
     }
 
     void onStop(boolean preserveForResume) {
+        cancelScreenshot();
         if (reconnect != null) {
             exitExtendedMode(true, false);
         } else if (preserveForResume && isActive()) {
@@ -321,11 +332,53 @@ final class StageExternalPresenter {
 
     float effectiveRefreshRate(float fallbackRate) {
         if (!isActive()) return fallbackRate;
-        return ExternalDisplayPolicy.effectiveRefreshRate(connectedDisplay, fallbackRate);
+        return Math.min(fallbackRate, ExternalDisplayPolicy.effectiveRefreshRate(connectedDisplay, fallbackRate));
+    }
+
+    float outputRefreshRate() {
+        return isActive() ? ExternalDisplayPolicy.effectiveRefreshRate(connectedDisplay, 0f) : 0f;
     }
 
     ExternalDisplayPolicy.AppScalePreset appScalePreset(String packageName) {
         return prefs.appScalePreset(packageName);
+    }
+
+    // Both the initial budget reservation and every later resize use this bound.
+    int canvasLimit() {
+        int requested = output != null ? output.canvasLimit()
+                : prefs.capFourKCanvas() ? ExternalDisplayPolicy.FOUR_K_CANVAS_MAX_EDGE
+                : ExternalDisplayPolicy.UNLIMITED_CANVAS_MAX_EDGE;
+        return Math.min(requested, serviceCanvasEdge);
+    }
+
+    void setServiceCanvasEdge(int reported) {
+        int edge = CanvasSize.serviceEdgeLimit(reported);
+        if (edge == serviceCanvasEdge) return;
+        int before = isActive() ? canvasLimit() : 0;
+        serviceCanvasEdge = edge;
+        if (output != null) output.updateSharpLimit(edge);
+        if (before == 0) return;
+        int after = canvasLimit();
+        if (before != after && Math.max(stageWidth, stageHeight) > Math.min(before, after)) onSceneResized();
+    }
+
+    private void commitExternalMetrics() {
+        if (host.isAlive() && isActive() && reconnect == null) host.onStageMetricsChanged(true);
+    }
+
+    private void postLocalMetrics() {
+        main.post(() -> {
+            if (host.isAlive() && !isActive()) host.onStageMetricsChanged(false);
+        });
+    }
+
+    // The child scene is laid out before the Presentation's root receives its new bounds.
+    // Consume both callbacks together so the old density is never applied to the new scene.
+    void onSceneResized() {
+        if (metricsQueued || !isActive()) return;
+        main.removeCallbacks(commitMetrics);
+        metricsQueued = true;
+        main.post(commitMetrics);
     }
 
     CanvasSize applyCanvasOverrides(CanvasSize size, String packageName) {
@@ -339,26 +392,28 @@ final class StageExternalPresenter {
                 adjusted = adjusted.portraitCompatibility ? rescaled.asPortraitCompatibility() : rescaled;
             }
         }
-        if (!prefs.capFourKCanvas()) return adjusted;
-        int maxEdge = ExternalDisplayPolicy.canvasMaxEdge(stageWidth, stageHeight, true);
-        int longest = Math.max(adjusted.width, adjusted.height);
-        if (longest <= maxEdge) return adjusted;
-        float ratio = maxEdge / (float) longest;
-        int w = Math.max(320, ((int) (adjusted.width * ratio / 2)) * 2);
-        int h = Math.max(320, ((int) (adjusted.height * ratio / 2)) * 2);
-        int dpi = Math.max(100, Math.min(640, Math.round(adjusted.density * ratio)));
-        CanvasSize capped = CanvasSize.nativeDisplay(w, h, dpi);
-        return adjusted.portraitCompatibility ? capped.asPortraitCompatibility() : capped;
+        return adjusted;
     }
 
     void preparePicker(AppPanel picker) {
-        if (!isActive()) return;
+        if (!isActive() || companionDeck == null || reconnect != null) return;
         if (inputRelay != null) inputRelay.cancelPendingEnter();
-        picker.onExternalStage(backdropHost, presentation.getContext(), densityDpi);
+        picker.onExternalStage(backdropHost, presentation.getContext(), densityDpi, companionDeck::setPickerSearch);
     }
 
     boolean editingCompanionText() {
         return companionDeck != null && companionDeck.isLocalImeFocused();
+    }
+
+    boolean hasPendingDraft() {
+        return companionDeck != null && companionDeck.hasPendingDraft();
+    }
+
+    boolean localEditorOwnsKey(KeyEvent event) {
+        if (editingCompanionText()) return true;
+        if (!hasPendingDraft() || !InputPolicy.allowedKey(event.getKeyCode())) return false;
+        if (event.getAction() == KeyEvent.ACTION_DOWN) companionDeck.resumeDraft();
+        return true;
     }
 
     private void dismissPicker() {
@@ -402,6 +457,29 @@ final class StageExternalPresenter {
         }
     }
 
+    void takeScreenshot() {
+        if (!isActive() || reconnect != null || !host.isForeground()) return;
+        if (privacyCurtainEnabled) {
+            host.notice("请先解除隐私遮屏，再截取外屏画面");
+            return;
+        }
+        if (screenshot != null) {
+            host.notice("正在保存外屏截图");
+            return;
+        }
+        if (companionDeck != null) companionDeck.setScreenshotBusy(true);
+        screenshot = new ExternalScreenshot(presentation, host, main,
+                ExternalDisplayPolicy.screenshotSize(stageWidth, stageHeight), () -> {
+                    screenshot = null;
+                    if (companionDeck != null) companionDeck.setScreenshotBusy(false);
+                });
+        screenshot.start();
+    }
+
+    private void cancelScreenshot() {
+        if (screenshot != null) screenshot.cancel();
+    }
+
     void togglePrivacyCurtain() {
         setPrivacyCurtain(!privacyCurtainEnabled);
     }
@@ -411,6 +489,7 @@ final class StageExternalPresenter {
         if (privacyCurtainEnabled == enabled && presentation.isPrivacyCurtainEnabled() == enabled) return;
         cancelInput();
         if (enabled && touchScroll != null) touchScroll.interrupt();
+        if (enabled) cancelScreenshot();
         privacyCurtainEnabled = enabled;
         presentation.setPrivacyCurtain(privacyCurtainEnabled);
         syncDragPriority();
@@ -475,7 +554,7 @@ final class StageExternalPresenter {
 
                     @Override public void onOutputMode() {
                         if (output == null) return;
-                        output.showPicker(preferLocalPhone, () -> showPanel(preferLocalPhone, anchor, onBack));
+                        output.showPicker(preferLocalPhone, serviceCanvasEdge, () -> showPanel(preferLocalPhone, anchor, onBack));
                     }
 
                     @Override public void onTrackpad() {
@@ -539,11 +618,6 @@ final class StageExternalPresenter {
 
                     @Override public void onSetPrivacyCurtain(boolean enabled) {
                         setPrivacyCurtain(enabled);
-                    }
-
-                    @Override public void onToggleCapFourK(boolean enabled) {
-                        prefs.setCapFourKCanvas(enabled);
-                        if (isActive()) host.onStageMetricsChanged(true);
                     }
 
                     @Override public boolean activeAppTouchScroll() {
@@ -623,12 +697,10 @@ final class StageExternalPresenter {
             return;
         }
         if (isActive()) {
-            boolean changedMetrics = next.width != windowWidth
-                    || next.height != windowHeight
-                    || next.signalWidth != lastSignalWidth
+            boolean changedMetrics = next.signalWidth != lastSignalWidth
                     || next.signalHeight != lastSignalHeight
                     || next.nativeDensityDpi != lastNativeDensityDpi;
-            boolean changedRate = Math.abs(next.refreshRate - lastRefreshRate) >= 0.5f;
+            boolean changedRate = Math.abs(next.refreshRate - lastRefreshRate) >= 0.01f;
             if (changedMetrics) {
                 applyMetrics(next);
             } else if (companionDeck != null) {
@@ -660,6 +732,7 @@ final class StageExternalPresenter {
         if (reconnect != null || monitor == null || !host.isAlive() || !isActive() || connectedDisplay == null) return;
         long now = SystemClock.uptimeMillis();
         reconnect = new ExternalReconnect(connectedDisplay, now);
+        cancelScreenshot();
         conflictGeneration++;
         if (trackpadDialog != null && trackpadDialog.isShowing()) trackpadDialog.dismiss();
         if (settingsDialog != null && settingsDialog.isShowing()) settingsDialog.dismiss();
@@ -721,8 +794,9 @@ final class StageExternalPresenter {
         // Keep this session's workspace, privacy curtain, canvas and pad preferences. Avoid
         // repeating a potentially unstable mode request, without overwriting the saved choice.
         if (refresh) {
-            output = new ExternalOutputController(activity, host, prefs, presentation, monitor, target, worker);
+            output = new ExternalOutputController(activity, host, prefs, presentation, monitor, target, worker, this::onSceneResized);
             applyMetrics(target);
+            onSceneResized();
         } else {
             presentation.closeExplicitly();
             if (!openPresentation(display, target)) return;
@@ -841,7 +915,8 @@ final class StageExternalPresenter {
     }
 
     void enterExtendedMode(ExternalDisplayPolicy.DisplayInfo info, boolean notify) {
-        if (!host.isAlive() || info == null || monitor == null || reconnect != null) return;
+        if (!host.isAlive() || info == null || monitor == null || reconnect != null
+                || connectedDisplay == null || info.displayId != connectedDisplay.displayId) return;
         Display targetDisplay = monitor.findDisplay(info.displayId);
         if (targetDisplay == null) {
             host.notice("外接显示器已不可用");
@@ -858,6 +933,7 @@ final class StageExternalPresenter {
         prefs.setPreferredMode(ExternalDisplayPolicy.Mode.EXTENDED);
         reopens.reset();
         if (!openPresentation(targetDisplay, info)) return;
+        host.setImeOnPhone(true);
         ensureInputRelay();
         touchScroll = new StageTouchScroll(main, prefs.touchScroll());
         CompanionDeckView deck = createCompanionDeck();
@@ -866,6 +942,7 @@ final class StageExternalPresenter {
         deck.updateDisplayScale(prefs.displayScale());
         deck.updateActiveApp(host.activeAppName(), prefs.appScalePreset(host.activeAppPackage()));
         deck.updatePrivacyCurtain(privacyCurtainEnabled);
+        if (screenshot != null) deck.setScreenshotBusy(true);
         companionDeck = deck;
         deck.configureTrackpad(prefs.trackpad(), gestureConflict, canPauseGestures);
         localRoot.addView(deck, new FrameLayout.LayoutParams(-1, -1));
@@ -883,10 +960,8 @@ final class StageExternalPresenter {
         ExternalStagePresentation opened = presentation;
         host.syncTouchLayer();
         host.syncRefreshRate();
-        main.post(() -> {
-            if (host.isAlive() && presentation == opened && reconnect == null) host.onStageMetricsChanged(true);
-        });
-        output = new ExternalOutputController(activity, host, prefs, opened, monitor, info, worker);
+        onSceneResized();
+        output = new ExternalOutputController(activity, host, prefs, opened, monitor, info, worker, this::onSceneResized);
         if (applyOutputChoice) output.start();
     }
 
@@ -926,10 +1001,11 @@ final class StageExternalPresenter {
                         @Override public void onPresentationSizeChanged(ExternalStagePresentation source, int width, int height) {
                             if (presentation != source || reconnect != null || !host.isAlive()) return;
                             if (width != windowWidth || height != windowHeight) {
+                                cancelScreenshot();
                                 windowWidth = width;
                                 windowHeight = height;
                                 if (connectedDisplay != null) {
-                                    applyMetrics(connectedDisplay.withWindowSize(width, height));
+                                    applyMetrics(connectedDisplay);
                                 }
                             }
                         }
@@ -962,19 +1038,24 @@ final class StageExternalPresenter {
 
     private void applyMetrics(ExternalDisplayPolicy.DisplayInfo info) {
         if (!isActive() || info == null) return;
-        cancelInput();
-        windowWidth = info.width;
-        windowHeight = info.height;
+        // Only the Presentation's layout callback knows the usable bounds. DisplayManager
+        // may announce a new signal before that layout (or a different logical resolution).
         lastSignalWidth = info.signalWidth;
         lastSignalHeight = info.signalHeight;
         lastNativeDensityDpi = info.nativeDensityDpi;
         lastRefreshRate = info.refreshRate;
         ExternalDisplayPolicy.ViewportSpec viewport = ExternalDisplayPolicy.computeViewport(
-                info.width, info.height, info.signalWidth, info.signalHeight, prefs.aspectMode());
+                windowWidth, windowHeight, info.signalWidth, info.signalHeight, prefs.aspectMode());
+        int nextDensity = ExternalDisplayPolicy.effectiveDensityDpi(
+                viewport.stageWidth, viewport.stageHeight, info.nativeDensityDpi, prefs.displayScale());
+        boolean geometryChanged = stageWidth != viewport.stageWidth || stageHeight != viewport.stageHeight
+                || nextDensity != densityDpi;
+        if (geometryChanged) {
+            cancelScreenshot();
+            cancelInput();
+        }
         stageWidth = viewport.stageWidth;
         stageHeight = viewport.stageHeight;
-        int nextDensity = ExternalDisplayPolicy.effectiveDensityDpi(
-                stageWidth, stageHeight, info.nativeDensityDpi, prefs.displayScale());
         // The picker's themed context is pinned to the density at which its views were built.
         if (nextDensity != densityDpi) dismissPicker();
         densityDpi = nextDensity;
@@ -988,10 +1069,13 @@ final class StageExternalPresenter {
             companionDeck.updateDisplayScale(prefs.displayScale());
         }
         host.syncRefreshRate();
-        host.onStageMetricsChanged(true);
+        if (geometryChanged) onSceneResized();
     }
 
     void exitExtendedMode(boolean persistMirror, boolean relayoutNow) {
+        cancelScreenshot();
+        main.removeCallbacks(commitMetrics);
+        metricsQueued = false;
         if (reconnect != null) {
             clearRecovery();
             connectedDisplay = monitor == null ? null
@@ -1021,6 +1105,7 @@ final class StageExternalPresenter {
         }
         ExternalStagePresentation pres = presentation;
         presentation = null;
+        if (pres != null) host.setImeOnPhone(false);
         stageWidth = stageHeight = densityDpi = windowWidth = windowHeight = 0;
         if (pres != null) {
             pres.closeExplicitly();
@@ -1038,11 +1123,7 @@ final class StageExternalPresenter {
 
         host.syncTouchLayer();
         host.syncRefreshRate();
-        if (relayoutNow && host.isAlive()) {
-            main.post(() -> {
-                if (host.isAlive() && !isActive()) host.onStageMetricsChanged(false);
-            });
-        }
+        if (relayoutNow && host.isAlive()) postLocalMetrics();
     }
 
     private void mountBackdropLocally() {
@@ -1142,14 +1223,22 @@ final class StageExternalPresenter {
                     case NONE: break;
                 }
             }
-            @Override public void onRelayText(String text, boolean appendEnter) {
+            @Override public boolean onRelayText(String text, boolean appendEnter) {
                 AppPanel picker = host.externalAppPicker();
                 if (picker != null) {
-                    picker.inputSearchText(text);
-                    return;
+                    if (picker.inputSearchText(text)) return true;
+                    host.notice("请回到应用列表搜索，输入内容已保留");
+                    return false;
                 }
+                if (host.activeTargetDisplayId() <= 0) {
+                    host.notice("请先选择输入窗口，输入内容已保留");
+                    return false;
+                }
+                // The relay hands focus to the app. Don't leave the phone editor looking active.
+                if (companionDeck != null) companionDeck.clearLocalImeFocus();
                 ensureInputRelay();
                 inputRelay.relayText(text, appendEnter);
+                return true;
             }
             @Override public void onVirtualKey(int keyCode, int metaState) {
                 AppPanel picker = host.externalAppPicker();
@@ -1180,6 +1269,7 @@ final class StageExternalPresenter {
                 cancelInput();
                 host.onToggleFullscreen();
             }
+            @Override public void onScreenshot() { takeScreenshot(); }
             @Override public void onSelectWorkspaceMode(WorkspaceMode targetMode) {
                 dismissPicker();
                 host.switchWorkspaceMode(targetMode);

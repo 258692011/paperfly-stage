@@ -31,7 +31,6 @@ final class ExternalDisplayPanel {
         void onSelectSensitivity(float sensitivity);
         void onTogglePrivacyCurtain();
         default void onSetPrivacyCurtain(boolean enabled) { onTogglePrivacyCurtain(); }
-        void onToggleCapFourK(boolean enabled);
         void onToggleNaturalScroll(boolean enabled);
         boolean activeAppTouchScroll();
         void onToggleAppTouchScroll(boolean enabled);
@@ -106,7 +105,7 @@ final class ExternalDisplayPanel {
                     "黑屏时刷新外屏画面，本次使用系统输出",
                     null, true, false, true, true, actions::onRecoverPicture);
             dialog.settingsRow(controls, WorkbenchIcon.Kind.DISPLAY, "分辨率与刷新率",
-                    "当前输出 " + connectedDisplay.signalLabel() + " · 可调整黑边",
+                    "当前输出 " + connectedDisplay.signalLabel() + " · 应用画质与黑边校准",
                     null, true, true, true, true, actions::onOutputMode);
         } else if (connected) {
             dialog.settingsRow(controls, WorkbenchIcon.Kind.DISPLAY, "扩展大屏",
@@ -292,12 +291,6 @@ final class ExternalDisplayPanel {
                     });
             privacyRef[0].setTag(PRIVACY_SWITCH_TAG);
         }
-        dialog.switchRowLive(togglesGroup, WorkbenchIcon.Kind.MEMORY, "4K 画布上限保护",
-                "外屏超 2K 时应用画布封顶 2K 档，降低显存与发热（推荐）",
-                prefs.capFourKCanvas(), true, true,
-                on -> on ? "推荐已开" : "已关闭",
-                null,
-                actions::onToggleCapFourK);
         if (extended && activeAppName != null && !activeAppName.isEmpty()) {
             dialog.switchRowLive(togglesGroup, WorkbenchIcon.Kind.SWITCH_MODE, "双指滑动兼容",
                     activeAppName + " · 列表滑不动时开启，双指上下滑模拟手指拖动",

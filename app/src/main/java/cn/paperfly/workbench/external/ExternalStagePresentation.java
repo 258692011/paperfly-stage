@@ -86,6 +86,7 @@ public final class ExternalStagePresentation extends Presentation {
                 window.setDecorFitsSystemWindows(false);
             }
             WindowManager.LayoutParams attrs = window.getAttributes();
+            attrs.format = android.graphics.PixelFormat.OPAQUE;
             attrs.width = WindowManager.LayoutParams.MATCH_PARENT;
             attrs.height = WindowManager.LayoutParams.MATCH_PARENT;
             attrs.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R

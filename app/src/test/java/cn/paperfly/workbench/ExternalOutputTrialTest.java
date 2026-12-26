@@ -68,7 +68,8 @@ public class ExternalOutputTrialTest {
                 hd.modeId,0,Arrays.asList(hd,replacement));
         ExternalOutputTrial trial = new ExternalOutputTrial(info(uhd),now,OutputChoice.AUTO,false,0);
         assertEquals(replacement,trial.target);
-        assertEquals(CONFIRMING,trial.observe(info(uhd),700,false));
+        assertEquals(APPLYING,trial.observe(info(uhd),700,false));
+        assertEquals(CONFIRMING,trial.observe(nowAt(replacement, hd),800,false));
         assertEquals(hd,trial.restoreMode(info(uhd)));
         ExternalOutputTrial manual = new ExternalOutputTrial(info(uhd),now,
                 OutputChoice.manual(2560,1440,120f),false,0);
@@ -77,7 +78,7 @@ public class ExternalOutputTrialTest {
 
     @Test public void unchangedSignalAndSystemRelease() {
         ExternalOutputTrial same = new ExternalOutputTrial(info(uhd),info(qhd),
-                OutputChoice.manual(2560,1440,119.88f),false,0);
+                OutputChoice.manual(2560,1440,120.00001f),false,0);
         assertEquals(KEEP,same.observe(info(qhd),0,false));
         ExternalOutputTrial system = new ExternalOutputTrial(info(uhd),info(qhd),OutputChoice.SYSTEM,false,0);
         assertTrue(system.available());
@@ -88,5 +89,68 @@ public class ExternalOutputTrialTest {
 
     @Test public void reportedLabelUsesSignalNotCompensatedWorkspace() {
         assertEquals("2560×1440 · 120 Hz",info(qhd).withWindowSize(1680,1050).signalLabel());
+    }
+
+    private DisplayInfo nowAt(DisplayModeInfo active, DisplayModeInfo alternate) {
+        return new DisplayInfo(5, "Test", active.width, active.height, active.width, active.height,
+                240, active.refreshRate, active.modeId, Arrays.asList(active, alternate));
+    }
+
+    @Test public void fractionalManualTimingRequiresTheExactSignalAndCannotReuseAReassignedId() {
+        DisplayModeInfo fractional = new DisplayModeInfo(24, 2560, 1440, 119.88f);
+        DisplayInfo actual = nowAt(qhd, fractional);
+        OutputChoice manual = OutputChoice.manual(2560, 1440, 119.88f);
+        ExternalOutputTrial trial = new ExternalOutputTrial(actual, actual, manual, false, 0);
+        assertEquals(fractional, trial.target);
+        assertEquals(APPLYING, trial.observe(actual, 500, true));
+        ExternalOutputTrial reassigned = new ExternalOutputTrial(actual, actual, manual, false, 0);
+        assertFalse(reassigned.refreshModes(nowAt(qhd, new DisplayModeInfo(24, 2560, 1440, 120f))));
+        assertFalse(new ExternalOutputTrial(actual, info(qhd), manual, false, 0).available());
+        assertEquals(CONFIRMING, trial.observe(nowAt(fractional, qhd), 1100, false));
+        assertEquals(RESTORE, trial.observe(actual, 1150, true));
+        assertEquals(qhd, trial.restoreMode(actual));
+        assertNull(trial.restoreMode(nowAt(fractional, hd)));
+    }
+
+    @Test public void ecoSharesTheTrialAndRollbackPathEvenWhenItChangesOnlyTheCanvasLimit() {
+        DisplayModeInfo fhd = new DisplayModeInfo(26, 1920, 1080, 60f);
+        DisplayInfo before = nowAt(uhd, fhd), after = nowAt(fhd, uhd);
+        ExternalOutputTrial eco = new ExternalOutputTrial(before, before, OutputChoice.ECO, false, 0);
+        assertEquals(fhd, eco.target);
+        assertEquals(1920, eco.request.canvasLimit(false));
+        assertEquals(CONFIRMING, eco.observe(after, 200, false));
+        assertEquals(RESTORE, eco.observe(after, 15200, false));
+        assertEquals(uhd, eco.restoreMode(after));
+        ExternalOutputTrial same = new ExternalOutputTrial(before, after, OutputChoice.ECO, false, 0);
+        assertEquals(KEEP, same.observe(after, 100, false));
+        assertEquals(uhd, new ExternalOutputTrial(before, after, OutputChoice.AUTO, false, 0).target);
+    }
+
+    @Test public void firstAutomaticUpgradeStillRequiresConfirmationAndCannotSelectAnUnlistedTiming() {
+        DisplayModeInfo fhd = new DisplayModeInfo(26, 1920, 1080, 60f);
+        DisplayInfo before = nowAt(fhd, uhd);
+        ExternalOutputTrial auto = new ExternalOutputTrial(before, before, OutputChoice.AUTO, false, 0);
+        assertEquals(uhd, auto.target);
+        assertEquals(APPLYING, auto.observe(before, 300, false));
+        assertEquals(CONFIRMING, auto.observe(nowAt(uhd, fhd), 900, false));
+        assertEquals(fhd, auto.restoreMode(nowAt(uhd, fhd)));
+        assertFalse(new ExternalOutputTrial(before, before, OutputChoice.HIGH_REFRESH, false, 0).available());
+    }
+
+    @Test public void tableChangesDuringConfirmationCannotReplaceThePendingSignal() {
+        DisplayInfo start = nowAt(hd, qhd);
+        ExternalOutputTrial auto = new ExternalOutputTrial(start, start, OutputChoice.AUTO, false, 0);
+        assertEquals(CONFIRMING, auto.observe(nowAt(qhd, hd), 200, false));
+        assertFalse(auto.refreshModes(info(qhd))); // The new table recommends UHD instead.
+        assertEquals(hd, auto.restoreMode(info(qhd)));
+        ExternalOutputTrial manual = new ExternalOutputTrial(start, start,
+                OutputChoice.manual(2560, 1440, 120f), false, 0);
+        assertTrue(manual.refreshModes(info(qhd)));
+        assertTrue(manual.request.modes().contains(uhd));
+        assertEquals(qhd, manual.request.target());
+        ExternalOutputTrial system = new ExternalOutputTrial(start, start, OutputChoice.SYSTEM, false, 0);
+        assertTrue(system.refreshModes(info(qhd)));
+        assertNull(system.request.target());
+        assertFalse(system.refreshModes(null));
     }
 }

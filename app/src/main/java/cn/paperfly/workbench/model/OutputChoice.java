@@ -4,10 +4,12 @@ import java.util.Objects;
 
 /** A confirmed monitor policy or signal timing, independent of transient Android mode IDs. */
 public final class OutputChoice {
-    public enum Kind { AUTO, HIGH_REFRESH, SYSTEM, MANUAL }
+    public enum Kind { AUTO, HIGH_REFRESH, SYSTEM, MANUAL, ECO }
 
     public static final OutputChoice AUTO = new OutputChoice(Kind.AUTO, 0, 0, 0f);
     public static final OutputChoice HIGH_REFRESH = new OutputChoice(Kind.HIGH_REFRESH, 0, 0, 0f);
+    // A temporary override. Never replace the monitor's confirmed default with an energy-saving session.
+    public static final OutputChoice ECO = new OutputChoice(Kind.ECO, 0, 0, 0f);
     public static final OutputChoice SYSTEM = new OutputChoice(Kind.SYSTEM, 0, 0, 0f);
 
     public final Kind kind;

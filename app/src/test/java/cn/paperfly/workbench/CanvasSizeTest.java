@@ -4,6 +4,22 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CanvasSizeTest {
+    @Test public void externalUhdFitsBothOrientationsWithoutRaisingTheLocalOrSquareLimit(){
+        assertTrue(CanvasSize.validLiveBounds(3840,2160));
+        assertTrue(CanvasSize.validLiveBounds(2160,3840));
+        assertTrue(CanvasSize.validLiveBounds(3200,3200));
+        assertFalse(CanvasSize.validLiveBounds(3840,2162));
+        assertFalse(CanvasSize.validLiveBounds(3842,1440));
+        assertFalse(CanvasSize.validLiveBounds(3840,3840));
+        assertFalse(CanvasSize.validLiveBounds(300,1080));
+        assertEquals(3200,CanvasSize.nativePaneWithin(3840,2160,384,3840,2160).width);
+        assertTrue(CanvasSize.nativePaneWithin(2160,3840,384,2160,3840,3840).matches(2160,3840,384,false));
+        for(int[] screen:new int[][]{{4096,2160},{5120,2880},{3840,2400},{3840,3840},{3440,1440}}){
+            CanvasSize size=CanvasSize.nativePaneWithin(screen[0],screen[1],384,screen[0],screen[1],3840);
+            assertTrue(CanvasSize.validLiveBounds(size.width,size.height));
+            assertEquals(screen[0]/(double)screen[1],size.width/(double)size.height,0.004);
+        }
+    }
     @Test public void closingHorizontalOrVerticalMembersKeepsPixelScaleAndDensity(){
         for(boolean vertical:new boolean[]{false,true}){
             int cardW=vertical?1550:2460,cardH=vertical?2460:1550;

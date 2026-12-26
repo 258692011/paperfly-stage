@@ -192,6 +192,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
     private void detachSession() {
         if (session != null && sessionDeath != null) session.unlinkToDeath(sessionDeath, 0);
+        liveEngine.resetImePreference();
         liveEngine.setPlayerSession(null);
         liveEngine.setScreenOnListener(null);
         session = null;
@@ -341,8 +342,13 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge,userId);}finally{Binder.restoreCallingIdentity(identity);}
     }
     @Override public synchronized Bundle openLiveInstanceConfigured(String windowId,String component,int userId,android.view.Surface surface,int width,int height,int density,int hostTask,int bufferEdge,boolean ignoreSizeRestrictions,IBinder token)throws RemoteException{
+        return openLiveInstanceForOutput(windowId,component,userId,surface,width,height,density,hostTask,bufferEdge,ignoreSizeRestrictions,0f,token);
+    }
+    @Override public synchronized Bundle openLiveInstanceForOutput(String windowId,String component,int userId,android.view.Surface surface,
+            int width,int height,int density,int hostTask,int bufferEdge,boolean ignoreSizeRestrictions,float outputHz,IBinder token)throws RemoteException{
         checkCaller();attachSession(token);long identity=Binder.clearCallingIdentity();
-        try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge,userId,ignoreSizeRestrictions);}finally{Binder.restoreCallingIdentity(identity);}
+        try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge,userId,ignoreSizeRestrictions,outputHz);}
+        finally{Binder.restoreCallingIdentity(identity);}
     }
     @Override public synchronized Bundle rebindInstanceSurface(String windowId,android.view.Surface surface,IBinder token){
         checkCaller();if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
@@ -393,7 +399,11 @@ public class WorkbenchService extends IWorkbenchService.Stub {
             synchronized (this) { attachSession(token); }
         }
         long identity=Binder.clearCallingIdentity();
-        try{return liveEngine.inputStatus();}finally{Binder.restoreCallingIdentity(identity);}
+        try{
+            Bundle status=liveEngine.inputStatus();
+            status.putInt(CanvasSize.SERVICE_MAX_EDGE,CanvasSize.UHD_EDGE);
+            return status;
+        }finally{Binder.restoreCallingIdentity(identity);}
     }
 
     @Override public void liveKeyEvent(int displayId,android.view.KeyEvent event,IBinder token){
@@ -605,6 +615,21 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         } finally {
             Binder.restoreCallingIdentity(identity);
         }
+    }
+
+    @Override public synchronized int setLiveImeOnPhone(boolean enabled, IBinder token) throws RemoteException {
+        checkCaller();
+        if (token == null || (session != null && !token.equals(session)))
+            throw new SecurityException("工作台会话已结束");
+        // A saved combination may start a fresh session on an already extended stage.
+        if (session == null) {
+            if (!enabled) return 0;
+            if (liveEngine.hasWindows()) throw new SecurityException("工作台会话已结束");
+            attachSession(token);
+        }
+        long identity = Binder.clearCallingIdentity();
+        try { return liveEngine.setImeOnPhone(enabled); }
+        finally { Binder.restoreCallingIdentity(identity); }
     }
 
     @Override public synchronized Bundle setLiveStagePresented(boolean presented, IBinder token) {

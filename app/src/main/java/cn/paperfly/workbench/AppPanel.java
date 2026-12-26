@@ -127,6 +127,7 @@ final class AppPanel extends Dialog {
     private final Activity activity;
     private Context ui;
     private ExternalPickerSurface external;
+    private Consumer<EditText> phoneSearch;
     private DialogInterface.OnDismissListener externalDismissed;
     private final Host host;
     private final Runnable confirmSelection;
@@ -215,8 +216,9 @@ final class AppPanel extends Dialog {
         catalog = AppCatalog.get(activity);
     }
 
-    void onExternalStage(FrameLayout stage, Context displayContext, int densityDpi) {
+    void onExternalStage(FrameLayout stage, Context displayContext, int densityDpi, Consumer<EditText> phoneSearch) {
         external = new ExternalPickerSurface(stage, displayContext, densityDpi);
+        this.phoneSearch = phoneSearch;
         ui = external.context;
     }
 
@@ -426,6 +428,11 @@ final class AppPanel extends Dialog {
             box.setBackground(WorkbenchUi.panel(ui, 24));
             box.setClipToOutline(true);
             search.setShowSoftInputOnFocus(false);
+            // EditText can consume the first tap for focus. Ignore focus restored by sorting,
+            // a physical keyboard or a manual text submission from the companion.
+            search.setOnFocusChangeListener((v, focused) -> {
+                if (focused && pointerHeld) v.callOnClick();
+            });
             external.bind(box, this::dismiss, this::fitVisibleArea);
         } else {
             configureWindow();
@@ -440,6 +447,7 @@ final class AppPanel extends Dialog {
         search.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (inHost()) external.dismissSort();
                 if (clearSearch != null) clearSearch.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
                 filter(false);
             }
@@ -726,6 +734,7 @@ final class AppPanel extends Dialog {
             if (inHost()) {
                 create();
                 external.show(this::onBackPressed);
+                phoneSearch.accept(searchRow.getVisibility() == View.VISIBLE ? search : null);
             } else {
                 super.show();
             }
@@ -917,6 +926,7 @@ final class AppPanel extends Dialog {
         backdrop.close();
         if (inHost()) {
             if (!isShowing()) return;
+            phoneSearch.accept(null);
             external.dismiss();
             if (externalDismissed != null) externalDismissed.onDismiss(this);
         } else {
@@ -984,8 +994,10 @@ final class AppPanel extends Dialog {
         if (box != null) box.requestFocus();
     }
 
-    void inputSearchText(String text) {
-        if (isShowing() && inHost() && search.isShown()) external.insertText(search, text);
+    boolean inputSearchText(String text) {
+        if (!inHost() || !isShowing() || !search.isShown()) return false;
+        external.insertText(search, text);
+        return true;
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
@@ -1311,6 +1323,7 @@ final class AppPanel extends Dialog {
 
         boolean showLibrary = !managing && !editing;
         searchRow.setVisibility(showLibrary ? View.VISIBLE : View.GONE);
+        if (inHost() && isShowing()) phoneSearch.accept(showLibrary ? search : null);
         libraryList.setVisibility(showLibrary ? View.VISIBLE : View.GONE);
         selectedList.setVisibility(managing ? View.VISIBLE : View.GONE);
         editScroll.setVisibility(editing ? View.VISIBLE : View.GONE);

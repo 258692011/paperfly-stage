@@ -7,6 +7,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LiveDisplayFlagsTest {
+    @Test public void virtualRefreshHonoursAHighRateOutputAndPreservesTheHostPeakOnUnplug() {
+        assertEquals(120f, LiveDisplay.virtualRefreshRate(60f, 120f), 0f);
+        assertEquals(144f, LiveDisplay.virtualRefreshRate(144f, 60f), 0f);
+        assertEquals(119.88f, LiveDisplay.virtualRefreshRate(0f, 119.88f), 0f);
+        for (float hz : new float[]{ Float.NaN, Float.POSITIVE_INFINITY, -1f, 0f, 500f }) {
+            assertEquals(60f, LiveDisplay.virtualRefreshRate(60f, hz), 0f);
+        }
+    }
+
     private static final int BASE = 1 << 0;
 
     @SuppressWarnings("unused")

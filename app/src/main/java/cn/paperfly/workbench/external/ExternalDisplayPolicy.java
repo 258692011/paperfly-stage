@@ -26,7 +26,19 @@ public final class ExternalDisplayPolicy {
     public static final int MIN_DISPLAY_HEIGHT = 240;
     /** Default canvas long-edge cap for 4K+ external monitors to protect GPU/RAM bandwidth. */
     public static final int FOUR_K_CANVAS_MAX_EDGE = 2560;
-    public static final int UNLIMITED_CANVAS_MAX_EDGE = 3200;
+    public static final int UNLIMITED_CANVAS_MAX_EDGE = 3840;
+
+    public record ScreenshotSize(int width, int height) {}
+
+    /** Keep the corrected stage aspect, independently of the per-app canvas budget. */
+    public static ScreenshotSize screenshotSize(int stageWidth, int stageHeight) {
+        if (stageWidth <= 0 || stageHeight <= 0) throw new IllegalArgumentException("Invalid stage size");
+        // At most one 4K UHD bitmap (~32 MiB), also bound extreme panoramic displays.
+        double scale = Math.min(1d, Math.min(8192d / Math.max(stageWidth, stageHeight),
+                Math.sqrt((3840d * 2160d) / ((long) stageWidth * stageHeight))));
+        return new ScreenshotSize(Math.max(1, (int) (stageWidth * scale)),
+                Math.max(1, (int) (stageHeight * scale)));
+    }
 
     public enum Mode {
         MIRROR("mirror", "系统镜像"),
@@ -142,6 +154,17 @@ public final class ExternalDisplayPolicy {
         return fallbackRate > 0f ? fallbackRate : 0f;
     }
 
+    public static String rateLabel(float hz) {
+        if (!Float.isFinite(hz) || hz <= 0f) return "";
+        return java.math.BigDecimal.valueOf(Math.round(hz * 100f), 2)
+                .stripTrailingZeros().toPlainString() + " Hz";
+    }
+
+    private static String signalLabel(int width, int height, float hz) {
+        String rate = rateLabel(hz);
+        return width + "×" + height + (rate.isEmpty() ? "" : " · " + rate);
+    }
+
     public enum AspectMode {
         AUTO("auto", "自动校正", 0f),
         SYSTEM("system", "系统原样", 0f),
@@ -211,9 +234,7 @@ public final class ExternalDisplayPolicy {
         }
 
         public String label() {
-            String ratio = aspectLabel(width, height);
-            String hz = refreshRate >= 1f ? " · " + Math.round(refreshRate) + "Hz" : "";
-            return width + "×" + height + " (" + ratio + ")" + hz;
+            return signalLabel(width, height, refreshRate);
         }
 
         @Override public boolean equals(Object other) {
@@ -247,12 +268,19 @@ public final class ExternalDisplayPolicy {
         public DisplayInfo(int displayId, String name, int width, int height,
                 int nativeDensityDpi, float refreshRate) {
             this(displayId, name, width, height, width, height, nativeDensityDpi, refreshRate,
-                    0, 0, java.util.Collections.emptyList());
+                    0, java.util.Collections.emptyList());
         }
 
         public DisplayInfo(int displayId, String name, int width, int height,
                 int signalWidth, int signalHeight,
                 int nativeDensityDpi, float refreshRate,
+                int activeModeId, List<DisplayModeInfo> supportedModes) {
+            this(displayId, name, width, height, signalWidth, signalHeight, nativeDensityDpi, refreshRate,
+                    activeModeId, 0, supportedModes);
+        }
+
+        public DisplayInfo(int displayId, String name, int width, int height,
+                int signalWidth, int signalHeight, int nativeDensityDpi, float refreshRate,
                 int activeModeId, int recommendedModeId, List<DisplayModeInfo> supportedModes) {
             this(displayId, name, width, height, signalWidth, signalHeight, nativeDensityDpi, refreshRate,
                     activeModeId, recommendedModeId, supportedModes, 0f, 0f);
@@ -317,20 +345,16 @@ public final class ExternalDisplayPolicy {
         public boolean hasAnisotropicSignal() {
             if (width <= 0 || height <= 0 || signalWidth <= 0 || signalHeight <= 0) return false;
             float logicalRatio = width / (float) height;
-            float signalRatio = signalWidth / (float) signalHeight;
+            float signalRatio = (width > height) == (signalWidth > signalHeight)
+                    ? signalWidth / (float) signalHeight : signalHeight / (float) signalWidth;
             return Math.abs(logicalRatio - signalRatio) / logicalRatio > 0.04f;
         }
 
         public String signalLabel() {
-            String hz = refreshRate >= 1f ? " · " + Math.round(refreshRate) + " Hz" : "";
-            return signalWidth + "×" + signalHeight + hz;
+            return ExternalDisplayPolicy.signalLabel(signalWidth, signalHeight, refreshRate);
         }
 
-        public String summary() {
-            String ratio = aspectLabel(width, height);
-            String hz = refreshRate >= 1f ? " · " + Math.round(refreshRate) + "Hz" : "";
-            return width + "×" + height + " (" + ratio + ")" + hz;
-        }
+        public String summary() { return signalLabel(); }
 
         @Override public boolean equals(Object other) {
             if (this == other) return true;
@@ -359,10 +383,16 @@ public final class ExternalDisplayPolicy {
      */
     public static ViewportSpec computeViewport(int windowWidth, int windowHeight,
             int signalWidth, int signalHeight, AspectMode mode) {
-        int winW = Math.max(MIN_DISPLAY_WIDTH, windowWidth);
-        int winH = Math.max(MIN_DISPLAY_HEIGHT, windowHeight);
+        int winW = Math.max(1, windowWidth);
+        int winH = Math.max(1, windowHeight);
         int sigW = signalWidth > 0 ? signalWidth : winW;
         int sigH = signalHeight > 0 ? signalHeight : winH;
+        // Display.Mode uses the natural orientation. The Presentation has already been rotated.
+        if ((winW > winH) != (sigW > sigH)) {
+            int swap = sigW;
+            sigW = sigH;
+            sigH = swap;
+        }
         AspectMode chosen = mode == null ? AspectMode.AUTO : mode;
 
         if (chosen == AspectMode.SYSTEM) {
@@ -405,7 +435,7 @@ public final class ExternalDisplayPolicy {
         return height > 0 && ratio > 0f && Math.abs(width / (float) height - ratio) <= 0.045f * ratio;
     }
 
-    private static boolean usable(DisplayModeInfo mode) {
+    static boolean usable(DisplayModeInfo mode) {
         return mode != null && mode.modeId > 0 && mode.width >= MIN_DISPLAY_WIDTH
                 && mode.height >= MIN_DISPLAY_HEIGHT && mode.refreshRate >= 23f && mode.refreshRate <= 480f;
     }
@@ -453,7 +483,7 @@ public final class ExternalDisplayPolicy {
     }
 
     private static boolean isOddCorrection(DisplayModeInfo mode, int width, int height, float refresh) {
-        if (Math.round(refresh) != Math.round(mode.refreshRate) || ((width | height) & 1) != 0) return false;
+        if (Math.abs(refresh - mode.refreshRate) >= 0.01f || ((width | height) & 1) != 0) return false;
         boolean expandsOneAxis = (mode.width % 2 != 0 && mode.width > width && mode.height == height)
                 || (mode.height % 2 != 0 && mode.height > height && mode.width == width);
         return expandsOneAxis && !matchesRatio(width, height, mode.width / (float) mode.height);
@@ -471,7 +501,10 @@ public final class ExternalDisplayPolicy {
                 }
             }
         }
-        return info.hasAnisotropicSignal() && mode.width == info.width && mode.height == info.height
+        boolean rotated = (info.width > info.height) != (info.signalWidth > info.signalHeight);
+        return info.hasAnisotropicSignal() && Math.abs(mode.refreshRate - info.refreshRate) < 0.01f
+                && mode.width == (rotated ? info.height : info.width)
+                && mode.height == (rotated ? info.width : info.height)
                 && (mode.width == info.signalWidth || mode.height == info.signalHeight)
                 && matchesRatio(mode.width, mode.height, info.panelRatio);
     }
@@ -485,14 +518,15 @@ public final class ExternalDisplayPolicy {
         }
         modes.sort(Comparator.<DisplayModeInfo>comparingLong(m -> (long) m.width * m.height).reversed()
                 .thenComparingInt(m -> -m.width)
-                .thenComparingInt(m -> -Math.round(m.refreshRate))
-                .thenComparingInt(m -> m.modeId == info.activeModeId ? 0 : 1)
                 .thenComparingDouble(m -> -m.refreshRate)
                 .thenComparingInt(m -> m.modeId));
         for (int i = modes.size() - 1; i > 0; i--) {
             DisplayModeInfo a = modes.get(i - 1), b = modes.get(i);
             if (a.width == b.width && a.height == b.height
-                    && Math.round(a.refreshRate) == Math.round(b.refreshRate)) modes.remove(i);
+                    && Math.abs(a.refreshRate - b.refreshRate) < 0.01f) {
+                if (b.modeId == info.activeModeId) modes.set(i - 1, b);
+                modes.remove(i);
+            }
         }
         return Collections.unmodifiableList(modes);
     }

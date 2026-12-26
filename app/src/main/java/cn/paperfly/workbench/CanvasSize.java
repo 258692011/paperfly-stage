@@ -2,6 +2,10 @@ package cn.paperfly.workbench;
 
 /** An even-sized application canvas that follows device orientation, not main/side swaps. */
 final class CanvasSize {
+    static final String SERVICE_MAX_EDGE = "maxLiveCanvasEdge";
+    static final int DEFAULT_MAX_EDGE = 3200;
+    static final int UHD_EDGE = 3840;
+    private static final long UHD_PIXELS = 3840L * 2160L;
     final int width,height,density;
     final boolean portraitCompatibility;
     private CanvasSize(int width,int height,int density){this(width,height,density,false);}
@@ -25,11 +29,44 @@ final class CanvasSize {
         return new CanvasSize(size.width,size.height,comfortable);
     }
     static CanvasSize nativePaneWithin(int width,int height,int density,int cardWidth,int cardHeight){
-        if(width<=0||height<=0||density<=0||cardWidth<=0||cardHeight<=0)throw new IllegalArgumentException("显示器尺寸无效");
-        float scale=Math.min(1f,3200f/Math.max(Math.max(cardWidth,cardHeight),Math.max(width,height)));
+        return nativePaneWithin(width,height,density,cardWidth,cardHeight,DEFAULT_MAX_EDGE);
+    }
+    // Helpers predating UHD omit the field and reject both opens and resizes above 3200.
+    static int serviceEdgeLimit(int reported){
+        return Math.max(DEFAULT_MAX_EDGE,Math.min(UHD_EDGE,reported));
+    }
+    // A stable buffer is allocated once, and must also fit after returning to a larger local panel.
+    static int renderEdgeLimit(int externalLimit,int fixedEdge){
+        int requested=externalLimit>0?externalLimit:DEFAULT_MAX_EDGE;
+        return fixedEdge>0?Math.min(requested,fixedEdge):requested;
+    }
+    static boolean validLiveBounds(int width,int height){
+        if(width<320||height<320)return false;
+        int longest=Math.max(width,height);
+        return longest<=DEFAULT_MAX_EDGE||(longest<=UHD_EDGE&&(long)width*height<=UHD_PIXELS);
+    }
+    static float nativeScale(int width,int height,int cardWidth,int cardHeight,int maxEdge){
+        int fullWidth=Math.max(width,cardWidth),fullHeight=Math.max(height,cardHeight);
+        int edge=Math.max(fullWidth,fullHeight);
+        float scale=Math.min(1f,Math.min(UHD_EDGE,maxEdge)/(float)edge);
+        if(maxEdge>DEFAULT_MAX_EDGE&&edge>DEFAULT_MAX_EDGE&&(long)fullWidth*fullHeight>UHD_PIXELS){
+            // Only extend ordinary buffers past 3200 for shapes that fit within one UHD frame.
+            float areaScale=(float)Math.sqrt(UHD_PIXELS/((double)fullWidth*fullHeight));
+            scale=Math.min(scale,Math.max(DEFAULT_MAX_EDGE/(float)edge,areaScale));
+        }
+        return scale;
+    }
+    static CanvasSize nativePaneWithin(int width,int height,int density,int cardWidth,int cardHeight,int maxEdge){
+        if(width<=0||height<=0||density<=0||cardWidth<=0||cardHeight<=0||maxEdge<=0)throw new IllegalArgumentException("显示器尺寸无效");
+        float scale=nativeScale(width,height,cardWidth,cardHeight,maxEdge);
         int w=Math.max(320,((int)(width*scale/2))*2),h=Math.max(320,((int)(height*scale/2))*2);
         int dpi=Math.max(100,Math.min(640,Math.round(density*scale)));
         return new CanvasSize(w,h,Math.max(100,Math.min(dpi,w*160/360)));
+    }
+    CanvasSize limitedTo(int maxEdge){
+        if(Math.max(width,height)<=maxEdge)return this;
+        CanvasSize result=nativePaneWithin(width,height,density,width,height,maxEdge);
+        return portraitCompatibility?result.asPortraitCompatibility():result;
     }
     /** Members share their card's pixel scale so removing a neighbour only expands the viewport. */
     static CanvasSize paneWithin(int width,int height,int density,int cardWidth,int cardHeight){

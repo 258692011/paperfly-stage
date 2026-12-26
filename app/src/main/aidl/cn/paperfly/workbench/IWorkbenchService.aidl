@@ -31,6 +31,7 @@ interface IWorkbenchService {
     Bundle liveActivityLayout(int displayId, IBinder session) = 23;
     Bundle resizeLiveWindowForFullscreen(int displayId, int width, int height, int density, IBinder session) = 21;
     Bundle setLiveStagePresented(boolean presented, IBinder session) = 25;
+    int setLiveImeOnPhone(boolean enabled, IBinder session) = 51;
     boolean recoverLiveWindowFrame(int displayId, IBinder session) = 26;
     Bundle reconcileLiveStage(boolean snapshotOnly, IBinder session) = 27;
     Bundle cloneApplications() = 28;
@@ -57,5 +58,6 @@ interface IWorkbenchService {
     Bundle inspectLiveContent(int displayId, String windowId, int x, int y, IBinder session) = 49;
     // -1 inspects, 0 releases, a positive ID requests a temporary pause for an external touchpad.
     int trackpadGestures(int displayId, IBinder session) = 50;
+    Bundle openLiveInstanceForOutput(String windowId, String component, int userId, in Surface surface, int width, int height, int density, int hostTask, int bufferEdge, boolean ignoreSizeRestrictions, float outputHz, IBinder session) = 52;
     void destroy() = 16777114;
 }

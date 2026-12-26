@@ -40,6 +40,7 @@ public final class OutputPreferences {
 
     /** Keep the session choice even if writing is unavailable. Never replace an unknown schema. */
     public boolean set(UUID key, OutputChoice choice) {
+        if (choice.kind == OutputChoice.Kind.ECO) return false;
         load();
         profiles.remove(key);
         profiles.put(key, choice);

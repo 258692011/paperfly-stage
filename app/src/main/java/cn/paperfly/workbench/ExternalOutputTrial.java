@@ -1,6 +1,6 @@
 package cn.paperfly.workbench;
 
-import cn.paperfly.workbench.external.ExternalDisplayPolicy;
+import cn.paperfly.workbench.external.ExternalOutput;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayInfo;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayModeInfo;
 import cn.paperfly.workbench.model.OutputChoice;
@@ -14,6 +14,7 @@ final class ExternalOutputTrial {
     final DisplayInfo before;
     final OutputChoice choice;
     final DisplayModeInfo target;
+    final ExternalOutput request;
     private final boolean confirmed;
     private State state = State.APPLYING;
     private long deadline;
@@ -23,20 +24,23 @@ final class ExternalOutputTrial {
         this.choice = choice;
         this.confirmed = confirmed;
         deadline = now + APPLY_MS;
-        switch (choice.kind) {
-            case SYSTEM:
-                target = null; // Remove both window preferences, letting Android pick the timing.
-                break;
-            case MANUAL:
-                target = find(before, choice.width, choice.height, choice.refreshRate, false);
-                break;
-            default:
-                target = recommend(baseline, before, choice.kind == OutputChoice.Kind.HIGH_REFRESH);
-        }
+        request = new ExternalOutput(baseline);
+        if (baseline != before) request.updateModes(before);
+        target = request.select(choice) ? request.target() : null;
     }
 
     boolean available() {
         return choice.kind == OutputChoice.Kind.SYSTEM || target != null;
+    }
+
+    /** Update the picker table without changing the signal being confirmed. */
+    boolean refreshModes(DisplayInfo info) {
+        if (info == null || info.displayId != before.displayId) return false;
+        ExternalOutput.Preset preset = request.preset();
+        request.updateModes(info);
+        return preset == request.preset() && (target == null
+                ? choice.kind == OutputChoice.Kind.SYSTEM
+                : request.modeId() == target.modeId && request.targets(target));
     }
 
     long remaining(long now) { return Math.max(0L, deadline - now); }
@@ -67,29 +71,14 @@ final class ExternalOutputTrial {
                 return mode;
             }
         }
-        return find(actual, before.signalWidth, before.signalHeight, before.refreshRate, true);
-    }
-
-    // Manual downshifts must not redefine the monitor's native aspect or resolution.
-    static DisplayModeInfo recommend(DisplayInfo baseline, DisplayInfo actual, boolean fast) {
-        DisplayModeInfo preferred = ExternalDisplayPolicy.chooseOutputMode(baseline, fast);
-        if (preferred != null && baseline != actual && actual.displayId == baseline.displayId) {
-            DisplayModeInfo live = find(actual, preferred.width, preferred.height, preferred.refreshRate, false);
-            if (live != null) return live;
-        }
-        return baseline == actual ? preferred : ExternalDisplayPolicy.chooseOutputMode(actual, fast);
-    }
-
-    private static DisplayModeInfo find(DisplayInfo info, int width, int height, float refresh, boolean raw) {
-        for (DisplayModeInfo mode : raw ? info.supportedModes : ExternalDisplayPolicy.outputModes(info)) {
-            if (mode != null && mode.modeId > 0 && mode.width == width && mode.height == height
-                    && Math.round(mode.refreshRate) == Math.round(refresh)) return mode;
+        for (DisplayModeInfo mode : actual.supportedModes) {
+            if (mode != null && mode.modeId > 0 && matches(before, mode)) return mode;
         }
         return null;
     }
 
     private static boolean matches(DisplayInfo info, DisplayModeInfo mode) {
         return info.signalWidth == mode.width && info.signalHeight == mode.height
-                && Math.round(info.refreshRate) == Math.round(mode.refreshRate);
+                && Math.abs(info.refreshRate - mode.refreshRate) < 0.01f;
     }
 }

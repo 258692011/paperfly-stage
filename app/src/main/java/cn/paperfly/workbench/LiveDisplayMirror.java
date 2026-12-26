@@ -33,6 +33,7 @@ final class LiveDisplayMirror {
     private int cropWidth;
     private int cropHeight;
     private boolean active;
+    private boolean screenshotFrame;
     private Runnable handoff;
     private Runnable handoffSubmitted;
     private ViewTreeObserver handoffObserver;
@@ -52,11 +53,11 @@ final class LiveDisplayMirror {
             @Override public void draw(Canvas canvas) {
                 // This bufferless child only punches a hole for the mirror below the host.
                 // Stop clearing that region before removing the layer behind it.
-                if (handoff == null) super.draw(canvas);
+                if (handoff == null && !screenshotFrame) super.draw(canvas);
             }
 
             @Override protected void dispatchDraw(Canvas canvas) {
-                if (handoff == null) super.dispatchDraw(canvas);
+                if (handoff == null && !screenshotFrame) super.dispatchDraw(canvas);
             }
         };
         // Keep the transparent region in the host draw instead of announcing a fully
@@ -102,6 +103,14 @@ final class LiveDisplayMirror {
 
     boolean isActive() {
         return active && attachedToHost;
+    }
+
+    // PixelCopy reads only the Presentation's buffer. Leave the underlying mirror attached
+    // and let the live TextureView fill its hole until that buffer has been copied.
+    void setScreenshotFrame(boolean enabled) {
+        if (screenshotFrame == enabled) return;
+        screenshotFrame = enabled;
+        surfaceView.invalidate();
     }
 
     boolean isAttachedTo(int displayId, int width, int height) {

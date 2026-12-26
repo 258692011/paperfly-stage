@@ -6,6 +6,7 @@ import android.os.IBinder;
 import android.os.RemoteException;
 import java.util.concurrent.Executor;
 import cn.paperfly.workbench.external.ExternalCanvasPlan;
+import cn.paperfly.workbench.external.ExternalOutput;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.widget.TextView;
@@ -27,7 +28,8 @@ final class ExternalOutputController {
     private final Runnable check = this::checkDisplay;
     private final DisplayInfo baseline;
     private DisplayInfo actual;
-    private OutputChoice selected = OutputChoice.SYSTEM;
+    private final Runnable onLimitChanged;
+    private ExternalOutput selected;
     private ExternalOutputTrial trial;
     private WorkbenchDialog confirm, picker, calibration;
     private final Executor worker;
@@ -39,7 +41,7 @@ final class ExternalOutputController {
 
     ExternalOutputController(Activity activity, StageExternalPresenter.Host host,
             ExternalDisplayPreferences prefs, ExternalStagePresentation presentation,
-            ExternalDisplayMonitor monitor, DisplayInfo info, Executor worker) {
+            ExternalDisplayMonitor monitor, DisplayInfo info, Executor worker, Runnable onLimitChanged) {
         this.worker = worker;
         this.activity = activity;
         this.host = host;
@@ -47,6 +49,13 @@ final class ExternalOutputController {
         this.presentation = presentation;
         this.monitor = monitor;
         baseline = actual = info;
+        this.onLimitChanged = onLimitChanged;
+        selected = new ExternalOutput(info);
+        selected.select(OutputChoice.SYSTEM);
+    }
+
+    int canvasLimit() {
+        return selected.canvasLimit(prefs.capFourKCanvas());
     }
 
     void start() {
@@ -55,15 +64,30 @@ final class ExternalOutputController {
         select(saved == null ? OutputChoice.AUTO : saved, false, saved != null);
     }
 
-    void showPicker(boolean local, Runnable back) {
+    void showPicker(boolean local, int serviceEdge, Runnable back) {
         if (closed || !host.isForeground() || host.modalOpen()) return;
         if (trial != null || calibrating || calibration != null) {
             host.notice("正在等待显示器切换，请稍候");
             return;
         }
-        picker = ExternalOutputPanel.create(activity, actual, baseline, selected,
-                this::inspectCanvas, choice -> select(choice, true, false), back);
+        picker = ExternalOutputPanel.create(activity, actual, selected, prefs.capFourKCanvas(),
+                this::inspectCanvas, choice -> select(choice, true, false), this::setQuality, back);
+        updateSharpLimit(serviceEdge);
         host.showDialog(picker, local);
+    }
+
+    void updateSharpLimit(int edge) {
+        if (picker == null) return;
+        ExternalOutputControls controls = picker.findPanelViewWithTag(ExternalOutputControls.class);
+        if (controls != null) controls.setSharpLimit(edge);
+    }
+
+    private void setQuality(boolean balanced) {
+        if (closed || trial != null || prefs.capFourKCanvas() == balanced || picker == null || !picker.isShowing()) return;
+        prefs.setCapFourKCanvas(balanced);
+        ExternalOutputControls controls = picker.findPanelViewWithTag(ExternalOutputControls.class);
+        if (controls != null) controls.bind(actual, selected, balanced);
+        onLimitChanged.run();
     }
 
     private void inspectCanvas() {
@@ -157,12 +181,12 @@ final class ExternalOutputController {
             return;
         }
         // Let a released vote settle before the first verification.
-        if (choice.kind == OutputChoice.Kind.SYSTEM && selected != OutputChoice.SYSTEM) {
+        if (choice.kind == OutputChoice.Kind.SYSTEM && selected.preset() != ExternalOutput.Preset.SYSTEM) {
             main.postDelayed(check, 800L);
         } else {
             evaluate(false);
             if (trial != null && user && confirm == null) {
-                host.notice("正在请求 " + ExternalOutputPanel.modeSignal(trial.target));
+                host.notice("正在请求 " + trial.target.label());
             }
         }
     }
@@ -179,17 +203,39 @@ final class ExternalOutputController {
 
     void onDisplayChanged(DisplayInfo info) {
         if (closed || actual.displayId != info.displayId) return;
+        boolean tableChanged = !actual.supportedModes.equals(info.supportedModes);
         boolean newSignal = actual.activeModeId != info.activeModeId
                 || actual.signalWidth != info.signalWidth || actual.signalHeight != info.signalHeight
-                || Math.abs(actual.refreshRate - info.refreshRate) >= .5f
-                || !actual.supportedModes.equals(info.supportedModes);
+                || Math.abs(actual.refreshRate - info.refreshRate) >= .01f || tableChanged;
         boolean changed = newSignal || actual.width != info.width || actual.height != info.height;
         actual = info;
         if (changed && calibration != null) calibration.dismiss();
-        if (trial != null) evaluate(false);
-        else if (changed && picker != null && picker.isShowing()) {
+        if (trial != null) {
+            if (tableChanged && !trial.refreshModes(info)) {
+                restore("可用档位已改变，已请求恢复原输出");
+            } else evaluate(false);
+            return;
+        }
+        if (changed && picker != null && picker.isShowing()) {
             picker.dismiss();
             host.notice("显示器输出已改变，请重新选择");
+        }
+        if (tableChanged) {
+            // A renegotiation can reassign the same ID to a different timing.
+            DisplayModeInfo previous = selected.target();
+            int oldLimit = canvasLimit();
+            selected.updateModes(info);
+            if (previous != null && !selected.targets(previous)) {
+                selected.select(OutputChoice.SYSTEM);
+                apply(null);
+                if (oldLimit != canvasLimit()) onLimitChanged.run();
+                if (host.isForeground() && !host.modalOpen()) {
+                    host.notice("外屏档位已变化，正在重新匹配");
+                    select(OutputChoice.AUTO, false, false);
+                }
+            } else if (previous != null && previous.modeId != selected.modeId()) {
+                apply(selected.target());
+            }
         }
     }
 
@@ -226,10 +272,13 @@ final class ExternalOutputController {
                 main.postDelayed(check, Math.min(1000L, left));
                 break;
             case KEEP:
-                selected = trial.choice;
+                int oldLimit = canvasLimit();
+                selected = trial.request;
                 boolean report = userSelection || confirm != null;
-                boolean saved = !report || prefs.setOutputChoice(baseline, selected);
+                boolean saved = !report || trial.choice == OutputChoice.ECO
+                        || prefs.setOutputChoice(baseline, trial.choice);
                 finishTrial();
+                if (oldLimit != canvasLimit()) onLimitChanged.run();
                 if (!saved) host.notice("无法写入显示偏好，本次调整仅当前会话生效");
                 else if (report) host.notice("当前输出 " + actual.signalLabel());
                 break;
@@ -275,8 +324,20 @@ final class ExternalOutputController {
     private void restore(String message) {
         if (trial == null || closed) return;
         DisplayModeInfo previous = trial.restoreMode(actual);
+        boolean tableChanged = !trial.before.supportedModes.equals(actual.supportedModes);
         finishTrial();
+        int oldLimit = canvasLimit();
+        if (tableChanged) {
+            DisplayModeInfo oldTarget = selected.target();
+            selected.updateModes(actual);
+            // Never label the restored signal as a newly recommended, untried timing.
+            if (oldTarget != null && !selected.targets(oldTarget)
+                    && !selected.select(ExternalOutput.Preset.MANUAL, previous)) {
+                selected.select(OutputChoice.SYSTEM);
+            }
+        }
         if (!apply(previous)) apply(null);
+        if (oldLimit != canvasLimit()) onLimitChanged.run();
         if (host.isForeground()) host.notice(message);
     }
 

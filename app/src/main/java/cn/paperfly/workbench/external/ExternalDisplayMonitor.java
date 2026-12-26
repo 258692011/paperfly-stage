@@ -95,12 +95,11 @@ public final class ExternalDisplayMonitor implements AutoCloseable {
                 rotated ? actual.widthPixels : actual.heightPixels, correctedWidth, correctedHeight);
     }
 
+    @SuppressWarnings("deprecation") // Presentation bounds, including the system pixel correction.
     private static ExternalDisplayPolicy.DisplayInfo read(Display display, Set<Integer> owned, boolean nativeSize) {
         if (display == null || !display.isValid()) return null;
         Display.Mode mode = display.getMode();
         DisplayMetrics metrics = new DisplayMetrics();
-        @SuppressWarnings("deprecation")
-        int ignored = 0;
         display.getRealMetrics(metrics);
         int modeWidth = mode != null ? mode.getPhysicalWidth() : 0;
         int modeHeight = mode != null ? mode.getPhysicalHeight() : 0;

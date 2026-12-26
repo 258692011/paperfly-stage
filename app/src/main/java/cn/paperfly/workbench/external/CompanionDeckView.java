@@ -26,8 +26,10 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import cn.paperfly.workbench.model.TrackpadConfig;
 import cn.paperfly.workbench.model.TrackpadConfig.SwipeDirection;
+import cn.paperfly.workbench.R;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.EnumMap;
 import java.util.Map;
@@ -59,11 +61,12 @@ public final class CompanionDeckView extends FrameLayout {
         void onPinch(float x, float y, float scale, int phase);
         void onSmartZoom(float x, float y);
         void onShortcutSwipe(SwipeDirection direction);
-        void onRelayText(String text, boolean appendEnter);
+        boolean onRelayText(String text, boolean appendEnter);
         void onVirtualKey(int keyCode, int metaState);
         void onBackApp();
         void onCycleWindow(boolean reverse);
         void onToggleFullscreen();
+        void onScreenshot();
         void onSelectWorkspaceMode(WorkspaceMode mode);
         void onOpenMenu();
         void onPickApp();
@@ -93,6 +96,8 @@ public final class CompanionDeckView extends FrameLayout {
     private final LinearLayout mainColumn;
     private final TextView displayBadge;
     private final TextView activeAppLabel;
+    private final TextView screenshotButton;
+    private TextView pureScreenshot;
     private final Map<ExternalDisplayPolicy.DeckTab, TextView> tabButtons = new EnumMap<>(ExternalDisplayPolicy.DeckTab.class);
     private final Map<WorkspaceMode, TextView> modeButtons = new EnumMap<>(WorkspaceMode.class);
     private final Map<ExternalDisplayPolicy.DisplayScale, TextView> scaleButtons =
@@ -130,6 +135,8 @@ public final class CompanionDeckView extends FrameLayout {
     private TextView dragLockButton;
     private TextView touchpadHint;
     private EditText relayInput;
+    private PickerSearchInput pickerSearch;
+    private boolean pendingDraft;
     private boolean ctrlLocked, altLocked, shiftLocked;
     private TextView ctrlKeyView, altKeyView, shiftKeyView;
     private ExternalDisplayPolicy.DeckTab activeTab = ExternalDisplayPolicy.DeckTab.TOUCHPAD;
@@ -229,11 +236,22 @@ public final class CompanionDeckView extends FrameLayout {
         for (ExternalDisplayPolicy.DeckTab tab : ExternalDisplayPolicy.DeckTab.values()) {
             TextView tabView = pillButton(tab.label, BG_SURFACE, MUTED, () -> selectTab(tab));
             tabView.setGravity(Gravity.CENTER);
+            tabView.setPadding(dp(4), 0, dp(4), 0);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
             if (tabRow.getChildCount() > 0) lp.leftMargin = dp(8);
             tabRow.addView(tabView, lp);
             tabButtons.put(tab, tabView);
         }
+        // Keep the action visible on all three tabs, even when the quick ribbon is scrolled.
+        screenshotButton = pillButton("外屏截图", BG_TILE, INK, actions::onScreenshot);
+        screenshotButton.setPadding(dp(10), 0, dp(10), 0);
+        screenshotButton.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_external_screenshot, 0, 0, 0);
+        screenshotButton.setCompoundDrawablePadding(dp(5));
+        screenshotButton.setTooltipText("外屏截图 · Ctrl + Alt + S");
+        screenshotButton.setContentDescription("外屏截图，保存到本机相册");
+        LinearLayout.LayoutParams captureLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        captureLp.leftMargin = dp(8);
+        tabRow.addView(screenshotButton, captureLp);
         mainColumn.addView(tabRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         contentHost = new FrameLayout(context);
@@ -476,6 +494,14 @@ public final class CompanionDeckView extends FrameLayout {
         }
     }
 
+    public void setScreenshotBusy(boolean busy) {
+        pureScreenshot.setEnabled(!busy);
+        pureScreenshot.setAlpha(busy ? 0.55f : 1f);
+        screenshotButton.setEnabled(!busy);
+        screenshotButton.setAlpha(busy ? 0.55f : 1f);
+        screenshotButton.setText(busy ? "保存中…" : "外屏截图");
+    }
+
     public void updatePrivacyCurtain(boolean enabled) {
         if (enabled != privacyCurtainActive) stopScroll();
         privacyCurtainActive = enabled;
@@ -515,16 +541,81 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     public boolean isLocalImeFocused() {
-        return relayInput != null && relayInput.hasFocus();
+        return (relayInput != null && relayInput.hasFocus()) || (pickerSearch != null && pickerSearch.phone.hasFocus());
+    }
+
+    public boolean hasPendingDraft() {
+        return pendingDraft && !blackoutActive && activeTab == ExternalDisplayPolicy.DeckTab.KEYBOARD
+                && relayInput.length() > 0;
+    }
+
+    public void resumeDraft() {
+        if (hasPendingDraft()) relayInput.requestFocus();
+    }
+
+    /** The app picker owns its query. Keep it separate from any unsent manual text. */
+    public void setPickerSearch(EditText target) {
+        if (target == null && isLocalImeFocused()) {
+            // Dismiss the keyboard with the picker. Further hardware keys must not go to
+            // the app behind a still-visible, unsent draft.
+            if (relayInput.hasFocus()) pendingDraft = relayInput.length() > 0;
+            clearLocalImeFocus();
+        }
+        if (pickerSearch != null) {
+            if (pickerSearch.monitor == target) return;
+            if (pickerSearch.phone.hasFocus()) clearLocalImeFocus();
+            pickerSearch.detach();
+            if (pickerSearch.phone.getParent() instanceof ViewGroup parent) parent.removeView(pickerSearch.phone);
+            pickerSearch = null;
+        }
+        if (target == null) return;
+        pickerSearch = new PickerSearchInput(getContext(), target, () -> {
+            if (activeTab != ExternalDisplayPolicy.DeckTab.TOUCHPAD) selectTab(ExternalDisplayPolicy.DeckTab.TOUCHPAD);
+        });
+        EditText phone = pickerSearch.phone;
+        phone.setOnFocusChangeListener(this::onEditorFocusChanged);
+        phone.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId != EditorInfo.IME_ACTION_SEARCH) return false;
+            clearLocalImeFocus();
+            return true;
+        });
+        phone.setBackground(rounded(BG_SURFACE, STROKE_SUBTLE, 15));
+        phone.setTextColor(INK);
+        phone.setHintTextColor(MUTED);
+        phone.setPadding(dp(14), 0, dp(14), 0);
+        placePickerSearch();
+    }
+
+    // Landscape uses a different touch surface. Keep the same query and the same editor
+    // visible there, without changing the user's portrait touchpad preference.
+    private void placePickerSearch() {
+        if (pickerSearch == null) return;
+        EditText phone = pickerSearch.phone;
+        boolean full = pureOverlay.getVisibility() == VISIBLE;
+        if (phone.getParent() == (full ? pureOverlay : touchpadTab)) return;
+        if (phone.getParent() instanceof ViewGroup parent) parent.removeView(phone);
+        if (full) {
+            LayoutParams lp = new LayoutParams(-1, dp(42), Gravity.TOP);
+            lp.setMargins(mainColumn.getPaddingLeft() + dp(14), mainColumn.getPaddingTop() + dp(48),
+                    mainColumn.getPaddingRight() + dp(14), 0);
+            pureOverlay.addView(phone, lp);
+        } else {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(44));
+            lp.bottomMargin = dp(8);
+            touchpadTab.addView(phone, 1, lp);
+        }
+    }
+
+    private void onEditorFocusChanged(View view, boolean focused) {
+        actions.onLocalImeEditingChanged(focused);
+        if (focused) PickerSearchInput.showKeyboard((EditText) view);
     }
 
     public void clearLocalImeFocus() {
-        if (relayInput != null && relayInput.hasFocus()) {
-            relayInput.clearFocus();
-            InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
-            if (imm != null) imm.hideSoftInputFromWindow(relayInput.getWindowToken(), 0);
-            actions.onLocalImeEditingChanged(false);
-        }
+        if (!isLocalImeFocused()) return;
+        requestFocus();
+        InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
+        if (imm != null) imm.hideSoftInputFromWindow(getWindowToken(), 0);
     }
 
     public void setReconnecting(boolean waiting) {
@@ -593,6 +684,7 @@ public final class CompanionDeckView extends FrameLayout {
     public void releaseSession() {
         if (blackoutActive) setBlackout(false);
         clearLocalImeFocus();
+        setPickerSearch(null);
         cancelInput();
         removeCallbacks(dim);
     }
@@ -628,9 +720,11 @@ public final class CompanionDeckView extends FrameLayout {
                 && (landscape ? !consoleOpen : pure);
         pureOverlay.setVisibility(fullPad ? VISIBLE : GONE);
         mainColumn.setVisibility(fullPad ? GONE : VISIBLE);
+        placePickerSearch();
         tabButtons.get(ExternalDisplayPolicy.DeckTab.TOUCHPAD).setText(!landscape && pure ? "纯触控板" : "触控板");
         padToggle.setText(landscape ? "收起控制台" : "纯触控板");
         toolsToggle.setVisibility(landscape ? VISIBLE : GONE);
+        pureScreenshot.setVisibility(landscape ? VISIBLE : GONE);
         setToolsOpen(!landscape);
     }
 
@@ -743,9 +837,13 @@ public final class CompanionDeckView extends FrameLayout {
         relayInput.setSingleLine(true);
         relayInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         relayInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
-        relayInput.setOnFocusChangeListener((v, hasFocus) -> actions.onLocalImeEditingChanged(hasFocus));
+        relayInput.setOnFocusChangeListener(this::onEditorFocusChanged);
         relayInput.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
+                if (hasPendingDraft()) {
+                    Toast.makeText(context, "输入目标已切换，请点「发送」确认", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
                 submitRelayText(false);
                 return true;
             }
@@ -898,7 +996,7 @@ public final class CompanionDeckView extends FrameLayout {
         column.addView(sectionHeading("本机屏幕与投屏模式"));
         column.addView(deckTileRow(context,
                 tileSpec("纯黑省电触控", "熄暗本机防烧屏，继续触控", () -> setBlackout(true)),
-                tileSpec("外接屏设置", "分辨率上限与触控板手感", actions::onOpenExternalSettings),
+                tileSpec("外接屏设置", "分辨率、刷新率与应用画质", actions::onOpenExternalSettings),
                 tileSpec("切回镜像模式", "恢复本机直控画面", actions::onSwitchToMirror)));
 
         scroll.addView(column);
@@ -929,6 +1027,8 @@ public final class CompanionDeckView extends FrameLayout {
         });
         addTool(bar, "键盘", () -> selectTab(ExternalDisplayPolicy.DeckTab.KEYBOARD));
         addTool(bar, "手势", this::showGuide);
+        pureScreenshot = addTool(bar, "截图", actions::onScreenshot);
+        pureScreenshot.setContentDescription("外屏截图，保存到本机相册");
         addTool(bar, "设置", actions::onOpenExternalSettings);
         toolsToggle = label("工具", 13, INK, true);
         toolsToggle.setGravity(Gravity.CENTER);
@@ -974,8 +1074,10 @@ public final class CompanionDeckView extends FrameLayout {
         if (relayInput == null) return;
         String text = relayInput.getText() == null ? "" : relayInput.getText().toString();
         if (text.isEmpty() && !appendEnter) return;
-        relayInput.setText("");
-        actions.onRelayText(text, appendEnter);
+        if (actions.onRelayText(text, appendEnter)) {
+            pendingDraft = false;
+            relayInput.setText("");
+        }
     }
 
     private void sendAsciiChar(char upper) {
