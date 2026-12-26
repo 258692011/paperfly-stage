@@ -1800,7 +1800,11 @@ final class StageMenu {
         button.setMinimumHeight(heightPx);
         button.setBackground(WorkbenchUi.touchBorder(c, fill, stroke, heightPx / 2f));
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) button.getLayoutParams();
-        lp.height = heightPx;
+        // The footer is outside the scroller. Let enlarged labels grow beyond the normal minimum.
+        button.setSingleLine(false);
+        int vertical = WorkbenchUi.dp(c, 6);
+        button.setPadding(button.getPaddingLeft(), vertical, button.getPaddingRight(), vertical);
+        lp.height = LinearLayout.LayoutParams.WRAP_CONTENT;
         button.setLayoutParams(lp);
     }
 }
