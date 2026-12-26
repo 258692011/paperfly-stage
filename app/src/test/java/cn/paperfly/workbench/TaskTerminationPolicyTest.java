@@ -54,7 +54,7 @@ public class TaskTerminationPolicyTest {
     public void neverForceStopsWorkbenchItself() {
         for (String protectedPkg : Arrays.asList(
                 TaskTerminationPolicy.WORKBENCH_PACKAGE,
-                TaskTerminationPolicy.LEGACY_WORKBENCH_PACKAGE)) {
+                TaskTerminationPolicy.PREVIEW_WORKBENCH_PACKAGE)) {
             assertTrue(TaskTerminationPolicy.isProtectedWorkbenchPackage(protectedPkg));
             assertFalse(TaskTerminationPolicy.canForceStop(protectedPkg, 0, Collections.emptyList()));
             List<TaskTerminationPolicy.OwnedTask> tasks = Collections.singletonList(

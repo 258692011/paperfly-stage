@@ -1914,6 +1914,97 @@ public class WorkspaceRepositoryTest {
         rejectWithoutWriting(v1Schema30UnexpectedLayouts);
     }
 
+    private JSONObject historicalV1(int version, boolean slots, boolean dimensions) throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"draft/.Main\"]");
+        AppTarget a = new AppTarget("a/.Main"), b = new AppTarget("b/.Main");
+        WorkspaceCard split = new WorkspaceCard("split", Arrays.asList(a, b), b.component);
+        WorkspaceStyle style = WorkspaceStyle.DEFAULT;
+        if (dimensions) style = style.withCardMode(WorkspaceStyle.CARDS_CUSTOM)
+                .withCustomRailDimension(false, true, 128);
+        WorkspaceDefinition saved = new WorkspaceDefinition("saved", "阅读", Collections.singletonList(split), style);
+        MenuSlots custom = MenuSlots.DEFAULT.withPhoneSideAction(MenuSlotAction.BACK_APP);
+        seed = seed.withSaved(Collections.singletonList(saved))
+                .withMenuPreferences(MenuPreferences.DEFAULT.withParallelMode(true)
+                        .withParallelMenusPinned(false).withSlots(custom))
+                .withDesktopGestures(DesktopGestures.THREE_GLOBAL_CORNER_GLOBAL_PINCH)
+                .withParallelLayouts(ParallelLayoutPreferences.fromLegacyPresets(
+                        Collections.singletonMap(2, "PAIR_TOP_BOTTOM")));
+        JSONObject root = new JSONObject(codec.encode(seed));
+        JSONObject menu = root.getJSONObject("menuPreferences");
+        JSONObject customSlots = menu.getJSONObject("menuSlots");
+        cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(root, dimensions ? 31 : 30);
+        root.remove("scenes");
+        menu.remove("workspaceMode");
+        if (slots) menu.put("menuSlots", customSlots);
+        else menu.remove("menuSlots");
+        root.put("desktopGestures", seed.desktopGestures.name());
+        return root.put("schemaVersion", version);
+    }
+
+    @Test public void historicalV1Schemas31To33PreserveDraftSplitAndSettingsAfterRetryAndRestart() throws Exception {
+        for (JSONObject old : Arrays.asList(historicalV1(31, false, false), historicalV1(32, true, false),
+                historicalV1(32, false, true), historicalV1(33, true, true))) {
+            boolean slots = old.getJSONObject("menuPreferences").has("menuSlots");
+            boolean dimensions = old.getJSONObject("current").getJSONObject("style").has("customPortraitRailDp");
+            String original = old.toString();
+            Disk disk = new Disk();
+            disk.document = original;
+            WorkspaceRepository repo = new WorkspaceRepository(disk);
+            disk.fail = true;
+            assertThrows(IOException.class, repo::load);
+            assertEquals(original, disk.document);
+            disk.fail = false;
+            repo.load();
+            assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+            WorkspaceLibrary reopened = new WorkspaceRepository(disk).load();
+            assertEquals(1, disk.writes);
+            assertEquals("draft/draft.Main", reopened.current.cards.get(0).focusedWindowId);
+            WorkspaceDefinition saved = reopened.saved.get(0);
+            assertEquals("saved", saved.id);
+            assertEquals("阅读", saved.name);
+            assertEquals(1, saved.cards.size());
+            WorkspaceCard split = saved.cards.get(0);
+            assertEquals("split", split.id);
+            assertEquals(2, split.apps.size());
+            assertEquals("a/a.Main", split.apps.get(0).component);
+            assertEquals("b/b.Main", split.focusedWindowId);
+            assertEquals(dimensions, saved.style.cardMode == WorkspaceStyle.CARDS_CUSTOM);
+            if (dimensions) assertEquals(128, saved.style.customPortraitRailDp);
+            assertEquals(WorkspaceMode.PARALLEL, reopened.menuPreferences.workspaceMode);
+            assertFalse(reopened.menuPreferences.parallelMenusPinned);
+            assertEquals(slots ? MenuSlotAction.BACK_APP : MenuSlots.DEFAULT.phoneSideAction,
+                    reopened.menuPreferences.slots.phoneSideAction);
+            assertEquals("PAIR_TOP_BOTTOM", reopened.parallelLayouts.presets.get(2));
+            assertEquals(DesktopGestures.THREE_GLOBAL_CORNER_GLOBAL_PINCH, reopened.desktopGestures);
+            assertEquals(NotificationTargets.NONE, reopened.menuPreferences.notificationTargets);
+            assertEquals(FloatingHubConfig.DEFAULT, reopened.menuPreferences.floatingHub);
+            assertTrue(reopened.scenes.saved.isEmpty());
+            assertTrue(reopened.scenes.crops.isEmpty());
+            assertNull(reopened.scenes.active);
+        }
+    }
+
+    @Test public void historicalV1RejectsMixedOrIncompleteSchemasWithoutWriting() throws Exception {
+        for (int version = 31; version <= 33; version++) {
+            JSONObject old = historicalV1(version, version >= 32, version == 33);
+            rejectWithoutWriting(new JSONObject(old.toString()).put("scenes", new JSONObject()));
+            for (String key : Arrays.asList("workspaceMode", "notificationTargets", "floatingHub")) {
+                JSONObject mixed = new JSONObject(old.toString());
+                mixed.getJSONObject("menuPreferences").put(key,
+                        new JSONObject(codec.encode(codec.migrateLegacy("[]"))).getJSONObject("menuPreferences").get(key));
+                rejectWithoutWriting(mixed);
+            }
+        }
+        rejectWithoutWriting(historicalV1(31, true, false));
+        rejectWithoutWriting(historicalV1(32, false, false));
+        rejectWithoutWriting(historicalV1(32, true, true));
+        rejectWithoutWriting(historicalV1(33, false, true));
+        JSONObject damaged = historicalV1(33, true, true);
+        damaged.getJSONArray("saved").getJSONObject(0).getJSONObject("style").remove("customPortraitRailDp");
+        rejectWithoutWriting(damaged);
+        rejectWithoutWriting(historicalV1(34, true, true));
+    }
+
     @Test public void schema33MigratesAppPickerPreferencesAndPersistsCustomLayout() throws Exception {
         JSONObject v33 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
                 new JSONObject(codec.encode(codec.migrateLegacy("[\"a/.Main\"]"))), 33);

@@ -181,11 +181,13 @@ final class TransferPolicy {
 
     static boolean canImport(String uri, String authority, String hostPackage) {
         if (!OneStepSharePolicy.isSafeShareUri(uri) || authority == null || authority.isEmpty()) return false;
-        if (authority.equals(hostPackage) || authority.startsWith(hostPackage + ".")) return false;
-        // Legacy authorities are peers of the v2 host, as are unrelated QA fixture packages.
+        // Providers use <applicationId>.<suffix>. A sibling app such as .probe.files
+        // can share the prefix without owning any of our providers.
         int separator = authority.lastIndexOf('.');
-        return !authority.equals("cn.paperfly.workbench")
-                && (separator < 0 || !"cn.paperfly.workbench".equals(authority.substring(0, separator)));
+        String owner = separator < 0 ? authority : authority.substring(0, separator);
+        return !authority.equals(hostPackage) && !owner.equals(hostPackage)
+                && !TaskTerminationPolicy.isProtectedWorkbenchPackage(authority)
+                && !TaskTerminationPolicy.isProtectedWorkbenchPackage(owner);
     }
 
     static boolean isValidActivityClass(String className) {

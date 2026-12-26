@@ -31,7 +31,7 @@ public final class StandaloneServer {
             try { android.system.Os.setsid(); }
             catch(android.system.ErrnoException alreadyLeader) { System.out.println("Session detach: "+alreadyLeader.errno); }
             android.os.Process.class.getMethod("setArgV0", String.class)
-                    .invoke(null, root ? "paperfly_workbench_v2_root" : "paperfly_workbench_v2_server");
+                    .invoke(null, root ? "paperfly_workbench_root" : "paperfly_workbench_server");
             Looper.prepareMainLooper();
             Context context = PrivilegedServiceContext.create(true);
             if (!root) ServerValidation.attach(context);

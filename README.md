@@ -6,7 +6,9 @@
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-dc2626?style=flat-square)](LICENSE)
 
-**从 1.x 迁到 2.0**　公开更新沿用同一个 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases) 入口，后续只维护 2.x。请在发布页选择 2.x 的 APK 单独安装并激活。两个版本可以并存，应用组合和设置各自独立。已安装 2.x 的用户可在「帮助与设置 → 软件更新」检查新版，返回时直接回到首页。
+**从 1.x 升级到 2.0.3**　无需卸载。请从 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases) 下载同签名的 APK，直接覆盖安装，打开后按提示重新激活。原有组合和设置会随配置一起升级。支持 GitHub 更新的版本也可在「帮助与设置 → 软件更新」检查新版。后续只维护 2.x。
+
+**升级提醒**　2.0 改动较大，部分设备上可能出现闪退、窗口显示或输入异常。建议先保存手头工作，依赖工作台日常办公的用户可暂缓升级。升级后的配置无法由 1.x 读取。早期独立测试包（包名以 `.v2` 结尾）的数据不会自动合并。
 
 **切换模式**　原「一步工作台」现名「怀旧服」，位于模式列表底部。列表最后三项依次为「PC 多窗口」「无限屏」「怀旧服」。已设定的默认模式和自定义快捷切换顺序保持不变。
 

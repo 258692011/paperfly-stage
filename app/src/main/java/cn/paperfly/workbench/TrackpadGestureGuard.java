@@ -24,7 +24,7 @@ final class TrackpadGestureGuard {
         this.context = context;
         this.owner = owner;
         lease = new ThreeFingerLease(new StandaloneServer.GestureSettings(),
-                new ThreeFingerJournal(Paths.get("/data/local/tmp/paperfly-workbench-v2-three-gesture")));
+                new ThreeFingerJournal(Paths.get("/data/local/tmp/paperfly-workbench-three-gesture")));
     }
 
     synchronized void recover() {

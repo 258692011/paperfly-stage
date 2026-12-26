@@ -8,7 +8,7 @@ import static org.junit.Assert.*;
 
 public class TransferShelfTest {
     private final TransferShelf shelf = new TransferShelf();
-    private static final String OWNER = "cn.paperfly.workbench.v2";
+    private static final String OWNER = BuildConfig.APPLICATION_ID;
     private static final String ROOT = "content://" + OWNER + ".transfer/";
 
     @Test public void absentAndMalformedCacheUrisHaveNoMetadata() {
@@ -127,8 +127,12 @@ public class TransferShelfTest {
         assertFalse(TransferPolicy.canImport("file:///data/private", "", OWNER));
         assertFalse(TransferPolicy.canImport("content://10@media/p", "10@media", OWNER));
         assertFalse(TransferPolicy.canImport(ROOT + "p", OWNER + ".transfer", OWNER));
-        assertFalse(TransferPolicy.canImport("content://cn.paperfly.workbench.updates/a",
-                "cn.paperfly.workbench.updates", OWNER));
+        for (String pkg : List.of("cn.paperfly.workbench", "cn.paperfly.workbench.v2")) {
+            for (String suffix : List.of("", ".updates", ".transfer", ".bridge", ".shizuku")) {
+                String authority = pkg + suffix;
+                assertFalse(TransferPolicy.canImport("content://" + authority + "/a", authority, OWNER));
+            }
+        }
     }
 
     @Test public void recipientOnlySeesSafeFileNames() {

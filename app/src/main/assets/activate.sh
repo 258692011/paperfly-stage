@@ -12,20 +12,20 @@ find_apk() {
   done
   return 1
 }
-APK=$(pm path cn.paperfly.workbench.v2 | find_apk)
-[ -n "$APK" ] || APK=$(pm path --user 0 cn.paperfly.workbench.v2 | find_apk)
-[ -n "$APK" ] || APK=$(cmd package path cn.paperfly.workbench.v2 | find_apk)
+APK=$(pm path cn.paperfly.workbench | find_apk)
+[ -n "$APK" ] || APK=$(pm path --user 0 cn.paperfly.workbench | find_apk)
+[ -n "$APK" ] || APK=$(cmd package path cn.paperfly.workbench | find_apk)
 [ -n "$APK" ] || { echo 'OpenWorkbench 2.0 is not installed'; exit 42; }
 [ -x /system/bin/app_process ] || command -v app_process >/dev/null 2>&1 || { echo 'app_process is unavailable'; exit 43; }
-PID_FILE=/data/local/tmp/paperfly-workbench-v2-server.pid
+PID_FILE=/data/local/tmp/paperfly-workbench-server.pid
 if [ -f "$PID_FILE" ]; then
   OLD=$(cat "$PID_FILE")
   case "$OLD" in ''|*[!0-9]*) ;; *)
     NAME=$(tr '\000' ' ' 2>/dev/null < /proc/$OLD/cmdline)
-    case "$NAME" in paperfly_workbench_v2_server*) kill "$OLD" 2>/dev/null; sleep 1 ;; esac
+    case "$NAME" in paperfly_workbench_server*) kill "$OLD" 2>/dev/null; sleep 1 ;; esac
   esac
 fi
 CLASSPATH="$APK" nohup app_process /system/bin cn.paperfly.workbench.StandaloneServer \
-  > /data/local/tmp/paperfly-workbench-v2-server.log 2>&1 < /dev/null &
+  > /data/local/tmp/paperfly-workbench-server.log 2>&1 < /dev/null &
 echo $! > "$PID_FILE"
 echo 'OpenWorkbench 2.0 helper started. Open the app to check activation.'

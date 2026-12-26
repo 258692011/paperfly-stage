@@ -31,10 +31,10 @@ android {
     namespace 'cn.paperfly.workbench'
     compileSdk 34
     defaultConfig {
-        applicationId 'cn.paperfly.workbench.v2'
+        applicationId 'cn.paperfly.workbench'
         minSdk 29
         targetSdk 34
-        versionCode 138
+        versionCode 145
         versionName '2.0.3'
         buildConfigField 'String', 'UPDATE_ORIGIN', groovy.json.JsonOutput.toJson(updateOrigin)
         manifestPlaceholders = [
