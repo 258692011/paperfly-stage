@@ -749,7 +749,7 @@ final class DesktopModeController implements StageModeController {
             float a = veilAlpha * (2f - veilAlpha);
             paint.setShader(null);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor((Math.round(255 * a) << 24) | 0x1e222b);
+            paint.setColor((Math.round(255 * a) << 24) | 0xf5f6f8);
             frameRadii[0] = frameRadii[1] = frameRadii[2] = frameRadii[3] = 0f;
             frameRadii[4] = frameRadii[5] = frameRadii[6] = frameRadii[7] = botR;
             frameRect.set(l, top, r, b);
