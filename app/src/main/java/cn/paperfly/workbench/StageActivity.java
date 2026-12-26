@@ -1096,6 +1096,8 @@ public final class StageActivity extends Activity {
             imeWidthCompatOverrides=library.imeWidthCompat;
             try{draft=new WorkspaceDraft(definition);}catch(IllegalArgumentException error){configurationFailed(error.getMessage());return;}
             slots.bind(draft);lastQueuedDraft=definition;style=definition.style;initial=draft.targets();
+            desktopController.setShortcutLayer(new DesktopShortcutLayer(this, library.desktopShortcuts,
+                    this::showShortcutPicker, this::openDesktopShortcut, this::showWorkbenchDialog, this::notice));
             applyLoadedParallelLayouts(library.parallelLayouts);
             applyLoadedMenuPreferences(library.menuPreferences);
             background.apply(this,backdropHost,style);
@@ -1221,7 +1223,7 @@ public final class StageActivity extends Activity {
             loadDockRecents();arrange(false);changed();
             WorkbenchUriDispatch.Pending pendingUri=peekPendingUriCommand();
             boolean suppressEmptyPicker=gestureApp!=null||(pendingUri!=null&&pendingUri.command.suppressesEmptyColdPicker());
-            if(windows.isEmpty()&&!suppressEmptyPicker)pickApp();
+            if(windows.isEmpty()&&!suppressEmptyPicker&&!desktopMode())pickApp();
             main.post(this::consumePendingUriCommand);}
         flushPendingImeCompatResize();
     }
@@ -7955,6 +7957,16 @@ public final class StageActivity extends Activity {
     private AppPanel externalAppPicker(){
         return appPanel!=null&&appPanel.inHost()&&appPanel.isShowing()?appPanel:null;
     }
+    private void openDesktopShortcut(AppTarget app){
+        if(desktopMode()&&!ending&&!paused&&!switchingDefinition)addApp(app.component,app.userId,null);
+    }
+    private void showShortcutPicker(AppPanel panel){
+        if(!desktopMode()||ending||paused||switchingDefinition||activeDialog!=null)return;
+        dismissDockInteraction();
+        setFloatingControlsVisible(false);
+        appPanel=panel;
+        showAppPanel(panel,false);
+    }
     private void pickApp(){pickApp(null);}
     private void pickApp(String targetCardId){pickApp(targetCardId,null,null,-1);}
     private void pickApp(String targetCardId,AppWindow hyperTarget){pickApp(targetCardId,hyperTarget,null,-1);}
@@ -8010,11 +8022,13 @@ public final class StageActivity extends Activity {
         }
         else if((parallelMode()&&!parallelTiles.allPinned()&&parallelTiles.needsReplacementTarget(null))
                 ||(openCanvasMode()&&openCanvas.size()==OpenCanvasSession.MAX_VISIBLE))appPanel.replacingAny();
-        AppPanel panel=appPanel;
+        showAppPanel(appPanel,true);
+    }
+    private void showAppPanel(AppPanel panel,boolean loadCombinations){
         if(externalStageActive())externalPresenter.preparePicker(panel);
         activeDialog=panel;
         if(externalPresenter!=null)externalPresenter.syncDragPriority();
-        persistence.library(library->{
+        if(loadCombinations)persistence.library(library->{
             if(ending||isFinishing()||isDestroyed())return;
             savedWorkspaces=library.saved;
             if(appPanel==panel&&panel.isShowing())panel.updateSavedCombinations(savedWorkspaces);

@@ -2635,6 +2635,7 @@ public class WorkspaceRepositoryTest {
         missing.remove("desktopShortcuts");
         rejectWithoutWriting(missing);
         rejectWithoutWriting(new JSONObject(encoded).put("schemaVersion", 43));
+        rejectWithoutWriting(new JSONObject(encoded).put("schemaVersion", 44));
         rejectWithoutWriting(new JSONObject(encoded).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1));
         for (String key : Arrays.asList("row", "column", "userId", "component")) {
             JSONObject malformed = new JSONObject(encoded);
