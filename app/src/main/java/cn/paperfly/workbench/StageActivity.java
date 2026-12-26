@@ -6261,6 +6261,7 @@ public final class StageActivity extends Activity {
     }
     private void backFromGesture(){
         if(externalPresenter!=null&&externalPresenter.handleBack())return;
+        if(externalAppPicker()!=null){appPanel.onBackPressed();return;}
         if(transferController!=null&&transferController.handleBack())return;
         if(parallelWindowControls!=null&&parallelWindowControls.cancelSlotPick(true))return;
         if(openCanvasOverlay!=null&&openCanvasOverlay.cancelSlotPick(true))return;
@@ -7701,6 +7702,9 @@ public final class StageActivity extends Activity {
         changed();
     }
     private AppWindow byId(int id){for(AppWindow w:windows)if(w.id==id)return w;return null;}
+    private AppPanel externalAppPicker(){
+        return appPanel!=null&&appPanel.inHost()&&appPanel.isShowing()?appPanel:null;
+    }
     private void pickApp(){pickApp(null);}
     private void pickApp(String targetCardId){pickApp(targetCardId,null,null,-1);}
     private void pickApp(String targetCardId,AppWindow hyperTarget){pickApp(targetCardId,hyperTarget,null,-1);}
@@ -7709,6 +7713,7 @@ public final class StageActivity extends Activity {
     }
     private void pickApp(String targetCardId,AppWindow hyperTarget,String hyperInsertAfterId,int openCanvasTargetSlot){
         if(ending)return;if(appPanel!=null&&appPanel.isShowing())return;
+        if(externalStageActive()&&activeDialog!=null&&activeDialog.isShowing())activeDialog.dismiss();
         if(splitDivider!=null)splitDivider.cancel();
         dismissDockInteraction();
         setParallelControlsVisible(false);
@@ -7755,7 +7760,9 @@ public final class StageActivity extends Activity {
         }
         else if((parallelMode()&&!parallelTiles.allPinned()&&parallelTiles.needsReplacementTarget(null))
                 ||(openCanvasMode()&&openCanvas.size()==OpenCanvasSession.MAX_VISIBLE))appPanel.replacingAny();
-        AppPanel panel=appPanel;activeDialog=panel;
+        AppPanel panel=appPanel;
+        if(externalStageActive())externalPresenter.preparePicker(panel);
+        activeDialog=panel;
         persistence.library(library->{
             if(ending||isFinishing()||isDestroyed())return;
             savedWorkspaces=library.saved;
@@ -10963,6 +10970,7 @@ public final class StageActivity extends Activity {
         showWorkbenchDialog(dialog,false);
     }
     private void showWorkbenchDialog(android.app.Dialog dialog,boolean preferLocalPhone){
+        if(externalAppPicker()!=null)appPanel.dismiss();
         if(splitDivider!=null)splitDivider.cancel();
         portraitHint.hide();
         secureWindowBanner.hide();
@@ -12601,6 +12609,11 @@ public final class StageActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent e){
         if(ending||switchingDefinition){keyboard.discardPending();return true;}
         if(keyboard.commandRelease(e))return true;
+        if(externalAppPicker()!=null&&!externalPresenter.editingCompanionText()){
+            if(e.isSystem()&&e.getKeyCode()!=KeyEvent.KEYCODE_BACK)return dispatchHostKey(e);
+            keyboard.discardPending();
+            return appPanel.dispatchKeyEvent(e);
+        }
         if(activeDialog!=null&&activeDialog.isShowing()||externalPicker)return dispatchHostKey(e);
         int key=e.getKeyCode();
         if(transferController!=null&&transferController.showsMenu()){
@@ -13620,6 +13633,7 @@ public final class StageActivity extends Activity {
             @Override public void onToggleFullscreen(){setFullscreen(!presentation.workspaceFullscreen());}
             @Override public void onOpenMenu(){windowMenu();}
             @Override public void onPickApp(){pickApp();}
+            @Override public AppPanel externalAppPicker(){return StageActivity.this.externalAppPicker();}
             @Override public void onOpenCombinations(){manageWorkspaces();}
             @Override public void onOpenAppearance(){editStyle();}
             @Override public void showDialog(WorkbenchDialog dialog,boolean preferLocalPhone){

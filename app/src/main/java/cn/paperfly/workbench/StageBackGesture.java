@@ -114,6 +114,7 @@ final class StageBackGesture {
         systemGuard.cancel();cancel();cancelTouches.run();
         // Same-window menus use the Activity's existing dispatch and system-back callback.
         if(dialog instanceof WorkbenchDialog&&((WorkbenchDialog)dialog).inHost())return;
+        if(dialog instanceof AppPanel&&((AppPanel)dialog).inHost())return;
         android.view.Window window=dialog.getWindow();
         if(!(window.getCallback() instanceof GestureWindowCallback))window.setCallback(new GestureWindowCallback(window.getCallback(),this));
         if(Build.VERSION.SDK_INT>=34)dialog.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(

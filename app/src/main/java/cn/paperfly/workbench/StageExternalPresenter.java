@@ -56,6 +56,7 @@ final class StageExternalPresenter {
         void onToggleFullscreen();
         void onOpenMenu();
         void onPickApp();
+        AppPanel externalAppPicker();
         void onOpenCombinations();
         void onOpenAppearance();
         void showDialog(WorkbenchDialog dialog, boolean preferLocalPhone);
@@ -233,12 +234,27 @@ final class StageExternalPresenter {
         return adjusted.portraitCompatibility ? capped.asPortraitCompatibility() : capped;
     }
 
+    void preparePicker(AppPanel picker) {
+        if (!isActive()) return;
+        if (inputRelay != null) inputRelay.cancelPendingEnter();
+        picker.onExternalStage(backdropHost, presentation.getContext(), densityDpi);
+    }
+
+    boolean editingCompanionText() {
+        return companionDeck != null && companionDeck.isLocalImeFocused();
+    }
+
+    private void dismissPicker() {
+        AppPanel picker = host.externalAppPicker();
+        if (picker != null) picker.dismiss();
+    }
+
     boolean handleBack() {
         if (companionDeck != null && companionDeck.isBlackout()) {
             companionDeck.setBlackout(false);
             return true;
         }
-        if (companionDeck != null && companionDeck.isLocalImeFocused()) {
+        if (editingCompanionText()) {
             companionDeck.clearLocalImeFocus();
             return true;
         }
@@ -650,8 +666,11 @@ final class StageExternalPresenter {
                 info.width, info.height, info.signalWidth, info.signalHeight, prefs.aspectMode());
         stageWidth = viewport.stageWidth;
         stageHeight = viewport.stageHeight;
-        densityDpi = ExternalDisplayPolicy.effectiveDensityDpi(
+        int nextDensity = ExternalDisplayPolicy.effectiveDensityDpi(
                 stageWidth, stageHeight, info.nativeDensityDpi, prefs.displayScale());
+        // The picker's themed context is pinned to the density at which its views were built.
+        if (nextDensity != densityDpi) dismissPicker();
+        densityDpi = nextDensity;
         if (presentation != null) {
             presentation.applyViewport(viewport);
             presentation.updateCursorScale(densityDpi / 160f);
@@ -687,6 +706,8 @@ final class StageExternalPresenter {
         if (pres != null) {
             pres.closeExplicitly();
         }
+        // The stage is detached here, so its modal can be removed before phone layout.
+        dismissPicker();
         backdropHost.setExternalDisplay(false);
         mountBackdropLocally();
 
@@ -761,17 +782,35 @@ final class StageExternalPresenter {
                 }
             }
             @Override public void onRelayText(String text, boolean appendEnter) {
+                AppPanel picker = host.externalAppPicker();
+                if (picker != null) {
+                    picker.inputSearchText(text);
+                    return;
+                }
                 ensureInputRelay();
                 inputRelay.relayText(text, appendEnter);
             }
             @Override public void onVirtualKey(int keyCode, int metaState) {
+                AppPanel picker = host.externalAppPicker();
+                if (picker != null) {
+                    long now = android.os.SystemClock.uptimeMillis();
+                    KeyEvent down = new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState);
+                    picker.dispatchKeyEvent(down);
+                    picker.dispatchKeyEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP));
+                    return;
+                }
                 ensureInputRelay();
                 inputRelay.sendVirtualKey(keyCode, metaState);
             }
-            @Override public void onBackApp() { host.onBackApp(); }
+            @Override public void onBackApp() {
+                AppPanel picker = host.externalAppPicker();
+                if (picker != null) picker.onBackPressed();
+                else host.onBackApp();
+            }
             @Override public void onCycleWindow(boolean reverse) { host.onCycleWindow(reverse); }
             @Override public void onToggleFullscreen() { host.onToggleFullscreen(); }
             @Override public void onSelectWorkspaceMode(WorkspaceMode targetMode) {
+                dismissPicker();
                 host.switchWorkspaceMode(targetMode);
                 if (companionDeck != null) companionDeck.updateWorkspaceMode(host.currentWorkspaceMode());
             }

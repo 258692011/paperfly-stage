@@ -2,6 +2,8 @@ package cn.paperfly.workbench;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
+import android.content.DialogInterface;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Outline;
@@ -59,7 +61,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-/** Searchable, customizable app library and editable selection in an independently focusable dialog. */
+/** Searchable app library, shown in a local input dialog or inside the extended stage. */
 final class AppPanel extends Dialog {
     static final int INK = WorkbenchUi.INK, MUTED = WorkbenchUi.MUTED, ACCENT = WorkbenchUi.ACCENT;
     static final int TILE = Color.rgb(52, 59, 69);
@@ -123,6 +125,9 @@ final class AppPanel extends Dialog {
     }
 
     private final Activity activity;
+    private Context ui;
+    private ExternalPickerSurface external;
+    private DialogInterface.OnDismissListener externalDismissed;
     private final Host host;
     private final Runnable confirmSelection;
     private Runnable onClose;
@@ -187,7 +192,7 @@ final class AppPanel extends Dialog {
     private Button selectedTab, sortButton, multiButton, editTextButton, resetEditButton, doneEditButton, multiConfirmButton;
     private PopupWindow sortPopup;
 
-    private boolean workbenchPicker, phoneLandscape, keyboardVisible;
+    private boolean workbenchPicker, phoneLandscape, portrait, keyboardVisible;
     private boolean managing, editing, starEditing, batchSelecting;
     private boolean compact, pinning, bounded, folder, observed;
     private String replacement;
@@ -204,10 +209,18 @@ final class AppPanel extends Dialog {
     AppPanel(Activity activity, Host host, Runnable confirmSelection) {
         super(activity, R.style.AppDrawerTheme);
         this.activity = activity;
+        ui = activity;
         this.host = host;
         this.confirmSelection = confirmSelection;
         catalog = AppCatalog.get(activity);
     }
+
+    void onExternalStage(FrameLayout stage, Context displayContext, int densityDpi) {
+        external = new ExternalPickerSurface(stage, displayContext, densityDpi);
+        ui = external.context;
+    }
+
+    boolean inHost() { return external != null; }
 
     AppPanel forPins() {
         pinning = true;
@@ -309,7 +322,19 @@ final class AppPanel extends Dialog {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        box = new LinearLayout(activity);
+        box = new LinearLayout(ui) {
+            @Override public boolean dispatchTouchEvent(MotionEvent event) {
+                int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) pointerHeld = true;
+                boolean handled = super.dispatchTouchEvent(event);
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                        || (action == MotionEvent.ACTION_DOWN && !handled)) {
+                    pointerHeld = false;
+                    applyWhenIdle();
+                }
+                return handled;
+            }
+        };
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(bounded ? 14 : 28), dp(14), dp(bounded ? 14 : 28), dp(12));
         box.setFocusableInTouchMode(true);
@@ -317,7 +342,7 @@ final class AppPanel extends Dialog {
         buildHeader();
         if (windowToReplace != null && selectedTab != null) selectedTab.setVisibility(View.GONE);
         if (bounded) {
-            divider = new View(activity);
+            divider = new View(ui);
             divider.setBackgroundColor(0x16ffffff);
             LinearLayout.LayoutParams dividerLp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)));
             dividerLp.topMargin = dp(10);
@@ -331,12 +356,18 @@ final class AppPanel extends Dialog {
         status.setVisibility(View.GONE);
         box.addView(status);
 
-        FrameLayout contents = new FrameLayout(activity);
+        FrameLayout contents = new FrameLayout(ui);
         LinearLayout.LayoutParams contentLp = new LinearLayout.LayoutParams(-1, 0, 1);
         contentLp.topMargin = dp(bounded ? 8 : 16);
         box.addView(contents, contentLp);
 
-        libraryList = new ListView(activity);
+        libraryList = new ListView(ui) {
+            @Override public boolean dispatchTouchEvent(MotionEvent event) {
+                // Local coordinates remain valid even with external aspect correction.
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) gridUsed = true;
+                return super.dispatchTouchEvent(event);
+            }
+        };
         libraryList.setDivider(new ColorDrawable(Color.TRANSPARENT));
         libraryList.setDividerHeight(0);
         libraryList.setClipToPadding(false);
@@ -359,23 +390,23 @@ final class AppPanel extends Dialog {
         });
         contents.addView(libraryList, new FrameLayout.LayoutParams(-1, -1));
 
-        index = new LinearLayout(activity);
+        index = new LinearLayout(ui);
         index.setOrientation(LinearLayout.VERTICAL);
         index.setGravity(Gravity.CENTER);
         index.setOnTouchListener(this::handleIndexTouch);
         contents.addView(index, new FrameLayout.LayoutParams(dp(bounded ? 18 : 24), -1, Gravity.END));
 
-        selectedList = new ListView(activity);
+        selectedList = new ListView(ui);
         selectedList.setVerticalScrollBarEnabled(!bounded);
         selectedList.setDivider(new ColorDrawable(Color.TRANSPARENT));
         selectedList.setDividerHeight(dp(bounded ? 6 : 8));
         selectedList.setAdapter(selectedAdapter);
         contents.addView(selectedList, new FrameLayout.LayoutParams(-1, -1));
 
-        editScroll = new ScrollView(activity);
+        editScroll = new ScrollView(ui);
         editScroll.setVerticalScrollBarEnabled(false);
         editScroll.setVisibility(View.GONE);
-        editBody = WorkbenchUi.column(activity);
+        editBody = WorkbenchUi.column(ui);
         editBody.setPadding(0, dp(2), 0, dp(8));
         editScroll.addView(editBody, new FrameLayout.LayoutParams(-1, -2));
         contents.addView(editScroll, new FrameLayout.LayoutParams(-1, -1));
@@ -391,14 +422,21 @@ final class AppPanel extends Dialog {
         hint.setPadding(dp(bounded ? 4 : 0), dp(bounded ? 8 : 5), 0, 0);
         box.addView(hint);
 
-        configureWindow();
+        if (inHost()) {
+            box.setBackground(WorkbenchUi.panel(ui, 24));
+            box.setClipToOutline(true);
+            search.setShowSoftInputOnFocus(false);
+            external.bind(box, this::dismiss, this::fitVisibleArea);
+        } else {
+            configureWindow();
+            box.getViewTreeObserver().addOnGlobalLayoutListener(this::fitVisibleArea);
+        }
         AppCatalog.Snapshot initial = catalog.current();
         if (initial != null && !initial.entries.isEmpty()) {
             directory = initial;
             if (activeListOrder() == AppListOrder.Mode.INSTALLED) catalog.loadInstallDates();
             ordered = AppListOrder.sorted(directory.entries, activeListOrder(), recent, catalog.installDates());
         }
-        box.getViewTreeObserver().addOnGlobalLayoutListener(this::fitVisibleArea);
         search.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) {
@@ -414,9 +452,9 @@ final class AppPanel extends Dialog {
 
     private void buildHeader() {
         heading = row();
-        LinearLayout words = new LinearLayout(activity);
+        LinearLayout words = new LinearLayout(ui);
         words.setOrientation(LinearLayout.VERTICAL);
-        title = bounded ? WorkbenchUi.text(activity, "", 17, INK) : text("", 28, INK);
+        title = bounded ? WorkbenchUi.text(ui, "", 17, INK) : text("", 28, INK);
         title.setTypeface(bounded ? Typeface.create("sans-serif-medium", Typeface.NORMAL) : Typeface.DEFAULT_BOLD);
         title.setAccessibilityHeading(true);
         if (bounded) {
@@ -447,9 +485,9 @@ final class AppPanel extends Dialog {
             editTextButton.setOnClickListener(v -> enterEditing(true));
             heading.addView(editTextButton, headerPillParams(6));
 
-            editIconButton = WorkbenchUi.iconButton(activity, WorkbenchIcon.Kind.RENAME, "自定义添加页");
+            editIconButton = WorkbenchUi.iconButton(ui, WorkbenchIcon.Kind.RENAME, "自定义添加页");
             editIconButton.setPadding(dp(8), dp(8), dp(8), dp(8));
-            editIconButton.setBackground(WorkbenchUi.touchBorder(activity, WorkbenchUi.GROUP, WorkbenchUi.LINE, 17));
+            editIconButton.setBackground(WorkbenchUi.touchBorder(ui, WorkbenchUi.GROUP, WorkbenchUi.LINE, 17));
             editIconButton.setOnClickListener(v -> enterEditing(true));
             LinearLayout.LayoutParams editIconLp = new LinearLayout.LayoutParams(dp(34), dp(34));
             editIconLp.setMarginStart(dp(6));
@@ -484,15 +522,15 @@ final class AppPanel extends Dialog {
     }
 
     private Button compactHeaderPill(String label, boolean primary) {
-        Button button = WorkbenchUi.button(activity, label, primary);
+        Button button = WorkbenchUi.button(ui, label, primary);
         button.setTextSize(12);
         button.setSingleLine(true);
         button.setMinHeight(dp(34));
         button.setMinimumHeight(dp(34));
         button.setPaddingRelative(dp(11), 0, dp(11), 0);
         button.setBackground(primary
-                ? WorkbenchUi.touch(activity, ACCENT, 17)
-                : WorkbenchUi.touchBorder(activity, WorkbenchUi.GROUP, WorkbenchUi.LINE, 17));
+                ? WorkbenchUi.touch(ui, ACCENT, 17)
+                : WorkbenchUi.touchBorder(ui, WorkbenchUi.GROUP, WorkbenchUi.LINE, 17));
         return button;
     }
 
@@ -506,19 +544,19 @@ final class AppPanel extends Dialog {
         multiBar = row();
         multiBar.setPadding(dp(4), dp(8), dp(2), dp(2));
         multiBar.setVisibility(View.GONE);
-        HorizontalScrollView scroll = new HorizontalScrollView(activity);
+        HorizontalScrollView scroll = new HorizontalScrollView(ui);
         scroll.setHorizontalScrollBarEnabled(false);
         multiIconRow = row();
         scroll.addView(multiIconRow, new FrameLayout.LayoutParams(-2, -2));
         multiBar.addView(scroll, new LinearLayout.LayoutParams(0, dp(34), 1));
 
-        multiConfirmButton = WorkbenchUi.button(activity, "加入工作台", true);
+        multiConfirmButton = WorkbenchUi.button(ui, "加入工作台", true);
         multiConfirmButton.setTextSize(12);
         multiConfirmButton.setSingleLine(true);
         multiConfirmButton.setMinHeight(dp(36));
         multiConfirmButton.setMinimumHeight(dp(36));
         multiConfirmButton.setPaddingRelative(dp(14), 0, dp(14), 0);
-        multiConfirmButton.setBackground(WorkbenchUi.touch(activity, ACCENT, 18));
+        multiConfirmButton.setBackground(WorkbenchUi.touch(ui, ACCENT, 18));
         multiConfirmButton.setOnClickListener(v -> commitBatchSelection());
         LinearLayout.LayoutParams ctaLp = new LinearLayout.LayoutParams(-2, dp(36));
         ctaLp.setMarginStart(dp(8));
@@ -529,17 +567,17 @@ final class AppPanel extends Dialog {
     private View headerAction() {
         View done;
         if (bounded && !choosing()) {
-            ImageButton close = WorkbenchUi.iconButton(activity, WorkbenchIcon.Kind.CLOSE, "关闭");
+            ImageButton close = WorkbenchUi.iconButton(ui, WorkbenchIcon.Kind.CLOSE, "关闭");
             close.setPadding(dp(9), dp(9), dp(9), dp(9));
-            close.setBackground(WorkbenchUi.touchBorder(activity, WorkbenchUi.GROUP, WorkbenchUi.LINE, 17));
+            close.setBackground(WorkbenchUi.touchBorder(ui, WorkbenchUi.GROUP, WorkbenchUi.LINE, 17));
             done = close;
         } else if (bounded) {
-            Button confirm = WorkbenchUi.button(activity, "选好了", true);
+            Button confirm = WorkbenchUi.button(ui, "选好了", true);
             confirm.setTextSize(12);
             confirm.setMinHeight(dp(34));
             confirm.setMinimumHeight(dp(34));
             confirm.setPaddingRelative(dp(14), 0, dp(14), 0);
-            confirm.setBackground(WorkbenchUi.touch(activity, ACCENT, 17));
+            confirm.setBackground(WorkbenchUi.touch(ui, ACCENT, 17));
             done = confirm;
         } else {
             done = action(choosing() ? "选好了" : "完成", ACCENT);
@@ -561,7 +599,7 @@ final class AppPanel extends Dialog {
 
     private void addSearchControls() {
         searchRow = row();
-        search = new EditText(activity);
+        search = new EditText(ui);
         search.setSingleLine();
         search.setTextSize(bounded ? 14 : 15);
         search.setTextColor(INK);
@@ -571,29 +609,29 @@ final class AppPanel extends Dialog {
         if (bounded) {
             LinearLayout field = row();
             field.setPaddingRelative(dp(12), 0, dp(6), 0);
-            field.setBackground(WorkbenchUi.field(activity, 20));
-            field.addView(WorkbenchUi.icon(activity, WorkbenchIcon.Kind.SEARCH, MUTED),
+            field.setBackground(WorkbenchUi.field(ui, 20));
+            field.addView(WorkbenchUi.icon(ui, WorkbenchIcon.Kind.SEARCH, MUTED),
                     new LinearLayout.LayoutParams(dp(16), dp(16)));
             search.setPaddingRelative(dp(8), 0, dp(4), 0);
             search.setBackground(null);
             field.addView(search, new LinearLayout.LayoutParams(0, -1, 1));
-            clearSearch = new ImageButton(activity);
+            clearSearch = new ImageButton(ui);
             clearSearch.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.CLOSE, MUTED));
             clearSearch.setScaleType(ImageView.ScaleType.FIT_CENTER);
             clearSearch.setPadding(dp(8), dp(8), dp(8), dp(8));
-            clearSearch.setBackground(WorkbenchUi.touch(activity, 0, 15));
+            clearSearch.setBackground(WorkbenchUi.touch(ui, 0, 15));
             clearSearch.setContentDescription("清除搜索");
             clearSearch.setVisibility(View.GONE);
             clearSearch.setOnClickListener(v -> search.setText(""));
             field.addView(clearSearch, new LinearLayout.LayoutParams(dp(30), dp(30)));
             searchRow.addView(field, new LinearLayout.LayoutParams(0, dp(40), 1));
-            sortButton = WorkbenchUi.button(activity, "", false);
+            sortButton = WorkbenchUi.button(ui, "", false);
             sortButton.setTextSize(12);
             sortButton.setSingleLine(true);
             sortButton.setMinHeight(dp(40));
             sortButton.setMinimumHeight(dp(40));
             sortButton.setPaddingRelative(dp(11), 0, dp(9), 0);
-            sortButton.setBackground(WorkbenchUi.touchBorder(activity, WorkbenchUi.FIELD, WorkbenchUi.LINE, 20));
+            sortButton.setBackground(WorkbenchUi.touchBorder(ui, WorkbenchUi.FIELD, WorkbenchUi.LINE, 20));
             Drawable chevron = new WorkbenchIcon(WorkbenchIcon.Kind.CHEVRON_DOWN, MUTED);
             chevron.setBounds(0, 0, dp(14), dp(14));
             sortButton.setCompoundDrawablesRelative(null, null, chevron, null);
@@ -622,7 +660,7 @@ final class AppPanel extends Dialog {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         if (bounded) {
-            box.setBackground(WorkbenchUi.glass(activity, 24));
+            box.setBackground(WorkbenchUi.glass(ui, 24));
             box.setClipToOutline(true);
             setContentView(box);
             setCanceledOnTouchOutside(true);
@@ -655,6 +693,15 @@ final class AppPanel extends Dialog {
         backdrop.apply(window, activity.getWindowManager(), backgroundHost, true);
     }
 
+    @Override public boolean isShowing() {
+        return inHost() ? external.isShowing() : super.isShowing();
+    }
+
+    @Override public void setOnDismissListener(DialogInterface.OnDismissListener listener) {
+        if (inHost()) externalDismissed = listener;
+        else super.setOnDismissListener(listener);
+    }
+
     @Override public void show() {
         if (isShowing()) return;
         shownAt = BuildConfig.DEBUG ? SystemClock.uptimeMillis() : 0;
@@ -665,7 +712,7 @@ final class AppPanel extends Dialog {
         boolean deferFocus = false;
         boolean hostBarsHidden = false;
         int hostAppearance = 0;
-        if (bounded) {
+        if (bounded && !inHost()) {
             Window hostWindow = activity.getWindow();
             hostBarsHidden = WindowCompat.areSystemBarsHidden(hostWindow);
             hostAppearance = WindowCompat.readSystemBarsAppearance(hostWindow);
@@ -676,11 +723,16 @@ final class AppPanel extends Dialog {
         }
         try {
             if (recentSource != null) recent = new ArrayList<>(recentSource.get());
-            super.show();
+            if (inHost()) {
+                create();
+                external.show(this::onBackPressed);
+            } else {
+                super.show();
+            }
             if (!bounded) {
                 getWindow().setLayout(-1, -1);
                 WindowCompat.setSystemBarsAppearance(getWindow(), false, false);
-            } else {
+            } else if (!inHost()) {
                 if (hostBarsHidden) {
                     WindowCompat.setSystemBarsVisible(getWindow(), false);
                 } else {
@@ -696,7 +748,7 @@ final class AppPanel extends Dialog {
                         .setInterpolator(new DecelerateInterpolator()).start();
             }
             fitVisibleArea();
-            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R
+            if (!inHost() && android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R
                     && legacyHostLayoutListener == null
                     && activity.getWindow() != null) {
                 legacyHostLayoutListener = this::fitVisibleArea;
@@ -719,7 +771,13 @@ final class AppPanel extends Dialog {
     }
 
     private void fitVisibleArea() {
-        if (!isShowing() || search == null || getWindow() == null || activity.getWindow() == null) return;
+        if (!isShowing() || search == null) return;
+        if (inHost()) {
+            int width = external.stage.getWidth(), height = external.stage.getHeight();
+            if (width > 0 && height > 0) layoutPanel(width, height, Insets.NONE, 0, false);
+            return;
+        }
+        if (getWindow() == null || activity.getWindow() == null) return;
         Rect bounds = WindowCompat.currentWindowBounds(activity);
         int width = bounds.width();
         int height = bounds.height();
@@ -738,8 +796,8 @@ final class AppPanel extends Dialog {
     private void layoutPanel(int width, int height, Insets safe, int keyboardBottom, boolean keyboard) {
         int panelWidth = width;
         int panelHeight = height;
-        float density = activity.getResources().getDisplayMetrics().density;
-        float fontScale = activity.getResources().getConfiguration().fontScale;
+        float density = ui.getResources().getDisplayMetrics().density;
+        float fontScale = ui.getResources().getConfiguration().fontScale;
         boolean landscape = workbenchPicker && AppPanelGeometry.isPhoneLandscape(width, height, density);
         if (bounded) {
             int safeWidth = width - safe.left - safe.right;
@@ -768,7 +826,8 @@ final class AppPanel extends Dialog {
         }
         keyboardVisible = keyboard;
         updateHintVisibility();
-        int newColumns = computeColumns(panelWidth, width < height, density);
+        portrait = width < height;
+        int newColumns = computeColumns(panelWidth, portrait, density);
         if (panelWidth != lastWidth || panelHeight != lastHeight || newColumns != columns) {
             lastWidth = panelWidth;
             lastHeight = panelHeight;
@@ -776,7 +835,8 @@ final class AppPanel extends Dialog {
             columns = newColumns;
             syncHeaderButtons(panelWidth, density, fontScale);
             if (colsChanged || densityChanged) rebuildPlan(true);
-            getWindow().setLayout(bounded ? panelWidth : -1, bounded ? panelHeight : -1);
+            if (inHost()) external.place(panelWidth, panelHeight);
+            else getWindow().setLayout(bounded ? panelWidth : -1, bounded ? panelHeight : -1);
         } else if (densityChanged) {
             libraryAdapter.notifyDataSetChanged();
         }
@@ -805,11 +865,11 @@ final class AppPanel extends Dialog {
         if (batchSelecting) {
             multiButton.setText("退出多选");
             multiButton.setTextColor(WorkbenchUi.ON_ACCENT);
-            multiButton.setBackground(WorkbenchUi.touch(activity, ACCENT, 17));
+            multiButton.setBackground(WorkbenchUi.touch(ui, ACCENT, 17));
         } else {
             multiButton.setText("多选");
             multiButton.setTextColor(INK);
-            multiButton.setBackground(WorkbenchUi.touchBorder(activity, WorkbenchUi.GROUP, WorkbenchUi.LINE, 17));
+            multiButton.setBackground(WorkbenchUi.touchBorder(ui, WorkbenchUi.GROUP, WorkbenchUi.LINE, 17));
         }
     }
 
@@ -855,14 +915,20 @@ final class AppPanel extends Dialog {
         }
         detachBoundedDim();
         backdrop.close();
-        super.dismiss();
+        if (inHost()) {
+            if (!isShowing()) return;
+            external.dismiss();
+            if (externalDismissed != null) externalDismissed.onDismiss(this);
+        } else {
+            super.dismiss();
+        }
     }
 
     private void attachBoundedDim() {
         if (boundedDim != null) return;
         ViewGroup hostContent = activity.findViewById(android.R.id.content);
         if (hostContent == null) return;
-        View scrim = new View(activity);
+        View scrim = new View(ui);
         scrim.setBackgroundColor(0x2e080a0e);
         scrim.setTranslationZ(dp(90));
         scrim.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -891,10 +957,8 @@ final class AppPanel extends Dialog {
 
     @Override public void onBackPressed() {
         if (dismissSortPopup()) return;
-        WindowInsets insets = search == null || activity.getWindow() == null
-                ? null : search.getRootWindowInsets();
-        if (search != null && activity.getWindow() != null
-                && WindowCompat.isImeVisible(insets, activity.getWindow().getDecorView())) {
+        if (!inHost() && search != null && activity.getWindow() != null
+                && WindowCompat.isImeVisible(search.getRootWindowInsets(), activity.getWindow().getDecorView())) {
             hideKeyboard();
             return;
         }
@@ -903,7 +967,8 @@ final class AppPanel extends Dialog {
         if (managing) { enterManaging(false); return; }
         if (batchSelecting) { toggleBatchSelecting(); return; }
         Runnable closeAction = onClose;
-        super.onBackPressed();
+        if (inHost()) dismiss();
+        else super.onBackPressed();
         if (!choosing() && closeAction != null && activity.getWindow() != null) {
             activity.getWindow().getDecorView().post(closeAction);
         }
@@ -911,33 +976,24 @@ final class AppPanel extends Dialog {
 
     private void hideKeyboard() {
         if (search == null) return;
-        InputMethodManager input = activity.getSystemService(InputMethodManager.class);
-        if (input != null) input.hideSoftInputFromWindow(search.getWindowToken(), 0);
+        if (!inHost()) {
+            InputMethodManager input = activity.getSystemService(InputMethodManager.class);
+            if (input != null) input.hideSoftInputFromWindow(search.getWindowToken(), 0);
+        }
         search.clearFocus();
         if (box != null) box.requestFocus();
     }
 
-    @Override public boolean dispatchTouchEvent(MotionEvent event) {
-        int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            pointerHeld = true;
-            if (!managing && !editing && libraryList != null) {
-                int[] origin = new int[2];
-                libraryList.getLocationOnScreen(origin);
-                float x = event.getRawX() - origin[0], y = event.getRawY() - origin[1];
-                if (x >= 0 && x < libraryList.getWidth() && y >= 0 && y < libraryList.getHeight()) gridUsed = true;
-            }
-        }
-        boolean handled = super.dispatchTouchEvent(event);
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-            pointerHeld = false;
-            applyWhenIdle();
-        }
-        return handled;
+    void inputSearchText(String text) {
+        if (isShowing() && inHost() && search.isShown()) external.insertText(search, text);
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getAction() == KeyEvent.ACTION_DOWN && libraryList != null && libraryList.hasFocus()) gridUsed = true;
+        if (inHost()) {
+            external.dispatchKey(event, search);
+            return true;
+        }
         return super.dispatchKeyEvent(event);
     }
 
@@ -986,17 +1042,17 @@ final class AppPanel extends Dialog {
 
     private void showBoundedSortChoices(View anchor) {
         if (sortPopup != null) return;
-        LinearLayout rows = WorkbenchUi.column(activity);
+        LinearLayout rows = WorkbenchUi.column(ui);
         rows.setPadding(dp(4), dp(4), dp(4), dp(4));
         rows.setAccessibilityPaneTitle("应用排序");
         AppListOrder.Mode current = activeListOrder();
         for (AppListOrder.Mode mode : AppListOrder.Mode.values()) {
             boolean selected = mode == current;
-            LinearLayout row = WorkbenchUi.menuRow(activity, null, mode.label, false);
+            LinearLayout row = WorkbenchUi.menuRow(ui, null, mode.label, false);
             if (selected) {
-                row.setBackground(WorkbenchUi.touch(activity, WorkbenchUi.FIELD, 10));
+                row.setBackground(WorkbenchUi.touch(ui, WorkbenchUi.FIELD, 10));
                 row.setSelected(true);
-                row.addView(WorkbenchUi.icon(activity, WorkbenchIcon.Kind.CHECK, ACCENT),
+                row.addView(WorkbenchUi.icon(ui, WorkbenchIcon.Kind.CHECK, ACCENT),
                         new LinearLayout.LayoutParams(dp(18), dp(18)));
             }
             row.setOnClickListener(v -> {
@@ -1007,8 +1063,12 @@ final class AppPanel extends Dialog {
         }
 
         int width = Math.min(dp(184), box.getWidth() - box.getPaddingLeft() - box.getPaddingRight());
+        if (inHost()) {
+            external.showSort(anchor, rows, width);
+            return;
+        }
         PopupWindow popup = new PopupWindow(rows, width, -2, true);
-        popup.setBackgroundDrawable(WorkbenchUi.panel(activity, 16));
+        popup.setBackgroundDrawable(WorkbenchUi.panel(ui, 16));
         popup.setElevation(dp(10));
         popup.setOutsideTouchable(true);
         popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
@@ -1019,6 +1079,7 @@ final class AppPanel extends Dialog {
     }
 
     private boolean dismissSortPopup() {
+        if (inHost()) return external.dismissSort();
         if (sortPopup == null) return false;
         sortPopup.dismiss();
         return true;
@@ -1055,9 +1116,7 @@ final class AppPanel extends Dialog {
         pickerPrefs = next;
         if (prefsCallback != null) prefsCallback.accept(next);
         if (densityChanged && lastWidth > 0) {
-            Rect bounds = WindowCompat.currentWindowBounds(activity);
-            float density = activity.getResources().getDisplayMetrics().density;
-            columns = computeColumns(lastWidth, bounds.width() < bounds.height(), density);
+            columns = computeColumns(lastWidth, portrait, ui.getResources().getDisplayMetrics().density);
         }
         if (sortChanged) orderDirty = true;
         updateSortButton();
@@ -1232,7 +1291,7 @@ final class AppPanel extends Dialog {
 
     private void syncModeViews() {
         if (bounded && selectedTab != null) {
-            selectedTab.setBackground(WorkbenchUi.touchBorder(activity,
+            selectedTab.setBackground(WorkbenchUi.touchBorder(ui,
                     managing ? WorkbenchUi.TILE : WorkbenchUi.GROUP,
                     managing ? WorkbenchUi.RIM : WorkbenchUi.LINE, 17));
         }
@@ -1245,8 +1304,9 @@ final class AppPanel extends Dialog {
         else if (windowToReplace != null) title.setText(activity.getString(R.string.stage_hyper_picker_replace, windowToReplace));
         else title.setText(managing ? "已加入应用" : "添加应用");
 
-        float density = activity.getResources().getDisplayMetrics().density;
-        float fontScale = activity.getResources().getConfiguration().fontScale;
+        if (inHost()) box.setAccessibilityPaneTitle(title.getText());
+        float density = ui.getResources().getDisplayMetrics().density;
+        float fontScale = ui.getResources().getConfiguration().fontScale;
         syncHeaderButtons(lastWidth > 0 ? lastWidth : dp(360), density, fontScale);
 
         boolean showLibrary = !managing && !editing;
@@ -1277,11 +1337,11 @@ final class AppPanel extends Dialog {
         if (multiIconRow == null) return;
         multiIconRow.removeAllViews();
         if (batchPicked.isEmpty()) {
-            TextView prompt = WorkbenchUi.text(activity, "点选要批量加入的应用", 12, MUTED);
+            TextView prompt = WorkbenchUi.text(ui, "点选要批量加入的应用", 12, MUTED);
             multiIconRow.addView(prompt, new LinearLayout.LayoutParams(-2, dp(30)));
         } else {
             for (AppCatalog.Entry entry : batchPicked) {
-                ImageView icon = new ImageView(activity);
+                ImageView icon = new ImageView(ui);
                 applyIconClip(icon);
                 icon.setTag(entry);
                 renderIcon(icon, entry.key, entry.component, true);
@@ -1314,8 +1374,8 @@ final class AppPanel extends Dialog {
         editBody.removeAllViews();
 
         editBody.addView(editSectionLabel("顶部快捷模块（开关与顺序）"));
-        LinearLayout modCard = WorkbenchUi.column(activity);
-        modCard.setBackground(WorkbenchUi.groupCard(activity, 16));
+        LinearLayout modCard = WorkbenchUi.column(ui);
+        modCard.setBackground(WorkbenchUi.groupCard(ui, 16));
         modCard.setPadding(dp(10), dp(4), dp(10), dp(4));
 
         List<AppPickerPreferences.Section> orderList = pickerPrefs.sectionOrder;
@@ -1326,7 +1386,7 @@ final class AppPanel extends Dialog {
             row.setPadding(dp(2), dp(8), dp(2), dp(8));
             row.setMinimumHeight(dp(50));
 
-            Switch toggle = new Switch(activity);
+            Switch toggle = new Switch(ui);
             toggle.setShowText(false);
             toggle.setChecked(enabled);
             toggle.setContentDescription(section.label);
@@ -1337,13 +1397,13 @@ final class AppPanel extends Dialog {
             });
             row.addView(toggle, new LinearLayout.LayoutParams(-2, -2));
 
-            LinearLayout words = WorkbenchUi.column(activity);
-            TextView name = WorkbenchUi.text(activity, section.label, 14, INK);
+            LinearLayout words = WorkbenchUi.column(ui);
+            TextView name = WorkbenchUi.text(ui, section.label, 14, INK);
             name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             words.addView(name);
             String subText = sectionSubtitle(section);
             if (!subText.isEmpty()) {
-                TextView sub = WorkbenchUi.text(activity, subText, 11, MUTED);
+                TextView sub = WorkbenchUi.text(ui, subText, 11, MUTED);
                 sub.setPadding(0, dp(2), 0, 0);
                 words.addView(sub);
             }
@@ -1398,8 +1458,8 @@ final class AppPanel extends Dialog {
         sec2Lp.topMargin = dp(12);
         editBody.addView(editSectionLabel("全部应用展示（控制首屏密度）"), sec2Lp);
 
-        LinearLayout displayCard = WorkbenchUi.column(activity);
-        displayCard.setBackground(WorkbenchUi.groupCard(activity, 16));
+        LinearLayout displayCard = WorkbenchUi.column(ui);
+        displayCard.setBackground(WorkbenchUi.groupCard(ui, 16));
         displayCard.setPadding(dp(12), dp(4), dp(12), dp(4));
 
         addSegmentedSettingRow(displayCard, "排布方式",
@@ -1452,7 +1512,7 @@ final class AppPanel extends Dialog {
     }
 
     private TextView editSectionLabel(String text) {
-        TextView label = WorkbenchUi.text(activity, text, 12, MUTED);
+        TextView label = WorkbenchUi.text(ui, text, 12, MUTED);
         label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         label.setPadding(dp(4), dp(2), dp(4), dp(6));
         return label;
@@ -1463,7 +1523,7 @@ final class AppPanel extends Dialog {
         button.setTextSize(12);
         button.setMinHeight(dp(28));
         button.setMinimumHeight(dp(28));
-        button.setBackground(WorkbenchUi.touchBorder(activity, WorkbenchUi.FIELD, WorkbenchUi.LINE, 14));
+        button.setBackground(WorkbenchUi.touchBorder(ui, WorkbenchUi.FIELD, WorkbenchUi.LINE, 14));
         button.setContentDescription(contentDesc);
         button.setEnabled(enabled);
         button.setAlpha(enabled ? 1f : 0.32f);
@@ -1477,7 +1537,7 @@ final class AppPanel extends Dialog {
         row.setPadding(0, dp(8), 0, dp(8));
         row.setMinimumHeight(dp(48));
         row.setAlpha(enabled ? 1f : 0.45f);
-        TextView titleView = WorkbenchUi.text(activity, label, 13, INK);
+        TextView titleView = WorkbenchUi.text(ui, label, 13, INK);
         row.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
         View seg = miniSegmented(options, selected, enabled ? onSelect : null);
         row.addView(seg, new LinearLayout.LayoutParams(-2, dp(32)));
@@ -1487,18 +1547,18 @@ final class AppPanel extends Dialog {
     private View miniSegmented(String[] labels, int selected, java.util.function.IntConsumer onSelect) {
         LinearLayout box = row();
         box.setPadding(dp(2), dp(2), dp(2), dp(2));
-        box.setBackground(WorkbenchUi.field(activity, 11));
+        box.setBackground(WorkbenchUi.field(ui, 11));
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
             boolean active = i == selected;
-            Button btn = WorkbenchUi.button(activity, labels[i], active);
+            Button btn = WorkbenchUi.button(ui, labels[i], active);
             btn.setTextSize(11);
             btn.setSingleLine(true);
             btn.setMinHeight(dp(26));
             btn.setMinimumHeight(dp(26));
             btn.setPaddingRelative(dp(9), 0, dp(9), 0);
             btn.setTextColor(active ? WorkbenchUi.ON_ACCENT : MUTED);
-            btn.setBackground(WorkbenchUi.touch(activity, active ? ACCENT : 0, 9));
+            btn.setBackground(WorkbenchUi.touch(ui, active ? ACCENT : 0, 9));
             btn.setEnabled(onSelect != null);
             if (onSelect != null) btn.setOnClickListener(v -> onSelect.accept(index));
             box.addView(btn, new LinearLayout.LayoutParams(-2, -1));
@@ -1507,7 +1567,7 @@ final class AppPanel extends Dialog {
     }
 
     private void addHairline(LinearLayout parent) {
-        View line = new View(activity);
+        View line = new View(ui);
         line.setBackgroundColor(0x14ffffff);
         parent.addView(line, new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.75f))));
     }
@@ -1517,12 +1577,6 @@ final class AppPanel extends Dialog {
     }
 
     private void filter(boolean preservePosition) {
-        int previousRow = libraryList == null ? 0 : libraryList.getFirstVisiblePosition();
-        String anchorKey = null;
-        if (preservePosition && previousRow >= 0 && previousRow < plan.rows.size()) {
-            AppPickerLayout.Row<AppCatalog.Entry> row = plan.rows.get(previousRow);
-            if (!row.items.isEmpty()) anchorKey = row.items.get(0).key;
-        }
         String query = search.getText().toString();
         filtered.clear();
         for (AppCatalog.Entry entry : ordered) {
@@ -1532,22 +1586,15 @@ final class AppPanel extends Dialog {
                 filtered.add(entry);
             }
         }
-        rebuildPlan(preservePosition, anchorKey);
+        rebuildPlan(preservePosition);
         updateEmpty();
     }
 
     private void rebuildPlan(boolean preservePosition) {
-        rebuildPlan(preservePosition, null);
-    }
-
-    private void rebuildPlan(boolean preservePosition, String explicitAnchorKey) {
         if (libraryList == null) return;
         int prevRow = libraryList.getFirstVisiblePosition();
-        String anchorKey = explicitAnchorKey;
-        if (anchorKey == null && preservePosition && prevRow >= 0 && prevRow < plan.rows.size()) {
-            AppPickerLayout.Row<AppCatalog.Entry> row = plan.rows.get(prevRow);
-            if (!row.items.isEmpty()) anchorKey = row.items.get(0).key;
-        }
+        AppPickerLayout.Row<AppCatalog.Entry> anchor = preservePosition && prevRow >= 0 && prevRow < plan.rows.size()
+                ? plan.rows.get(prevRow) : null;
         AppPickerPreferences effectivePrefs = showCustomSections()
                 ? (starEditing ? pickerPrefs.withLibraryLayout(AppPickerPreferences.LibraryLayout.FLAT) : pickerPrefs)
                 : AppPickerPreferences.DEFAULT.withSortOrder(AppPickerLayout.fromListOrderMode(order));
@@ -1566,19 +1613,7 @@ final class AppPanel extends Dialog {
                 showCustomSections() && !starEditing);
 
         libraryAdapter.notifyDataSetChanged();
-        int targetRow = 0;
-        if (preservePosition && anchorKey != null) {
-            for (int i = 0; i < plan.rows.size(); i++) {
-                for (AppCatalog.Entry item : plan.rows.get(i).items) {
-                    if (anchorKey.equals(item.key)) {
-                        targetRow = i;
-                        break;
-                    }
-                }
-                if (targetRow > 0) break;
-            }
-        }
-        libraryList.setSelection(targetRow);
+        libraryList.setSelection(plan.restoreRow(anchor, entry -> entry.key));
         updateIndex();
     }
 
@@ -1689,7 +1724,7 @@ final class AppPanel extends Dialog {
     }
 
     private AppCatalog.IconState renderIcon(ImageView image, String key, String component, boolean request) {
-        AppCatalog.IconLookup lookup = catalog.lookupIcon(key, component, activity.getResources(), request);
+        AppCatalog.IconLookup lookup = catalog.lookupIcon(key, component, ui.getResources(), request);
         if (lookup.state == AppCatalog.IconState.READY) {
             image.setImageDrawable(lookup.drawable);
         } else if (lookup.state == AppCatalog.IconState.MISSING) {
@@ -1804,9 +1839,9 @@ final class AppPanel extends Dialog {
                 }
                 case DIVIDER: {
                     if (convert != null) return convert;
-                    FrameLayout wrap = new FrameLayout(activity);
+                    FrameLayout wrap = new FrameLayout(ui);
                     wrap.setPadding(dp(4), dp(4), dp(4), dp(6));
-                    View line = new View(activity);
+                    View line = new View(ui);
                     line.setBackgroundColor(0x16ffffff);
                     wrap.addView(line, new FrameLayout.LayoutParams(-1, Math.max(1, dp(1))));
                     return wrap;
@@ -1826,7 +1861,7 @@ final class AppPanel extends Dialog {
         }
 
         private TextView createSectionHeader() {
-            TextView header = WorkbenchUi.text(activity, "", 11, MUTED);
+            TextView header = WorkbenchUi.text(ui, "", 11, MUTED);
             header.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             header.setPadding(dp(4), dp(4), dp(4), dp(4));
             return header;
@@ -1840,19 +1875,19 @@ final class AppPanel extends Dialog {
         private String boundSignature;
 
         ComboRowView(boolean cardMode) {
-            super(activity);
+            super(ui);
             this.cardMode = cardMode;
             setOrientation(VERTICAL);
             setLayoutParams(new AbsListView.LayoutParams(-1, -2));
             if (cardMode) {
                 setPadding(0, dp(2), 0, dp(8));
-                LinearLayout container = WorkbenchUi.column(activity);
-                container.setBackground(WorkbenchUi.groupCard(activity, 18));
+                LinearLayout container = WorkbenchUi.column(ui);
+                container.setBackground(WorkbenchUi.groupCard(ui, 18));
                 container.setPadding(dp(10), dp(8), dp(10), dp(10));
-                TextView label = WorkbenchUi.text(activity, "应用组合", 11, MUTED);
+                TextView label = WorkbenchUi.text(ui, "应用组合", 11, MUTED);
                 label.setPadding(dp(2), 0, dp(2), dp(6));
                 container.addView(label);
-                HorizontalScrollView scroll = new HorizontalScrollView(activity);
+                HorizontalScrollView scroll = new HorizontalScrollView(ui);
                 scroll.setHorizontalScrollBarEnabled(false);
                 strip = row();
                 scroll.addView(strip, new FrameLayout.LayoutParams(-2, -2));
@@ -1860,7 +1895,7 @@ final class AppPanel extends Dialog {
                 addView(container, new LinearLayout.LayoutParams(-1, -2));
             } else {
                 setPadding(0, dp(2), 0, dp(8));
-                HorizontalScrollView scroll = new HorizontalScrollView(activity);
+                HorizontalScrollView scroll = new HorizontalScrollView(ui);
                 scroll.setHorizontalScrollBarEnabled(false);
                 strip = row();
                 scroll.addView(strip, new FrameLayout.LayoutParams(-2, -2));
@@ -1907,7 +1942,7 @@ final class AppPanel extends Dialog {
         private View buildComboChip(WorkspaceDefinition definition) {
             LinearLayout chip = row();
             chip.setPaddingRelative(dp(8), 0, dp(10), 0);
-            chip.setBackground(WorkbenchUi.touchBorder(activity, WorkbenchUi.FIELD, WorkbenchUi.LINE, 17));
+            chip.setBackground(WorkbenchUi.touchBorder(ui, WorkbenchUi.FIELD, WorkbenchUi.LINE, 17));
             chip.setFocusable(true);
             List<AppTarget> targets = targetsOf(definition);
             if (!targets.isEmpty()) {
@@ -1916,13 +1951,13 @@ final class AppPanel extends Dialog {
                 clusterLp.setMarginEnd(dp(6));
                 chip.addView(cluster, clusterLp);
             }
-            TextView name = WorkbenchUi.text(activity, definition.name, 12, INK);
+            TextView name = WorkbenchUi.text(ui, definition.name, 12, INK);
             name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             name.setSingleLine(true);
             name.setEllipsize(TextUtils.TruncateAt.END);
             name.setMaxWidth(dp(104));
             chip.addView(name);
-            TextView count = WorkbenchUi.text(activity, String.valueOf(targets.size()), 10, MUTED);
+            TextView count = WorkbenchUi.text(ui, String.valueOf(targets.size()), 10, MUTED);
             LinearLayout.LayoutParams countLp = new LinearLayout.LayoutParams(-2, -2);
             countLp.setMarginStart(dp(5));
             chip.addView(count, countLp);
@@ -1932,8 +1967,8 @@ final class AppPanel extends Dialog {
         }
 
         private View buildComboCard(WorkspaceDefinition definition) {
-            LinearLayout card = WorkbenchUi.column(activity);
-            card.setBackground(WorkbenchUi.touchBorder(activity, WorkbenchUi.FIELD, WorkbenchUi.LINE, 14));
+            LinearLayout card = WorkbenchUi.column(ui);
+            card.setBackground(WorkbenchUi.touchBorder(ui, WorkbenchUi.FIELD, WorkbenchUi.LINE, 14));
             card.setPadding(dp(10), dp(8), dp(10), dp(9));
             card.setFocusable(true);
 
@@ -1942,13 +1977,13 @@ final class AppPanel extends Dialog {
             if (!targets.isEmpty()) {
                 top.addView(buildMiniCluster(targets, 3), new LinearLayout.LayoutParams(0, -2, 1));
             } else {
-                top.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1));
+                top.addView(new View(ui), new LinearLayout.LayoutParams(0, 1, 1));
             }
-            TextView count = WorkbenchUi.text(activity, targets.size() + " 应用", 10, MUTED);
+            TextView count = WorkbenchUi.text(ui, targets.size() + " 应用", 10, MUTED);
             top.addView(count);
             card.addView(top, new LinearLayout.LayoutParams(-1, -2));
 
-            TextView name = WorkbenchUi.text(activity, definition.name, 13, INK);
+            TextView name = WorkbenchUi.text(ui, definition.name, 13, INK);
             name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             name.setSingleLine(true);
             name.setEllipsize(TextUtils.TruncateAt.END);
@@ -1957,12 +1992,12 @@ final class AppPanel extends Dialog {
             nameLp.bottomMargin = dp(7);
             card.addView(name, nameLp);
 
-            Button open = WorkbenchUi.button(activity, "打开", true);
+            Button open = WorkbenchUi.button(ui, "打开", true);
             open.setTextSize(11);
             open.setMinHeight(dp(26));
             open.setMinimumHeight(dp(26));
             open.setPadding(dp(8), 0, dp(8), 0);
-            open.setBackground(WorkbenchUi.touch(activity, ACCENT, 13));
+            open.setBackground(WorkbenchUi.touch(ui, ACCENT, 13));
             open.setOnClickListener(v -> triggerOpenCombination(definition));
             card.addView(open, new LinearLayout.LayoutParams(-1, dp(26)));
             card.setOnClickListener(v -> triggerOpenCombination(definition));
@@ -1974,7 +2009,7 @@ final class AppPanel extends Dialog {
             int count = Math.min(limit, targets.size());
             for (int i = 0; i < count; i++) {
                 AppTarget target = targets.get(i);
-                ImageView icon = new ImageView(activity);
+                ImageView icon = new ImageView(ui);
                 applyIconClip(icon);
                 String key = target.userId + ":" + target.component;
                 AppCatalog.IconState state = renderIcon(icon, key, target.component, !flinging);
@@ -2031,20 +2066,20 @@ final class AppPanel extends Dialog {
         private final LinearLayout strip;
 
         RecentStripView() {
-            super(activity);
+            super(ui);
             setOrientation(VERTICAL);
             setLayoutParams(new AbsListView.LayoutParams(-1, -2));
             setPadding(0, dp(1), 0, dp(8));
 
-            LinearLayout container = WorkbenchUi.column(activity);
-            container.setBackground(WorkbenchUi.groupCard(activity, 18));
+            LinearLayout container = WorkbenchUi.column(ui);
+            container.setBackground(WorkbenchUi.groupCard(ui, 18));
             container.setPadding(dp(8), dp(7), dp(8), dp(6));
 
-            TextView label = WorkbenchUi.text(activity, "最近使用", 11, MUTED);
+            TextView label = WorkbenchUi.text(ui, "最近使用", 11, MUTED);
             label.setPadding(dp(4), 0, dp(4), dp(4));
             container.addView(label);
 
-            HorizontalScrollView scroll = new HorizontalScrollView(activity);
+            HorizontalScrollView scroll = new HorizontalScrollView(ui);
             scroll.setHorizontalScrollBarEnabled(false);
             strip = row();
             scroll.addView(strip, new FrameLayout.LayoutParams(-2, -2));
@@ -2093,19 +2128,19 @@ final class AppPanel extends Dialog {
         private final LinearLayout slots;
 
         GridRowView() {
-            super(activity);
+            super(ui);
             setOrientation(HORIZONTAL);
             setGravity(Gravity.TOP);
             setLayoutParams(new AbsListView.LayoutParams(-1, -2));
             setPadding(0, dp(1), 0, dp(2));
 
-            gutter = WorkbenchUi.text(activity, "", 12, MUTED);
+            gutter = WorkbenchUi.text(ui, "", 12, MUTED);
             gutter.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             gutter.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
             gutter.setPadding(0, dp(16), 0, 0);
             addView(gutter, new LinearLayout.LayoutParams(dp(22), -2));
 
-            slots = new LinearLayout(activity);
+            slots = new LinearLayout(ui);
             slots.setOrientation(HORIZONTAL);
             addView(slots, new LinearLayout.LayoutParams(0, -2, 1));
         }
@@ -2176,23 +2211,23 @@ final class AppPanel extends Dialog {
         private boolean hasIcon;
 
         LibraryTile(boolean stripTile) {
-            super(activity);
+            super(ui);
             this.stripTile = stripTile;
             setOrientation(VERTICAL);
             setGravity(Gravity.CENTER_HORIZONTAL);
             setPadding(dp(bounded ? 2 : 4), dp(3), dp(bounded ? 2 : 4), dp(3));
             setFocusable(true);
-            if (bounded) setBackground(WorkbenchUi.touch(activity, 0, 14));
+            if (bounded) setBackground(WorkbenchUi.touch(ui, 0, 14));
 
-            iconBox = new FrameLayout(activity);
-            icon = new ImageView(activity);
+            iconBox = new FrameLayout(ui);
+            icon = new ImageView(ui);
             applyIconClip(icon);
             iconBox.addView(icon, new FrameLayout.LayoutParams(iconSize(), iconSize(), Gravity.CENTER));
 
             if (bounded) {
-                ImageView check = WorkbenchUi.icon(activity, WorkbenchIcon.Kind.CHECK, WorkbenchUi.ON_ACCENT);
+                ImageView check = WorkbenchUi.icon(ui, WorkbenchIcon.Kind.CHECK, WorkbenchUi.ON_ACCENT);
                 check.setPadding(dp(2.5f), dp(2.5f), dp(2.5f), dp(2.5f));
-                GradientDrawable ring = WorkbenchUi.shape(activity, WorkbenchUi.SUCCESS, 9);
+                GradientDrawable ring = WorkbenchUi.shape(ui, WorkbenchUi.SUCCESS, 9);
                 ring.setStroke(dp(1.5f), 0xff14171c);
                 check.setBackground(ring);
                 addedBadge = check;
@@ -2211,14 +2246,14 @@ final class AppPanel extends Dialog {
             pickBadge.setVisibility(View.GONE);
             iconBox.addView(pickBadge, new FrameLayout.LayoutParams(dp(17), dp(17), Gravity.TOP | Gravity.END));
 
-            starBadge = new ImageView(activity);
+            starBadge = new ImageView(ui);
             starBadge.setScaleType(ImageView.ScaleType.FIT_CENTER);
             starBadge.setPadding(dp(3), dp(3), dp(3), dp(3));
             starBadge.setVisibility(View.GONE);
             iconBox.addView(starBadge, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.TOP | Gravity.END));
 
             addView(iconBox, new LinearLayout.LayoutParams(iconBoxSize(), iconBoxSize()));
-            name = bounded ? WorkbenchUi.text(activity, "", 11, INK) : text("", 13, INK);
+            name = bounded ? WorkbenchUi.text(ui, "", 11, INK) : text("", 13, INK);
             name.setGravity(Gravity.CENTER);
             name.setSingleLine();
             name.setEllipsize(TextUtils.TruncateAt.END);
@@ -2274,7 +2309,7 @@ final class AppPanel extends Dialog {
                 starBadge.setImageDrawable(new WorkbenchIcon(
                         fav ? WorkbenchIcon.Kind.STAR_FILLED : WorkbenchIcon.Kind.STAR,
                         fav ? STAR_GOLD_INK : MUTED));
-                GradientDrawable bg = WorkbenchUi.shape(activity, fav ? STAR_GOLD : 0xcc16181d, 9);
+                GradientDrawable bg = WorkbenchUi.shape(ui, fav ? STAR_GOLD : 0xcc16181d, 9);
                 bg.setStroke(dp(1), fav ? 0xff14171c : WorkbenchUi.RIM);
                 starBadge.setBackground(bg);
                 setContentDescription(entry.name + (fav ? "，已收藏" : "，未收藏"));
@@ -2288,12 +2323,12 @@ final class AppPanel extends Dialog {
                     pickBadge.setVisibility(View.VISIBLE);
                     if (pickIdx >= 0) {
                         pickBadge.setText(String.valueOf(pickIdx + 1));
-                        GradientDrawable filled = WorkbenchUi.shape(activity, ACCENT, 9);
+                        GradientDrawable filled = WorkbenchUi.shape(ui, ACCENT, 9);
                         filled.setStroke(dp(1.5f), 0xff14171c);
                         pickBadge.setBackground(filled);
                     } else {
                         pickBadge.setText("");
-                        GradientDrawable ring = WorkbenchUi.shape(activity, 0x9914171c, 9);
+                        GradientDrawable ring = WorkbenchUi.shape(ui, 0x9914171c, 9);
                         ring.setStroke(dp(1.2f), 0x80ffffff);
                         pickBadge.setBackground(ring);
                     }
@@ -2399,18 +2434,18 @@ final class AppPanel extends Dialog {
         private int renderedVersion = -1;
 
         SelectedRow() {
-            super(activity);
+            super(ui);
             setGravity(Gravity.CENTER_VERTICAL);
             setPaddingRelative(dp(bounded ? 12 : 8), dp(8), dp(bounded ? 8 : 6), dp(8));
             setBackground(bounded
-                    ? WorkbenchUi.touchBorder(activity, WorkbenchUi.GROUP, WorkbenchUi.LINE, 14)
+                    ? WorkbenchUi.touchBorder(ui, WorkbenchUi.GROUP, WorkbenchUi.LINE, 14)
                     : round(TILE, 14));
             setLayoutParams(new AbsListView.LayoutParams(-1, dp(bounded ? 60 : 66)));
-            icon = new ImageView(activity);
+            icon = new ImageView(ui);
             applyIconClip(icon);
             int iconDp = bounded ? 36 : 34;
             addView(icon, new LinearLayout.LayoutParams(dp(iconDp), dp(iconDp)));
-            LinearLayout words = new LinearLayout(activity);
+            LinearLayout words = new LinearLayout(ui);
             words.setOrientation(VERTICAL);
             words.setPaddingRelative(dp(bounded ? 10 : 8), 0, dp(6), 0);
             label = text("", 14, INK);
@@ -2442,9 +2477,9 @@ final class AppPanel extends Dialog {
                 remove.setMinHeight(dp(32));
                 remove.setMinimumHeight(dp(32));
                 remove.setPaddingRelative(dp(10), 0, dp(10), 0);
-                up.setBackground(WorkbenchUi.touchBorder(activity, WorkbenchUi.FIELD, WorkbenchUi.LINE, 16));
-                down.setBackground(WorkbenchUi.touchBorder(activity, WorkbenchUi.FIELD, WorkbenchUi.LINE, 16));
-                remove.setBackground(WorkbenchUi.touchBorder(activity, WorkbenchUi.DANGER_SURFACE, 0x44ff8c82, 16));
+                up.setBackground(WorkbenchUi.touchBorder(ui, WorkbenchUi.FIELD, WorkbenchUi.LINE, 16));
+                down.setBackground(WorkbenchUi.touchBorder(ui, WorkbenchUi.FIELD, WorkbenchUi.LINE, 16));
+                remove.setBackground(WorkbenchUi.touchBorder(ui, WorkbenchUi.DANGER_SURFACE, 0x44ff8c82, 16));
             }
             up.setOnClickListener(v -> { host.move(item.id, -1); refresh(); });
             down.setOnClickListener(v -> { host.move(item.id, 1); refresh(); });
@@ -2508,13 +2543,13 @@ final class AppPanel extends Dialog {
     }
 
     private LinearLayout row() {
-        LinearLayout layout = new LinearLayout(activity);
+        LinearLayout layout = new LinearLayout(ui);
         layout.setGravity(Gravity.CENTER_VERTICAL);
         return layout;
     }
 
     private Button action(String value, int color) {
-        Button button = new Button(activity);
+        Button button = new Button(ui);
         button.setText(value);
         button.setTextColor(color);
         button.setTextSize(13);
@@ -2527,14 +2562,14 @@ final class AppPanel extends Dialog {
     }
 
     private TextView text(String value, int sp, int color) {
-        TextView view = new TextView(activity);
+        TextView view = new TextView(ui);
         view.setText(value);
         view.setTextSize(sp);
         view.setTextColor(color);
         return view;
     }
 
-    private int dp(float value) { return Math.round(value * activity.getResources().getDisplayMetrics().density); }
+    private int dp(float value) { return Math.round(value * ui.getResources().getDisplayMetrics().density); }
 
     private GradientDrawable round(int color, int radius) {
         GradientDrawable drawable = new GradientDrawable();

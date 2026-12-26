@@ -61,6 +61,19 @@ final class AppPanelGeometry {
         return density > 0f && panelWidth >= density * (360f + 90f * Math.max(0f, fontScale - 1f));
     }
 
+    static int dropdownStart(int anchorLeft, int anchorRight, int width, int stageWidth, int margin, boolean rtl) {
+        int end = rtl ? stageWidth - anchorLeft : anchorRight;
+        return Math.max(margin, Math.min(end - width, stageWidth - width - margin));
+    }
+
+    static int dropdownTop(int anchorTop, int anchorBottom, int height, int stageHeight, int gap, int margin) {
+        int below = anchorBottom + gap;
+        int above = anchorTop - height - gap;
+        int lastTop = stageHeight - height - margin;
+        if (below > lastTop && above >= margin) return above;
+        return Math.max(margin, Math.min(below, lastTop));
+    }
+
     static int columns(int contentWidth, float density, boolean portrait) {
         return columns(contentWidth, density, portrait, AppPickerPreferences.GridDensity.STANDARD);
     }

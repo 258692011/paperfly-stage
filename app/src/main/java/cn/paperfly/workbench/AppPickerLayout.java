@@ -77,6 +77,20 @@ final class AppPickerLayout {
             this.sectionRowIndex = sectionRowIndex;
             this.showFastIndex = showFastIndex;
         }
+
+        int restoreRow(Row<T> anchor, Function<T, String> keyOf) {
+            if (anchor == null || anchor.items.isEmpty()) return 0;
+            // An app may appear in both the recents strip (often row zero) and the grid.
+            String key = keyOf.apply(anchor.items.get(0));
+            for (int i = 0; i < rows.size(); i++) {
+                Row<T> row = rows.get(i);
+                if (row.kind != anchor.kind) continue;
+                for (T item : row.items) {
+                    if (key.equals(keyOf.apply(item))) return i;
+                }
+            }
+            return 0;
+        }
     }
 
     private AppPickerLayout() {}

@@ -67,6 +67,23 @@ public class AppPickerLayoutTest {
         assertEquals(Integer.valueOf(4), plan.sectionRowIndex.get("C"));
     }
 
+    @Test public void changingColumnsKeepsRecentsAtTopAndGridAnchorsInGrid() {
+        List<Entry> entries = sampleEntries();
+        List<String> recent = Collections.singletonList("com.b3/.Main");
+        AppPickerLayout.Plan<Entry> before = AppPickerLayout.build(
+                entries, e -> e.key, e -> e.pkg, e -> e.section, recent, Collections.emptyList(),
+                AppPickerPreferences.DEFAULT, 4, "", false, true);
+        AppPickerLayout.Plan<Entry> after = AppPickerLayout.build(
+                entries, e -> e.key, e -> e.pkg, e -> e.section, recent, Collections.emptyList(),
+                AppPickerPreferences.DEFAULT, 2, "", false, true);
+
+        assertEquals(AppPickerLayout.RowKind.RECENT_STRIP, before.rows.get(0).kind);
+        assertSame(before.rows.get(0).items.get(0), before.rows.get(3).items.get(0));
+        assertEquals(0, after.restoreRow(before.rows.get(0), e -> e.key));
+        assertEquals(4, after.restoreRow(before.rows.get(3), e -> e.key));
+        assertEquals(0, after.restoreRow(null, e -> e.key));
+    }
+
     @Test public void alphaSectionsWrapPerLetterAndPlaceFavoritesWithStarGutter() {
         List<Entry> entries = sampleEntries();
         AppPickerPreferences prefs = AppPickerPreferences.DEFAULT

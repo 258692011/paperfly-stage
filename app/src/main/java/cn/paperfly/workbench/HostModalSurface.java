@@ -33,6 +33,7 @@ final class HostModalSurface {
         host=targetHost;this.customHost=customHost;this.panel=panel;this.previousFocus=previousFocus;
         overlay=new FrameLayout(host.getContext());overlay.setBackgroundColor(0x5e080a0e);
         overlay.setClickable(true);overlay.setOnClickListener(v->dismiss.run());
+        if(customHost)overlay.setOnGenericMotionListener((v,event)->true);
         overlay.setTranslationZ(WorkbenchUi.dp(panel.getContext(),100));
         overlay.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(showing&&(r-l!=or-ol||b-t!=ob-ot))fit.run();});
         overlay.setOnApplyWindowInsetsListener((v,insets)->{if(showing)overlay.post(fit);return insets;});
@@ -76,6 +77,12 @@ final class HostModalSurface {
         int w=host.getWidth()>0?host.getWidth():screen.width(),h=host.getHeight()>0?host.getHeight():screen.height();
         return new Rect(Math.max(0,screen.left+safe.left-origin[0]),Math.max(0,screen.top+safe.top-origin[1]),
                 Math.min(w,screen.right-safe.right-origin[0]),Math.min(h,screen.bottom-Math.max(safe.bottom,keyboard)-origin[1]));
+    }
+    void placeCentered(int width,int height){
+        FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)panel.getLayoutParams();
+        if(lp.width==width&&lp.height==height&&lp.gravity==android.view.Gravity.CENTER)return;
+        lp.width=width;lp.height=height;lp.gravity=android.view.Gravity.CENTER;
+        panel.setLayoutParams(lp);
     }
     void place(int width,int height,Rect safe,View anchor){
         place(width,height,safe,anchor,false,false);
