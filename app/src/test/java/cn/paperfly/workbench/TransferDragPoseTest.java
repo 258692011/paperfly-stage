@@ -38,6 +38,21 @@ public class TransferDragPoseTest {
         assertTrue(pose.labelX > pose.cardX);
     }
 
+    @Test public void movingOnlyCardPreservesTargetSideAndRespectsShelfAndEdges() {
+        pose.enterTarget(1280, 730);
+        pose.placeCard(1280, 720, 1, 5, 8, 220, 150, true, 0);
+        assertEquals(126, pose.cardX, .01f);
+        assertEquals(135, pose.cardY, .01f);
+        pose.place(1280, 720, 1, 640, 420, 220, 150, 168, 40, true, 0);
+        assertTrue(pose.labelX < pose.cardX);
+        pose.placeCard(1280, 720, 1, 610, 15, 220, 150, true, 1);
+        assertEquals(640, pose.cardX, .01f);
+        assertEquals(106.5f, pose.cardY, .01f);
+        pose.placeCard(360, 740, 1, 360, 0, 190, 128, false, 0);
+        assertEquals(249, pose.cardX, .01f);
+        assertEquals(80, pose.cardY, .01f);
+    }
+
     @Test public void narrowSceneKeepsHintClearOfPhotoFingerAndShelf() {
         for (int y = 0; y <= 740; y += 10) {
             pose.place(360, 740, 1, 180, y, 190, 128, 160, 40, true, 0);

@@ -18,9 +18,8 @@ final class TransferDragPose {
         imageHeight = Math.max(1, Math.round(height * scale));
     }
 
-    void place(float width, float height, float density, float x, float y,
-               float cardWidth, float cardHeight, float labelWidth, float labelHeight,
-               boolean shelf, float docking) {
+    void placeCard(float width, float height, float density, float x, float y,
+                   float cardWidth, float cardHeight, boolean shelf, float docking) {
         float gutter = 16 * density;
         float top = (shelf ? 60 : 16) * density;
         float halfW = cardWidth / 2, halfH = cardHeight / 2;
@@ -28,7 +27,15 @@ final class TransferDragPose {
         cardY = clamp(y - halfH - 24 * density, top + halfH, height - halfH - gutter);
         cardX += (width / 2 - cardX) * docking;
         cardY += (top + halfH * .62f - cardY) * docking;
+    }
 
+    void place(float width, float height, float density, float x, float y,
+               float cardWidth, float cardHeight, float labelWidth, float labelHeight,
+               boolean shelf, float docking) {
+        placeCard(width, height, density, x, y, cardWidth, cardHeight, shelf, docking);
+        float gutter = 16 * density;
+        float top = (shelf ? 60 : 16) * density;
+        float halfW = cardWidth / 2, halfH = cardHeight / 2;
         float dx = halfW + labelWidth / 2 + gutter;
         float dy = halfH + labelHeight / 2 + gutter;
         float minX = labelWidth / 2 + 8 * density;

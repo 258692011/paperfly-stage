@@ -45,6 +45,7 @@ final class TransferDragOverlay extends FrameLayout {
     private long liftAt, shelfAt, targetAt, endAt, lastMove, dockAt;
     private float dockFrom;
     private boolean active, canStore, docking, oneStep;
+    private boolean movingCardOnly;
     private int items, stored;
     private String itemLabel = "";
 
@@ -129,6 +130,7 @@ final class TransferDragOverlay extends FrameLayout {
 
     void showShelfTarget(int count) {
         if (end != null) hide();
+        movingCardOnly = false;
         stored = count;
         if (!canStore) {
             canStore = true;
@@ -197,6 +199,7 @@ final class TransferDragOverlay extends FrameLayout {
 
     void updateContent(String summary, int count, Bitmap thumbnail) {
         if (!active || end != null) return;
+        movingCardOnly = false;
         items = count;
         itemLabel = count > 1 ? String.valueOf(count) : "";
         syncBadge();
@@ -236,8 +239,17 @@ final class TransferDragOverlay extends FrameLayout {
         fingerY = y;
         lastMove = now;
         boolean onShelf = canStore && TransferShelf.atEdge(x, y, sceneWidth(), density);
-        if (onShelf != docking) styleShelf(onShelf);
         if (onShelf) hit = null;
+        // Once the lift and shelf settle, translation and rotation can reuse the display list.
+        // A new target, changed shelf state or fresh layout still needs the full pass below.
+        if (movingCardOnly && hit == null && onShelf == docking && !isLayoutRequested()) {
+            pose.placeCard(getWidth(), getHeight(), density, x, y, card.getWidth(), card.getHeight(),
+                    canStore, docking ? 1 : 0);
+            moveCard(pose.cardX, pose.cardY, tilt, card.getScaleX());
+            return;
+        }
+        movingCardOnly = false;
+        if (onShelf != docking) styleShelf(onShelf);
         if (hit != null) {
             target.set(hit.left, hit.top, hit.right, hit.bottom);
             if (hovered == null || hit.instance != hovered.instance
@@ -294,7 +306,7 @@ final class TransferDragOverlay extends FrameLayout {
     void hide() {
         if (getVisibility() == GONE) return;
         removeCallbacks(expire);
-        active = canStore = docking = false;
+        active = canStore = docking = movingCardOnly = false;
         dockAt = 0;
         dockFrom = 0;
         end = null;
@@ -365,10 +377,9 @@ final class TransferDragOverlay extends FrameLayout {
             zoom = mix(startScale, end == End.CANCEL ? .88f : .15f, travel);
         }
         float alpha = reveal * (1 - release * release);
-        position(card, x, y, zoom, alpha);
-        card.setRotation(angle);
-        position(badge, x + cw * zoom * .46f, y - ch * zoom * .48f, zoom,
-                alpha * (items > 1 ? 1 : ease(hover)));
+        moveCard(x, y, angle, zoom);
+        scaleAndFade(card, zoom, alpha);
+        scaleAndFade(badge, zoom, alpha * (items > 1 ? 1 : ease(hover)));
         label.setAlpha(pose.labelFits ? ease(hover) * Math.max(0, 1 - 3 * release) : 0);
         label.setTranslationX(pose.labelX - label.getWidth() / 2f);
         label.setTranslationY(pose.labelY - label.getHeight() / 2f + dp(7) * (1 - ease(hover)));
@@ -387,10 +398,10 @@ final class TransferDragOverlay extends FrameLayout {
             canvas.restore();
             drawEdge(canvas, target, radius, strength);
         }
-        if (end != null ? release < 1 : lift < 1 || (canStore && (enter < 1 || now - dockAt < 140))
-                || (hovered != null && hover < 1)) {
-            postInvalidateOnAnimation();
-        }
+        boolean animating = end != null ? release < 1 : lift < 1 || (canStore && (enter < 1 || now - dockAt < 140))
+                || (hovered != null && hover < 1);
+        movingCardOnly = !animating && end == null && grab.isEmpty() && hovered == null;
+        if (animating) postInvalidateOnAnimation();
     }
 
     private void drawEdge(Canvas canvas, RectF rect, float radius, float strength) {
@@ -406,9 +417,20 @@ final class TransferDragOverlay extends FrameLayout {
         canvas.drawRoundRect(rim, radius, radius, edge);
     }
 
-    private static void position(View view, float x, float y, float scale, float alpha) {
+    private void moveCard(float x, float y, float angle, float zoom) {
+        translate(card, x, y);
+        card.setRotation(angle);
+        if (items > 1 || hovered != null) {
+            translate(badge, x + card.getWidth() * zoom * .46f, y - card.getHeight() * zoom * .48f);
+        }
+    }
+
+    private static void translate(View view, float x, float y) {
         view.setTranslationX(x - view.getWidth() / 2f);
         view.setTranslationY(y - view.getHeight() / 2f);
+    }
+
+    private static void scaleAndFade(View view, float scale, float alpha) {
         view.setScaleX(scale);
         view.setScaleY(scale);
         view.setAlpha(alpha);
