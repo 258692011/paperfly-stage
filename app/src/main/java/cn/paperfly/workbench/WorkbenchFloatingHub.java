@@ -14,7 +14,6 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewParent;
 import android.view.animation.DecelerateInterpolator;
-import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -26,7 +25,7 @@ import java.util.List;
  * Unified edge-docked floating hub with flagship OEM sidebar feel (ColorOS / HyperOS style):
  * - Idle EDGE_BAR: ultra-slim 4.5dp x 48dp dual-contrast bar along left/right screen edge.
  * - Interactive inward pull: capsule smoothly slides out attached to the finger with damped
- *   elasticity, tactile detent haptic at threshold, velocity flick detection, and spring settle/retract.
+ *   elasticity, tactile detent haptic at threshold, velocity flick detection, and eased settle/retract.
  * - Keeps edgeBar permanently attached inside row across gestures so Android never cancels active touches.
  * - Expanded outward push or tap: smoothly slides capsule back into the edge bar.
  * - Vertical/cross-screen drag repositions height and snaps to left/right edge with spring ease.
@@ -70,11 +69,11 @@ final class WorkbenchFloatingHub extends FrameLayout {
     private final int touchSlop;
     private final float density;
     private final int leftBarMarginPx, rightBarMarginPx;
-    private final float slideDistancePx;
+    private final int expandedReachPx;
+    private final float leftSlidePx, rightSlidePx;
     private int capsuleHeightPx;
     private final int longPressMs;
     private final DecelerateInterpolator decel = new DecelerateInterpolator(1.7f);
-    private final OvershootInterpolator springOut = new OvershootInterpolator(0.95f);
 
     private final LinearLayout row;
     private final EdgeBarView edgeBar;
@@ -104,7 +103,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
     private boolean containerDragging;
     private int activePointerId = MotionEvent.INVALID_POINTER_ID;
     private boolean multiTouchCancelled;
-    private float startReveal, startAlpha;
+    private float startReveal;
     private boolean pullingClose;
     private boolean detentArmed;
     private boolean dragMoved;
@@ -129,8 +128,10 @@ final class WorkbenchFloatingHub extends FrameLayout {
         density = getResources().getDisplayMetrics().density;
         leftBarMarginPx = dp(StageChromePolicy.sidebarBarMarginDp(android.os.Build.MANUFACTURER, false));
         rightBarMarginPx = dp(StageChromePolicy.sidebarBarMarginDp(android.os.Build.MANUFACTURER, true));
-        // Only the margin between bar and capsule lies between the leading edge and the screen.
-        slideDistancePx = dp(EDGE_HIT_W_DP) + dp(SIDE_MARGIN_DP) + dp(CAPSULE_BTN_DP) + 2 * dp(4);
+        int capsuleInsetPx = dp(EDGE_HIT_W_DP) + dp(SIDE_MARGIN_DP);
+        expandedReachPx = capsuleInsetPx + dp(CAPSULE_BTN_DP) + 2 * dp(4);
+        leftSlidePx = StageChromePolicy.sidebarSlideDistancePx(capsuleInsetPx, leftBarMarginPx, density);
+        rightSlidePx = StageChromePolicy.sidebarSlideDistancePx(capsuleInsetPx, rightBarMarginPx, density);
         this.pendingSingleTap = () -> {
             if (!awaitingSecondTap) return;
             awaitingSecondTap = false;
@@ -415,7 +416,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
         collapsing = !open && !wasHidden && config.idleStyle == FloatingHubConfig.IdleStyle.EDGE_BAR;
         if (wasHidden && open) {
             syncVisibility();
-            capsule.setTranslationX(capsuleOffEdgeTranslation());
+            capsule.setTranslationX(collapsedTranslationX());
             capsule.setAlpha(0f);
         } else if (!open && !collapsing) {
             syncVisibility();
@@ -424,13 +425,14 @@ final class WorkbenchFloatingHub extends FrameLayout {
             syncCapsuleInteractivity();
         }
         if (open || collapsing) {
-            float target = open ? 0f : capsuleOffEdgeTranslation();
-            float remaining = (target - capsule.getTranslationX()) / slideDistancePx;
+            float collapsedX = collapsedTranslationX();
+            float target = open ? 0f : collapsedX;
+            float remaining = (target - capsule.getTranslationX()) / collapsedX;
             capsule.animate()
                     .translationX(target)
                     .alpha(open ? 1f : 0f)
                     .setDuration(StageChromePolicy.sidebarSettleMillis(remaining, towardTargetDpPerSecond))
-                    .setInterpolator(open ? springOut : decel)
+                    .setInterpolator(decel)
                     .withEndAction(open ? null : this::finishCollapse)
                     .start();
         }
@@ -483,7 +485,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
         int w = dp(StageChromePolicy.EDGE_EXCLUSION_WIDTH_DP);
         int h = dp(StageChromePolicy.EDGE_EXCLUSION_HEIGHT_DP);
         if (isCapsuleInteractive()) {
-            w = (int) slideDistancePx;
+            w = expandedReachPx;
             if (config.idleStyle == FloatingHubConfig.IdleStyle.TRANSLUCENT_CAPSULE) w -= dp(EDGE_HIT_W_DP);
             h = Math.max(h, capsuleHeightPx);
         }
@@ -507,8 +509,8 @@ final class WorkbenchFloatingHub extends FrameLayout {
                 && rawY >= hitLoc[1] && rawY < hitLoc[1] + getHeight();
     }
 
-    private float capsuleOffEdgeTranslation() {
-        return effectiveDockedRight() ? slideDistancePx : -slideDistancePx;
+    private float collapsedTranslationX() {
+        return effectiveDockedRight() ? rightSlidePx : -leftSlidePx;
     }
 
     private void resetCapsuleTransforms() {
@@ -519,8 +521,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
     private void beginSlide(boolean closing) {
         capsule.animate().cancel();
         startReveal = capsule.getVisibility() == VISIBLE
-                ? 1f - capsule.getTranslationX() / capsuleOffEdgeTranslation() : 0f;
-        startAlpha = capsule.getVisibility() == VISIBLE ? capsule.getAlpha() : 0f;
+                ? 1f - capsule.getTranslationX() / collapsedTranslationX() : 0f;
         pullingClose = closing;
         peeking = !closing;
         collapsing = detentArmed = false;
@@ -530,7 +531,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
     private void endSlideTracking() {
         recycleVelocityTracker();
         peeking = pullingClose = detentArmed = false;
-        edgeBar.setPullVisual(0f, false);
     }
 
     private float inwardTravel(MotionEvent event) {
@@ -546,10 +546,8 @@ final class WorkbenchFloatingHub extends FrameLayout {
         detentArmed = ready;
 
         float reveal = StageChromePolicy.sidebarReveal(startReveal, travel, touchSlop / density, pullingClose);
-        capsule.setTranslationX(capsuleOffEdgeTranslation() * (1f - reveal));
-        capsule.setAlpha(pullingClose ? Math.min(startAlpha, reveal * 2.25f)
-                : Math.min(1f, startAlpha + (reveal - startReveal) * 2.25f));
-        edgeBar.setPullVisual(Math.min(1f, Math.abs(reveal - startReveal)), ready);
+        capsule.setTranslationX(collapsedTranslationX() * (1f - reveal));
+        capsule.setAlpha(Math.min(1f, reveal));
     }
 
     private void finishSlide(MotionEvent event) {
@@ -894,6 +892,9 @@ final class WorkbenchFloatingHub extends FrameLayout {
         for (int i = 0; i < capsule.getChildCount(); i++) {
             View child = capsule.getChildAt(i);
             if (child instanceof FrameLayout) {
+                // Interception disables the button before its CANCEL arrives. Clear the press
+                // now so the ripple cannot restart when the capsule next becomes interactive.
+                if (!interactive && child.isPressed()) child.setPressed(false);
                 child.setEnabled(interactive);
                 child.setClickable(interactive);
                 child.setLongClickable(interactive);
@@ -1054,8 +1055,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
         private final Paint haloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private boolean pressed;
-        private float pullProgress;
-        private boolean pullReady;
 
         EdgeBarView(Context context) {
             super(context);
@@ -1064,27 +1063,19 @@ final class WorkbenchFloatingHub extends FrameLayout {
             barPaint.setStyle(Paint.Style.FILL);
         }
 
-        void setPullVisual(float progress, boolean ready) {
-            if (Math.abs(pullProgress - progress) < 0.01f && pullReady == ready) return;
-            pullProgress = progress;
-            pullReady = ready;
-            invalidate();
-        }
-
         @Override protected void onDraw(Canvas canvas) {
             float d = density;
-            float grow = edgeHeld ? 1.65f : pressed ? 1f : 0f;
-            float stretch = Math.max(grow, pullProgress);
+            // Keep the handle stationary through a tap or pull. Only a hold signals repositioning.
+            float stretch = edgeHeld ? 1.65f : 0f;
             float barW = (EDGE_BAR_WIDTH_DP + 1.8f * stretch) * d;
             float barH = (48f + 9f * stretch) * d;
             float cy = getHeight() * 0.5f;
-            float inwardShift = pullProgress * 4.5f * d;
             float haloPad = (1.35f + 0.35f * stretch) * d;
             float left = effectiveDockedRight()
-                    ? Math.max(haloPad, getWidth() - rightBarMarginPx - barW - inwardShift)
-                    : leftBarMarginPx + inwardShift;
-            haloPaint.setColor(pullReady ? 0xb40a0e14 : pressed ? 0x990a0e14 : 0x780a0e14);
-            barPaint.setColor(pullReady ? 0xffffffff : pressed ? 0xf8ffffff : 0xeef5f7fa);
+                    ? Math.max(haloPad, getWidth() - rightBarMarginPx - barW)
+                    : leftBarMarginPx;
+            haloPaint.setColor(edgeHeld ? 0x990a0e14 : 0x780a0e14);
+            barPaint.setColor(edgeHeld ? 0xf8ffffff : 0xeef5f7fa);
             canvas.drawRoundRect(left - haloPad, cy - barH * 0.5f - haloPad,
                     left + barW + haloPad, cy + barH * 0.5f + haloPad,
                     (barW + haloPad * 2f) * 0.5f, (barW + haloPad * 2f) * 0.5f, haloPaint);
@@ -1106,9 +1097,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
                 edgeHeld = false;
                 scrubbing = false;
                 pressed = true;
-                pullProgress = 0f;
-                pullReady = false;
-                invalidate();
                 startVelocityTracking(event);
                 removeCallbacks(longPressTask);
                 secondTap = awaitingSecondTap;
@@ -1195,7 +1183,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
                 edgeHeld = false;
                 secondTap = false;
                 pressed = false;
-                invalidate();
+                if (wasHeld) invalidate();
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
 
                 if (wasScrubbing) {
