@@ -1171,8 +1171,8 @@ final class StageExternalPresenter {
             @Override public void onPrimaryClick(float x, float y) {
                 if (presentation != null) presentation.dispatchSyntheticClick(x, y);
             }
-            @Override public void onPrimaryDragStart(float x, float y, boolean mouse) {
-                if (presentation != null) presentation.dispatchSyntheticDragStart(x, y, mouse);
+            @Override public void onPrimaryDragStart(float x, float y, boolean mouse, int deviceId) {
+                if (presentation != null) presentation.dispatchSyntheticDragStart(x, y, mouse, deviceId);
             }
             @Override public void onPrimaryDragMove(float x, float y) {
                 if (presentation != null) presentation.dispatchSyntheticDragMove(x, y);
@@ -1208,6 +1208,12 @@ final class StageExternalPresenter {
                     host.notice(canPauseGestures && !prefs.trackpad().dragPriority
                             ? "三指操作被中断，可在「触控板手势」中开启「三指拖移优先」"
                             : "三指操作被中断，可检查系统三指快捷手势，或用单指双击后拖移");
+                }
+            }
+            @Override public void onMouseWheel(float x, float y, float horizontal, float vertical) {
+                if (isActive() && !privacyCurtainEnabled && host.isForeground()) {
+                    // The touchpad API negates horizontal gesture travel into wheel axes.
+                    presentation.dispatchSyntheticScroll(x, y, -horizontal, vertical);
                 }
             }
             @Override public void onCancelSyntheticInput() {

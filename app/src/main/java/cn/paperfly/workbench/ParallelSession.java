@@ -57,11 +57,10 @@ final class ParallelSession {
         if (restoreTargets == null) return;
         restoreTargets = null;
         visibleSnapshot = null;
-        if (visible.isEmpty() && !available.isEmpty()) {
-            for (String cardId : available) {
-                visible.add(cardId);
-                if (visible.size() == MAX_VISIBLE) break;
-            }
+        // Saved cards have priority. Wait for all windows before filling the remaining slots.
+        for (String cardId : available) {
+            if (visible.size() == MAX_VISIBLE) break;
+            if (!visible.contains(cardId)) visible.add(cardId);
         }
     }
 

@@ -18,6 +18,27 @@ import org.junit.Test;
 
 public final class StageChromePolicyTest {
     @Test
+    public void onlyAutomaticEmbeddedCapsuleHandsOffToFloatingHub() {
+        FloatingHubConfig saved = FloatingHubConfig.DEFAULT.withPosition(true, 0.85f);
+        for (FloatingHubConfig.Placement placement : FloatingHubConfig.Placement.values()) {
+            for (StageChromePolicy.GlobalControl from : StageChromePolicy.GlobalControl.values()) {
+                for (StageChromePolicy.GlobalControl to : StageChromePolicy.GlobalControl.values()) {
+                    assertEquals(placement == FloatingHubConfig.Placement.AUTO
+                                    && from == StageChromePolicy.GlobalControl.STAGE_BAR
+                                    && to == StageChromePolicy.GlobalControl.FLOATING_HUB,
+                            StageChromePolicy.handOffAutoCapsule(from, to, saved.withPlacement(placement)));
+                }
+            }
+        }
+        StageChromePolicy.GlobalControl hub = StageChromePolicy.GlobalControl.FLOATING_HUB;
+        assertFalse(StageChromePolicy.floatingHubAtTopRight(hub, saved));
+        assertTrue(StageChromePolicy.floatingHubAtTopRight(hub,
+                saved.withPosition(true, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION)));
+        assertFalse(StageChromePolicy.floatingHubAtTopRight(hub,
+                saved.withPosition(false, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION)));
+    }
+
+    @Test
     public void globalControlSelectsSingleOwnerAcrossAllModesAndStates() {
         assertEquals(StageChromePolicy.GlobalControl.NONE,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, false));
@@ -321,6 +342,9 @@ public final class StageChromePolicyTest {
                     assertEquals(1, menu.quickItems.size());
                     assertEquals(cropped ? WindowActionSpec.QuickCommand.RESTORE_SLICE
                             : WindowActionSpec.QuickCommand.SLICE, menu.quickItems.get(0).command);
+                } else if (mode == WorkspaceMode.WORKBENCH_WINDOWS) {
+                    assertEquals(1, menu.quickItems.size());
+                    assertEquals(WindowActionSpec.QuickCommand.ADD_APP, menu.quickItems.get(0).command);
                 } else {
                     assertTrue(mode.name(), menu.quickItems.isEmpty());
                 }
@@ -345,7 +369,8 @@ public final class StageChromePolicyTest {
         assertNull(hyper.statusBadge);
         assertFalse(hyper.statusHighlighted);
         assertTrue(hyper.showHyperWidthTiers);
-        assertTrue(hyper.showReturnToStage);
+        assertFalse(hyper.showReturnToStage);
+        assertEquals(2, hyper.quickItems.size());
 
         WindowActionSpec hyperEnlarged = WindowActionSpec.build(
                 WorkspaceMode.WORKBENCH_WINDOWS, true, false, true, true,
@@ -467,23 +492,30 @@ public final class StageChromePolicyTest {
     }
 
     @Test
-    public void hyperWindowActionSpecExposesReplaceTileWhenNotEnlarged() {
+    public void hyperWindowMenuPromotesReplaceAndAddOnlyInNormalLayout() {
         WindowActionSpec normal = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
                 true, false, false, true, false, true, true, true, false, false, false, true, false, false);
-        assertTrue(normal.showReplaceTile);
+        assertFalse(normal.showReplaceTile);
         assertTrue(normal.showHyperWidthTiers);
-        assertTrue(normal.showAddAppRight);
+        assertEquals(4, normal.quickItems.size());
+        assertEquals(WindowActionSpec.QuickCommand.ENLARGE, normal.quickItems.get(0).command);
+        assertEquals(WindowActionSpec.QuickCommand.OPEN_ON_PHYSICAL, normal.quickItems.get(1).command);
+        assertEquals(WindowActionSpec.QuickCommand.REPLACE_APP, normal.quickItems.get(2).command);
+        assertEquals(WindowActionSpec.QuickCommand.ADD_APP, normal.quickItems.get(3).command);
         WindowActionSpec single = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
                 true, false, false, false, false, true, true, true, false, false, false, false, false, false);
         assertFalse(single.showHyperWidthTiers);
-        assertTrue(single.showAddAppRight);
+        assertEquals(3, single.quickItems.size());
+        assertEquals(WindowActionSpec.QuickCommand.ADD_APP, single.quickItems.get(2).command);
         WindowActionSpec enlarged = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
                 true, false, true, true, false, true, true, true, false, false, false, true, false, false);
         assertFalse(enlarged.showReplaceTile);
-        assertFalse(enlarged.showAddAppRight);
+        assertEquals(2, enlarged.quickItems.size());
+        assertFalse(enlarged.showReturnToStage);
         WindowActionSpec parallel = WindowActionSpec.build(WorkspaceMode.PARALLEL,
                 true, false, false, true, false, true, true, true, true, false, false, false, false, false);
-        assertFalse(parallel.showAddAppRight);
+        assertTrue(parallel.showReplaceTile);
+        assertTrue(parallel.showReturnToStage);
     }
 
     @Test

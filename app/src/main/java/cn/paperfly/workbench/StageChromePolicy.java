@@ -104,6 +104,12 @@ final class StageChromePolicy {
         return GlobalControl.FLOATING_HUB;
     }
 
+    /** Only the automatic embedded capsule hands its visible position to the floating view. */
+    static boolean handOffAutoCapsule(GlobalControl from, GlobalControl to, FloatingHubConfig config) {
+        return from == GlobalControl.STAGE_BAR && to == GlobalControl.FLOATING_HUB
+                && config.placement == FloatingHubConfig.Placement.AUTO;
+    }
+
     /** True when the embedded Stage rail control bar sits at the bottom of the vertical side rail. */
     static boolean stageBarAtBottom(FloatingHubConfig.Placement placement) {
         return placement != null && placement.isCorner() && placement.isBottom();
@@ -112,7 +118,9 @@ final class StageChromePolicy {
     /** True when the floating hub occupies a top-right screen corner and should be cleared by PowerOverlay. */
     static boolean floatingHubAtTopRight(GlobalControl control, FloatingHubConfig config) {
         if (control != GlobalControl.FLOATING_HUB || config == null) return false;
-        return config.placement == FloatingHubConfig.Placement.TOP_RIGHT;
+        return config.placement == FloatingHubConfig.Placement.TOP_RIGHT
+                || (config.placement == FloatingHubConfig.Placement.AUTO && config.dockedRight
+                && config.verticalFraction == FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION);
     }
 
     /**

@@ -413,8 +413,7 @@ final class StageLayout {
         Bounds ref = normalPrimaryCanvas();
         return ref.width() / ref.height();
     }
-    private float sideRailCardRatio() {
-        float ratio = railCardRatio();
+    private float sideRailCardRatio(float ratio) {
         float maxRatio = phoneLandscape() ? PHONE_LANDSCAPE_RAIL_MAX_ASPECT_RATIO : SIDE_RAIL_MAX_ASPECT_RATIO;
         return Math.min(ratio, maxRatio);
     }
@@ -472,17 +471,16 @@ final class StageLayout {
             float railW=railHidden()?baseRailWidthFor(width,height,density,style):railWidth();
             return Math.max(1,Math.min(dp(56),railW-gap()));
         }
-        float ratio=sideRailCardRatio();
-        boolean customMode=style.cardMode==WorkspaceStyle.CARDS_CUSTOM;
+        float ratio=railCardRatio();
         float railW=railHidden()?baseRailWidthFor(width,height,density,style):railWidth();
         float available=Math.max(1f,railW-gap());
         float referenceHeight=railReferenceHeight>0&&Float.isFinite(railReferenceHeight)
                 ?Math.min(railHeight(),railReferenceHeight):railHeight();
-        // A custom width keeps one preview and the Add card in view. Scroll additional cards.
-        boolean customWidth=customMode||style.maxRailFraction>WorkspaceStyle.DEFAULT.maxRailFraction;
-        float slot=referenceHeight/(customWidth?2:Math.min(4,railEntries()))-railGap();
-        if (style.compactCards) slot *= COMPACT_RAIL_SCALE;
-        return Math.max(1f,Math.min(available/ratio,slot));
+        // Match the canvas before perspective projection. Extra cards scroll instead
+        // of reducing the height of every preview to fit a fixed number of rows.
+        float contentWidth=sideTilt()==0f?available:available/SIDE_PROJECTED_SCALE;
+        float naturalHeight=Math.max(available/sideRailCardRatio(ratio),contentWidth/ratio);
+        return Math.max(1f,Math.min(naturalHeight,referenceHeight-railGap()));
     }
     float clampOffset(float offset) {
         if (enlarged) return Math.max(0f, Float.isFinite(offset) ? offset : 0f);

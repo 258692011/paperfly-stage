@@ -379,43 +379,50 @@ public final class ParallelSessionTest {
         assertSlots(session, "b", "a", "d", "c");
     }
 
-    @Test public void restorePreservesHiddenCardsAcrossCloseAddModeSwitchAndRestart() {
-        // Start with 5 cards (a, b, c, d, e): a..d visible, e hidden.
+    @Test public void reentryFillsUpToFourEvenWhenOnlyOneCardWasSaved() {
+        List<String> cards = List.of("a", "b", "c", "d", "e");
+        for (int count = 0; count <= cards.size(); count++) {
+            ParallelSession session = new ParallelSession();
+            session.beginRestore(List.of("a"));
+            session.sync(cards.subList(0, count));
+            session.finishRestore();
+            assertEquals(cards.subList(0, Math.min(count, 4)), session.visibleCardIds());
+        }
+    }
+
+    @Test public void incrementalRestoreReservesSavedOrderThenFillsFromWorkspace() {
+        ParallelSession session = new ParallelSession();
+        session.beginRestore(List.of("e", "gone", "b"));
+        session.sync(List.of("a", "b", "c", "d"));
+        assertSlots(session, "b");
+        session.sync(List.of("a", "b", "c", "d", "e"));
+        assertEquals(List.of("e", "b"), session.visibleCardIds());
+        session.finishRestore();
+        assertEquals(List.of("e", "b", "a", "c"), session.visibleCardIds());
+    }
+
+    @Test public void closingLeavesRoomUntilReentryAndFullGridKeepsItsOrder() {
         ParallelSession session = new ParallelSession();
         session.sync(List.of("a", "b", "c", "d", "e"));
-        assertSlots(session, "a", "b", "c", "d");
-
-        // Close d -> visible shrinks to 3 (a, b, c); e stays hidden.
         session.sync(List.of("a", "b", "c", "e"));
         assertSlots(session, "a", "b", "c");
-        List<String> persistedVisible = session.visibleCardIds();
-        assertTrue(session.matchesVisible(persistedVisible));
+        List<String> saved = session.visibleCardIds();
+        session.clear();
+        session.beginRestore(saved);
+        session.sync(List.of("e", "a", "b", "c"));
+        session.finishRestore();
+        assertSlots(session, "a", "b", "c", "e");
+        session.sync(List.of("e", "a", "b", "c", "f"));
+        assertSlots(session, "a", "b", "c", "e");
+        saved = session.visibleCardIds();
+        session.clear();
+        session.beginRestore(saved);
+        session.sync(List.of("f", "e", "a", "b", "c"));
+        session.finishRestore();
+        assertSlots(session, "a", "b", "c", "e");
+    }
 
-        // Restart with incremental window restore: e must NOT jump into slot 4.
-        ParallelSession restarted = new ParallelSession();
-        restarted.beginRestore(persistedVisible);
-        restarted.sync(List.of("a"));
-        restarted.sync(List.of("a", "b"));
-        restarted.sync(List.of("a", "b", "c"));
-        restarted.sync(List.of("a", "b", "c", "e"));
-        restarted.finishRestore();
-        assertSlots(restarted, "a", "b", "c");
-        assertEquals(-1, restarted.indexOf("e"));
-
-        // Add f after restore completes: f appears in slot 4 while e stays hidden.
-        restarted.sync(List.of("a", "b", "c", "e", "f"));
-        assertSlots(restarted, "a", "b", "c", "f");
-        assertEquals(-1, restarted.indexOf("e"));
-        List<String> afterAdd = restarted.visibleCardIds();
-
-        // Switch out of parallel mode and back in, then restart again: f stays visible, e stays hidden.
-        restarted.clear();
-        restarted.beginRestore(afterAdd);
-        restarted.sync(List.of("a", "b", "c", "f", "e"));
-        restarted.finishRestore();
-        assertSlots(restarted, "a", "b", "c", "f");
-        assertEquals(-1, restarted.indexOf("e"));
-
+    @Test public void missingSavedCardsFallBackToAvailableCards() {
         // If all saved visible cards were removed elsewhere, finishRestore falls back to available cards.
         ParallelSession fallback = new ParallelSession();
         fallback.beginRestore(List.of("gone1", "gone2"));

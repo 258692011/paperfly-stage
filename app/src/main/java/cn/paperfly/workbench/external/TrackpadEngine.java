@@ -140,6 +140,16 @@ public final class TrackpadEngine {
     public boolean naturalScroll() { return naturalScroll; }
     public float cursorX() { return cursorX; }
     public float cursorY() { return cursorY; }
+    // A physical mouse confined to the phone reports absolute coordinates. Share the
+    // cursor with finger input so the next tap lands exactly where the mouse left it.
+    boolean positionMouse(float x, float y, int width, int height) {
+        if (width < 2 || height < 2 || gesture != Gesture.IDLE || isDragging()) return false;
+        cursorX = clamp(x / (width - 1) * (displayWidth - 1), 0f, displayWidth - 1);
+        cursorY = clamp(y / (height - 1) * (displayHeight - 1), 0f, displayHeight - 1);
+        lastTap = -1L;
+        return true;
+    }
+
     public boolean isDragging() { return drag != Drag.NONE; }
     boolean interruptedThreeFingerDrag() {
         return config.preset == TrackpadConfig.Preset.MAC && peak == 3 && !isDragLocked()

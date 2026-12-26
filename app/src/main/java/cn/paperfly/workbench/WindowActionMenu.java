@@ -117,7 +117,9 @@ final class WindowActionMenu {
                 tile.setPadding(dp(c, 4), dp(c, 10), dp(c, 4), dp(c, 9));
                 tile.setFocusable(true);
                 tile.setSelected(item.active);
-                tile.setContentDescription(item.label);
+                tile.setContentDescription(item.command == WindowActionSpec.QuickCommand.ADD_APP
+                        ? (hyper != null && hyper.vertical ? "下方添加应用" : "右侧添加应用")
+                        : item.command == WindowActionSpec.QuickCommand.REPLACE_APP ? "替换当前应用" : item.label);
                 tile.setBackground(WorkbenchUi.touchBorder(c,
                         item.active ? WorkbenchUi.ACCENT : WorkbenchUi.TILE,
                         item.active ? 0x66ffffff : WorkbenchUi.LINE, 13));
@@ -149,11 +151,6 @@ final class WindowActionMenu {
 
         // 4. Compact grouped action card
         LinearLayout actionCard = createGroupCard(c);
-        if (spec.showAddAppRight) {
-            addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.PLUS,
-                    hyper != null && hyper.vertical ? "下方添加应用" : "右侧添加应用",
-                    null, false, callbacks::addAppRight);
-        }
         if (spec.showOpenCanvasOverview) {
             addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.OPEN_CANVAS, "全景总览", "四指捏合", false, callbacks::openCanvasOverview);
         }
@@ -446,6 +443,8 @@ final class WindowActionMenu {
             case RESTORE_LAYOUT: return WorkbenchIcon.Kind.COLLAPSE;
             case SLICE: return WorkbenchIcon.Kind.CROP_CAPTURE;
             case RESTORE_SLICE: return WorkbenchIcon.Kind.COLLAPSE;
+            case REPLACE_APP: return WorkbenchIcon.Kind.APPS;
+            case ADD_APP: return WorkbenchIcon.Kind.PLUS;
             case PIN: return WorkbenchIcon.Kind.PIN;
             case OPEN_ON_PHYSICAL:
             default: return WorkbenchIcon.Kind.PHYSICAL_SCREEN;
@@ -461,6 +460,12 @@ final class WindowActionMenu {
             case SLICE:
             case RESTORE_SLICE:
                 callbacks.toggleSlice();
+                break;
+            case REPLACE_APP:
+                callbacks.replaceTile();
+                break;
+            case ADD_APP:
+                callbacks.addAppRight();
                 break;
             case PIN:
                 callbacks.togglePin();
