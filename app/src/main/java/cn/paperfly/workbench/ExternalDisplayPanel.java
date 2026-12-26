@@ -23,6 +23,7 @@ final class ExternalDisplayPanel {
         void onOutputMode();
         void onRecoverPicture();
         void onTrackpad();
+        void onKeyboard(boolean onPhone);
         void onSelectMode(ExternalDisplayPolicy.Mode mode);
         void onSelectDefaultWorkspaceMode(WorkspaceMode mode);
         void onSelectScale(ExternalDisplayPolicy.DisplayScale scale);
@@ -105,13 +106,14 @@ final class ExternalDisplayPanel {
                     "黑屏时刷新外屏画面，本次使用系统输出",
                     null, true, false, true, true, actions::onRecoverPicture);
             dialog.settingsRow(controls, WorkbenchIcon.Kind.DISPLAY, "分辨率与刷新率",
-                    "当前输出 " + connectedDisplay.signalLabel() + " · 应用画质与黑边校准",
+                    "当前输出  " + ExternalOutputOptions.signalLabel(connectedDisplay),
                     null, true, true, true, true, actions::onOutputMode);
         } else if (connected) {
             dialog.settingsRow(controls, WorkbenchIcon.Kind.DISPLAY, "扩展大屏",
                     "将工作台移到外屏，用手机触控和输入",
                     null, true, true, true, true, () -> actions.onSelectMode(ExternalDisplayPolicy.Mode.EXTENDED));
         }
+        keyboardOptions(dialog, controls, prefs.keyboard().onPhone(), extended, actions);
         dialog.settingsRow(controls, WorkbenchIcon.Kind.SHORTCUT, "触控板手势",
                 "三指拖移、捏合缩放、轻扫快捷操作与纯触控板",
                 prefs.trackpad().preset.label, true, true, false, true, actions::onTrackpad);
@@ -314,6 +316,46 @@ final class ExternalDisplayPanel {
             dialog.action("返回全部设置", false, () -> dialog.runAfterDismiss(onBack));
         }
         return dialog;
+    }
+
+    private static void keyboardOptions(WorkbenchDialog dialog, LinearLayout group, boolean onPhone,
+                                        boolean extended, Actions actions) {
+        Context c = dialog.getContext();
+        LinearLayout box = paddedColumn(c);
+        box.addView(WorkbenchUi.text(c, "点击外屏输入框时", 15, WorkbenchUi.INK));
+        LinearLayout track = buildTrack(c);
+        TextView phone = buildSegOption(c, "本机输入法", onPhone, true);
+        TextView window = buildSegOption(c, "外屏应用内", !onPhone, true);
+        track.addView(phone, new LinearLayout.LayoutParams(0, WorkbenchUi.dp(c, 42), 1));
+        track.addView(window, new LinearLayout.LayoutParams(0, WorkbenchUi.dp(c, 42), 1));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = WorkbenchUi.dp(c, 8);
+        box.addView(track, lp);
+        TextView help = WorkbenchUi.text(c, "", 12, WorkbenchUi.MUTED_READABLE);
+        help.setPadding(0, WorkbenchUi.dp(c, 7), 0, 0);
+        help.setLineSpacing(0f, 1.2f);
+        box.addView(help);
+        java.util.function.Consumer<Boolean> bind = local -> {
+            applySegState(c, phone, local, true);
+            applySegState(c, window, !local, true);
+            help.setText(local
+                    ? "在手机或平板上弹出当前输入法，文字直接写入外屏。未弹出时可用「键盘输入」手动发送。"
+                    : "在外屏应用窗口内弹出键盘。部分设备仍会在本机显示，可随时切回。");
+        };
+        bind.accept(onPhone);
+        View.OnClickListener choose = v -> {
+            boolean local = v == phone;
+            // Dismiss first. A settings surface still owns focus while it is onscreen.
+            if (extended) dialog.runAfterDismiss(() -> actions.onKeyboard(local));
+            else {
+                bind.accept(local);
+                actions.onKeyboard(local);
+            }
+        };
+        phone.setOnClickListener(choose);
+        window.setOnClickListener(choose);
+        group.addView(box, new LinearLayout.LayoutParams(-1, -2));
+        dialog.groupDivider(group);
     }
 
     private static LinearLayout paddedColumn(Context c) {

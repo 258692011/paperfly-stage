@@ -153,4 +153,27 @@ public class ExternalOutputTrialTest {
         assertNull(system.request.target());
         assertFalse(system.refreshModes(null));
     }
+
+    @Test public void retryOnlyAnUnacknowledgedWindowRequestOnTheSameUnchangedDisplay() {
+        ExternalOutputTrial trial = request(false);
+        assertTrue(trial.canRetry(info(uhd), 1200));
+        assertFalse(trial.canRetry(info(qhd), 1200));
+        assertFalse(trial.canRetry(info(hd), 1200));
+        assertFalse(trial.canRetry(null, 1200));
+        assertFalse(trial.canRetry(info(uhd), ExternalOutputTrial.APPLY_MS));
+        assertEquals(CONFIRMING, trial.observe(info(qhd), 1234, false));
+        assertFalse(trial.canRetry(info(uhd), 1300));
+        assertFalse(new ExternalOutputTrial(info(uhd), info(qhd), OutputChoice.SYSTEM, false, 0)
+                .canRetry(info(qhd), 1200));
+    }
+
+    @Test public void logicalBoundsWithoutAnActiveModeAreNotSignalEvidence() {
+        ExternalOutputTrial trial = request(false);
+        DisplayInfo unknown = new DisplayInfo(5, "Test", qhd.width, qhd.height, 240, qhd.refreshRate);
+        assertEquals(APPLYING, trial.observe(unknown, 850, true));
+        assertFalse(trial.canRetry(unknown, 1200));
+        DisplayModeInfo reassigned = new DisplayModeInfo(uhd.modeId, 1920, 1080, 60f);
+        assertFalse(trial.canRetry(info(reassigned), 1300));
+        assertEquals(RESTORE, trial.observe(unknown, ExternalOutputTrial.APPLY_MS, true));
+    }
 }

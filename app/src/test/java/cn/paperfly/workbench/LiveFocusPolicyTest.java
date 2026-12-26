@@ -127,4 +127,20 @@ public class LiveFocusPolicyTest {
         // Display 0 / negative never invalidated via virtual probe.
         assertFalse(LiveFocusPolicy.shouldInvalidateStaleFocus(true, 4, 4, 0, 0, true));
     }
+
+    @Test public void externalTapGraceIsOneShotAndCannotReturnAfterADrag() {
+        LiveFocusPolicy.ImeHandoff handoff = new LiveFocusPolicy.ImeHandoff();
+        handoff.start(4, 4, 160, 100, true);
+        assertEquals(0, handoff.delayMs(4, LiveTouchTracker.ACTION_DOWN, 100, 6, 7, 100));
+        assertEquals(48, handoff.delayMs(4, LiveTouchTracker.ACTION_UP, 100, 6, 7, 100));
+        assertFalse(handoff.pending());
+        handoff.start(4, 4, 160, 200, true);
+        assertEquals(0, handoff.delayMs(4, LiveTouchTracker.ACTION_DOWN, 200, 6, 7, 201));
+        assertEquals(0, handoff.delayMs(4, LiveTouchTracker.ACTION_MOVE, 200, 16, 7, 207));
+        assertFalse(handoff.pending());
+        assertEquals(0, handoff.delayMs(4, LiveTouchTracker.ACTION_UP, 200, 6, 7, 214));
+        handoff.start(4, 4, 160, 300, true);
+        assertEquals(0, handoff.delayMs(4, LiveTouchTracker.ACTION_DOWN, 300, 6, 7, 300));
+        assertEquals(0, handoff.delayMs(4, LiveTouchTracker.ACTION_UP, 300, 6, 7, 380));
+    }
 }

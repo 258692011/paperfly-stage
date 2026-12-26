@@ -102,4 +102,30 @@ public class LiveImePolicyTest {
         handoff.start(7, 7, 320, 130);
         assertFalse(handoff.pending());
     }
+
+    @Test public void routeReadbackRepairsSilentOverridesAndHonorsManagedDisplays() {
+        assertSame(PHONE, PHONE.observed(-1));
+        assertSame(LOCAL, PHONE.observed(0));
+        assertSame(PHONE, LOCAL.observed(1));
+        assertEquals(CHANGED, PHONE.change(false, true, 2, next -> next == PHONE));
+        assertEquals(FAILED, LOCAL.change(false, false, 2, next -> false));
+        assertSame(SYSTEM, SYSTEM.observed(0));
+        assertEquals(0, SYSTEM.change(false, true, 2, next -> { throw new AssertionError(); }));
+        assertTrue(SYSTEM.systemManaged(true));
+        assertTrue(PHONE.systemManaged(false));
+        assertFalse(PHONE.systemManaged(true));
+    }
+
+    @Test public void presentationTouchMayTakeWindowFocusEvenOnTheSameRootTask() {
+        LiveFocusPolicy.ImeHandoff tap = new LiveFocusPolicy.ImeHandoff();
+        tap.start(7, 7, 320, 100, true);
+        assertEquals(0, tap.delayMs(7, LiveTouchTracker.ACTION_DOWN, 101, 12, 24, 101));
+        assertEquals(36, tap.delayMs(7, LiveTouchTracker.ACTION_UP, 101, 12, 24, 112));
+        tap.start(7, 7, 320, 100, true);
+        tap.delayMs(7, LiveTouchTracker.ACTION_DOWN, 101, 12, 24, 101);
+        assertEquals(0, tap.delayMs(7, LiveTouchTracker.ACTION_MOVE, 101, 120, 24, 106));
+        assertEquals(0, tap.delayMs(7, LiveTouchTracker.ACTION_UP, 101, 120, 24, 109));
+        tap.start(7, 7, 320, 100, false);
+        assertFalse(tap.pending());
+    }
 }

@@ -39,6 +39,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     private static final Pattern RECT = Pattern.compile(
             "\\bbounds=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]");
     private final TrackpadGestureGuard trackpadGuard;
+    private final ExternalModeOverride monitorMode;
     private final Context gestureContext;
     private final Object gestureLock = new Object();
     private DesktopGestureMonitor gestures;
@@ -56,6 +57,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
 
     WorkbenchService(int ownerUid, Context serviceContext, boolean legacyWindows) {
         this.ownerUid = ownerUid;
+        monitorMode = new ExternalModeOverride(serviceContext);
         gestureContext = legacyWindows ? serviceContext : null;
         trackpadGuard = gestureContext != null && ownerUid < 100000 && android.os.Process.myUid() == 2000
                 ? new TrackpadGestureGuard(gestureContext, this) : null;
@@ -187,10 +189,12 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         if (stageEngine != null) stageEngine.recover();
     }
     synchronized void cleanupLocal() {
+        monitorMode.release();
         if (trackpadGuard != null) trackpadGuard.release();
         LiveStageCleanup.cleanupTerminal(Build.VERSION.SDK_INT, cleanupBackend);
     }
     private void detachSession() {
+        monitorMode.release();
         if (session != null && sessionDeath != null) session.unlinkToDeath(sessionDeath, 0);
         liveEngine.resetImePreference();
         liveEngine.setPlayerSession(null);
@@ -617,18 +621,38 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         }
     }
 
-    @Override public synchronized int setLiveImeOnPhone(boolean enabled, IBinder token) throws RemoteException {
+    @Override public synchronized boolean temporaryExternalMode(int displayId, int modeId,
+            int width, int height, float hz, IBinder token) {
+        if (!ownsSession(token) || (modeId != 0 && !liveEngine.canRequestExternalMode())) return false;
+        long identity = Binder.clearCallingIdentity();
+        try { return monitorMode.request(displayId, modeId, width, height, hz); }
+        finally { Binder.restoreCallingIdentity(identity); }
+    }
+
+    @Override public synchronized boolean staleWindowIme(int displayId, IBinder token) {
+        if (!ownsSession(token) || displayId <= 0) return false;
+        long identity = Binder.clearCallingIdentity();
+        try { return liveEngine.staleWindowIme(displayId); }
+        finally { Binder.restoreCallingIdentity(identity); }
+    }
+
+    @Override public int setLiveImeOnPhone(boolean enabled, IBinder token) throws RemoteException {
+        return setLiveImeRoute(enabled, enabled, token) & ~LiveImePolicy.ROUTE_SUPPORTED;
+    }
+
+    @Override public synchronized int setLiveImeRoute(boolean extended, boolean enabled, IBinder token)
+            throws RemoteException {
         checkCaller();
         if (token == null || (session != null && !token.equals(session)))
             throw new SecurityException("工作台会话已结束");
         // A saved combination may start a fresh session on an already extended stage.
         if (session == null) {
-            if (!enabled) return 0;
+            if (!extended) return LiveImePolicy.ROUTE_SUPPORTED;
             if (liveEngine.hasWindows()) throw new SecurityException("工作台会话已结束");
             attachSession(token);
         }
         long identity = Binder.clearCallingIdentity();
-        try { return liveEngine.setImeOnPhone(enabled); }
+        try { return LiveImePolicy.ROUTE_SUPPORTED | liveEngine.setImeRoute(extended, extended && enabled); }
         finally { Binder.restoreCallingIdentity(identity); }
     }
 
@@ -637,6 +661,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         if (token == null || (session != null && !token.equals(session)))
             throw new SecurityException("工作台会话已结束");
         if (!presented && trackpadGuard != null) trackpadGuard.release();
+        if (!presented) monitorMode.release();
         if (session == null) {
             Bundle result = new Bundle();
             result.putBoolean("success", true);

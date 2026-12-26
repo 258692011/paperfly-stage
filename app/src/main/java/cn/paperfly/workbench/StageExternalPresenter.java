@@ -49,7 +49,7 @@ final class StageExternalPresenter {
         String activeAppName();
         String activeAppPackage();
         void switchWorkspaceMode(WorkspaceMode mode);
-        void setImeOnPhone(boolean enabled);
+        void setImeOnPhone(boolean enabled, boolean user);
         void onStageMetricsChanged(boolean externalActive);
         void onAppScaleChanged(String packageName);
         boolean dispatchExternalTouch(MotionEvent event);
@@ -401,6 +401,10 @@ final class StageExternalPresenter {
         picker.onExternalStage(backdropHost, presentation.getContext(), densityDpi, companionDeck::setPickerSearch);
     }
 
+    boolean usesPhoneKeyboard() {
+        return isActive() && prefs.keyboard().onPhone();
+    }
+
     boolean editingCompanionText() {
         return companionDeck != null && companionDeck.isLocalImeFocused();
     }
@@ -554,7 +558,16 @@ final class StageExternalPresenter {
 
                     @Override public void onOutputMode() {
                         if (output == null) return;
-                        output.showPicker(preferLocalPhone, serviceCanvasEdge, () -> showPanel(preferLocalPhone, anchor, onBack));
+                        output.showPicker(preferLocalPhone, serviceCanvasEdge, Math.max(stageWidth, stageHeight),
+                                () -> showPanel(preferLocalPhone, anchor, onBack));
+                    }
+
+                    @Override public void onKeyboard(boolean onPhone) {
+                        boolean saved = prefs.keyboard().select(onPhone);
+                        if (!saved) host.notice("键盘位置仅在本次使用时生效，已保留原设置");
+                        if (!isActive()) return;
+                        if (companionDeck != null) companionDeck.clearLocalImeFocus();
+                        host.setImeOnPhone(onPhone, true);
                     }
 
                     @Override public void onTrackpad() {
@@ -933,7 +946,7 @@ final class StageExternalPresenter {
         prefs.setPreferredMode(ExternalDisplayPolicy.Mode.EXTENDED);
         reopens.reset();
         if (!openPresentation(targetDisplay, info)) return;
-        host.setImeOnPhone(true);
+        host.setImeOnPhone(usesPhoneKeyboard(), false);
         ensureInputRelay();
         touchScroll = new StageTouchScroll(main, prefs.touchScroll());
         CompanionDeckView deck = createCompanionDeck();
@@ -1105,7 +1118,7 @@ final class StageExternalPresenter {
         }
         ExternalStagePresentation pres = presentation;
         presentation = null;
-        if (pres != null) host.setImeOnPhone(false);
+        if (pres != null) host.setImeOnPhone(false, false);
         stageWidth = stageHeight = densityDpi = windowWidth = windowHeight = 0;
         if (pres != null) {
             pres.closeExplicitly();
@@ -1301,6 +1314,9 @@ final class StageExternalPresenter {
             @Override public void onSwitchToMirror() {
                 exitExtendedMode(true, true);
                 host.notice("已切回本机直控 / 镜像模式");
+            }
+            @Override public void onFocusPhoneSearch() {
+                if (host.isForeground() && host.externalAppPicker() != null) host.focusCurrent();
             }
             @Override public void onLocalImeEditingChanged(boolean editing) { applyLocalImeEditing(editing); }
             @Override public void onBlackoutChanged(boolean blackout) { applyBlackoutBrightness(blackout); }

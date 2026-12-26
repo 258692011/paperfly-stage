@@ -43,6 +43,16 @@ final class ExternalOutputTrial {
                 : request.modeId() == target.modeId && request.targets(target));
     }
 
+    boolean applying() { return state == State.APPLYING; }
+
+    boolean canRetry(DisplayInfo current, long now) {
+        return applying() && target != null && current != null && current.displayId == before.displayId
+                && now < deadline && !matches(current, target)
+                && current.activeModeId > 0 && current.activeModeId == before.activeModeId
+                && current.signalWidth == before.signalWidth && current.signalHeight == before.signalHeight
+                && Math.abs(current.refreshRate - before.refreshRate) < .01f;
+    }
+
     long remaining(long now) { return Math.max(0L, deadline - now); }
 
     State observe(DisplayInfo actual, long now, boolean keep) {
@@ -78,7 +88,6 @@ final class ExternalOutputTrial {
     }
 
     private static boolean matches(DisplayInfo info, DisplayModeInfo mode) {
-        return info.signalWidth == mode.width && info.signalHeight == mode.height
-                && Math.abs(info.refreshRate - mode.refreshRate) < 0.01f;
+        return ExternalOutput.matches(info, mode);
     }
 }

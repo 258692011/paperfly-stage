@@ -5,170 +5,189 @@ import android.graphics.Typeface;
 import android.view.Gravity;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import cn.paperfly.workbench.external.ExternalDisplayPolicy;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayInfo;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayModeInfo;
 import cn.paperfly.workbench.external.ExternalOutput;
 import cn.paperfly.workbench.external.ExternalOutput.Preset;
-import java.util.Collections;
 import java.util.List;
 
-/** The active signal comes from DisplayManager. Requested modes may be declined by the OS. */
-@android.annotation.SuppressLint("ViewConstructor") // Constructed by the panel with its session actions.
+/** Actual output first. A timing is one tap target, never two independently combinable pickers. */
+@android.annotation.SuppressLint("ViewConstructor")
 final class ExternalOutputControls extends LinearLayout {
     interface Actions {
         void onSelectOutput(Preset preset, DisplayModeInfo mode);
         void onToggleCapFourK(boolean enabled);
     }
 
-    private static final Preset[] PRESETS = { Preset.AUTO, Preset.FAST, Preset.ECO, Preset.SYSTEM };
     private final Actions actions;
-    private final TextView signal, request, hint, expand, quality;
-    private final LinearLayout presets, choices, limits;
-    private List<DisplayModeInfo> timings = Collections.emptyList();
-    private boolean expanded;
+    private final LinearLayout limits;
+    private final TextView sharp;
+    private final int stageEdge;
 
-    ExternalOutputControls(Context c, Actions actions) {
+    ExternalOutputControls(Context c, Actions actions, DisplayInfo info, ExternalOutput output,
+                           ExternalOutputOptions.Choices choices, ExternalOutputOptions.SystemAction system,
+                           int stageEdge, boolean balanced) {
         super(c);
         this.actions = actions;
+        this.stageEdge = stageEdge;
         setOrientation(VERTICAL);
-        setPadding(dp(12), dp(12), dp(12), dp(12));
-        signal = text(16, WorkbenchUi.INK);
-        signal.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        signal.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        request = text(12, WorkbenchUi.MUTED_READABLE);
-        presets = track();
-        for (Preset preset : PRESETS) {
-            button(presets, preset.label, v -> actions.onSelectOutput(preset, null));
+        setPadding(dp(4), 0, dp(4), 0);
+        LinearLayout current = row(this, 0);
+        current.setBackground(WorkbenchUi.shape(c, WorkbenchUi.STATUS_ON_BG, 14));
+        label(current, ExternalOutputOptions.signalLabel(info), 17, WorkbenchUi.INK, true);
+        label(current, "当前输出", 12, WorkbenchUi.SUCCESS, false);
+        if (system == ExternalOutputOptions.SystemAction.FOLLOW_ON_RECONNECT) {
+            text(this, "下次连接时仍会尝试已保存的档位。");
+            action(this, "以后跟随系统", () -> actions.onSelectOutput(Preset.SYSTEM, null));
         }
-        hint = text(12, WorkbenchUi.MUTED_READABLE);
-        expand = text(13, WorkbenchUi.INK);
-        expand.setGravity(Gravity.CENTER);
-        expand.setBackground(WorkbenchUi.touch(c, WorkbenchUi.TILE, 11));
-        expand.setPadding(dp(6), dp(9), dp(6), dp(9));
-        expand.setMinHeight(dp(42));
-        expand.setFocusable(true);
-        expand.setOnClickListener(v -> {
-            expanded = !expanded;
-            syncExpanded();
-        });
-        choices = WorkbenchUi.column(c);
-        addView(choices, new LayoutParams(-1, -2));
-        quality = text(12, WorkbenchUi.MUTED_READABLE);
-        limits = track();
+        timings(this, "本次连接已验证", choices.verified, false);
+        timings(this, "可试切的档位", choices.common, false);
+        if (!choices.more.isEmpty()) {
+            LinearLayout other = expandable(c.getString(R.string.external_output_choices, choices.more.size()));
+            timings(other, null, choices.more, false);
+        }
+        if (!choices.failed.isEmpty()) {
+            LinearLayout rejected = expandable("本次未生效 · 可重试");
+            timings(rejected, null, choices.failed, true);
+        } else if (!choices.hasAlternatives()) {
+            text(this, "可在外接显示器设置中调整桌面缩放。");
+        }
+        boolean eco = output.preset() == Preset.ECO;
+        heading(this, "应用清晰度");
+        limits = row(this, 6);
+        limits.setPadding(dp(3), dp(3), dp(3), dp(3));
+        limits.setBackground(WorkbenchUi.segmentedTrack(c, 12));
         button(limits, "均衡 · 2560", v -> actions.onToggleCapFourK(true));
-        button(limits, "清晰", v -> actions.onToggleCapFourK(false));
+        sharp = button(limits, "清晰", v -> actions.onToggleCapFourK(false));
+        boolean adjustable = stageEdge > ExternalDisplayPolicy.FOUR_K_CANVAS_MAX_EDGE && !eco;
+        limits.setVisibility(adjustable ? VISIBLE : GONE);
+        text(this, eco ? "省电模式下应用长边最多 1920 像素。退出省电可恢复。"
+                : adjustable ? "只调应用画面，数字为单窗长边像素上限。清晰档更耗电。"
+                : "按窗口大小绘制，当前桌面无需提高像素上限。");
+        setQuality(balanced);
+        if (system == ExternalOutputOptions.SystemAction.RESTORE) {
+            action(this, eco ? "退出省电，跟随系统" : "恢复系统输出", () -> actions.onSelectOutput(Preset.SYSTEM, null));
+        }
+        if (!choices.common.isEmpty() || !choices.verified.isEmpty() || (!eco && stageEdge > 1920)) {
+            LinearLayout policies = WorkbenchUi.column(c);
+            DisplayModeInfo auto = output.suggestion(Preset.AUTO);
+            DisplayModeInfo fast = output.suggestion(Preset.FAST);
+            policy(policies, choices, info, Preset.AUTO, auto, false);
+            if (!ExternalOutput.sameSignal(auto, fast)) policy(policies, choices, info, Preset.FAST, fast, false);
+            int presets = policies.getChildCount();
+            if (!eco) policy(policies, choices, info, Preset.ECO, output.suggestion(Preset.ECO), stageEdge > 1920);
+            if (policies.getChildCount() > 0) {
+                boolean hasEco = policies.getChildCount() > presets;
+                LinearLayout more = expandable(hasEco ? (presets == 0 ? "省电" : "自动选择与省电") : "自动选择");
+                more.addView(policies);
+                if (hasEco) text(more, "省电只在本次连接生效，应用长边最多 1920 像素。");
+            }
+        }
+    }
+
+    private void policy(LinearLayout parent, ExternalOutputOptions.Choices choices, DisplayInfo info,
+                        Preset preset, DisplayModeInfo target, boolean changesQuality) {
+        if (target == null || choices.failed.contains(target)
+                || (ExternalOutput.matches(info, target) && !changesQuality)) return;
+        action(parent, preset.label + "  ·  " + target.label(), () -> actions.onSelectOutput(preset, null));
+    }
+
+    private void timings(LinearLayout parent, String title, List<DisplayModeInfo> modes, boolean retry) {
+        if (modes.isEmpty()) return;
+        if (title != null) heading(parent, title);
+        for (DisplayModeInfo mode : modes) {
+            LinearLayout row = row(parent, 6);
+            row.setFocusable(true);
+            row.setBackground(WorkbenchUi.touch(getContext(), WorkbenchUi.TILE, 12));
+            label(row, mode.width + " × " + mode.height, 15, WorkbenchUi.INK, true);
+            label(row, ExternalDisplayPolicy.rateLabel(mode.refreshRate), 13, WorkbenchUi.MUTED_READABLE, false);
+            TextView end = label(row, retry ? "重试" : "切换", 12, WorkbenchUi.SCOPE_INK, false);
+            end.setPadding(dp(14), 0, 0, 0);
+            row.setContentDescription((retry ? "重新试切 " : "切换到 ") + mode.label());
+            row.setOnClickListener(v -> actions.onSelectOutput(Preset.MANUAL, mode));
+        }
+    }
+
+    private LinearLayout expandable(String title) {
+        LinearLayout body = WorkbenchUi.column(getContext());
+        body.setVisibility(GONE);
+        String expanded = title + "  ︿";
+        String collapsed = title + "  ﹀";
+        TextView toggle = button(this, collapsed, v -> {
+            boolean visible = body.getVisibility() != VISIBLE;
+            body.setVisibility(visible ? VISIBLE : GONE);
+            ((TextView) v).setText(visible ? expanded : collapsed);
+        });
+        toggle.setBackground(WorkbenchUi.touch(getContext(), WorkbenchUi.FIELD, 11));
+        addView(body, new LayoutParams(-1, -2));
+        return body;
+    }
+
+    private void action(LinearLayout parent, String title, Runnable select) {
+        TextView option = button(parent, title, v -> select.run());
+        option.setBackground(WorkbenchUi.touch(getContext(), WorkbenchUi.FIELD, 11));
     }
 
     void setSharpLimit(int edge) {
-        ((TextView) limits.getChildAt(1)).setText(getContext().getString(R.string.external_output_sharp, edge));
+        sharp.setText(getContext().getString(R.string.external_output_sharp, Math.min(stageEdge, edge)));
     }
 
-    void bind(DisplayInfo info, ExternalOutput output, boolean capFourK) {
-        Context context = getContext();
-        signal.setText(context.getString(R.string.external_output_current, info.summary()));
-        DisplayModeInfo target = output.target();
-        request.setText(target == null ? context.getString(R.string.external_output_system)
-                : context.getString(output.matches(info) ? R.string.external_output_matching
-                        : R.string.external_output_pending, target.label()));
-        boolean highRefresh = output.highRefreshAvailable();
-        for (int i = 0; i < PRESETS.length; i++) {
-            TextView option = (TextView) presets.getChildAt(i);
-            highlight(option, output.preset() == PRESETS[i]);
-            boolean available = PRESETS[i] == Preset.SYSTEM || (!output.modes().isEmpty()
-                    && (PRESETS[i] != Preset.FAST || highRefresh));
-            option.setEnabled(available);
-            option.setAlpha(available ? 1f : 0.42f);
+    void setQuality(boolean balanced) {
+        for (int i = 0; i < 2; i++) {
+            TextView view = (TextView) limits.getChildAt(i);
+            boolean selected = (i == 0) == balanced;
+            view.setSelected(selected);
+            view.setTextColor(selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED_READABLE);
+            view.setBackground(selected ? WorkbenchUi.shape(getContext(), WorkbenchUi.ACCENT, 9)
+                    : WorkbenchUi.touch(getContext(), 0, 9));
         }
-        hint.setText(switch (output.preset()) {
-            case AUTO -> highRefresh
-                    ? "优先匹配屏幕比例，再选最高分辨率和该分辨率下的最高刷新率。"
-                    : "按屏幕比例优先选高清档。本次连接未提供高于 60 Hz 的档位。";
-            case FAST -> "优先高刷新率，可能降低分辨率、增加发热与耗电。";
-            case ECO -> target != null && target.refreshRate > 60.1f
-                    ? "本次连接没有 60 Hz 或更低的档位，省电仅在本次连接生效。"
-                    : "优先 1080p、60 Hz 以内的档位，省电仅在本次连接生效。";
-            case SYSTEM -> "跟随系统的分辨率和刷新率。";
-            case MANUAL -> "仅请求本次连接提供的组合。系统、线材或转接器可能限制实际输出。";
-        });
-        if (!timings.equals(output.modes())) {
-            timings = output.modes();
-            choices.removeAllViews();
-            for (int i = 0; i < timings.size(); i += 2) {
-                LinearLayout row = newTrack();
-                choices.addView(row, rowParams());
-                for (int j = i; j < Math.min(i + 2, timings.size()); j++) {
-                    DisplayModeInfo mode = timings.get(j);
-                    button(row, mode.label(), v -> actions.onSelectOutput(Preset.MANUAL, mode));
-                }
-            }
-        }
-        for (int i = 0; i < timings.size(); i++) {
-            LinearLayout row = (LinearLayout) choices.getChildAt(i / 2);
-            highlight((TextView) row.getChildAt(i % 2), output.modeId() == timings.get(i).modeId);
-        }
-        syncExpanded();
-        boolean eco = output.preset() == Preset.ECO;
-        quality.setText(eco ? "应用画质  ·  省电时长边上限为 1920 像素，切换其他模式可调整"
-                : "应用画质  ·  单窗长边上限，受显存预算限制。提高画质会增加耗电。");
-        limits.setVisibility(eco ? GONE : VISIBLE);
-        highlight((TextView) limits.getChildAt(0), capFourK);
-        highlight((TextView) limits.getChildAt(1), !capFourK);
-    }
-
-    private void syncExpanded() {
-        boolean available = !timings.isEmpty();
-        expand.setEnabled(available);
-        expand.setText(available
-                ? (expanded ? "收起可选档位" : getContext().getString(R.string.external_output_choices, timings.size()))
-                : "系统未提供可选档位");
-        choices.setVisibility(available && expanded ? VISIBLE : GONE);
     }
 
     private int dp(float value) { return WorkbenchUi.dp(getContext(), value); }
 
-    private TextView text(int sp, int color) {
-        TextView view = WorkbenchUi.text(getContext(), "", sp, color);
-        view.setLineSpacing(0f, 1.12f);
-        addView(view, rowParams());
-        return view;
-    }
-
-    private LayoutParams rowParams() {
+    private LayoutParams params(int top) {
         LayoutParams lp = new LayoutParams(-1, -2);
-        if (getChildCount() > 0) lp.topMargin = dp(7);
+        lp.topMargin = dp(top);
         return lp;
     }
 
-    private LinearLayout track() {
-        LinearLayout row = newTrack();
-        addView(row, rowParams());
-        return row;
-    }
-
-    private LinearLayout newTrack() {
+    private LinearLayout row(LinearLayout parent, int top) {
         LinearLayout row = new LinearLayout(getContext());
-        row.setPadding(dp(3), dp(3), dp(3), dp(3));
-        row.setBackground(WorkbenchUi.segmentedTrack(getContext(), 11));
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(48));
+        row.setPadding(dp(13), dp(9), dp(13), dp(9));
+        parent.addView(row, params(top));
         return row;
     }
 
-    private void button(LinearLayout row, String title, OnClickListener listener) {
-        TextView view = WorkbenchUi.text(getContext(), title, 12, WorkbenchUi.INK);
+    private TextView label(LinearLayout row, String title, int size, int color, boolean fill) {
+        TextView view = WorkbenchUi.text(getContext(), title, size, color);
+        if (fill) view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        row.addView(view, fill ? new LayoutParams(0, -2, 1) : new LayoutParams(-2, -2));
+        return view;
+    }
+
+    private void heading(LinearLayout parent, String title) {
+        TextView view = WorkbenchUi.text(getContext(), title, 13, WorkbenchUi.INK);
+        view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        parent.addView(view, params(15));
+    }
+
+    private void text(LinearLayout parent, String title) {
+        TextView view = WorkbenchUi.text(getContext(), title, 12, WorkbenchUi.MUTED_READABLE);
+        view.setLineSpacing(0f, 1.17f);
+        parent.addView(view, params(7));
+    }
+
+    private TextView button(LinearLayout parent, String title, OnClickListener listener) {
+        TextView view = WorkbenchUi.text(getContext(), title, 13, WorkbenchUi.INK);
         view.setGravity(Gravity.CENTER);
-        view.setMinHeight(dp(40));
-        view.setPadding(dp(2), dp(5), dp(2), dp(5));
+        view.setMinHeight(dp(42));
+        view.setPadding(dp(5), dp(7), dp(5), dp(7));
         view.setFocusable(true);
         view.setOnClickListener(listener);
-        LayoutParams lp = new LayoutParams(0, -1, 1);
-        if (row.getChildCount() > 0) lp.leftMargin = dp(3);
-        row.addView(view, lp);
-    }
-
-    private void highlight(TextView view, boolean selected) {
-        if (view.getBackground() != null && view.isSelected() == selected) return;
-        view.setSelected(selected);
-        view.setTextColor(selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED_READABLE);
-        view.setBackground(selected ? WorkbenchUi.shape(getContext(), WorkbenchUi.ACCENT, 8.5f)
-                : WorkbenchUi.touch(getContext(), 0, 8.5f));
+        parent.addView(view, parent == limits ? new LayoutParams(0, -2, 1) : params(8));
+        return view;
     }
 }
