@@ -10,12 +10,12 @@ import java.util.Set;
 /** Pure Java decision policy for terminating a closed single window's tasks and background process. */
 final class TaskTerminationPolicy {
     static final String WORKBENCH_PACKAGE = BuildConfig.APPLICATION_ID;
-    static final String LEGACY_WORKBENCH_PACKAGE = "cn.paperfly.workbench";
+    static final String PREVIEW_WORKBENCH_PACKAGE = "cn.paperfly.workbench.v2";
 
     private TaskTerminationPolicy() {}
 
     static boolean isProtectedWorkbenchPackage(String packageName) {
-        return WORKBENCH_PACKAGE.equals(packageName) || LEGACY_WORKBENCH_PACKAGE.equals(packageName);
+        return WORKBENCH_PACKAGE.equals(packageName) || PREVIEW_WORKBENCH_PACKAGE.equals(packageName);
     }
 
     static final class PeerWindow {

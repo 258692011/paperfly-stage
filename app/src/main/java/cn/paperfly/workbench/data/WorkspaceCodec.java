@@ -186,6 +186,18 @@ public final class WorkspaceCodec {
                 return new SchemaFormat(false, false, false, false, false, false, false, false, false, false);
             }
             if (version >= CUSTOMIZATION_AND_GLOBAL_GESTURES) {
+                // 1.x and 2.x independently used 31..33. Only 2.x wrote scenes and workspaceMode.
+                // Both markers must be absent before accepting the narrower 1.x shapes.
+                if (version <= 33 && !root.has("scenes")) {
+                    JSONObject menu = root.getJSONObject("menuPreferences");
+                    if (!menu.has("workspaceMode")) {
+                        // The two 1.x previews at 32 each introduced just one customization.
+                        boolean slots = version == 33 || (version == 32 && menu.has("menuSlots"));
+                        boolean dimensions = version == 33 || (version == 32 && !slots);
+                        return new SchemaFormat(false, false, true, true, true, true,
+                                slots, dimensions, true, true);
+                    }
+                }
                 return new SchemaFormat(true, true, true, true, true, true, true, true, true, true);
             }
             JSONObject menu = root.getJSONObject("menuPreferences");
@@ -419,9 +431,11 @@ public final class WorkspaceCodec {
         }
         if (format.hasMenuSlots != value.has("menuSlots"))
             throw new IllegalArgumentException("Unexpected menu slots format");
-        if ((version >= NOTIFICATION_TARGETS) != value.has("notificationTargets"))
+        boolean hasTargets = format.requireWorkspaceMode && version >= NOTIFICATION_TARGETS;
+        boolean hasHub = format.requireWorkspaceMode && version >= FLOATING_HUB;
+        if (hasTargets != value.has("notificationTargets"))
             throw new IllegalArgumentException("Unexpected notification targets format");
-        if ((version >= FLOATING_HUB) != value.has("floatingHub"))
+        if (hasHub != value.has("floatingHub"))
             throw new IllegalArgumentException("Unexpected floatingHub format");
         if ((version >= APP_PICKER_PREFERENCES) != value.has("appPicker"))
             throw new IllegalArgumentException("Unexpected appPicker format");
@@ -431,7 +445,7 @@ public final class WorkspaceCodec {
             throw new IllegalArgumentException("Unexpected deepPressDrag format");
         if ((version >= HYPER_LANDSCAPE_VERTICAL) != value.has("hyperLandscapeVertical"))
             throw new IllegalArgumentException("Unexpected hyperLandscapeVertical format");
-        FloatingHubConfig floatingHub = version >= FLOATING_HUB
+        FloatingHubConfig floatingHub = hasHub
                 ? readFloatingHub(value.getJSONObject("floatingHub"), version)
                 : FloatingHubConfig.DEFAULT;
         AppPickerPreferences appPicker = version >= APP_PICKER_PREFERENCES
@@ -455,7 +469,7 @@ public final class WorkspaceCodec {
                 version >= 21 && requiredBoolean(value, "powerOverlay"), dockPosition,
                 format.hasParallelMenusPinned ? requiredBoolean(value, "parallelMenusPinned") : MenuPreferences.DEFAULT.parallelMenusPinned,
                 format.hasMenuSlots ? readMenuSlots(value.getJSONObject("menuSlots")) : MenuSlots.DEFAULT,
-                version >= NOTIFICATION_TARGETS ? readNotificationTargets(value.getJSONArray("notificationTargets"))
+                hasTargets ? readNotificationTargets(value.getJSONArray("notificationTargets"))
                         : NotificationTargets.NONE,
                 floatingHub,
                 appPicker,

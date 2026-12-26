@@ -30,7 +30,7 @@ final class StageEngine {
 
     private int[] requestedBounds;
     private final java.util.Map<Integer, Rect> prepared = new java.util.HashMap<>();
-    private static final java.io.File JOURNAL = new java.io.File("/data/local/tmp/paperfly-workbench-v2-stage.json");
+    private static final java.io.File JOURNAL = new java.io.File("/data/local/tmp/paperfly-workbench-stage.json");
 
     Bundle switchTo(String[] targets, int index, int[] bounds, int hostTask, boolean stableSwitching) {
         Bundle result = new Bundle();

@@ -196,7 +196,7 @@ public final class ActivationTest {
         assertTrue(script.contains("exit 42"));
         assertTrue(script.contains("exit 43"));
         assertTrue(script.contains("cmd package path " + BuildConfig.APPLICATION_ID));
-        assertTrue(script.contains("paperfly-workbench-v2-server.pid"));
-        assertTrue(script.contains("paperfly_workbench_v2_server*"));
+        assertTrue(script.contains("paperfly-workbench-server.pid"));
+        assertTrue(script.contains("paperfly_workbench_server*"));
     }
 }

@@ -6,8 +6,8 @@ import path from 'node:path'
 import os from 'node:os'
 import {fileURLToPath} from 'node:url'
 
-export const EXPECTED_PACKAGE='cn.paperfly.workbench.v2'
-export const EXPECTED_APP_ID='open-workbench-v2'
+export const EXPECTED_PACKAGE='cn.paperfly.workbench'
+export const EXPECTED_APP_ID='open-workbench'
 export const EXPECTED_CHANNEL='stable'
 export const UPDATE_ORIGIN_META='cn.paperfly.workbench.update_origin'
 
@@ -43,7 +43,8 @@ export function extractUpdateOrigin(xmlTree){
 
 export function validateApkRelease({badging,certOutput,xmlTree,expectedOrigin,expectedSignerSha256=''}){
  const identity=/^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'/m.exec(badging)
- if(!identity||identity[1]!==EXPECTED_PACKAGE||!/^\d+\.\d+\.\d+$/.test(identity[3]))throw Error('Expected a signed stable OpenWorkbench 2.0 APK')
+ if(!identity||identity[1]!==EXPECTED_PACKAGE||!/^2\.\d+\.\d+$/.test(identity[3]))throw Error('Expected a signed stable OpenWorkbench 2.x APK')
+ if(Number(identity[2])<=144)throw Error('APK versionCode must exceed 1.4.19 (144)')
  const signerSha256=extractSignerSha256(certOutput)
  const pinned=expectedSignerSha256.trim().toLowerCase()
  if(pinned&&!/^[0-9a-f]{64}$/.test(pinned))throw Error('EXPECTED_APK_SIGNER_SHA256 must be a 64-char hex SHA-256 digest')

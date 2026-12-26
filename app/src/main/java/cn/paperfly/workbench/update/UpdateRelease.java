@@ -6,7 +6,7 @@ import java.util.Locale;
 
 /** Validated release metadata; no credentials, Android objects or workspace configuration. */
 public final class UpdateRelease {
-    public static final String APP_ID="open-workbench-v2", CHANNEL="stable";
+    public static final String APP_ID="open-workbench", CHANNEL="stable";
     public static final long MAX_APK_BYTES=128L*1024*1024;
     private static final long APK_VERSION_CODE_ONLY = 0;
     public final long versionCode,size;

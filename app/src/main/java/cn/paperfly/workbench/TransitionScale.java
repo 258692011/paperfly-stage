@@ -9,8 +9,8 @@ import java.nio.charset.StandardCharsets;
 final class TransitionScale {
     private static final String[] KEYS = {"transition_animation_scale", "animator_duration_scale"};
     private final AtomicFile[] journals = {
-            new AtomicFile(new File("/data/local/tmp/paperfly-workbench-v2-animation.txt")),
-            new AtomicFile(new File("/data/local/tmp/paperfly-workbench-v2-animator.txt"))
+            new AtomicFile(new File("/data/local/tmp/paperfly-workbench-animation.txt")),
+            new AtomicFile(new File("/data/local/tmp/paperfly-workbench-animator.txt"))
     };
     void begin() throws Exception {
         restore();

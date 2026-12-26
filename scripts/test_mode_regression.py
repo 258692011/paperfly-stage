@@ -37,7 +37,7 @@ class ModeRegressionTest(unittest.TestCase):
     def test_task_parser_distinguishes_host_from_main_and_other_activities(self):
         dump = """
 Display #0 (activities from top to bottom):
-    * Hist  #0: ActivityRecord{abc u0 cn.paperfly.workbench.v2/cn.paperfly.workbench.StageActivity t29}
+    * Hist  #0: ActivityRecord{abc u0 cn.paperfly.workbench/.StageActivity t29}
     * Hist  #0: ActivityRecord{def u0 cn.paperfly.workbench/.MainActivity t28}
 Display #3 (activities from top to bottom):
     * Hist  #0: ActivityRecord{123 u0 com.google.android.contacts/.PeopleActivity t32}

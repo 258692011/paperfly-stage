@@ -9,7 +9,7 @@ public class UpdateReleaseTest {
     private UpdateRelease parse(JSONObject value)throws Exception{return UpdateRelease.parse(value.toString(),ORIGIN,34);}
     @Test public void acceptsExactContractAndPreservesNotes()throws Exception{UpdateRelease r=parse(valid());assertEquals(35,r.versionCode);assertEquals("更新说明",r.notes);assertEquals(20,r.size);}
     @Test public void rejectsDifferentAppChannelAndSchema()throws Exception{
-        for(String[] item:new String[][]{{"appId","open-workbench"},{"appId","mobile-nas"},{"channel","beta"},{"schemaVersion","2"}}){JSONObject v=valid().put(item[0],item[1]);assertThrows(Exception.class,()->parse(v));}
+        for(String[] item:new String[][]{{"appId","open-workbench-v2"},{"appId","mobile-nas"},{"channel","beta"},{"schemaVersion","2"}}){JSONObject v=valid().put(item[0],item[1]);assertThrows(Exception.class,()->parse(v));}
         JSONObject fractional=valid().put("schemaVersion",1.5);assertThrows(Exception.class,()->parse(fractional));
     }
     @Test public void refusesDowngradeSameVersionAndFractionalCodes()throws Exception{

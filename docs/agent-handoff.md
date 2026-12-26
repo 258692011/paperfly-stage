@@ -1,6 +1,12 @@
 # 纸飞工作台 2.0：Agent 开发交接手册
 
-> 2026-12-26 **Android 2.0.3（138）开发包，配置仍为 45**。GitHub 公开更新沿用同一 Latest，后续只维护 2.x，1.x 用户需从发布页单独安装并激活。未发布正式版。未激活时从软件更新返回管理首页不再重复显示进入工作台的提示。激活说明统一使用本机或设备，Android 10 帮助入口提示 USB 或 Shizuku。
+> 2026-12-27 **Android 2.0.3（145）可从 1.x 直接覆盖升级，配置仍为 45**。沿用 1.x 的 `cn.paperfly.workbench`、签名、激活身份和更新渠道。GitHub 继续使用原仓库 Latest，后续只发布 2.x。旧 `.v2` 预览包的数据独立。不要先卸载 1.x，升级后按提示重新激活，迁移后的配置不能直接由 1.x 读取。未发布正式版。
+>
+> 已兼容 1.x 与早期 2.x 重号的 schema 31 至 33。20 个历史 1.x 标签生成的草稿和分屏组合通过读写回归。Android 16 模拟器上，1.0.0 经系统安装器确认更新，1.4.19 通过覆盖安装升级。核对安装身份、组合及设置，验证 USB 激活、打开旧组合、换主、返回首页和进程重启。旧客户端对模拟 GitHub 清单的校验通过。独立审阅通过。未覆盖厂商真机、在线发布更新或无线配对。
+>
+> 观察到首次进入短暂露白。未连接时点组合只打开激活页，USB 激活后可能要重新选择组合，页内无线配对提示不能作为实际配对凭据。强停进程后 USB 服务可能延迟重连。以上不影响组合保留。
+
+> 2026-12-26 **历史独立预览包 2.0.3（138），已由 145 取代**。未发布正式版。未激活时从软件更新返回管理首页不再重复显示进入工作台的提示。激活说明统一使用本机或设备，Android 10 帮助入口提示 USB 或 Shizuku。
 >
 > 独立审阅通过。Android 16 手机模拟器验证了从 2.0.2 覆盖安装、启动标语、更新页返回和 USB 激活后自动进入。分批检查横竖屏、普通和全屏、侧栏加号与换主。GitHub 在线查新遇到限流，版本递增仅做离线复验。一次模拟器进程异常退出，改用软件渲染后完成回归。开孔区域状态栏曾裁切，旋转后恢复，最终包复测正常。首次进入短暂露白、系统全屏教学及快捷链接切全屏时时钟短暂重影仍可见。真机、无线配对和线上升级未验证。
 
@@ -96,7 +102,7 @@
 
 ### Git 分支与同步约定
 
-- `businiaoyo/paperfly-stage` 为统一 GitHub 远端（`origin`）：1.x 稳定线沿用 `main` / `dev`；2.0 开发集成线使用 `dev-2.0`。
+- `businiaoyo/paperfly-stage` 为统一 GitHub 远端（`origin`）：1.x 停更，`main` / `dev` 保留历史，2.0 开发集成使用 `dev-2.0`。
 - 具体开发任务在独立分支和独立 Worktree 中进行（从 `dev-2.0` 切出），验收并通过自动检查与跨模型审阅后再合入 `dev-2.0`。
 - 合入 `dev-2.0` 成功后，由 Agent 自动执行快进推送 `git push origin dev-2.0`（不打包、不打 tag、不创建 Release，禁止 `--force`），便于多设备接力开发。
 - 提交和推送前必须通过 `python3 scripts/check-architecture.py`（自动包含 `scripts/public_hygiene.py` 防泄露检查），确保不将构建产物、设备序列号、内网 IP、本机路径、设备现场或发布凭据纳入 Git。
@@ -208,11 +214,11 @@ python3 scripts/check-architecture.py
 
 设备适配坑点与规范见 [docs/rules/devices.md](rules/devices.md)；本机设备序列号清单维护在 `.local/devices.md`（不进 Git）。所有 ADB 命令必须显式指定 `-s "$device_serial"`，不要依赖“只有一台设备”。更新 APK 前先退出工作台到管理首页完成任务交还，再走安装流程。
 
-下面是**已安装可调试包**的只读快照模板（先确认设备身份；2.0 包名为 `cn.paperfly.workbench.v2`）：
+下面是**已安装可调试包**的只读快照模板（先确认设备身份和安装版本，2.0.3（145）起与 1.x 使用相同包名）：
 
 ```sh
 device_serial="<DEVICE_SERIAL>"
-pkg="cn.paperfly.workbench.v2"
+pkg="cn.paperfly.workbench"
 adb -s "$device_serial" get-state
 adb -s "$device_serial" shell getprop ro.product.model
 mkdir -p .runtime
@@ -249,7 +255,7 @@ adb -s "$device_serial" shell rm -f "$screenshot_device"
 ## 9. 软件更新与发布
 
 - **公开渠道**：通过 GitHub Releases 发布，详情见 [github-update.md](github-update.md)。
-- **私有/内网更新中心**：纸飞工作台 2.0 使用 `open-workbench-v2 / stable`，构建参数 `-PworkbenchUpdateOrigin=<UPDATE_CENTER_URL>`，详情与发布命令见 [software-update-publishing.md](software-update-publishing.md)。
+- **私有/内网更新中心**：纸飞工作台 2.0 沿用 `open-workbench / stable`，构建参数 `-PworkbenchUpdateOrigin=<UPDATE_CENTER_URL>`，详情与发布命令见 [software-update-publishing.md](software-update-publishing.md)。
 
 管理凭据与内网地址仅保存在本机 `.env.deploy.local`（`.gitignore` 忽略），禁止读取后打印令牌或提交到仓库。跨电脑覆盖安装时需使用同一签名密钥，不能换机生成另一把 debug key 直接覆盖旧安装。
 

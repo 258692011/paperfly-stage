@@ -86,6 +86,7 @@ public final class WorkbenchUriPolicyTest {
 
     @Test public void pickCurrentComponentSkipsWorkbenchSystemUiAndReferrerGestureApp() {
         String picked = WorkbenchUriPolicy.pickCurrentComponent(Arrays.asList(
+                "cn.paperfly.workbench/.StageActivity",
                 "cn.paperfly.workbench.v2/cn.paperfly.workbench.StageActivity",
                 "com.gesture.helper/com.gesture.helper.TriggerActivity",
                 "com.android.systemui/com.android.systemui.SystemUI",

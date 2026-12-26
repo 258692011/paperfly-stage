@@ -1,6 +1,6 @@
 # 私有更新中心（NAS / 自建）发布说明
 
-纸飞工作台 2.0（包名 `cn.paperfly.workbench.v2`）在自建更新中心使用独立应用 ID `open-workbench-v2`、渠道 `stable`，与 1.x（`open-workbench` / `cn.paperfly.workbench`）完全隔离，互不跨大版本推送或校验。App 只调用公共检查与下载 API；管理令牌与内网更新中心地址仅保存在开发机本地配置中，不进源码、APK（公开构建）或日志。
+纸飞工作台 2.0.3 起沿用 1.x 的包名 `cn.paperfly.workbench`、签名和自建更新中心的 `open-workbench / stable`。原渠道只发布 2.x，1.x 用户可直接覆盖安装。停止向独立预览渠道 `open-workbench-v2` 发布。App 只调用公共检查与下载 API。管理令牌和内网地址留在本地配置，公开构建不含这些信息。
 
 ## App 内更新
 
@@ -21,13 +21,13 @@
 3. 在 JDK 17 / Node 22+ 环境运行：
 
 ```sh
-node scripts/publish-update.mjs dist/paperfly-workbench-v2-2.0.0-nas-debug.apk dist/paperfly-workbench-v2-2.0.0-notes.txt --draft-only
-node scripts/publish-update.mjs dist/paperfly-workbench-v2-2.0.0-nas-debug.apk dist/paperfly-workbench-v2-2.0.0-notes.txt
+node scripts/publish-update.mjs dist/paperfly-workbench-2.0.3-nas-debug.apk dist/paperfly-workbench-2.0.3-notes.txt --draft-only
+node scripts/publish-update.mjs dist/paperfly-workbench-2.0.3-nas-debug.apk dist/paperfly-workbench-2.0.3-notes.txt
 ```
 
 脚本默认以 Node 的 env 文件解析器读取项目根目录 `.env.deploy.local`（已被 Git 忽略）。首次配置可复制 `.env.example` 为 `.env.deploy.local`，填写 `UPDATE_CENTER_URL`、`PUBLISH_TOKEN`（及可选 `EXPECTED_APK_SIGNER_SHA256`）并执行 `chmod 600 .env.deploy.local`。也可用 `PAPERFLY_UPDATE_CONFIG` 显式指定其他本地配置路径，或在进程环境提供 `PUBLISH_TOKEN` 与 `UPDATE_CENTER_URL`。不把配置文件当 shell 执行，不输出令牌。SDK 默认优先读 `ANDROID_HOME`，build-tools 可通过 `ANDROID_BUILD_TOOLS` 指定。
 
-脚本在访问管理 API 前会先验证签名、`EXPECTED_APK_SIGNER_SHA256`（若配置）、APK 包名（`cn.paperfly.workbench.v2`）、清单中的 `cn.paperfly.workbench.update_origin`（拒绝默认 GitHub 构建或指向错误源的包）以及正式版本号格式，拒绝预览版本进入 `stable`；上传后比较服务器与本地的大小、SHA-256，再发布。相同已发布版本与同一文件重复调用不重复发布；同版本不同内容拒绝覆盖。`--draft-only` 只准备可核对的草稿，公共检查接口看不到草稿。
+脚本在访问管理 API 前会先验证签名、`EXPECTED_APK_SIGNER_SHA256`（若配置）、APK 包名（`cn.paperfly.workbench`）、清单中的 `cn.paperfly.workbench.update_origin`（拒绝默认 GitHub 构建或指向错误源的包）以及 2.x 正式版本号格式。版本码必须超过 1.4.19 的 144，独立预览包不得进入 `stable`；上传后比较服务器与本地的大小、SHA-256，再发布。相同已发布版本与同一文件重复调用不重复发布；同版本不同内容拒绝覆盖。`--draft-only` 只准备可核对的草稿，公共检查接口看不到草稿。
 
 ## 客户端边界
 

@@ -9,13 +9,13 @@ import java.nio.charset.StandardCharsets;
 /** One-shot, shell-armed offline QA restoration. No Binder method or normal app UI can arm it. */
 final class ServerValidation {
     static void attach(Context context){
-        File arm=new File("/data/local/tmp/paperfly-workbench-v2-offline-restore.once");
+        File arm=new File("/data/local/tmp/paperfly-workbench-offline-restore.once");
         String runId;
         try(BufferedReader reader=new BufferedReader(new FileReader(arm))){runId=reader.readLine();}catch(Exception error){return;}
         if(runId==null)return;String[] args=runId.split(" ");String nonce=args[0];boolean unplugged=args.length==2&&args[1].equals("unplugged");
         if(!nonce.matches("[0-9a-f]{32}")||!arm.delete())return;
         new Thread(()->{
-            File log=new File("/data/local/tmp/paperfly-workbench-v2-offline-restore.log");
+            File log=new File("/data/local/tmp/paperfly-workbench-offline-restore.log");
             long until=SystemClock.elapsedRealtime()+28800000;
             try{
                 while(SystemClock.elapsedRealtime()<until){
