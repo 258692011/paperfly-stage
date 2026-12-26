@@ -6,9 +6,85 @@ import cn.paperfly.workbench.external.ExternalPointerTarget.Shape;
 import java.util.ArrayList;
 import java.util.List;
 
+import cn.paperfly.workbench.DesktopModeController.PanelRequest;
+import cn.paperfly.workbench.DesktopModeController.SystemPanel;
+
 import static org.junit.Assert.*;
 
 public final class DesktopModeControllerTest {
+    private static class TestHost implements DesktopModeController.Host {
+        @Override public void preview(String id) { fail(); }
+        @Override public void changed(String id, boolean sizeChanged) { fail("Unexpected commit"); }
+        @Override public void sync() { fail(); }
+        @Override public void select(String id) { fail(); }
+        @Override public void close(String id) { fail(); }
+        @Override public void arrange() { fail(); }
+        @Override public void add() { fail(); }
+        @Override public void startMenu() { fail("Unexpected workbench menu"); }
+        @Override public void openSystemPanel(PanelRequest request) { fail(); }
+    }
+
+    private static DesktopModeController panelController(List<PanelRequest> requests) {
+        return new DesktopModeController(null, new DesktopSession(), new TestHost() {
+            @Override public void openSystemPanel(PanelRequest request) { requests.add(request); }
+        });
+    }
+
+    @Test public void onlyLatestPanelRequestCanRunAndOnlyOnce() {
+        List<PanelRequest> requests = new ArrayList<>();
+        DesktopModeController controller = panelController(requests);
+        controller.requestSystemPanel(SystemPanel.NOTIFICATIONS);
+        controller.requestSystemPanel(SystemPanel.QUICK_SETTINGS);
+        assertEquals(SystemPanel.NOTIFICATIONS, requests.get(0).panel);
+        assertEquals(SystemPanel.QUICK_SETTINGS, requests.get(1).panel);
+        assertFalse(requests.get(0).claim());
+        assertTrue(requests.get(1).claim());
+        assertFalse(requests.get(1).claim());
+    }
+
+    @Test public void loadingAndResumingCannotStealPanelFocusDuringHostHandoffOrWhileCovered() {
+        List<PanelRequest> requests = new ArrayList<>();
+        DesktopModeController controller = panelController(requests);
+        controller.requestSystemPanel(SystemPanel.NOTIFICATIONS);
+        controller.onHostFocusChanged(false); // A window loads before the worker starts.
+        controller.onHostFocusChanged(true);
+        assertTrue(controller.preservePanelFocus());
+        assertTrue(requests.get(0).claim());
+        controller.onHostFocusChanged(true); // Helper moves focus to the physical display.
+        assertTrue(controller.preservePanelFocus());
+        controller.onHostFocusChanged(false); // SystemUI takes focus.
+        assertTrue(controller.preservePanelFocus()); // Another window resumes.
+        controller.cancel(); // Rotation while covered.
+        assertTrue(controller.preservePanelFocus());
+        controller.onHostFocusChanged(true);
+        assertFalse(controller.preservePanelFocus());
+    }
+
+    @Test public void returningToAppRotatingPausingOrExitingCancelsQueuedPanelAndRestoresFocus() {
+        List<PanelRequest> requests = new ArrayList<>();
+        DesktopModeController controller = panelController(requests);
+        for (Runnable cancel : List.<Runnable>of(controller::releasePanelFocus, controller::cancel,
+                () -> controller.setTrayActive(false), controller::onExit)) {
+            controller.requestSystemPanel(SystemPanel.QUICK_SETTINGS);
+            cancel.run();
+            assertFalse(requests.get(requests.size() - 1).claim());
+            assertFalse(controller.preservePanelFocus());
+        }
+    }
+
+    @Test public void staleFailureDoesNotReleaseNewerPanel() {
+        List<PanelRequest> requests = new ArrayList<>();
+        DesktopModeController controller = panelController(requests);
+        controller.requestSystemPanel(SystemPanel.NOTIFICATIONS);
+        assertTrue(requests.get(0).claim());
+        controller.requestSystemPanel(SystemPanel.QUICK_SETTINGS);
+        assertFalse(controller.onPanelFailure(requests.get(0)));
+        assertTrue(controller.preservePanelFocus());
+        assertTrue(requests.get(1).claim());
+        assertTrue(controller.onPanelFailure(requests.get(1)));
+        assertFalse(controller.preservePanelFocus());
+    }
+
     @Test public void pauseRestoresOnlyTheDraggedSurfaceOnceBeforeAnyLateCancel() {
         DesktopSession desk = new DesktopSession();
         desk.viewport(1280, 844, 1);
@@ -16,7 +92,7 @@ public final class DesktopModeControllerTest {
         DesktopSession.Window window = desk.add("b");
         StageLayout.Bounds initial = window.content();
         List<String> restored = new ArrayList<>();
-        DesktopModeController controller = new DesktopModeController(null, desk, new DesktopModeController.Host() {
+        DesktopModeController controller = new DesktopModeController(null, desk, new TestHost() {
             @Override public void preview(String id) {
                 assertFalse(desk.moving());
                 assertFalse(desk.resizing(id));
@@ -28,12 +104,6 @@ public final class DesktopModeControllerTest {
                 assertEquals(initial.height(), window.height, 0);
                 restored.add(id);
             }
-            @Override public void changed(String id, boolean sizeChanged) { fail("Unexpected commit"); }
-            @Override public void sync() { fail(); }
-            @Override public void select(String id) { fail(); }
-            @Override public void close(String id) { fail(); }
-            @Override public void arrange() { fail(); }
-            @Override public void add() { fail(); }
         });
 
         desk.begin(window, false, 350, 130);

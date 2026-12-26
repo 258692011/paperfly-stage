@@ -26,6 +26,7 @@ import android.widget.FrameLayout;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import cn.paperfly.workbench.DesktopSession.Window;
 import cn.paperfly.workbench.external.ExternalPointerTarget;
@@ -36,6 +37,24 @@ import cn.paperfly.workbench.model.WorkspaceMode;
 final class DesktopModeController implements StageModeController {
     private static final float VEIL_FADE_IN_MS = 55f;
     private static final float VEIL_FADE_OUT_MS = 130f;
+
+    enum SystemPanel {
+        NOTIFICATIONS("系统通知栏"), QUICK_SETTINGS("系统控制中心");
+
+        final String label;
+        SystemPanel(String label) { this.label = label; }
+    }
+
+    static final class PanelRequest {
+        final SystemPanel panel;
+        private final AtomicBoolean queued = new AtomicBoolean(true);
+        private boolean covered;
+
+        private PanelRequest(SystemPanel panel) { this.panel = panel; }
+
+        // Either the worker dispatches the request or the UI cancels it before dispatch.
+        boolean claim() { return queued.getAndSet(false); }
+    }
 
     interface Host {
         void sync();
@@ -48,7 +67,7 @@ final class DesktopModeController implements StageModeController {
         default void startMenu() {}
         default void taskbarSelect(String id) { select(id); }
         default void showDesktop() {}
-        default void tray() { startMenu(); }
+        void openSystemPanel(PanelRequest request);
     }
 
     private final FrameLayout scene;
@@ -57,6 +76,7 @@ final class DesktopModeController implements StageModeController {
     private final Map<String, Frame> frames = new HashMap<>();
     private final ArrayList<Frame> frameList = new ArrayList<>();
     private DesktopTaskbar bar;
+    private PanelRequest panelRequest;
     private Frame pressed;
     private float dp;
     private boolean hasActiveVeil;
@@ -103,7 +123,7 @@ final class DesktopModeController implements StageModeController {
                 @Override public void onArrange() { host.arrange(); }
                 @Override public void onSelectTask(String id) { host.taskbarSelect(id); }
                 @Override public void onShowDesktop() { host.showDesktop(); }
-                @Override public void onTray() { host.tray(); }
+                @Override public void onSystemPanel(SystemPanel panel) { requestSystemPanel(panel); }
             });
             scene.addView(bar, new FrameLayout.LayoutParams(-1, Math.round(dp * DesktopTaskbar.HEIGHT_DP), Gravity.BOTTOM));
         }
@@ -112,6 +132,7 @@ final class DesktopModeController implements StageModeController {
         syncWindows();
     }
     @Override public void onExit() {
+        releasePanelFocus();
         cancel();
         clearVeilsImmediate();
         if (bar != null) {
@@ -144,6 +165,7 @@ final class DesktopModeController implements StageModeController {
         if (bar != null) bar.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
     }
     void setTrayActive(boolean active) {
+        if (!active) releasePanelFocus();
         if (bar != null) bar.setTrayActive(active);
     }
     void updateStatus(int totalWindows, int visibleWindows, String powerSummary) {
@@ -168,6 +190,7 @@ final class DesktopModeController implements StageModeController {
         desktop.remove(id);
     }
     void reset() {
+        releasePanelFocus();
         cancel();
         clearVeilsImmediate();
         desktop.reset();
@@ -176,7 +199,38 @@ final class DesktopModeController implements StageModeController {
         frameList.clear();
         frames.clear();
     }
+    void requestSystemPanel(SystemPanel panel) {
+        releasePanelFocus();
+        panelRequest = new PanelRequest(panel);
+        host.openSystemPanel(panelRequest);
+    }
+
+    // Loading, resuming and rotating can all request focus while the panel is opening.
+    boolean preservePanelFocus() { return panelRequest != null; }
+
+    void onHostFocusChanged(boolean focused) {
+        if (panelRequest == null || panelRequest.queued.get()) return;
+        // The helper first brings focus back from a virtual display. That initial gain
+        // must not be mistaken for the user dismissing SystemUI.
+        if (!focused) panelRequest.covered = true;
+        else if (panelRequest.covered) releasePanelFocus();
+    }
+
+    void releasePanelFocus() {
+        if (panelRequest == null) return;
+        panelRequest.queued.set(false);
+        panelRequest = null;
+    }
+
+    boolean onPanelFailure(PanelRequest request) {
+        if (panelRequest != request) return false;
+        releasePanelFocus();
+        return true;
+    }
+
     void cancel() {
+        // Rotation invalidates queued work, but cannot dismiss a panel already sent to SystemUI.
+        if (panelRequest != null && panelRequest.claim()) panelRequest = null;
         Window restored = desktop.cancel();
         if (pressed != null) {
             pressed.clear();

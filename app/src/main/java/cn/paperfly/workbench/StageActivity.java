@@ -995,8 +995,29 @@ public final class StageActivity extends Activity {
                 if(desktopMode()&&!ending&&!paused&&!switchingDefinition)windowMenu();
             }
             public void showDesktop(){toggleDesktopShowDesktop();}
-            public void tray(){
-                if(desktopMode()&&!ending&&!paused&&!switchingDefinition)windowMenu();
+            public void openSystemPanel(DesktopModeController.PanelRequest request){
+                if(!desktopMode()||ending||paused||stopped||switchingDefinition){
+                    desktopController.releasePanelFocus();
+                    return;
+                }
+                IWorkbenchService remote=service;
+                if(remote==null){desktopController.releasePanelFocus();notice("请先激活工作台");return;}
+                keyboard.release(remote,session);
+                focusGate.invalidate();
+                worker.execute(()->{
+                    if(!request.claim())return;
+                    try{
+                        if(remote.expandSystemPanel(request.panel==DesktopModeController.SystemPanel.QUICK_SETTINGS,session))return;
+                    }catch(android.os.RemoteException|RuntimeException unavailable){
+                        android.util.Log.w("WorkbenchScene","System panel request failed",unavailable);
+                    }
+                    main.post(()->{
+                        if(!desktopController.onPanelFailure(request))return;
+                        if(!desktopMode()||ending||paused||stopped||switchingDefinition)return;
+                        focusCurrent();
+                        notice("无法打开"+request.panel.label+"，请从屏幕顶部下拉或重新激活工作台");
+                    });
+                });
             }
         });
         registerModeController(desktopController);
@@ -6175,6 +6196,7 @@ public final class StageActivity extends Activity {
     }
     private void focusInputTarget(){
         syncPlayerBrightness();
+        if(desktopMode()&&desktopController.preservePanelFocus())return;
         // Surface reattachment may request focus before the IME layer has received it.
         if(imeLayer!=null&&imeLayer.rebinding())return;
         AppWindow w=inputTarget();
@@ -6378,6 +6400,7 @@ public final class StageActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean hasFocus){
         super.onWindowFocusChanged(hasFocus);
         focusGate.hostFocusChanged(hasFocus,SystemClock.uptimeMillis());
+        if(desktopController!=null)desktopController.onHostFocusChanged(hasFocus);
         if(!hasFocus)keyboard.discardPending();
         if(switchingDefinition)return;
         if(StageReclaimPolicy.shouldResumeOnWindowFocus(
@@ -6444,7 +6467,10 @@ public final class StageActivity extends Activity {
             if(hyperMode()&&dockDragging&&dock!=null)dock.cancelPress();
             if(hyperMode()&&cancelHyperHandles())return true;
         }
-        if(action==MotionEvent.ACTION_DOWN){touchForwardedDown=false;suppressUserLeaveUntilUptimeMs=0L;}
+        if(action==MotionEvent.ACTION_DOWN){
+            if(desktopController!=null)desktopController.releasePanelFocus();
+            touchForwardedDown=false;suppressUserLeaveUntilUptimeMs=0L;
+        }
         boolean shouldSyncRefreshRate=false;
         if(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
             long now=SystemClock.uptimeMillis();
@@ -12786,6 +12812,7 @@ public final class StageActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent e){
         if(ending||switchingDefinition){keyboard.discardPending();return true;}
         if(keyboard.commandRelease(e))return true;
+        if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0&&desktopController!=null)desktopController.releasePanelFocus();
         if(externalPresenter!=null&&externalPresenter.localEditorOwnsKey(e))return dispatchHostKey(e);
         if(externalAppPicker()!=null){
             if(e.isSystem()&&e.getKeyCode()!=KeyEvent.KEYCODE_BACK)return dispatchHostKey(e);
