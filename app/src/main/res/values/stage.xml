@@ -1,4 +1,5 @@
 <resources>
+    <string name="stage_drop_target">松手传到%1$s</string>
     <string name="stage_applying_output">正在试切 %1$s\n原输出 %2$s · 等待系统确认…</string>
     <string name="stage_confirm_output">已切换到 %1$s\n请检查外屏画面，%2$d 秒后自动恢复原输出。</string>
     <string name="stage_physical">切回原屏</string>
