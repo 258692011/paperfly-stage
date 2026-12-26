@@ -18,24 +18,19 @@ import android.widget.TextView;
  * - Top: symmetrical pair header with circular center swap button.
  * - Middle: 2-column core cards (Sync Scroll with cyan highlight + Reset 50/50 or Split Layout).
  * - Bottom: compact 2-pill close bar on modes with top 3-dot handles, or symmetric 2-column
- *   pane action cards (Enlarge / Slice / Close) on Stage split where top handles stay absent.
+ *   pane action cards (Enlarge / Close) on Stage split where top handles stay absent.
  */
 final class DividerActionMenu {
     static final class Pane {
         final String name;
         final Drawable icon;
-        final boolean cropped;
         final Runnable enlarge;
-        final Runnable slice;
         final Runnable close;
 
-        Pane(String name, Drawable icon, boolean cropped,
-             Runnable enlarge, Runnable slice, Runnable close) {
+        Pane(String name, Drawable icon, Runnable enlarge, Runnable close) {
             this.name = name;
             this.icon = icon;
-            this.cropped = cropped;
             this.enlarge = enlarge;
-            this.slice = slice;
             this.close = close;
         }
     }
@@ -252,14 +247,6 @@ final class DividerActionMenu {
         if (!enlarged && pane.enlarge != null) {
             btnRow.addView(miniIconButton(dialog, WorkbenchIcon.Kind.FULLSCREEN, "临时放大 " + pane.name,
                     false, pane.enlarge), new LinearLayout.LayoutParams(0, dp(c, 34), 1f));
-        }
-        if (pane.slice != null) {
-            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, dp(c, 34), 1f);
-            if (btnRow.getChildCount() > 0) sLp.leftMargin = dp(c, 5);
-            btnRow.addView(miniIconButton(dialog,
-                    pane.cropped ? WorkbenchIcon.Kind.COLLAPSE : WorkbenchIcon.Kind.CROP_CAPTURE,
-                    (pane.cropped ? "还原完整窗口 " : "自由拼装 ") + pane.name,
-                    false, pane.slice), sLp);
         }
         LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(c, 34), 1f);
         if (btnRow.getChildCount() > 0) cLp.leftMargin = dp(c, 5);

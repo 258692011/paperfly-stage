@@ -131,7 +131,7 @@ final class ExternalDisplayPanel {
                 WorkspaceMode.ONE_STEP, null
         };
         String[] modeNames = new String[] {
-                "PC 多窗口", "星图白板", "连排分屏", "全景屏", "台前调度", "平铺多窗", "一步模式", "跟随本机"
+                "PC 多窗口", WorkspaceModeSpec.SPATIAL_LABEL, "连排分屏", "全景屏", "台前调度", "平铺多窗", "一步模式", "跟随本机"
         };
         List<TextView> modeButtons = new ArrayList<>();
         Runnable syncModeButtons = () -> {

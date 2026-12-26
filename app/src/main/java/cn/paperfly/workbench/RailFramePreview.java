@@ -58,7 +58,6 @@ final class RailFramePreview extends View {
         return false;
     }
 
-    final boolean rawBuffer;
     private OpenCanvasResizePreview canvasPreview;
 
     // A resumed side card can have a different aspect from its old rail frame.
@@ -86,7 +85,7 @@ final class RailFramePreview extends View {
     }
 
     static RailFramePreview bufferFrame(TextureView texture, Bitmap image, int width, int height) {
-        return new RailFramePreview(texture, image, new Rect(0, 0, image.getWidth(), image.getHeight()), width, height, true);
+        return new RailFramePreview(texture, image, new Rect(0, 0, image.getWidth(), image.getHeight()), width, height);
     }
 
     static RailFramePreview capture(TextureView texture, int canvasWidth, int canvasHeight) {
@@ -185,13 +184,12 @@ final class RailFramePreview extends View {
         // TextureView itself is opaque; render the captured bitmap opaquely to match.
         image.setHasAlpha(false);
         return new RailFramePreview(texture, image, new Rect(0, 0, right, bottom),
-                contentWidth, contentHeight, false);
+                contentWidth, contentHeight);
     }
 
     private RailFramePreview(TextureView texture, Bitmap image, Rect source,
-            int contentWidth, int contentHeight, boolean rawBuffer) {
+            int contentWidth, int contentHeight) {
         super(texture.getContext());
-        this.rawBuffer = rawBuffer;
         this.image = image;
         this.source = source;
         this.contentWidth = contentWidth;

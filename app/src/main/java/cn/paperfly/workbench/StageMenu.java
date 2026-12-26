@@ -108,6 +108,7 @@ final class StageMenu {
     private static final Object POWER_VALUE_TAG = new Object();
     private static final Object TELEMETRY_BAR_TAG = new Object();
     private static final Object TWO_COLUMN_STATE_TAG = new Object();
+    private static final Object SLICE_RESTORE_TAG = new Object();
 
     static final class SliderDragController {
         enum ProgressAction { IGNORE, UPDATE_LABEL_ONLY, PREVIEW, COMMIT }
@@ -606,7 +607,7 @@ final class StageMenu {
         // Current window actions (Split/Layout + Slice + Stage Enlarge + Physical/New Window).
         if (!presentation.windowActionRows().isEmpty()) {
             windowActionSyncHolder[0] = currentWindowBlock(d, secondaryCol, presentation.windowActionRows(),
-                    actions.isSliceCropped(), twoColumn, actions);
+                    resolved == WorkspaceMode.SPATIAL_CANVAS && actions.isSliceCropped(), twoColumn, actions);
         }
 
         // Stable 2x2 workspace grid + dedicated full-width All Settings bar.
@@ -622,6 +623,10 @@ final class StageMenu {
         Button exit = d.action("回到主页面", false, () -> d.runAfterDismiss(actions::exit));
         styleFooterButton(exit, WorkbenchUi.DANGER_SURFACE, 0x48ff8c82, WorkbenchUi.DANGER, twoColumn);
         return d;
+    }
+
+    static boolean showsSliceRestore(WorkbenchDialog dialog) {
+        return dialog.findPanelViewWithTag(SLICE_RESTORE_TAG) != null;
     }
 
     static boolean isTwoColumn(WorkbenchDialog dialog) {
@@ -1507,6 +1512,7 @@ final class StageMenu {
 
         if (sliceCropped) {
             LinearLayout restoreBar = new LinearLayout(c);
+            restoreBar.setTag(SLICE_RESTORE_TAG);
             restoreBar.setGravity(Gravity.CENTER);
             restoreBar.setMinimumHeight(WorkbenchUi.dp(c, 34));
             restoreBar.setPadding(WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 5), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 5));

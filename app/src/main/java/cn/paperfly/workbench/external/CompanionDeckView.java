@@ -30,6 +30,7 @@ import android.widget.Toast;
 import cn.paperfly.workbench.model.TrackpadConfig;
 import cn.paperfly.workbench.model.TrackpadConfig.SwipeDirection;
 import cn.paperfly.workbench.R;
+import cn.paperfly.workbench.WorkspaceModeSpec;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.EnumMap;
 import java.util.Map;
@@ -930,7 +931,7 @@ public final class CompanionDeckView extends FrameLayout {
                 WorkspaceMode.OPEN_CANVAS, WorkspaceMode.STAGE, WorkspaceMode.PARALLEL, WorkspaceMode.ONE_STEP
         };
         String[] modeLabels = new String[] {
-                "PC 多窗口", "星图白板", "连排分屏", "全景屏", "台前调度", "平铺多窗", "一步模式"
+                "PC 多窗口", WorkspaceModeSpec.SPATIAL_LABEL, "连排分屏", "全景屏", "台前调度", "平铺多窗", "一步模式"
         };
         for (int start = 0; start < allModes.length; start += 4) {
             LinearLayout row = new LinearLayout(context);

@@ -256,7 +256,7 @@ public final class StageActivity extends Activity {
     private final OpenCanvasLayout.DividerDragResult openCanvasDragOutcome=new OpenCanvasLayout.DividerDragResult();
     private final int[] controlLocation=new int[2];
     private AppPanel appPanel;
-    private android.app.Dialog activeDialog,memoryDialog,stageMenuDialog;
+    private android.app.Dialog activeDialog,memoryDialog,stageMenuDialog,spatialWindowMenu;
     private int dialogNavGeneration;
     private Runnable backgroundPickReturn;
     private LinearLayout memoryRows,powerRows;
@@ -1421,17 +1421,13 @@ public final class StageActivity extends Activity {
         boolean multi=parallelTiles.size()>=2;
         AppWindow peer=multi&&parallelTiles.size()==2?otherTile(cardId,parallelTiles.visibleCardIds()):null;
         boolean canScroll=peer!=null&&scrollNeighbors(w,peer);
-        boolean canSlice=w.ready&&!w.activityPaused;
         boolean canPhysical=PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)&&w.display>0&&w.ready&&!w.removed&&!w.closing;
         WindowActionSpec spec=WindowActionSpec.build(WorkspaceMode.PARALLEL,w==inputTarget(),pinned,enlarged,multi,
-                w.region!=null,canSlice,canPhysical,true,multi,false,false,false,canScroll,canScroll&&scrollLink.matches(w,peer));
+                false,false,canPhysical,true,multi,false,false,false,canScroll,canScroll&&scrollLink.matches(w,peer));
         WorkbenchDialog d=WindowActionMenu.create(this,anchor,cardName(w),w.badge.icon.getDrawable(),spec,null,
                 new WindowActionMenu.Callbacks(){
             @Override public void toggleEnlarge(){
                 if(enlarged)restoreParallelGrid(); else enlargeParallelCard(cardId);
-            }
-            @Override public void toggleSlice(){
-                if(w.region==null)editSlice(w); else restoreSlice(w);
             }
             @Override public void togglePin(){
                 if(!parallelMode()||!parallelTiles.setPinned(cardId,!pinned))return;
@@ -1627,10 +1623,9 @@ public final class StageActivity extends Activity {
         boolean canOverview=openCanvas.canOverview();
         AppWindow peer=openCanvas.isPairMode()?otherTile(cardId,openCanvas.visibleCardIds()):null;
         boolean canScroll=peer!=null&&scrollNeighbors(w,peer);
-        boolean canSlice=w.ready&&!w.activityPaused;
         boolean canPhysical=PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)&&w.display>0&&w.ready&&!w.removed&&!w.closing;
         WindowActionSpec spec=WindowActionSpec.build(WorkspaceMode.OPEN_CANVAS,slot==openCanvas.focusedSlot(),false,
-                enlarged,canEnlarge,w.region!=null,canSlice,canPhysical,true,false,canOverview,multi,false,
+                enlarged,canEnlarge,false,false,canPhysical,true,false,canOverview,multi,false,
                 canScroll,canScroll&&scrollLink.matches(w,peer));
         WorkbenchDialog d=WindowActionMenu.create(this,anchor,cardName(w),w.badge.icon.getDrawable(),spec,null,
                 new WindowActionMenu.Callbacks(){
@@ -1644,9 +1639,6 @@ public final class StageActivity extends Activity {
                     activateOpenCanvasFocus();
                     applyTemporaryLayout(true);
                 }
-            }
-            @Override public void toggleSlice(){
-                if(w.region==null)editSlice(w); else restoreSlice(w);
             }
             @Override public void openOnPhysical(){StageActivity.this.openOnPhysicalDisplay(w);}
             @Override public void openCanvasOverview(){setOpenCanvasOverview(true);}
@@ -1834,25 +1826,35 @@ public final class StageActivity extends Activity {
             if(java.util.Objects.equals(next,region))return;
             if(scrollLink.contains(this))scrollLink.clear();
             cancelTouch();
+            clearSliceTransform();
             region=next;
-            slice=null;
             if(next!=null)deactivateMirror();
             // A scene can end as a side-effect of removing another card, after the layout pass.
             // Reset both drawing and inverse input coordinates before the next touch can arrive.
             syncContentCrop(false,0f,0f);
             invalidateOutline();
         }
+        private void clearSliceTransform(){
+            if(slice==null)return;
+            texture.setAnimationMatrix(null);
+            slice=null;
+            invalidateOutline();
+        }
         final StageLayout.CoverCrop cropScratch=new StageLayout.CoverCrop();
         void syncContentCrop(boolean allowCrop,float targetWidth,float targetHeight){
             if(region!=null&&ready&&frames>0){
-                if(slice==null)slice=new SliceGeometry.Transform(region);
+                if(slice==null){
+                    if(cropApplied)texture.setTransform(null);
+                    cropApplied=false;
+                    slice=new SliceGeometry.Transform(region);
+                }
                 if(slice.update(canvasWidth,canvasHeight,
                         targetWidth>0?targetWidth:(float)width.value,
                         targetHeight>0?targetHeight:(float)height.value))invalidateOutline();
                 applyCrop(slice.scaleX,slice.scaleY,slice.translateX,slice.translateY,true);
                 return;
             }
-            if(slice!=null){slice=null;invalidateOutline();}
+            if(slice!=null)clearSliceTransform();
             if(allowCrop){
                 StageLayout.computeCoverCrop(targetWidth,targetHeight,canvasWidth,canvasHeight,cropScratch);
             }else{
@@ -1887,8 +1889,14 @@ public final class StageActivity extends Activity {
             contentCropMatrix.setScale(cropScaleX,cropScaleY);
             contentCropMatrix.postTranslate(cropTranslateX,cropTranslateY);
             if(!contentCropMatrix.invert(inverseCropMatrix))inverseCropMatrix.reset();
-            texture.setTransform(contentCropMatrix);
+            applyTextureCrop();
             applyRailPreviewCrop();
+        }
+        private void applyTextureCrop(){
+            // A static app may not publish another buffer after editing. Move the view's
+            // existing frame immediately, with the same matrix used for inverse input.
+            if(slice!=null)texture.setAnimationMatrix(contentCropMatrix);
+            else texture.setTransform(contentCropMatrix);
         }
         boolean pairPreview;
         void syncPairPreview(boolean active){
@@ -1908,8 +1916,8 @@ public final class StageActivity extends Activity {
             }
         }
         void applyRailPreviewCrop(){
-            // PixelCopy reads the raw buffer. A TextureView snapshot already includes its slice.
-            if(railPreview==null||slice!=null&&!railPreview.rawBuffer)return;
+            // Both snapshot paths read the texture before its view-level slice.
+            if(railPreview==null)return;
             railPreview.setPivotX(0f);railPreview.setPivotY(0f);
             railPreview.setScaleX(cropScaleX);railPreview.setScaleY(cropScaleY);
             railPreview.setTranslationX(cropTranslateX);railPreview.setTranslationY(cropTranslateY);
@@ -2483,7 +2491,7 @@ public final class StageActivity extends Activity {
             pendingPhysicalReturn=false;releaseMirror();
             cancelTouch();ready=false;resetFrameCount();lastFrameTimestampNanos=0L;minValidFrameNanos=0L;postReclaimPending=false;postReclaimFrameAfterNanos=0L;sawDeferredZeroTimestampFrame=false;backingProtectionGeneration++;pauseFrameGate.reset();resetWakeState();wakeCoverShown=false;frameTimedOut=false;earlyFrameRecoveryGeneration++;activeSurface=null;cover.showStatus("正在接续");
             removeView(texture);texture=new TextureView(StageActivity.this);texture.setOpaque(false);textureOpaque=false;texture.setSurfaceTextureListener(this);
-            if(cropApplied)texture.setTransform(contentCropMatrix);
+            if(cropApplied)applyTextureCrop();
             addView(texture,0,new FrameLayout.LayoutParams(bufferEdge>0?bufferEdge:-1,bufferEdge>0?bufferEdge:-1));
         }
         @Override public void cancelTouch(){
@@ -3249,6 +3257,12 @@ public final class StageActivity extends Activity {
         if(previous==WorkspaceMode.WORKBENCH_WINDOWS||current==WorkspaceMode.WORKBENCH_WINDOWS){
             for(AppWindow w:windows)w.cover.setSplitStyle(current==WorkspaceMode.WORKBENCH_WINDOWS);
         }
+        if(previous==WorkspaceMode.SPATIAL_CANVAS||current==WorkspaceMode.SPATIAL_CANVAS){
+            dismissDockInteraction();
+            if(activeDialog!=null&&(activeDialog instanceof SliceEditor||activeDialog==spatialWindowMenu
+                    ||activeDialog==stageMenuDialog))activeDialog.dismiss();
+            refreshWindowCrops();
+        }
         hyperResize.cancel();
         emphasis=null;
         scrollLink.clear();
@@ -3315,7 +3329,7 @@ public final class StageActivity extends Activity {
                 spatial.align(chosen.windowId,false);
                 spatial.project(false);
             }else if(chosen!=null)spatial.focus(chosen.windowId);
-            notice("拖标题移动，点标题精读，双指漫游和缩放。小地图下方可打开星图设置");
+            notice("轻点窗口顶边三点可拼装，拖动可移动。右上角打开无限屏设置");
         }else if(current==WorkspaceMode.ONE_STEP){
             // Top machined rail & recessed empty slots self-explain without obscuring app bottom bars.
         }
@@ -4131,6 +4145,7 @@ public final class StageActivity extends Activity {
             @Override public void openOnPhysical(){StageActivity.this.openOnPhysicalDisplay(window);}
             @Override public void closeWindow(){if(byWindowId(id)==window)remove(window);}
         });
+        spatialWindowMenu=menu;
         showWorkbenchDialog(menu);
     }
     private void focusSpatial(AppWindow w){
@@ -4150,7 +4165,7 @@ public final class StageActivity extends Activity {
         if(scene==null||scene.getWidth()<=0||scene.getHeight()<=0)return;
         spatial.viewport(scene.getWidth(),scene.getHeight());
         for(AppWindow w:windows)if(!w.removed)
-            spatial.put(w.windowId,w.name,w.canvasWidth,w.canvasHeight);
+            spatial.put(w.windowId,w.name,w.canvasWidth,w.canvasHeight,w.region);
         spatial.project(board!=null&&board.moving());
     }
     private void applyOverlappingFrame(){
@@ -4355,12 +4370,11 @@ public final class StageActivity extends Activity {
         boolean landscape=scene==null||scene.getWidth()>=scene.getHeight();
         boolean enlarged=hyperSession.enlarged();
         boolean canMoveLeft=idx>0,canMoveRight=idx>=0&&idx<order.size()-1;
-        boolean canSlice=w.ready&&!w.activityPaused;
         boolean canPhysical=PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)&&w.display>0&&w.ready&&!w.removed&&!w.closing;
         boolean canReplace=!w.closing&&!w.removed;
         WindowActionSpec spec=WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
                 w.windowId.equals(hyperSession.focusedWindowId()),false,enlarged,canMoveLeft||canMoveRight,
-                w.region!=null,canSlice,canPhysical,canReplace,false,false,false,order.size()>=2,false,false);
+                false,false,canPhysical,canReplace,false,false,false,order.size()>=2,false,false);
         WindowActionMenu.HyperOptions hyperOpts=new WindowActionMenu.HyperOptions(
                 hyperSession.widthFraction(w.windowId),landscape,order.size(),
                 hyperSession.compactPortrait(),hyperSession.vertical(),canMoveLeft,canMoveRight);
@@ -4375,9 +4389,6 @@ public final class StageActivity extends Activity {
                 if(!hyperInputReady(w))return;
                 cancelHyperDrag();
                 if(hyperSession.enlarge(w.windowId,origin))applyTemporaryLayout(true);
-            }
-            @Override public void toggleSlice(){
-                if(w.region==null)editSlice(w); else restoreSlice(w);
             }
             @Override public void openOnPhysical(){StageActivity.this.openOnPhysicalDisplay(w);}
             @Override public void setHyperWidth(float widthFraction){
@@ -9462,7 +9473,7 @@ public final class StageActivity extends Activity {
             scheduleRotatedImeRefresh(inputTarget());
         if(board!=null)board.cancel();
         if(desktopController!=null)desktopController.cancel();
-        if(activeDialog instanceof SliceEditor)activeDialog.dismiss();
+        if(activeDialog!=null&&(activeDialog instanceof SliceEditor||activeDialog==spatialWindowMenu))activeDialog.dismiss();
         if(transferController!=null)transferController.cancel();
         if(toolbar!=null)toolbar.cancelDrag();
         if(floatingHub!=null)floatingHub.cancelDrag();
@@ -9536,7 +9547,9 @@ public final class StageActivity extends Activity {
             if(activeDialog==stageMenuDialog){
                 WorkbenchDialog menuDlg=(WorkbenchDialog)activeDialog;
                 int[] vp=menuUsableViewportDp();
-                if(StageMenuPresentation.useTwoColumnLayout(vp[0],vp[1])!=StageMenu.isTwoColumn(menuDlg)){
+                AppWindow target=spatialMode()?inputTarget():null;
+                boolean sliceChanged=spatialMode()&&StageMenu.showsSliceRestore(menuDlg)!=(target!=null&&target.region!=null);
+                if(sliceChanged||StageMenuPresentation.useTwoColumnLayout(vp[0],vp[1])!=StageMenu.isTwoColumn(menuDlg)){
                     StageMenu.cancelActiveSliderPreview(menuDlg);
                     menuDlg.dismiss();
                     windowMenu();
@@ -10950,7 +10963,8 @@ public final class StageActivity extends Activity {
     }
 
     private CropRegion savedCrop(AppWindow w){
-        return scenes.crops.get(cropKey(w));
+        // Keep saved selections intact while other modes show and hit-test the full window.
+        return spatialMode()?scenes.crops.get(cropKey(w)):null;
     }
 
     private void saveCrop(AppWindow w,CropRegion region){
@@ -11052,15 +11066,16 @@ public final class StageActivity extends Activity {
 
     private void refreshWindowCrops(){
         for(AppWindow w:windows)if(w!=editingSlice&&!w.removed&&!w.closing)w.setRegion(savedCrop(w));
+        if(spatialMode())syncSpatialWindows();
     }
     private void addSliceActions(WorkbenchDialog menu,AppWindow w){
-        if(w==null||w.removed||w.closing)return;
+        if(!spatialMode()||w==null||w.removed||w.closing)return;
         menu.row(WorkbenchIcon.Kind.CROP_CAPTURE,w.region==null?"自由拼装":"调整裁切范围",
                 "框选 "+w.name+" 的局部画面",false,false,()->editSlice(w));
         if(w.region!=null)menu.row(WorkbenchIcon.Kind.COLLAPSE,"还原完整窗口",null,false,false,()->restoreSlice(w));
     }
     private void restoreSlice(AppWindow w){
-        if(ending||switchingDefinition||w.removed||w.closing)return;
+        if(!spatialMode()||ending||switchingDefinition||w.removed||w.closing)return;
         saveCrop(w,null);
         refreshWindowCrops();
         applyFrame();
@@ -11073,7 +11088,7 @@ public final class StageActivity extends Activity {
                 &&w.secureWindow.kind()==SecureWindowPolicy.KIND_NONE;
     }
     private void editSlice(AppWindow w){
-        if(activeDialog!=null||editingSlice!=null||ending||switchingDefinition)return;
+        if(!spatialMode()||activeDialog!=null||editingSlice!=null||ending||switchingDefinition)return;
         if(!sliceReady(w)){
             notice(w.secureWindow.kind()!=SecureWindowPolicy.KIND_NONE
                     ?"受保护画面不支持裁切":"请先让该窗口在前台显示，再调整裁切范围");
@@ -11106,7 +11121,7 @@ public final class StageActivity extends Activity {
                 editingSlice=null;
                 w.setClipToOutline(true);
                 if(ending||switchingDefinition)return;
-                if(confirmed)saveCrop(w,selection);
+                if(confirmed&&spatialMode())saveCrop(w,selection);
                 refreshWindowCrops();
                 applyFrame();
             }
@@ -11141,6 +11156,7 @@ public final class StageActivity extends Activity {
         if(externalPresenter!=null)externalPresenter.syncDragPriority();
         dialog.setOnDismissListener(d->{
             if(activeDialog==dialog)activeDialog=null;
+            if(spatialWindowMenu==dialog)spatialWindowMenu=null;
             if(notificationSettings!=null&&notificationSettings.dialog==dialog)notificationSettings=null;
             if(stageMenuDialog==dialog){
                 stageMenuDialog=null;
@@ -11430,13 +11446,11 @@ public final class StageActivity extends Activity {
         DividerActionSpec spec=DividerActionSpec.build(WorkspaceMode.STAGE,horizontal,true,
                 canScroll,canScroll&&scrollLink.matches(first,second),false,true,
                 !railHidden()&&!oneStepMode()&&!isEnlarged,isEnlarged);
-        DividerActionMenu.Pane p1=new DividerActionMenu.Pane(first.name,first.badge.icon.getDrawable(),first.region!=null,
+        DividerActionMenu.Pane p1=new DividerActionMenu.Pane(first.name,first.badge.icon.getDrawable(),
                 ()->changeSplitEmphasis(first.windowId,card,false),
-                first.region==null?()->editSlice(first):()->restoreSlice(first),
                 ()->{if(!ending&&!first.removed)remove(first);});
-        DividerActionMenu.Pane p2=new DividerActionMenu.Pane(second.name,second.badge.icon.getDrawable(),second.region!=null,
+        DividerActionMenu.Pane p2=new DividerActionMenu.Pane(second.name,second.badge.icon.getDrawable(),
                 ()->changeSplitEmphasis(second.windowId,card,false),
-                second.region==null?()->editSlice(second):()->restoreSlice(second),
                 ()->{if(!ending&&!second.removed)remove(second);});
         showWorkbenchDialog(DividerActionMenu.create(this,anchor,p1,p2,spec,new DividerActionMenu.Callbacks(){
             @Override public void swap(){
@@ -11467,10 +11481,10 @@ public final class StageActivity extends Activity {
         boolean isEqualSplit=Math.abs(ParallelLayout.defaultFraction(current.preset(),axis)-0.5f)<0.01f;
         DividerActionSpec spec=DividerActionSpec.build(WorkspaceMode.PARALLEL,axis.isColumn(),canSwap,
                 canScroll,canScroll&&scrollLink.matches(wA,wB),true,isEqualSplit,false,false,false);
-        DividerActionMenu.Pane pA=new DividerActionMenu.Pane(cardName(wA),wA.badge.icon.getDrawable(),wA.region!=null,
-                null,null,()->closeParallelCard(idA));
-        DividerActionMenu.Pane pB=new DividerActionMenu.Pane(cardName(wB),wB.badge.icon.getDrawable(),wB.region!=null,
-                null,null,()->closeParallelCard(idB));
+        DividerActionMenu.Pane pA=new DividerActionMenu.Pane(cardName(wA),wA.badge.icon.getDrawable(),
+                null,()->closeParallelCard(idA));
+        DividerActionMenu.Pane pB=new DividerActionMenu.Pane(cardName(wB),wB.badge.icon.getDrawable(),
+                null,()->closeParallelCard(idB));
         showWorkbenchDialog(DividerActionMenu.create(this,anchor,pA,pB,spec,new DividerActionMenu.Callbacks(){
             @Override public void swap(){
                 if(parallelMode()&&parallelTiles.place(idA,idB)){liveReflow=true;layoutDirty=true;relayout(true);}
@@ -11490,10 +11504,10 @@ public final class StageActivity extends Activity {
         boolean canScroll=scrollNeighbors(a,b);
         DividerActionSpec spec=DividerActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,!hyperSession.vertical(),true,
                 canScroll,canScroll&&scrollLink.matches(a,b),true,true,false,false,false);
-        DividerActionMenu.Pane pA=new DividerActionMenu.Pane(a.name,a.badge.icon.getDrawable(),a.region!=null,
-                null,null,()->{if(!ending&&!a.removed)remove(a);});
-        DividerActionMenu.Pane pB=new DividerActionMenu.Pane(b.name,b.badge.icon.getDrawable(),b.region!=null,
-                null,null,()->{if(!ending&&!b.removed)remove(b);});
+        DividerActionMenu.Pane pA=new DividerActionMenu.Pane(a.name,a.badge.icon.getDrawable(),
+                null,()->{if(!ending&&!a.removed)remove(a);});
+        DividerActionMenu.Pane pB=new DividerActionMenu.Pane(b.name,b.badge.icon.getDrawable(),
+                null,()->{if(!ending&&!b.removed)remove(b);});
         showWorkbenchDialog(DividerActionMenu.create(this,anchor,pA,pB,spec,new DividerActionMenu.Callbacks(){
             @Override public void swap(){
                 if(hyperSession.moveWindow(a.windowId,1)){
@@ -11526,10 +11540,10 @@ public final class StageActivity extends Activity {
         boolean canReset=openCanvas.isPairMode()&&openCanvas.expandedCount()==0;
         DividerActionSpec spec=DividerActionSpec.build(WorkspaceMode.OPEN_CANVAS,dSpec.verticalBar,true,
                 canScroll,canScroll&&scrollLink.matches(wA,wB),canReset,false,false,false);
-        DividerActionMenu.Pane pA=new DividerActionMenu.Pane(cardName(wA),wA.badge.icon.getDrawable(),wA.region!=null,
-                null,null,()->closeParallelCard(idA));
-        DividerActionMenu.Pane pB=new DividerActionMenu.Pane(cardName(wB),wB.badge.icon.getDrawable(),wB.region!=null,
-                null,null,()->closeParallelCard(idB));
+        DividerActionMenu.Pane pA=new DividerActionMenu.Pane(cardName(wA),wA.badge.icon.getDrawable(),
+                null,()->closeParallelCard(idA));
+        DividerActionMenu.Pane pB=new DividerActionMenu.Pane(cardName(wB),wB.badge.icon.getDrawable(),
+                null,()->closeParallelCard(idB));
         showWorkbenchDialog(DividerActionMenu.create(this,anchor,pA,pB,spec,new DividerActionMenu.Callbacks(){
             @Override public void swap(){
                 if(openCanvas.swapSlots(dSpec.firstSlot,dSpec.secondSlot)){
@@ -11854,7 +11868,7 @@ public final class StageActivity extends Activity {
                         ()->showDockDisplayProfileMenu(item,anchor)));
             if(card!=null){
                 AppWindow dockWindow=byId(item.id);
-                if(dockWindow!=null&&dockWindow.ready&&!dockWindow.activityPaused){
+                if(spatialMode()&&dockWindow!=null&&dockWindow.ready&&!dockWindow.activityPaused){
                     actions.add(new DockPopover.Action(WorkbenchIcon.Kind.CROP_CAPTURE,
                             dockWindow.region==null?"自由拼装":"调整裁切范围",false,()->withDockWindow(item.id,this::editSlice)));
                     if(dockWindow.region!=null)actions.add(new DockPopover.Action(WorkbenchIcon.Kind.COLLAPSE,
@@ -12421,7 +12435,10 @@ public final class StageActivity extends Activity {
     }
     private void windowActions(AppWindow w){
         WorkbenchDialog d=new WorkbenchDialog(this,w.name,"窗口操作",320);
-        addSliceActions(d,w);
+        if(spatialMode()){
+            spatialWindowMenu=d;
+            addSliceActions(d,w);
+        }
         d.row(WorkbenchIcon.Kind.APPS,"切换到窗口",null,false,false,()->select(w));
         d.row(WorkbenchIcon.Kind.PLUS,"新建此应用窗口",null,false,false,()->newInstance(w));
         boolean pinned=pinnedInDock(w.component);d.row(WorkbenchIcon.Kind.COLLECTION,pinned?"取消 Dock 固定":"固定到 Dock",null,false,false,()->pinApp(w.component,!pinned));

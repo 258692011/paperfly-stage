@@ -81,7 +81,7 @@ final class WindowActionSpec {
         } else if (canEnlarge) {
             quick.add(new QuickItem(QuickCommand.ENLARGE, "放大", false));
         }
-        if (canSlice) {
+        if (resolved == WorkspaceMode.SPATIAL_CANVAS && canSlice) {
             quick.add(new QuickItem(
                     cropped ? QuickCommand.RESTORE_SLICE : QuickCommand.SLICE,
                     cropped ? "还原窗" : "拼装", cropped));

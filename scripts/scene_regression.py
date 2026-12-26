@@ -13,19 +13,29 @@ class SceneCheck(Comparison):
     def library(self):
         return json.loads(self.shell(f"run-as {qa.HOST} cat files/workspaces.json"))
 
-    def open_grabber(self, x):
-        # Migrated workspaces show the three-dot buttons even while the Dock is closed.
-        self.tap(x, 69)
+    def open_grabber(self, app):
+        # The first spatial tile is centred in the viewport. Its header follows the
+        # saved crop, including when a static reader has not published a fresh frame.
+        w = self.report["last"]["state"]["windows"][app]
+        self.tap(round(w["x"] + .5 * w["width"]), round(w["y"]) + 48 + 16)
 
-    def restart(self, data):
+    def restart(self, data, mode):
         self.baseline.clear()
+        self.mode, self.prefix = mode, mode + " "
+        self.tiles = (A, B) if mode == "PARALLEL" else ()
+        data["menuPreferences"].update(workspaceMode=mode, parallelMode=mode == "PARALLEL")
+        self.shell("log -t WorkbenchLoad comparison-start")
         self.device.launch(json.dumps(data))
-        return self.check("restart", A, condition=lambda w: abs(w[A]["corners"][2] - 1536) < 14)
+        self.check("restart", A, condition=lambda w: mode != "PARALLEL"
+                   or abs(w[A]["corners"][2] - 1536) < 14)
 
     def verify_point(self, app, u, v):
         w = self.report["last"]["state"]["windows"][app]
         corners = w["corners"]
         x, y = round((corners[0] + corners[2]) / 2), round((corners[1] + corners[5]) / 2) + 48
+        if self.mode == "SPATIAL_CANVAS":
+            width, height = self.report["last"]["state"]["size"]
+            x, y = width // 2, height // 2 + 48
         self.shell("log -t ReaderSample start-sample")
         self.tap(x, y)
         log = self.shell("logcat -d -v brief -s ReaderSample").rsplit("start-sample", 1)[-1]
@@ -40,7 +50,7 @@ class SceneCheck(Comparison):
     def run(self):
         self.launch("PARALLEL")
         data = self.library()
-        if data["schemaVersion"] != 30:
+        if data["schemaVersion"] < 43:
             raise AssertionError("Fixture not migrated")
         # In a fresh AVD only, save a reusable scene with an off-centre slice. A centre tap must
         # reach (0.3, 0.65) of the real app regardless of its display's shape and buffer size.
@@ -49,7 +59,11 @@ class SceneCheck(Comparison):
         key = "4:test:2:0:" + READERS[A]
         data["scenes"] = dict(active=dict(preset, cardIds=[card["id"] for card in cards]),
                               saved=[dict(preset, cards=cards)], crops={key: [.05, .4, .55, .9]})
-        self.restart(data)
+        self.restart(data, "PARALLEL")
+        self.verify_point(A, .5, .5)
+        if key not in self.library()["scenes"]["crops"]:
+            raise AssertionError("Leaving the selection inactive erased it")
+        self.restart(self.library(), "SPATIAL_CANVAS")
         self.verify_point(A, .3, .65)
         self.shell("wm user-rotation lock 1")
         self.check("portrait ignores landscape crop", A, portrait=True)
@@ -57,13 +71,13 @@ class SceneCheck(Comparison):
         self.shell("wm user-rotation lock 0")
         self.check("landscape restores crop", A)
         self.verify_point(A, .3, .65)
-        self.open_grabber(768)
-        self.action("还原完整窗口")
+        self.open_grabber(A)
+        self.action("还原窗")
         self.check("uncrop same task", A)
         self.verify_point(A, .5, .5)
         qa.wait_for("crop removed", lambda: not self.library()["scenes"]["crops"])
-        self.open_grabber(768)
-        self.action("自由拼装")
+        self.open_grabber(A)
+        self.action("拼装")
         self.action("1:1")
         self.action("完成")
         self.check("recrop same task", A)
@@ -71,14 +85,20 @@ class SceneCheck(Comparison):
         if set(regions) != {key} or self.library()["scenes"]["saved"] != data["scenes"]["saved"]:
             raise AssertionError("Editing the crop changed the saved layout or another identity")
         # B's synthetic title enables FLAG_SECURE. Check the host refuses editing on that display.
-        self.shell("log -t ReaderSample secured-start; input -d 0 swipe 1900 175 1900 175 1050")
+        # Pan from empty background to centre B without reloading either task.
+        w = self.report["last"]["state"]["windows"][B]
+        delta = round(w["x"] + .5 * w["width"] - 1280)
+        self.shell(f"input -d 0 swipe 2120 110 {2120 - delta} 110 650")
+        time.sleep(.7)
+        y = round(w["y"]) + 48 + 65
+        self.shell(f"log -t ReaderSample secured-start; input -d 0 swipe 1100 {y} 1100 {y} 1050")
         log = self.shell("logcat -d -v brief -s ReaderSample").rsplit("secured-start", 1)[-1]
         if B + " protected" not in log:
             raise AssertionError("Test activity did not mark its window secure: " + log)
         self.check("protected page", B)
         time.sleep(2)
-        self.open_grabber(2048)
-        self.action("自由拼装")
+        self.open_grabber(B)
+        self.action("拼装")
         self.check("secure editor refused", B)
         if self.library()["scenes"]["crops"] != regions:
             raise AssertionError("Protected display changed the crop library")

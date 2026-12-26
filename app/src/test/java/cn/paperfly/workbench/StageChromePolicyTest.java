@@ -291,6 +291,23 @@ public final class StageChromePolicyTest {
     }
 
     @Test
+    public void onlySpatialCanvasShowsSliceAndRestoreEvenWithSavedCrops() {
+        for (WorkspaceMode mode : WorkspaceMode.values()) {
+            for (boolean cropped : new boolean[]{false, true}) {
+                WindowActionSpec menu = WindowActionSpec.build(mode, true, false, false, false,
+                        cropped, true, false, false, false, false, false, false, false, false);
+                if (mode == WorkspaceMode.SPATIAL_CANVAS) {
+                    assertEquals(1, menu.quickItems.size());
+                    assertEquals(cropped ? WindowActionSpec.QuickCommand.RESTORE_SLICE
+                            : WindowActionSpec.QuickCommand.SLICE, menu.quickItems.get(0).command);
+                } else {
+                    assertTrue(mode.name(), menu.quickItems.isEmpty());
+                }
+            }
+        }
+    }
+
+    @Test
     public void windowAndDividerActionSpecsMatchModeCapabilities() {
         WindowActionSpec parallelPinned = WindowActionSpec.build(
                 WorkspaceMode.PARALLEL, true, true, false, true,
@@ -299,7 +316,7 @@ public final class StageChromePolicyTest {
         assertFalse(parallelPinned.showReplaceTile);
         assertTrue(parallelPinned.showSyncScroll);
         assertTrue(parallelPinned.syncScrollChecked);
-        assertEquals(4, parallelPinned.quickItems.size());
+        assertEquals(3, parallelPinned.quickItems.size());
 
         WindowActionSpec hyper = WindowActionSpec.build(
                 WorkspaceMode.WORKBENCH_WINDOWS, true, false, false, true,

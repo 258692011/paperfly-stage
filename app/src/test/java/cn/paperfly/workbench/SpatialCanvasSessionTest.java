@@ -1,10 +1,66 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.CropRegion;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class SpatialCanvasSessionTest {
     private final SpatialCanvasSession s = new SpatialCanvasSession();
+
+    @Test public void sliceBoundsTrackTheSelectionAndRestoreWithoutMovingTheTile() {
+        s.viewport(1500, 1000);
+        SpatialCanvasSession.Tile tile = s.put("a", "A", 1600, 800);
+        s.drag(tile, 60, 80, false);
+        s.project(false);
+        float left = tile.left, top = tile.top, edge = tile.edge();
+        assertSame(tile, s.put("a", "A", 1600, 800, new CropRegion(.25f, 0f, .75f, 1f)));
+        s.project(false);
+        assertEquals(edge, tile.edge(), .001f);
+        assertEquals(tile.right - tile.left, tile.bottom - tile.top, .001f);
+        assertTrue(tile.hit(tile.right - 1, tile.bottom - 1));
+        assertFalse(tile.hit(tile.right + 1, tile.bottom - 1));
+        s.put("a", "A", 1600, 800, null);
+        s.project(false);
+        assertEquals(left, tile.left, .001f);
+        assertEquals(top, tile.top, .001f);
+        assertEquals(edge / 2, tile.height, .001f);
+    }
+
+    @Test public void alignedTileRefitsOnPortraitSliceAndLandscapeRestore() {
+        s.viewport(1600, 900);
+        SpatialCanvasSession.Tile tile = s.put("a", "A", 1600, 800);
+        s.align("a", false);
+        s.project(false);
+        float fullWidth = tile.right - tile.left;
+        s.put("a", "A", 1600, 800, new CropRegion(.375f, 0f, .625f, 1f));
+        s.project(false);
+        assertTrue(tile.top > 0 && tile.bottom < s.height);
+        assertEquals(s.height * .83f, tile.bottom - tile.top, .01f);
+        s.put("a", "A", 1600, 800, null);
+        s.project(false);
+        assertEquals(fullWidth, tile.right - tile.left, .01f);
+        assertTrue(tile.left > 0 && tile.right < s.width);
+    }
+
+    @Test public void sliceChangeLeavesManualCameraAndOtherAlignedTilesAlone() {
+        s.viewport(1600, 900);
+        s.put("a", "A", 1600, 800);
+        s.put("b", "B", 1600, 800);
+        s.align("b", false);
+        float x = s.centerX(), z = s.zoom();
+        s.put("a", "A", 1600, 800, new CropRegion(.375f, 0f, .625f, 1f));
+        assertEquals("b", s.focusedId());
+        assertEquals(x, s.centerX(), .001f);
+        assertEquals(z, s.zoom(), .001f);
+        s.gesture(800, 450, 700, 530, .75f);
+        x = s.centerX();
+        float y = s.centerY();
+        z = s.zoom();
+        s.put("b", "B", 1600, 800, new CropRegion(.375f, 0f, .625f, 1f));
+        assertEquals(x, s.centerX(), .001f);
+        assertEquals(y, s.centerY(), .001f);
+        assertEquals(z, s.zoom(), .001f);
+    }
 
     @Test public void mapNeedsBothAProjectedViewportAndRoomInsideItsPadding() {
         assertEquals(0f, s.mapScale(180, 120), 0f);

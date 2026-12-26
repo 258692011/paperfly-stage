@@ -1,5 +1,6 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.CropRegion;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -94,6 +95,10 @@ final class SpatialCanvasSession {
     }
 
     Tile put(String id, String title, int canvasWidth, int canvasHeight) {
+        return put(id, title, canvasWidth, canvasHeight, null);
+    }
+
+    Tile put(String id, String title, int canvasWidth, int canvasHeight, CropRegion region) {
         Tile tile = get(id);
         if (tile == null) {
             tile = new Tile(id, nextPlace++);
@@ -103,8 +108,16 @@ final class SpatialCanvasSession {
             if (focused == null) focused = id;
         }
         tile.title = title;
-        tile.resize(tile.edge() == 0 ? 785f : tile.edge(),
-                Math.max(1, canvasWidth) / (float) Math.max(1, canvasHeight));
+        // Project the selected area as the tile so the handle, outline and hit box agree.
+        float width = canvasWidth, height = canvasHeight;
+        if (region != null) {
+            width *= region.right - region.left;
+            height *= region.bottom - region.top;
+        }
+        float oldWidth = tile.width, oldHeight = tile.height;
+        tile.resize(tile.edge() == 0 ? 785f : tile.edge(), Math.max(1f, width) / Math.max(1f, height));
+        // A new aspect can move the handle off screen. Only refit an automatic reading view.
+        if ((tile.width != oldWidth || tile.height != oldHeight) && id.equals(aligned)) align(id, false);
         return tile;
     }
 

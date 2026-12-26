@@ -56,7 +56,7 @@ final class SpatialCanvasController extends View implements StageModeController 
         paint.setTextSize(12 * dp);
         paint.setStrokeCap(Paint.Cap.ROUND);
         setVisibility(GONE);
-        setContentDescription("星图白板，轻点小地图下方的星图按钮打开缩放与显示设置");
+        setContentDescription(WorkspaceModeSpec.SPATIAL_LABEL + "，轻点右上角的无限屏按钮打开缩放与显示设置");
         setFocusable(true);
         setClickable(true);
     }
@@ -503,7 +503,7 @@ final class SpatialCanvasController extends View implements StageModeController 
             paint.setStyle(Paint.Style.FILL);
         }
         paint.setColor(0xffedf4f8);
-        String label = compact ? "星图 ⋯" : board.preview() ? "鸟瞰 · 点窗精读" : "星图白板  ⋯";
+        String label = !compact && board.preview() ? "鸟瞰 · 点窗精读" : WorkspaceModeSpec.SPATIAL_LABEL + " ⋯";
         paint.setTextAlign(Paint.Align.CENTER);
         c.drawText(label, mapX + mapW * .5f, mapY + mapH + 20 * dp, paint);
         paint.setTextAlign(Paint.Align.LEFT);

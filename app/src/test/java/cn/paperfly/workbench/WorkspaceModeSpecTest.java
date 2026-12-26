@@ -76,6 +76,8 @@ public final class WorkspaceModeSpecTest {
 
         WorkspaceModeSpec spatial = available.get(5);
         assertEquals(WorkspaceMode.SPATIAL_CANVAS, spatial.mode);
+        assertEquals("无限屏", spatial.label);
+        assertEquals(spatial.label, spatial.shortLabel);
         assertTrue(spatial.usesFloatingControls);
         assertFalse(spatial.requiresAllDisplaysActive());
         assertEquals(0, spatial.maxVisibleWindows);

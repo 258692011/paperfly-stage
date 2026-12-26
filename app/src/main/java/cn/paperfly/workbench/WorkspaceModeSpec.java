@@ -10,7 +10,9 @@ import java.util.Map;
 import java.util.Objects;
 
 /** Pure-Java metadata and capability specification for each top-level workspace mode. */
-final class WorkspaceModeSpec {
+public final class WorkspaceModeSpec {
+    public static final String SPATIAL_LABEL = "无限屏";
+
     final WorkspaceMode mode;
     final String label;
     final String shortLabel;
@@ -93,9 +95,9 @@ final class WorkspaceModeSpec {
                 true, true, true, false, true, 0, true));
         map.put(WorkspaceMode.SPATIAL_CANVAS, new WorkspaceModeSpec(
                 WorkspaceMode.SPATIAL_CANVAS,
-                "星图白板",
-                "星图",
-                "拖动顶边三点摆放窗口，双指漫游和缩放，轻点三点管理窗口",
+                SPATIAL_LABEL,
+                SPATIAL_LABEL,
+                "拖动三点移窗，轻点管理，双指缩放",
                 "不限窗口",
                 "沉浸全屏",
                 false, false, false, true, false, 0, true));

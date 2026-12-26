@@ -357,7 +357,7 @@ final class StageMenuPresentation {
             if (showPairAxis) modeActions.add(new Row(Command.PARALLEL_PAIR_AXIS, "多窗布局", null, "12 种排布", false, false, true, false));
             modeActions.add(new Row(Command.REPLACE_TILE, "替换此格", null, "换其他应用", false, false, true, false));
         } else if (this.mode == WorkspaceMode.SPATIAL_CANVAS) {
-            modeActions.add(new Row(Command.SPATIAL_SETTINGS, "白板设置", null, "缩放 / 外屏", false, false, true, false));
+            modeActions.add(new Row(Command.SPATIAL_SETTINGS, WorkspaceModeSpec.SPATIAL_LABEL + "设置", null, "缩放 / 外屏", false, false, true, false));
         } else if (hasApp && this.mode == WorkspaceMode.WORKBENCH_WINDOWS) {
             modeActions.add(new Row(Command.HYPER_ARRANGE, "整理连排", null, "左右 / 上下 · 适屏", false, false, true, false));
         } else if (hasApp && this.mode == WorkspaceMode.OPEN_CANVAS) {
@@ -385,7 +385,9 @@ final class StageMenuPresentation {
                     windowActions.add(new Row(Command.SPLIT_CARD, "分屏卡片", null, "合并应用", false, false, true, false));
                 }
             }
-            windowActions.add(new Row(Command.SLICE_WINDOW, "自由拼装", null, "框选局部画面", false, false, true, false));
+            if (this.mode == WorkspaceMode.SPATIAL_CANVAS) {
+                windowActions.add(new Row(Command.SLICE_WINDOW, "自由拼装", null, "框选局部画面", false, false, true, false));
+            }
             if (this.mode == WorkspaceMode.STAGE) {
                 windowActions.add(stageEnlargeRow(resolvedStyle, fullscreen, this.stageEnlarged));
             }

@@ -2,6 +2,14 @@
 
 运行 `python3 scripts/check-architecture.py` 可刷新本地架构健康图。打开 `.runtime/architecture-health.html` 查看职责分布、边界检查结果和近期频繁改动的大文件。
 
+## 无限屏与窗口拼装
+
+`WorkspaceMode.SPATIAL_CANVAS` 在本机和外接屏统一显示为「无限屏」。`StageMenuPresentation` 和 `WindowActionSpec` 只在该模式列出拼装操作。Dock 和窗口操作按当前模式构建，分隔条不提供拼装。执行编辑、确认和还原时再次核对模式。旋转后按当前方向刷新选区与主菜单。
+
+`SceneLibrary` 继续按场景、方向、用户和应用实例保存相对选区。退出无限屏时清除窗口的临时裁切及触控逆变换，回到无限屏时从内存恢复。切换模式不删除保存记录。应用画布的宽高比变化时，同一相对选区的实际宽高比也可能改变。
+
+`SpatialCanvasSession` 按选区宽高比投影窗口，保留中心和长边，三点、缩放手柄和点击区域使用同一边界。自动居中的窗口在比例改变后重新适配视野，手动平移或缩放的视野保持不变。拼装通过现有 TextureView 的视图矩阵立即显示静止帧，输入使用同一矩阵的逆变换。未拼装时保留原有侧栏预览和画布适配策略。应用画布、虚拟显示器和持久化格式保持不变。
+
 0.18.0-test.26 起，`StageDock.heightPx()` 以按钮的实际像素高度加上下内边距计算 Dock 高度；`StageActivity` 用 `StageLayout.DOCK_INSET_DP` 的剩余像素分配 Dock 外侧底边距。主卡布局和普通应用画布共用原 62 dp 占位。荣耀 420 dpi 实测见 Dock 边距复验。
 
 ## 外接显示器的触控板定位

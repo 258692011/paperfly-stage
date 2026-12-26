@@ -142,6 +142,18 @@ public final class StageMenuPresentationTest {
         }
     }
 
+    @Test public void onlySpatialCanvasOffersSlicingForAnActiveWindow() {
+        for (WorkspaceMode mode : WorkspaceMode.values()) {
+            for (boolean hasApp : new boolean[]{false, true}) {
+                StageMenuPresentation menu = new StageMenuPresentation(
+                        hasApp, false, false, false, PlatformCapabilities.ANDROID_11, true, mode, false,
+                        ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, true);
+                assertEquals(mode.name(), hasApp && mode == WorkspaceMode.SPATIAL_CANVAS,
+                        commands(menu.windowActionRows()).contains(StageMenuPresentation.Command.SLICE_WINDOW));
+            }
+        }
+    }
+
     @Test public void boardSettingsAreAvailableWithAllAppsSleeping() {
         StageMenuPresentation board = new StageMenuPresentation(
                 false, false, false, false, PlatformCapabilities.ANDROID_11, false, WorkspaceMode.SPATIAL_CANVAS, false,
@@ -150,6 +162,7 @@ public final class StageMenuPresentationTest {
                 StageMenuPresentation.Command.SPATIAL_SETTINGS,
                 StageMenuPresentation.Command.REVEAL_DOCK),
                 commands(board.modeActionRows()));
+        assertEquals("无限屏设置", board.modeActionRows().get(0).label);
     }
 
     @Test public void oneStepModeKeepsRailActivityCardWithoutStageRailDirectControls() {
@@ -235,7 +248,6 @@ public final class StageMenuPresentationTest {
         assertEquals("切换模式", single.modeRow().badge);
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.SPLIT_CARD,
-                StageMenuPresentation.Command.SLICE_WINDOW,
                 StageMenuPresentation.Command.STAGE_ENLARGE,
                 StageMenuPresentation.Command.NEW_WINDOW), commands(single.windowActionRows()));
         assertEquals(Arrays.asList(
@@ -259,7 +271,6 @@ public final class StageMenuPresentationTest {
         StageMenuPresentation multi = new StageMenuPresentation(true, true, false, false);
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.LAYOUT,
-                StageMenuPresentation.Command.SLICE_WINDOW,
                 StageMenuPresentation.Command.STAGE_ENLARGE), commands(multi.windowActionRows()));
         assertEquals("分屏与布局", row(multi, StageMenuPresentation.Command.LAYOUT).label);
         assertFalse(commands(multi.moreRows()).contains(StageMenuPresentation.Command.NEW_WINDOW));
@@ -270,7 +281,6 @@ public final class StageMenuPresentationTest {
                 ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, noPhysicalHero, true);
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.LAYOUT,
-                StageMenuPresentation.Command.SLICE_WINDOW,
                 StageMenuPresentation.Command.STAGE_ENLARGE,
                 StageMenuPresentation.Command.OPEN_ON_PHYSICAL), commands(multiWithoutHeroPhysical.windowActionRows()));
 
