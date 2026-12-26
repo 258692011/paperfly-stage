@@ -2,6 +2,7 @@ package cn.paperfly.workbench;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
@@ -99,16 +100,7 @@ final class DesktopModeController implements StageModeController {
 
     void setDisplayDensity(float density) {
         densityOverride = density > 0f ? density : 0f;
-        if (bar != null) {
-            float effective = effectiveDensity();
-            if (dp != effective) {
-                dp = effective;
-                FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) bar.getLayoutParams();
-                params.height = Math.round(dp * DesktopTaskbar.HEIGHT_DP);
-                bar.setLayoutParams(params);
-                bar.setTranslationZ(23 * dp);
-            }
-        }
+        if (bar != null && dp != effectiveDensity()) createTaskbar();
     }
 
     private float effectiveDensity() {
@@ -117,23 +109,39 @@ final class DesktopModeController implements StageModeController {
 
     @Override public WorkspaceMode mode() { return WorkspaceMode.PC_DESKTOP; }
     @Override public View menuAnchor() { return bar == null ? null : bar.startAnchor(); }
-    @Override public void onEnter() {
+    // The scene is reparented on projection. Its Activity resources still use the
+    // phone's density, even when the desktop and its 48 dp work-area inset do not.
+    private void createTaskbar() {
         dp = effectiveDensity();
-        if (bar == null) {
-            bar = new DesktopTaskbar(scene.getContext(), new DesktopTaskbar.Actions() {
-                @Override public void onStart() { host.startMenu(); }
-                @Override public void onAdd() { host.add(); }
-                @Override public void onArrange() { host.arrange(); }
-                @Override public void onSelectTask(String id) { host.taskbarSelect(id); }
-                @Override public void onTaskMenu(String id, StageDock.Item shortcut, View anchor) {
-                    host.taskMenu(id, shortcut, anchor);
-                }
-                @Override public void onShortcut(StageDock.Item shortcut) { host.openShortcut(shortcut); }
-                @Override public void onShowDesktop() { host.showDesktop(); }
-                @Override public void onSystemPanel(SystemPanel panel) { requestSystemPanel(panel); }
-            });
-            scene.addView(bar, new FrameLayout.LayoutParams(-1, Math.round(dp * DesktopTaskbar.HEIGHT_DP), Gravity.BOTTOM));
+        Configuration override = new Configuration();
+        override.densityDpi = Math.round(160 * dp);
+        Context context = scene.getContext().createConfigurationContext(override);
+        DesktopTaskbar previous = bar;
+        bar = new DesktopTaskbar(context, new DesktopTaskbar.Actions() {
+            @Override public void onStart() { host.startMenu(); }
+            @Override public void onAdd() { host.add(); }
+            @Override public void onArrange() { host.arrange(); }
+            @Override public void onSelectTask(String id) { host.taskbarSelect(id); }
+            @Override public void onTaskMenu(String id, StageDock.Item shortcut, View anchor) {
+                host.taskMenu(id, shortcut, anchor);
+            }
+            @Override public void onShortcut(StageDock.Item shortcut) { host.openShortcut(shortcut); }
+            @Override public void onShowDesktop() { host.showDesktop(); }
+            @Override public void onSystemPanel(SystemPanel panel) { requestSystemPanel(panel); }
+        });
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-1,
+                Math.round(dp * DesktopTaskbar.HEIGHT_DP), Gravity.BOTTOM);
+        if (previous != null) {
+            params.bottomMargin = ((FrameLayout.LayoutParams) previous.getLayoutParams()).bottomMargin;
+            bar.restoreFrom(previous);
+            scene.removeView(previous);
         }
+        bar.setTranslationZ(23 * dp);
+        scene.addView(bar, params);
+    }
+
+    @Override public void onEnter() {
+        if (bar == null || dp != effectiveDensity()) createTaskbar();
         bar.setVisibility(View.VISIBLE);
         bar.setTrayActive(true);
         syncWindows();
@@ -149,14 +157,7 @@ final class DesktopModeController implements StageModeController {
         for (int i = 0, n = frameList.size(); i < n; i++) frameList.get(i).setVisibility(View.GONE);
     }
     @Override public void syncWindows() {
-        float density = effectiveDensity();
-        if (dp != density) {
-            dp = density;
-            FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) bar.getLayoutParams();
-            params.height = Math.round(dp * DesktopTaskbar.HEIGHT_DP);
-            bar.setLayoutParams(params);
-        }
-        bar.setTranslationZ(23 * dp);
+        if (dp != effectiveDensity()) createTaskbar();
         host.sync();
     }
 

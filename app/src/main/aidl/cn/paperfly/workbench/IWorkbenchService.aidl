@@ -66,5 +66,6 @@ interface IWorkbenchService {
     // Verify the former keyboard location once after an explicit switch back to the phone.
     boolean staleWindowIme(int displayId, IBinder session) = 55;
     boolean expandSystemPanel(boolean quickSettings, IBinder session) = 56;
+    boolean refreshLiveSurface(int displayId, String windowId, in Surface surface, IBinder session) = 57;
     void destroy() = 16777114;
 }

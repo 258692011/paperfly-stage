@@ -13,7 +13,7 @@ final class WorkbenchIcon extends Drawable {
         REMOVE, EXIT, PLUS, CHECK, NEXT, SAVE, RENAME, SHORTCUT, TRASH, IMAGE, MENU, SWITCH_MODE, MULTITASK, LAYOUT_GRID,
         FREEFORM_WINDOWS, OPEN_CANVAS, ONE_STEP, SPATIAL_CANVAS, PC_DESKTOP, CLIPBOARD, CROP_CAPTURE, SHARE, PIN, PASTE, SWAP_SIDE, COLLAPSE,
         FOLDER, SEARCH, SORT, CHEVRON_DOWN, LIVE, DOCK, KEYBOARD, RESIZE, SCREEN_ON, SIDEBAR, PHYSICAL_SCREEN,
-        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND, ENLARGE, STAR, STAR_FILLED, LOCK, RESET, LOCATION, CHEVRON_UP, BELL }
+        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND, ENLARGE, STAR, STAR_FILLED, LOCK, RESET, LOCATION, CHEVRON_UP, BELL, REFRESH }
     private static final float[] EXPAND_ARROWS = {
         13.5f,10.5f,17,7,  13.5f,7,17,7,  17,7,17,10.5f,
         10.5f,13.5f,7,17,  7,13.5f,7,17,  7,17,10.5f,17
@@ -46,6 +46,10 @@ final class WorkbenchIcon extends Drawable {
                 break;
             case BACK: line(canvas,14.5f,6.5f,9,12,14.5f,17.5f);break;
             case NEXT: line(canvas,9.5f,6.5f,15,12,9.5f,17.5f);break;
+            case REFRESH:
+                canvas.drawArc(4,4,20,20,22,300,false,paint);
+                line(canvas,18.5f,2.8f,18.5f,7.2f,14.1f,7.2f);
+                break;
             case MORE: paint.setStyle(Paint.Style.FILL);for(int x=6;x<=18;x+=6)canvas.drawCircle(x,12,1.6f,paint);break;
             case MENU: canvas.drawLine(4,7,20,7,paint);canvas.drawLine(4,12,16.5f,12,paint);canvas.drawLine(4,17,20,17,paint);break;
             case BELL:

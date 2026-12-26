@@ -340,7 +340,7 @@ final class StageMenuPresentation {
             }
         } else if (this.mode == WorkspaceMode.PC_DESKTOP) {
             if (hasApp) {
-                heroes.add(new Row(Command.DESKTOP_SETTINGS, "排列窗口", null, "层叠或平铺所有窗口",
+                heroes.add(new Row(Command.DESKTOP_SETTINGS, "排列窗口", null, "平铺、层叠或重载画面",
                         false, false, true, false));
                 if (canReturnToPhysical) {
                     heroes.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "当前应用移至物理主屏",

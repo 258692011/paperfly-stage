@@ -119,6 +119,7 @@ public final class StageMenuPresentationTest {
                 StageMenuPresentation.Command.DESKTOP_SETTINGS,
                 StageMenuPresentation.Command.OPEN_ON_PHYSICAL), commands(desktop.heroRows()));
         assertFalse(commands(desktop.heroRows()).contains(StageMenuPresentation.Command.WORKSPACE_FULLSCREEN));
+        assertTrue(desktop.heroRows().get(0).subtitle.contains("重载画面"));
         assertEquals(Collections.singletonList(StageMenuPresentation.Command.FOCUS_WORKBENCH),
                 commands(desktop.modeActionRows()));
         assertFalse(commands(desktop.windowActionRows()).contains(StageMenuPresentation.Command.LAYOUT));

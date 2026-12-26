@@ -20,6 +20,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.BatteryManager;
 import android.os.Build;
+import android.text.TextUtils;
 import android.text.format.DateFormat;
 import android.view.Gravity;
 import android.view.View;
@@ -69,7 +70,7 @@ final class DesktopTaskbar extends FrameLayout {
     private final LinearLayout leftZone, centerZone, rightZone, row, notifications, clockBox;
     private final HorizontalScrollView scroll;
     private final View startButton, separator, showDesktopSliver;
-    private final TextView statusSub, batteryText, clockTime, clockDate;
+    private final TextView statusTitle, statusSub, batteryText, clockTime, clockDate;
     private final StatusGlyphs statusGlyphs;
     private final Map<String, TaskSlot> tasks = new HashMap<>();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -82,6 +83,10 @@ final class DesktopTaskbar extends FrameLayout {
     private boolean receiverRegistered;
     private int lastStatusTotal = -1, lastStatusVisible = -1;
     private String lastStatusPower;
+    private String countText = "桌面就绪", fullText = countText;
+    private int countWidth, fullWidth;
+    private final int titleWidth;
+    private boolean trayActive;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
 
@@ -124,11 +129,17 @@ final class DesktopTaskbar extends FrameLayout {
 
         LinearLayout statusTextCol = new LinearLayout(context);
         statusTextCol.setOrientation(LinearLayout.VERTICAL);
-        TextView statusTitle = WorkbenchUi.text(context, "PC 模式", 10, WorkbenchUi.INK);
+        statusTitle = WorkbenchUi.text(context, "PC 模式", 10, WorkbenchUi.INK);
         statusTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         statusSub = WorkbenchUi.text(context, "桌面就绪", 9, WorkbenchUi.MUTED);
-        statusTextCol.addView(statusTitle);
-        statusTextCol.addView(statusSub);
+        singleLine(statusTitle);
+        singleLine(statusSub);
+        titleWidth = textWidth(statusTitle, "PC 模式");
+        countWidth = fullWidth = textWidth(statusSub, countText);
+        // Vertical LinearLayout defaults to MATCH_PARENT. A power reading arriving
+        // after the count would then be ellipsized into the old column width.
+        statusTextCol.addView(statusTitle, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        statusTextCol.addView(statusSub, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         leftZone.addView(statusTextCol);
         addView(leftZone, new LayoutParams(LayoutParams.WRAP_CONTENT, dp(SLOT_H_DP), Gravity.START | Gravity.CENTER_VERTICAL));
 
@@ -194,8 +205,11 @@ final class DesktopTaskbar extends FrameLayout {
         clockTime.setGravity(Gravity.END);
         clockDate = WorkbenchUi.text(context, "", 9, WorkbenchUi.MUTED);
         clockDate.setGravity(Gravity.END);
-        clockBox.addView(clockTime);
-        clockBox.addView(clockDate);
+        singleLine(clockTime);
+        singleLine(clockDate);
+        singleLine(batteryText);
+        clockBox.addView(clockTime, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        clockBox.addView(clockDate, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         notifications.addView(clockBox);
         notifications.addView(WorkbenchUi.icon(context, WorkbenchIcon.Kind.BELL, WorkbenchUi.INK),
                 new LinearLayout.LayoutParams(dp(18), dp(18)));
@@ -208,10 +222,32 @@ final class DesktopTaskbar extends FrameLayout {
         rightZone.addView(showDesktopSliver, sliverLp);
 
         addView(rightZone, new LayoutParams(LayoutParams.WRAP_CONTENT, dp(SLOT_H_DP), Gravity.END | Gravity.CENTER_VERTICAL));
+    }
 
-        updateClock();
-        refreshBatteryNow();
-        refreshNetworkNow();
+    private static void singleLine(TextView view) {
+        view.setMaxLines(1);
+        view.setEllipsize(TextUtils.TruncateAt.END);
+    }
+
+    private static int textWidth(TextView view, String text) {
+        return (int) Math.ceil(view.getPaint().measureText(text));
+    }
+
+    void restoreFrom(DesktopTaskbar previous) {
+        setVisibility(previous.getVisibility());
+        trayActive = previous.trayActive;
+        for (int i = 0; i < previous.row.getChildCount(); i++) {
+            TaskSlot task = (TaskSlot) previous.row.getChildAt(i);
+            if (task.shortcut != null) {
+                row.addView(shortcutSlot(task.shortcut), marginParams(dp(SLOT_W_DP), dp(SLOT_H_DP), dp(2)));
+            } else {
+                update(task.id, task.title, task.source, task.focused, task.minimized);
+            }
+        }
+        // Replay the exact row first. Positions apply only to subsequently opened windows.
+        pinnedPositions.putAll(previous.pinnedPositions);
+        separator.setVisibility(row.getChildCount() == 0 ? GONE : VISIBLE);
+        updateStatus(previous.lastStatusTotal, previous.lastStatusVisible, previous.lastStatusPower);
     }
 
     View startAnchor() {
@@ -232,7 +268,9 @@ final class DesktopTaskbar extends FrameLayout {
     }
 
     void setTrayActive(boolean active) {
-        if (active) registerTrayMonitors();
+        if (trayActive == active) return;
+        trayActive = active;
+        if (active && isAttachedToWindow()) registerTrayMonitors();
         else unregisterTrayMonitors();
     }
 
@@ -245,13 +283,14 @@ final class DesktopTaskbar extends FrameLayout {
         lastStatusTotal = totalWindows;
         lastStatusVisible = visibleWindows;
         lastStatusPower = safePower;
-        String countText = totalWindows <= 0 ? "桌面就绪"
+        countText = totalWindows <= 0 ? "桌面就绪"
                 : visibleWindows == 0 ? totalWindows + " 窗已最小化"
                 : visibleWindows + " 窗运行";
-        String text = !safePower.isEmpty() ? safePower + " · " + countText : countText;
-        if (!text.contentEquals(statusSub.getText())) {
-            statusSub.setText(text);
-        }
+        fullText = safePower.isEmpty() ? countText : countText + " · " + safePower;
+        countWidth = textWidth(statusSub, countText);
+        fullWidth = textWidth(statusSub, fullText);
+        leftZone.setContentDescription("PC 模式，" + fullText + "，点击打开菜单");
+        requestLayout();
     }
 
     void update(String id, String title, Drawable icon, boolean focused, boolean minimized) {
@@ -289,13 +328,7 @@ final class DesktopTaskbar extends FrameLayout {
                 slot = tasks.get(id);
             } else {
                 keep.add(item.key);
-                slot = shortcuts.get(item.key);
-                if (slot == null) {
-                    slot = new TaskSlot(null);
-                    shortcuts.put(item.key, slot);
-                }
-                slot.shortcut = item;
-                slot.bind(item.name, item.icon, false, false);
+                slot = shortcutSlot(item);
             }
             if (slot != null && row.indexOfChild(slot) != index) {
                 row.removeView(slot);
@@ -310,6 +343,17 @@ final class DesktopTaskbar extends FrameLayout {
             return true;
         });
         separator.setVisibility(row.getChildCount() == 0 ? GONE : VISIBLE);
+    }
+
+    private TaskSlot shortcutSlot(StageDock.Item item) {
+        TaskSlot slot = shortcuts.get(item.key);
+        if (slot == null) {
+            slot = new TaskSlot(null);
+            shortcuts.put(item.key, slot);
+        }
+        slot.shortcut = item;
+        slot.bind(item.name, item.icon, false, false);
+        return slot;
     }
 
     static boolean isTaskAnchor(View anchor) { return anchor instanceof TaskSlot; }
@@ -335,7 +379,7 @@ final class DesktopTaskbar extends FrameLayout {
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (getVisibility() == VISIBLE) registerTrayMonitors();
+        if (trayActive) registerTrayMonitors();
     }
 
     @Override protected void onDetachedFromWindow() {
@@ -355,10 +399,14 @@ final class DesktopTaskbar extends FrameLayout {
         int totalW = MeasureSpec.getSize(widthSpec);
         int totalH = MeasureSpec.getSize(heightSpec);
         int padX = dp(6);
-        boolean showLeft = totalW >= dp(580);
-        boolean showDate = totalW >= dp(400);
-        boolean showBatteryPct = totalW >= dp(460);
-        leftZone.setVisibility(showLeft ? VISIBLE : GONE);
+        int slotH = Math.min(totalH, dp(SLOT_H_DP));
+        int slotHSpec = MeasureSpec.makeMeasureSpec(slotH, MeasureSpec.EXACTLY);
+        int iconCount = row.getChildCount();
+        int fixedControlsW = dp(40) + 2 * dp(ACTION_W_DP) + 6 * dp(1)
+                + (iconCount == 0 ? 0 : Math.max(1, dp(1)) + 2 * dp(4));
+        int taskSlotW = dp(SLOT_W_DP) + 2 * dp(2);
+        int margins = 2 * (padX + dp(4));
+        boolean showDate = totalW >= dp(400) && clockTime.getLineHeight() + clockDate.getLineHeight() <= slotH;
         // Reuse the date line for the bell on narrow screens, keeping room for running apps.
         int direction = showDate ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
         if (notifications.getOrientation() != direction) {
@@ -369,27 +417,34 @@ final class DesktopTaskbar extends FrameLayout {
         }
         clockBox.setVisibility(!showDate && clockTime.getTextSize() > dp(15) ? GONE : VISIBLE);
         clockDate.setVisibility(showDate ? VISIBLE : GONE);
-        batteryText.setVisibility(showBatteryPct && batteryText.length() > 0 ? VISIBLE : GONE);
+        batteryText.setVisibility(totalW >= dp(460) && batteryText.length() > 0 ? VISIBLE : GONE);
+        int trayBudget = Math.max(0, totalW - margins - fixedControlsW - (iconCount == 0 ? 0 : taskSlotW));
+        rightZone.measure(MeasureSpec.makeMeasureSpec(trayBudget, MeasureSpec.AT_MOST), slotHSpec);
+        int rightW = rightZone.getMeasuredWidth();
 
-        int atMostW = MeasureSpec.makeMeasureSpec(Math.max(0, totalW - 2 * padX), MeasureSpec.AT_MOST);
-        int slotHSpec = MeasureSpec.makeMeasureSpec(dp(SLOT_H_DP), MeasureSpec.EXACTLY);
-
+        int leftBudget = DesktopTaskbarLayout.leftBudget(totalW, rightW, margins,
+                fixedControlsW, taskSlotW, iconCount);
+        int textBudget = leftBudget - 2 * dp(8) - dp(6) - dp(7);
+        DesktopTaskbarLayout.Status status = DesktopTaskbarLayout.status(textBudget, slotH - dp(4),
+                titleWidth, statusTitle.getLineHeight(), statusSub.getLineHeight(), countWidth, fullWidth);
+        boolean showLeft = status != DesktopTaskbarLayout.Status.HIDDEN;
+        leftZone.setVisibility(showLeft ? VISIBLE : GONE);
         int leftW = 0;
         if (showLeft) {
-            leftZone.measure(atMostW, slotHSpec);
+            statusSub.setVisibility(status == DesktopTaskbarLayout.Status.TITLE ? GONE : VISIBLE);
+            String text = status == DesktopTaskbarLayout.Status.FULL ? fullText : countText;
+            if (!text.contentEquals(statusSub.getText())) statusSub.setText(text);
+            leftZone.measure(MeasureSpec.makeMeasureSpec(leftBudget, MeasureSpec.AT_MOST), slotHSpec);
             leftW = leftZone.getMeasuredWidth();
         }
-        rightZone.measure(atMostW, slotHSpec);
-        int rightW = rightZone.getMeasuredWidth();
 
         int maxSide = Math.max(leftW, rightW);
         int centeredBudget = totalW - 2 * (maxSide + padX + dp(4));
-        int fullBudget = totalW - leftW - rightW - 2 * padX - dp(8);
+        int fullBudget = totalW - leftW - rightW - margins;
         int centerMax = Math.max(0, fullBudget);
 
         // Keep centerZone truly centered when space permits; yield cleanly if many apps are open.
-        int fixedControlsW = dp(40 + 2 * ACTION_W_DP + 6) + (row.getChildCount() == 0 ? 0 : dp(9));
-        int desiredIconsW = row.getChildCount() * dp(SLOT_W_DP + 4);
+        int desiredIconsW = iconCount * taskSlotW;
         int desiredCenterW = fixedControlsW + desiredIconsW;
         int centerBudget = desiredCenterW <= centeredBudget ? Math.max(0, centeredBudget) : centerMax;
 
@@ -403,7 +458,7 @@ final class DesktopTaskbar extends FrameLayout {
         int w = right - left;
         int h = bottom - top;
         int padX = dp(6);
-        int slotH = dp(SLOT_H_DP);
+        int slotH = Math.min(h, dp(SLOT_H_DP));
         int childTop = (h - slotH) / 2;
 
         int leftEnd = padX;
@@ -444,12 +499,14 @@ final class DesktopTaskbar extends FrameLayout {
             filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
             filter.addAction(Intent.ACTION_BATTERY_CHANGED);
             try {
+                Intent sticky;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    ctx.registerReceiver(trayReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                    sticky = ctx.registerReceiver(trayReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
                 } else {
-                    ctx.registerReceiver(trayReceiver, filter);
+                    sticky = ctx.registerReceiver(trayReceiver, filter);
                 }
                 receiverRegistered = true;
+                if (sticky != null && Intent.ACTION_BATTERY_CHANGED.equals(sticky.getAction())) updateBattery(sticky);
             } catch (RuntimeException ignored) {
                 receiverRegistered = false;
             }
@@ -475,7 +532,6 @@ final class DesktopTaskbar extends FrameLayout {
             }
         }
         updateClock();
-        refreshBatteryNow();
         refreshNetworkNow();
     }
 
@@ -503,14 +559,6 @@ final class DesktopTaskbar extends FrameLayout {
         CharSequence date = DateFormat.format("M/d", clockSample);
         if (!time.equals(clockTime.getText())) clockTime.setText(time);
         if (!date.equals(clockDate.getText())) clockDate.setText(date);
-    }
-
-    private void refreshBatteryNow() {
-        try {
-            Intent sticky = getContext().registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-            if (sticky != null) updateBattery(sticky);
-        } catch (RuntimeException ignored) {
-        }
     }
 
     private void updateBattery(Intent intent) {

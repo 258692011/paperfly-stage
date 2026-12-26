@@ -26,6 +26,7 @@ import java.util.regex.Pattern;
 
 /** Hosts real windows in the privileged helper process. */
 public class WorkbenchService extends IWorkbenchService.Stub {
+    static final String LIVE_SURFACE_REFRESH = "liveSurfaceRefresh";
     private static final int OUTPUT_LIMIT = 65536;
     private static final int COMMAND_TIMEOUT_SECONDS = 8;
     private static final String LIVE_ONLY = "当前连接仅支持实时窗口工作台。";
@@ -367,6 +368,16 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge,userId,ignoreSizeRestrictions,outputHz);}
         finally{Binder.restoreCallingIdentity(identity);}
     }
+    @Override public synchronized boolean refreshLiveSurface(int displayId,String windowId,android.view.Surface surface,IBinder token){
+        boolean adopted=false;
+        try{
+            checkCaller();
+            if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
+            long identity=Binder.clearCallingIdentity();
+            try{adopted=liveEngine.refreshSurface(displayId,windowId,surface);return adopted;}
+            finally{Binder.restoreCallingIdentity(identity);}
+        }finally{if(!adopted&&surface!=null)surface.release();}
+    }
     @Override public synchronized Bundle rebindInstanceSurface(String windowId,android.view.Surface surface,IBinder token){
         checkCaller();if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
         long identity=Binder.clearCallingIdentity();try{return liveEngine.rebind(windowId,surface);}finally{Binder.restoreCallingIdentity(identity);}
@@ -419,6 +430,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         try{
             Bundle status=liveEngine.inputStatus();
             status.putInt(CanvasSize.SERVICE_MAX_EDGE,CanvasSize.UHD_EDGE);
+            status.putBoolean(LIVE_SURFACE_REFRESH,true);
             return status;
         }finally{Binder.restoreCallingIdentity(identity);}
     }
