@@ -58,12 +58,12 @@ WORKBENCH_USB
 for attempt in {1..15}; do
   if adb_device shell cat /data/local/tmp/paperfly-workbench-v2-server.log 2>/dev/null |
       awk '/Attached to app process|Another workbench helper is already attached/ { ok=1 } END { exit !ok }'; then
-    echo '已激活。平板显示“已激活”后，可以拔线，只使用纸飞工作台2.0。'
+    echo '设备显示“已激活”后，即可拔线使用纸飞工作台2.0。'
     echo '设备重启或更新 APK 后，再连接 USB 运行本文件即可。'
     exit 0
   fi
   sleep 1
 done
 adb_device shell cat /data/local/tmp/paperfly-workbench-v2-server.log
-echo '尚未确认与 App 连接，请保持平板解锁，重新运行本文件。'
+echo '尚未确认与 App 连接，请保持设备解锁，重新运行本文件。'
 exit 1

@@ -1,15 +1,17 @@
 # GitHub 应用内更新
 
+从 2.x 起，公开版继续使用同一仓库的 GitHub Latest，1.x 停止发版。发布 2.x 正式版时将其设为 Latest，在更新说明开头提醒 1.x 用户到发布页单独下载并激活 2.x。旧客户端可能提示更新，但 Android 包名不同，校验时会拒绝覆盖。1.x 的组合和设置不会自动迁入 2.x。自建更新中心仍按包名区分应用，后续只发布到 `open-workbench-v2 / stable`。
+
 公开版在「管理首页 → 帮助与设置 → 软件更新」检查 GitHub Releases 最新正式版。发现新版时显示版本、更新说明和安装包大小。下载完成后核对文件大小、SHA-256、包名、实际版本、最低 Android 版本和签名，随后打开系统安装器。首次使用系统可能要求允许工作台安装应用。覆盖安装后原配置保留，按提示重新激活即可。
 
 GitHub 限流或网络不通时，可重试或打开同一页面里的「查看 GitHub 发布页」。GitHub 的公网请求不需要登录或令牌。APK 下载仅允许从项目发布地址跳转一次至 GitHub Release CDN。工作台的辅助服务不参与更新。
 
 ## 发布格式
 
-1. 提升 `app/build.gradle` 的 `versionName` 和 `versionCode`，沿用与上一公开版兼容的 APK 签名。
-2. 在 `businiaoyo/paperfly-stage` 创建正式 Release，标签和 `versionName` 对应，例如 `v1.0.1`。
-3. 上传通用 APK，文件名遵循 `OpenWorkbench-1.0.1-public-debug.apk` 格式，并填写更新说明。GitHub Releases API 必须能从附件返回 `sha256:` 摘要。
-4. 发布后，从一个已经支持 GitHub 应用内更新的旧版本执行检查、下载、安装及重新进入验证。只支持打开发布页的 1.0.0 需要先手动覆盖安装一个带更新功能的版本。
+1. 提升 `app/build.gradle` 的 `versionName` 和 `versionCode`，沿用与已安装 2.x 兼容的 APK 签名。
+2. 在 `businiaoyo/paperfly-stage` 创建正式 Release，标签和 `versionName` 对应，例如 `v2.0.3`。
+3. 上传通用 APK，文件名遵循 `OpenWorkbench-2.0.3-public-debug.apk` 格式，并填写更新说明。GitHub Releases API 必须能从附件返回 `sha256:` 摘要。
+4. 发布后，从较早的 2.x 公开构建执行检查、下载、安装及重新进入验证。确认 1.x 用户可以通过发布页另行安装。
 
 应用按正式版标签数值比较版本，并在安装前对 APK 内的 `versionCode` 再做递增校验。草稿、预发布及较旧版本不进入安装流程。
 

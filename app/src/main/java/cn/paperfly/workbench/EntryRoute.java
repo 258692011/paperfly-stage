@@ -2,9 +2,16 @@ package cn.paperfly.workbench;
 
 /** One automatic entry per launch intent; explicit management visits never bounce back. */
 final class EntryRoute {
-    private boolean pending;
-    EntryRoute(boolean pending){this.pending=pending;}
-    void launch(boolean showHome){pending=!showHome;}
+    private boolean pending, fallbackReady;
+    EntryRoute(boolean pending){this(pending,false);}
+    EntryRoute(boolean pending,boolean fallbackReady){
+        this.pending=pending;
+        this.fallbackReady=pending&&fallbackReady;
+    }
+    // A child activity returning to Home is still part of the same launch.
+    void launch(boolean showHome){pending=!showHome;fallbackReady=false;}
+    void allowHomeFallback(){fallbackReady=true;}
+    boolean fallbackReady(){return fallbackReady;}
     boolean pending(){return pending;}
     void stayHome(){pending=false;}
     boolean take(boolean active,boolean authorized,boolean loaded,boolean busy,boolean shortcut){

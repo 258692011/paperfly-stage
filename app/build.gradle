@@ -34,8 +34,8 @@ android {
         applicationId 'cn.paperfly.workbench.v2'
         minSdk 29
         targetSdk 34
-        versionCode 137
-        versionName '2.0.2'
+        versionCode 138
+        versionName '2.0.3'
         buildConfigField 'String', 'UPDATE_ORIGIN', groovy.json.JsonOutput.toJson(updateOrigin)
         manifestPlaceholders = [
             workbenchUpdateOrigin: updateOrigin,
