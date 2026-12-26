@@ -59,6 +59,7 @@ final class OneStepHeaderView extends FrameLayout {
         void onOpenMenu(View anchor);
         void onOpenShelf(View anchor);
         void onToggleExpand();
+        void onVideoPin();
     }
 
     private final Listener listener;
@@ -72,6 +73,8 @@ final class OneStepHeaderView extends FrameLayout {
     private final View shelfDot;
     private final TextView shelfText;
     private final ImageButton swapBtn;
+    private final TextView videoBtn;
+    private final TextView videoDrop;
     private final ImageButton settingsBtn;
     private final ImageButton menuBtn;
     private final FrameLayout cornerKey;
@@ -155,6 +158,20 @@ final class OneStepHeaderView extends FrameLayout {
             if (listener != null) listener.onOpenShelf(v);
         });
 
+        videoBtn = WorkbenchUi.text(context, "钉视频", 11, OneStepCraftUi.ink(theme));
+        videoBtn.setGravity(Gravity.CENTER);
+        videoBtn.setSingleLine();
+        videoBtn.setAutoSizeTextTypeUniformWithConfiguration(9, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        videoBtn.setContentDescription("将主窗视频固定到顶部");
+        videoBtn.setTooltipText("将主窗视频固定到顶部，也可把侧窗拖到顶栏");
+        videoBtn.setBackground(OneStepCraftUi.keycap(context, 7, theme));
+        videoBtn.setOnClickListener(v -> listener.onVideoPin());
+        videoDrop = WorkbenchUi.text(context, "松手将视频固定到顶部", 15, 0xffffffff);
+        videoDrop.setGravity(Gravity.CENTER);
+        videoDrop.setBackgroundColor(0xf0188055);
+        videoDrop.setVisibility(GONE);
+        addView(videoDrop, new LayoutParams(-1, -1));
+
         swapBtn = keycapButton(context, WorkbenchIcon.Kind.SWAP_SIDE, "左右切换侧边活窗");
         swapBtn.setOnClickListener(v -> {
             if (listener != null) listener.onToggleSide();
@@ -226,6 +243,9 @@ final class OneStepHeaderView extends FrameLayout {
         shelfKey.setBackground(OneStepCraftUi.keycap(c, 7, resolved));
         shelfText.setTextColor(ink);
         applyLabelShadow(shelfText, resolved);
+        videoBtn.setBackground(OneStepCraftUi.keycap(c, 7, resolved));
+        videoBtn.setTextColor(ink);
+        applyLabelShadow(videoBtn, resolved);
         swapBtn.setBackground(OneStepCraftUi.keycap(c, 7, resolved));
         swapBtn.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.SWAP_SIDE, ink));
         settingsBtn.setBackground(OneStepCraftUi.keycap(c, 7, resolved));
@@ -282,6 +302,7 @@ final class OneStepHeaderView extends FrameLayout {
                 addControl(settingsBtn, keyW, keyH, gap);
                 addControl(swapBtn, keyW, keyH, gap);
                 addControl(shelfKey, -2, keyH, gap);
+                addControl(videoBtn, dp(46), keyH, gap);
                 LinearLayout.LayoutParams trackLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
                 trackLp.setMarginStart(gap);
                 trackLp.setMarginEnd(gap);
@@ -293,7 +314,8 @@ final class OneStepHeaderView extends FrameLayout {
                 trackLp.setMarginStart(gap);
                 trackLp.setMarginEnd(gap);
                 controlRow.addView(trackShell, trackLp);
-                addControl(shelfKey, -2, keyH, 0);
+                addControl(videoBtn, dp(46), keyH, 0);
+                addControl(shelfKey, -2, keyH, gap);
                 addControl(swapBtn, keyW, keyH, gap);
                 addControl(settingsBtn, keyW, keyH, gap);
                 addControl(menuBtn, keyW, keyH, gap);
@@ -311,12 +333,14 @@ final class OneStepHeaderView extends FrameLayout {
                 addControl(settingsBtn, keyW, keyH, gap);
                 addControl(swapBtn, keyW, keyH, gap);
                 addControl(shelfKey, -2, keyH, gap);
+                addControl(videoBtn, dp(46), keyH, gap);
                 controlRow.addView(spacer, spLp);
                 addControl(modeKey, -2, keyH, 0);
             } else {
                 addControl(modeKey, -2, keyH, 0);
                 controlRow.addView(spacer, spLp);
-                addControl(shelfKey, -2, keyH, 0);
+                addControl(videoBtn, dp(46), keyH, 0);
+                addControl(shelfKey, -2, keyH, gap);
                 addControl(swapBtn, keyW, keyH, gap);
                 addControl(settingsBtn, keyW, keyH, gap);
                 addControl(menuBtn, keyW, keyH, gap);
@@ -334,6 +358,14 @@ final class OneStepHeaderView extends FrameLayout {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
         lp.setMarginStart(marginStart);
         controlRow.addView(view, lp);
+    }
+
+    void showVideoDrop(boolean show) {
+        videoDrop.setVisibility(show ? VISIBLE : GONE);
+    }
+
+    void showVideoButton(boolean show) {
+        videoBtn.setVisibility(show ? VISIBLE : GONE);
     }
 
     View menuAnchor() {

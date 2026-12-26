@@ -54,6 +54,8 @@ final class OneStepLayout {
     private final FormFactor formFactor;
 
     private final StageLayout.Bounds header;
+    private final StageLayout.Bounds video;
+    private final int videoInset;
     private final StageLayout.Bounds primary;
     private final StageLayout.Bounds sideColumn;
     private final StageLayout.Bounds edgeHandle;
@@ -63,6 +65,11 @@ final class OneStepLayout {
 
     OneStepLayout(int width, int height, float density, boolean fullscreen, boolean sideLeft,
             int sideSlotCount, float dockInsetPx) {
+        this(width, height, density, fullscreen, sideLeft, sideSlotCount, dockInsetPx, 0f);
+    }
+
+    OneStepLayout(int width, int height, float density, boolean fullscreen, boolean sideLeft,
+            int sideSlotCount, float dockInsetPx, float videoRatio) {
         if (width < 0 || height < 0 || density <= 0 || !Float.isFinite(density)) {
             throw new IllegalArgumentException("Invalid scene dimensions");
         }
@@ -79,7 +86,10 @@ final class OneStepLayout {
         this.header = new StageLayout.Bounds(0, 0, width, headerH);
 
         float dock = fullscreen || !Float.isFinite(dockInsetPx) ? 0 : Math.max(0, dockInsetPx);
-        float contentTop = headerH;
+        int videoH = videoHeight(videoRatio);
+        videoInset = videoH == 0 ? 0 : videoH + dp(OneStepVideo.BAR_DP);
+        video = new StageLayout.Bounds(0, headerH, width, headerH + videoH);
+        float contentTop = headerH + videoInset;
         float contentBottom = Math.max(contentTop, height - dock);
         int gap = Math.max(1, dp(SLOT_GAP_DP));
 
@@ -186,6 +196,24 @@ final class OneStepLayout {
     }
 
     StageLayout.Bounds headerBounds() { return header; }
+    StageLayout.Bounds videoBounds(float progress) {
+        if (progress >= 1f) return video;
+        float y = header.bottom * clamp01(progress);
+        return new StageLayout.Bounds(0, y, width, y + video.height());
+    }
+
+    int videoHeight(float ratio) {
+        int dock = fullscreen || !Float.isFinite(dockInsetPx) ? 0 : Math.max(0, Math.round(dockInsetPx));
+        return OneStepVideo.height(width, Math.round(height - header.bottom) - dock, density, ratio);
+    }
+
+    float toggledVideoRatio() {
+        int expanded = videoHeight(9f / 16);
+        int compact = videoHeight(expanded * .6f / Math.max(1, width));
+        int next = video.height() > (expanded + compact) * .5f ? compact : expanded;
+        return (float) next / Math.max(1, width);
+    }
+
     StageLayout.Bounds primaryBounds() { return primary; }
     StageLayout.Bounds primaryCanvasBounds() { return primary; }
     StageLayout.Bounds sideColumnBounds() { return sideColumn; }
@@ -201,7 +229,7 @@ final class OneStepLayout {
     /** Full-scene primary bounds when OneStep header/side view is collapsed (openProgress == 0). */
     StageLayout.Bounds collapsedPrimaryBounds() {
         float dock = fullscreen || !Float.isFinite(dockInsetPx) ? 0 : Math.max(0, dockInsetPx);
-        return new StageLayout.Bounds(0, 0, width, Math.max(0, height - dock));
+        return new StageLayout.Bounds(0, videoInset, width, Math.max(videoInset, height - dock));
     }
 
     /**
