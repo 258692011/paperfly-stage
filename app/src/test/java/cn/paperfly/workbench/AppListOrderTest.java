@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class AppListOrderTest {
@@ -13,6 +14,15 @@ public class AppListOrderTest {
     private final AppCatalog.Entry notes = app("笔记", "notes", "Bi Ji");
     private final AppCatalog.Entry settings = app("设置", "settings", "She Zhi");
     private final List<AppCatalog.Entry> directory = List.of(settings, notes, browser);
+
+    @Test public void replacementPicksStayPutWhileSearchIndexArrives() {
+        List<AppCatalog.Entry> shown = List.of(app("浏览器", "browser", "浏览器"),
+                app("设置", "settings", "设置"), app("笔记", "notes", "笔记"));
+        assertEquals(List.of(browser, settings, notes), AppListOrder.refreshIndex(shown, directory));
+        assertNull(AppListOrder.refreshIndex(shown, List.of(settings, notes)));
+        AppCatalog.Entry clone = new AppCatalog.Entry("浏览器", "browser/.Main", "browser", "Liu Lan Qi", 999);
+        assertNull(AppListOrder.refreshIndex(shown, List.of(settings, notes, clone)));
+    }
 
     @Test public void recentComponentsRankByPackage() {
         List<String> recent = List.of("browser/.Alias", "settings/.Main", "browser/.Main");

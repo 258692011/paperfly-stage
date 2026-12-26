@@ -23,10 +23,26 @@ final class AppOrientationPolicy {
         REVERSE_LANDSCAPE,
         SENSOR_LANDSCAPE,
         PORTRAIT,
+        MINI_PROGRAM_PORTRAIT,
         LOCKED
     }
 
     private AppOrientationPolicy() {}
+
+    // Same-package top Activity, flattened with ComponentName.flattenToShortString().
+    // WeChat's launcher also requests portrait. Only AppBrandUI and its numbered slots
+    // need to keep the host upright on a compact screen.
+    private static final String APP_BRAND_UI = "com.tencent.mm/.plugin.appbrand.ui.AppBrandUI";
+
+    static boolean isMiniProgram(String windowPackage, String component) {
+        if (!"com.tencent.mm".equals(windowPackage) || component == null
+                || !component.startsWith(APP_BRAND_UI)) return false;
+        for (int i = APP_BRAND_UI.length(); i < component.length(); i++) {
+            char c = component.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
 
     static Request classify(int screenOrientation) {
         switch (screenOrientation) {
@@ -94,21 +110,22 @@ final class AppOrientationPolicy {
     }
 
     /**
-     * Compact phones (non-multi-window, non-letterboxed) should honor a foreground app's
-     * landscape request even when system auto-rotate is off, matching native Display 0 behavior.
+     * Compact phones honor video landscape and mini-program portrait requests even
+     * when auto-rotate is off.
      * Large-screen tablets remain on UNSPECIFIED to avoid OEM orientation letterboxing.
      */
-    static boolean shouldApplyAppLandscapeOverride(boolean compactPhone, boolean multiWindow,
-                                                   boolean letterboxDetected, Request request) {
-        return compactPhone && !multiWindow && !letterboxDetected && isLandscapeRequest(request);
+    static boolean shouldApplyAppOverride(boolean compactPhone, boolean multiWindow,
+                                          boolean letterboxDetected, Request request) {
+        return compactPhone && !multiWindow && !letterboxDetected
+                && (request == Request.MINI_PROGRAM_PORTRAIT || isLandscapeRequest(request));
     }
 
     /**
-     * Resolves the target Surface.ROTATION_* for an active landscape request.
-     * Returns -1 when {@code request} is not a landscape request.
+     * Resolves the target Surface.ROTATION_* or -1 for an ordinary app request.
      */
-    static int targetLandscapeRotation(boolean naturalLandscape, Request request,
+    static int targetOverrideRotation(boolean naturalLandscape, Request request,
                                        int currentSurfaceRotation) {
+        if (request == Request.MINI_PROGRAM_PORTRAIT) return portraitSurfaceRotation(naturalLandscape);
         if (!isLandscapeRequest(request)) return -1;
         if (naturalLandscape) {
             if (request == Request.REVERSE_LANDSCAPE) {
@@ -135,6 +152,7 @@ final class AppOrientationPolicy {
      */
     static boolean allowsSensorTarget(boolean naturalLandscape, Request activeRequest,
                                       int candidateSurfaceRotation) {
+        if (activeRequest == Request.MINI_PROGRAM_PORTRAIT) return false;
         if (!isLandscapeRequest(activeRequest)) return true;
         if (activeRequest == Request.SENSOR_LANDSCAPE) {
             return isLandscapeSurfaceRotation(naturalLandscape, candidateSurfaceRotation);
@@ -144,13 +162,17 @@ final class AppOrientationPolicy {
 
     /**
      * Computes the surface rotation to apply on a compact phone with auto-rotate enabled when
-     * an app landscape override ends (e.g. user exits video fullscreen or switches cards).
+     * a video or mini-program orientation override ends.
      */
     static int rotationAfterOverrideCleared(boolean naturalLandscape, Request newRequest,
                                             int preOverrideRotation, int currentSurfaceRotation,
                                             int lastSensorRotation) {
-        if (newRequest == Request.PORTRAIT) {
-            return portraitSurfaceRotation(naturalLandscape);
+        int portrait = portraitSurfaceRotation(naturalLandscape);
+        // A mini program can open in landscape and leave the phone upright. Replaying
+        // the old landscape side here would cause a second rotation a moment later.
+        if (newRequest == Request.PORTRAIT
+                || (currentSurfaceRotation == portrait && lastSensorRotation == portrait)) {
+            return portrait;
         }
         if (lastSensorRotation >= RotationHysteresisPolicy.ROTATION_0
                 && lastSensorRotation <= RotationHysteresisPolicy.ROTATION_270
@@ -163,7 +185,7 @@ final class AppOrientationPolicy {
                 && preOverrideRotation <= RotationHysteresisPolicy.ROTATION_270) {
             return preOverrideRotation;
         }
-        return portraitSurfaceRotation(naturalLandscape);
+        return portrait;
     }
 
     /**

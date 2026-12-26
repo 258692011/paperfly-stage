@@ -8,24 +8,40 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
+import cn.paperfly.workbench.model.WorkspaceMode;
 import cn.paperfly.workbench.model.WorkspaceStyle;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-/** Streamlined background & IME panel; rail and primary window controls live directly on StageMenu. */
+/** Streamlined background & fine-tuning panel with explicit region grouping and return-to-parent flow. */
 final class WorkspaceStylePanel {
     static final class ImeCompatUi {
+        interface Applier {
+            void apply(ImeWidthCompatChoice choice, Runnable applyStyleAfterSave, Runnable onComplete);
+        }
+
         final String imePackage;
         final String imeLabel;
         final ImeWidthCompatChoice currentChoice;
         final ImeCanvasCompat.Resolution autoResolution;
-        final BiConsumer<ImeWidthCompatChoice, Runnable> applyChoice;
+        final Applier applyChoice;
 
         ImeCompatUi(String imePackage, String imeLabel, ImeWidthCompatChoice currentChoice,
                     ImeCanvasCompat.Resolution autoResolution,
                     BiConsumer<ImeWidthCompatChoice, Runnable> applyChoice) {
+            this(imePackage, imeLabel, currentChoice, autoResolution,
+                    applyChoice == null ? null : (choice, applyStyleAfterSave, onComplete) -> {
+                        applyChoice.accept(choice, applyStyleAfterSave);
+                        if (onComplete != null) onComplete.run();
+                    });
+        }
+
+        ImeCompatUi(String imePackage, String imeLabel, ImeWidthCompatChoice currentChoice,
+                    ImeCanvasCompat.Resolution autoResolution,
+                    Applier applyChoice) {
             this.imePackage = imePackage == null ? "" : imePackage;
             this.imeLabel = (imeLabel == null || imeLabel.trim().isEmpty()) ? this.imePackage : imeLabel.trim();
             this.currentChoice = currentChoice == null ? ImeWidthCompatChoice.AUTO : currentChoice;
@@ -43,70 +59,112 @@ final class WorkspaceStylePanel {
     };
 
     static void show(Activity activity, WorkspaceStyle value, Consumer<Dialog> show, Consumer<WorkspaceStyle> apply, Runnable image) {
-        show(activity, value, false, null, show, (style, parallel) -> apply.accept(style), image);
+        show(activity, null, value, WorkspaceMode.STAGE, null, show, (style, mode) -> apply.accept(style), image, null);
     }
 
     static void show(Activity activity, WorkspaceStyle value, boolean parallel, Consumer<Dialog> show, BiConsumer<WorkspaceStyle, Boolean> apply, Runnable image) {
-        show(activity, value, parallel, null, show, apply, image);
+        show(activity, null, value, WorkspaceMode.fromParallelFlag(parallel), null, show, (style, mode) -> apply.accept(style, mode == WorkspaceMode.PARALLEL), image, null);
     }
 
-    static void show(Activity activity, WorkspaceStyle value, boolean parallel, ImeCompatUi imeCompat,
-                     Consumer<Dialog> show, BiConsumer<WorkspaceStyle, Boolean> apply, Runnable image) {
+    static void show(Activity activity, WorkspaceStyle value, WorkspaceMode mode, Consumer<Dialog> show, BiConsumer<WorkspaceStyle, WorkspaceMode> apply, Runnable image) {
+        show(activity, null, value, mode, null, show, apply, image, null);
+    }
+
+    static void show(Activity activity, WorkspaceStyle value, WorkspaceMode mode, ImeCompatUi imeCompat,
+                     Consumer<Dialog> show, BiConsumer<WorkspaceStyle, WorkspaceMode> apply, Runnable image) {
+        show(activity, null, value, mode, imeCompat, show, apply, image, null);
+    }
+
+    static void show(Activity activity, View anchor, WorkspaceStyle value, WorkspaceMode mode, ImeCompatUi imeCompat,
+                     Consumer<Dialog> show, BiConsumer<WorkspaceStyle, WorkspaceMode> apply, Runnable image,
+                     Runnable onBack) {
+        show(activity, anchor, value, mode, imeCompat, show, apply, image, onBack, "主菜单");
+    }
+
+    static void show(Activity activity, View anchor, WorkspaceStyle value, WorkspaceMode mode, ImeCompatUi imeCompat,
+                     Consumer<Dialog> show, BiConsumer<WorkspaceStyle, WorkspaceMode> apply, Runnable image,
+                     Runnable onBack, String backLabel) {
+        WorkspaceMode resolved = mode == null ? WorkspaceMode.DEFAULT : mode;
+        String parentTitle = (backLabel == null || backLabel.isEmpty()) ? "主菜单" : backLabel;
         WorkbenchDialog dialog = new WorkbenchDialog(activity,
                 "背景与输入法",
-                "选择工作台背景颜色、壁纸与输入法宽度兼容",
-                460);
+                "工作台背景壁纸与输入法宽度兼容",
+                460).panelSurface();
+        if (anchor != null) dialog.anchoredTo(anchor);
+        if (onBack != null) dialog.backAction(parentTitle, onBack);
         Context c = dialog.getContext();
-        LinearLayout box = dialog.body;
 
+        // Group 1: Background & wallpaper
+        LinearLayout bgGroup = dialog.settingsGroup("工作台背景", "底层壁纸");
         BackgroundChoices backgrounds = new BackgroundChoices(c, value);
-        WorkbenchUi.section(box, "背景");
-        box.addView(backgrounds);
-        WorkbenchUi.space(box, 8);
-        dialog.row(WorkbenchIcon.Kind.IMAGE, "选择背景图片",
-                value.wallpaperBackground ? "当前：桌面壁纸 · 虚化"
-                        : value.backgroundUri.isEmpty() ? "当前：颜色背景" : "当前：自选图片",
-                true, false, image);
+        backgrounds.setPadding(WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 12),
+                WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 4));
+        bgGroup.addView(backgrounds, new LinearLayout.LayoutParams(-1, -2));
+        dialog.groupDivider(bgGroup);
+        String bgBadge = value.wallpaperBackground ? "桌面壁纸"
+                : value.backgroundUri.isEmpty() ? "颜色背景" : "自选图片";
+        dialog.settingsRow(bgGroup, WorkbenchIcon.Kind.IMAGE, "选择自选背景图片",
+                "从相册选择本地图片",
+                bgBadge, !value.backgroundUri.isEmpty() || value.wallpaperBackground, true, false, true, image);
 
+        // Group 2: IME compatibility
         final WorkbenchUi.Choices imeChoices;
         if (imeCompat != null && !imeCompat.imePackage.isEmpty()) {
-            WorkbenchUi.section(box, "输入法兼容");
+            LinearLayout imeGroup = dialog.settingsGroup("输入法宽度兼容", "虚拟键盘");
+            LinearLayout imePad = WorkbenchUi.column(c);
+            imePad.setPadding(WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 12),
+                    WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 12));
             LinearLayout imeHeader = new LinearLayout(c);
             imeHeader.setGravity(Gravity.CENTER_VERTICAL);
-            imeHeader.setPadding(WorkbenchUi.dp(c, 4), 0, WorkbenchUi.dp(c, 4), WorkbenchUi.dp(c, 8));
-            TextView imeTitle = WorkbenchUi.text(c, "当前输入法宽度兼容", 14, WorkbenchUi.INK);
+            imeHeader.setPadding(WorkbenchUi.dp(c, 2), 0, WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 8));
+            TextView imeTitle = WorkbenchUi.text(c, "当前默认输入法", 14, WorkbenchUi.INK);
+            imeTitle.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
             imeHeader.addView(imeTitle, new LinearLayout.LayoutParams(0, -2, 1));
-            TextView imeName = WorkbenchUi.text(c, imeCompat.imeLabel, 12, WorkbenchUi.MUTED);
+            TextView imeName = WorkbenchUi.text(c, imeCompat.imeLabel, 12, WorkbenchUi.SCOPE_INK);
             imeName.setMaxLines(1);
             imeName.setEllipsize(TextUtils.TruncateAt.END);
-            imeName.setPadding(WorkbenchUi.dp(c, 8), 0, 0, 0);
+            imeName.setPadding(WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 3), WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 3));
+            imeName.setBackground(WorkbenchUi.shape(c, WorkbenchUi.SCOPE_BG, 99));
             imeHeader.addView(imeName, new LinearLayout.LayoutParams(-2, -2));
-            box.addView(imeHeader);
-            TextView imeHint = WorkbenchUi.text(c, ImeCanvasCompat.hintFor(imeCompat.currentChoice, imeCompat.autoResolution), 12, WorkbenchUi.MUTED);
-            imeHint.setPadding(WorkbenchUi.dp(c, 4), WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 4), 0);
-            imeHint.setMaxLines(2);
+            imePad.addView(imeHeader);
+            TextView imeHint = WorkbenchUi.text(c, ImeCanvasCompat.hintFor(imeCompat.currentChoice, imeCompat.autoResolution),
+                    12, WorkbenchUi.MUTED_READABLE);
+            imeHint.setPadding(WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 2), 0);
+            imeHint.setMaxLines(3);
+            imeHint.setLineSpacing(0f, 1.22f);
             imeChoices = new WorkbenchUi.Choices(c, new String[]{"默认", "宽度对齐", "始终 1:1"},
                     imeChoiceIndex(imeCompat.currentChoice),
                     index -> imeHint.setText(ImeCanvasCompat.hintFor(imeChoiceAt(index), imeCompat.autoResolution)));
             imeChoices.setContentDescription("当前输入法宽度兼容");
-            box.addView(imeChoices);
-            box.addView(imeHint);
+            imePad.addView(imeChoices);
+            imePad.addView(imeHint);
+            imeGroup.addView(imePad, new LinearLayout.LayoutParams(-1, -2));
         } else {
             imeChoices = null;
         }
 
-        dialog.action("取消", false, dialog::dismiss);
-        dialog.action("应用", true, () -> {
+        dialog.action(onBack != null ? "返回" + parentTitle : "取消", false, () -> {
+            if (onBack != null) dialog.runAfterDismiss(onBack);
+            else dialog.dismiss();
+        });
+        dialog.action(onBack != null ? "应用并返回" : "应用", true, () -> {
             int selected = backgrounds.selected;
             int[] colors = selected < 2
                     ? new int[]{value.backgroundStart, value.backgroundMiddle, value.backgroundEnd}
                     : PALETTES[selected - 2];
             ImeWidthCompatChoice nextImeChoice = imeChoices == null ? null : imeChoiceAt(imeChoices.selected());
             boolean imeChoiceChanged = imeCompat != null && nextImeChoice != null && nextImeChoice != imeCompat.currentChoice;
+            Runnable finish = () -> {
+                if (onBack != null) onBack.run();
+            };
             if (selected == 0) {
                 dialog.runAfterDismiss(() -> {
-                    if (imeChoiceChanged && imeCompat.applyChoice != null) imeCompat.applyChoice.accept(nextImeChoice, null);
-                    else apply.accept(value, parallel);
+                    if (imeChoiceChanged && imeCompat.applyChoice != null) {
+                        imeCompat.applyChoice.apply(nextImeChoice, null, finish);
+                    } else {
+                        apply.accept(value, resolved);
+                        finish.run();
+                    }
                 });
                 return;
             }
@@ -116,9 +174,10 @@ final class WorkspaceStylePanel {
                     selected == 1);
             dialog.runAfterDismiss(() -> {
                 if (imeChoiceChanged && imeCompat.applyChoice != null) {
-                    imeCompat.applyChoice.accept(nextImeChoice, () -> apply.accept(changed, parallel));
+                    imeCompat.applyChoice.apply(nextImeChoice, () -> apply.accept(changed, resolved), finish);
                 } else {
-                    apply.accept(changed, parallel);
+                    apply.accept(changed, resolved);
+                    finish.run();
                 }
             });
         });

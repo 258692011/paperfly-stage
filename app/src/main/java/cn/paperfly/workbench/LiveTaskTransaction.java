@@ -182,11 +182,32 @@ final class LiveTaskTransaction {
 
     void apply(Object transaction) throws ReflectiveOperationException { apply.invoke(organizer, transaction); }
 
+    // The task is back on its verified display. Let WM finish waking it, then immediately
+    // apply the prepared pause. Never request focus or reorder.
+    void applyReclaimedPause(Object pause, Object token) throws ReflectiveOperationException {
+        try {
+            show(token, false);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            logger.warn("Unable to reveal reclaimed task before pause", unavailable);
+        } finally {
+            apply(pause);
+        }
+    }
+
     void show(Object token, boolean withTransition) throws ReflectiveOperationException {
         Object transaction = create();
         setHidden(transaction, token, false);
         if (withTransition) applyTransition(transaction);
         else apply(transaction);
+    }
+
+    boolean supportsTransition() {
+        try {
+            organizer.getClass().getMethod("startNewTransition", int.class, transactionType);
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return false;
+        }
     }
 
     void applyTransition(Object transaction) throws ReflectiveOperationException {

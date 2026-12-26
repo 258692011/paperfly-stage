@@ -33,8 +33,9 @@ ROOT_CLASSES = {
     'home': set('''
         AppCatalog AppLaunchEntries AppListOrder AppMetadataReader AppSearchIndex CloneApplications
         CloneUserPolicy DesktopGestureSettings EntryPresentation EntryRoute HomeAppAssets HomeLayout HomePresentation HomeScreen
-        HomeWorkspacePreview MainActivity PackageEvents QuickSettingsTilePolicy RecentEntry
-        WorkbenchTileService WorkspaceManager WorkspaceShortcuts
+        HomeWorkspacePreview MainActivity NotificationRoutes PackageEvents QuickSettingsTilePolicy RecentEntry
+        UrlSchemePanel WorkbenchNotificationListener WorkbenchTileService WorkbenchUriActivity WorkbenchUriDispatch WorkbenchUriPolicy
+        WorkspaceManager WorkspaceShortcuts
     '''.split()),
     'activation': set('''
         Activation ActivationHost BridgeAccess BridgeProvider BridgeSource BridgeState
@@ -42,18 +43,16 @@ ROOT_CLASSES = {
     '''.split()),
     'update': {'SoftwareUpdateActivity'},
     'stage': set('''
-        EdgeBackGesture GestureWindowCallback HostTouchLayer InputFocusGate LiveDisplayMirror LiveMirrorPolicy MultitouchGesture
-        PowerOverlayView RailActivityPolicy RailLazyLoadPolicy SceneDiagnosticsQueue
-        ScreenOffPolicy ScreenOnPolicy StageActivity
+        EdgeBackGesture GestureEntry GestureWindowCallback HostTouchLayer InputFocusGate LiveDisplayMirror LiveMirrorPolicy MultitouchGesture
+        OpenCanvasModeController PlayerBrightness PowerOverlayView RailActivityPolicy RailLazyLoadPolicy SceneDiagnosticsQueue ScreenOffPolicy ScreenOnPolicy StageActivity
         StageBackGesture StageKeyboard StageReclaimPolicy StageReenterPolicy StageRefreshRatePolicy
         StageRotationController StageTouchGestures WindowLoadQueue
     '''.split()),
     'service': set('''
-        ActivityProbePolicy AppCapabilityProfiler AppCapabilitySignals AppLockPolicy
-        CornerEntryPolicy CornerWindowGuard CrossAppLaunchPolicy DesktopGesture DesktopGestureMonitor
-        CloneDirectLaunch DesktopTouchPanel EmptyDisplayRecovery InputPolicy LiveActivityLayout LiveCanvasArea
+        ActivityProbePolicy AppCapabilityProfiler AppCapabilitySignals AppLockPolicy CloneDirectLaunch CornerEntryPolicy CornerWindowGuard
+        CrossAppLaunchPolicy DesktopGesture DesktopGestureMonitor DesktopTouchPanel EmptyDisplayRecovery InputPolicy LiveActivityLayout LiveBrightness LiveCanvasArea
         LiveCanvasPolicy LiveCanvasSync LiveDisplay LiveFocusPolicy LiveInputCompatibility
-        LiveInputSync LiveKeyCoordinator LiveLaunchPolicy LiveBrightness PlayerBrightness LivePower LiveSecureWindowWatcher
+        LiveInputSync LiveKeyCoordinator LiveLaunchPolicy LivePower LiveSecureWindowWatcher
         LiveStageCleanup LiveTaskCompat LiveTaskHandoff LiveTaskOrientationWatcher
         LiveTaskTermination LiveTaskTransaction LiveTaskVisibility LiveTouchQueue LiveTouchTracker
         LiveWindowActivity LiveWindowEngine MemorySampler PlatformCapabilities PowerMonitorPolicy
@@ -62,25 +61,25 @@ ROOT_CLASSES = {
         TaskTransactionBridge WindowCompat WorkbenchService
     '''.split()),
     'layout': set('''
-        AppOrientationPolicy AppPanelGeometry CanvasBudget CanvasCommitQueue CanvasMotionMapper
-        CanvasSize CardSession DockModel FreeformGestureExclusion ImeCanvasCompat InstancePolicy
-        LayoutEngine PaneLayout ParallelLayout ParallelSession ParallelDividerPlan SplitResizeMaskPolicy
-        PortraitCompatibility RailLayout RailRadialMenuLayout RotationHysteresisPolicy StageCardPose
-        StageFullscreenMotion StageGeometry StageLayout StageMotion StagePresentation StageSlots
-        ViewportPlanner WindowCanvasPolicy
+        AppOrientationPolicy AppPanelGeometry AppPickerLayout CanvasBudget CanvasCommitQueue CanvasMotionMapper
+        CanvasSize CardSession DesktopSession DividerActionSpec WorkspaceModeSpec DockModel FreeformGestureExclusion ImeCanvasCompat InstancePolicy
+        LayoutEngine OpenCanvasLayout OpenCanvasPair OpenCanvasPeekGesture OpenCanvasPinchGesture OpenCanvasSession PaneLayout ParallelLayout ParallelDividerPlan ParallelSession
+        PortraitCompatibility RailLayout RailRadialMenuLayout RotationHysteresisPolicy StageCardPose StageChromePolicy
+        StageFullscreenMotion StageGeometry StageLayout StageMotion StagePresentation StageSettingsSpec StageSlots
+        ViewportPlanner WindowActionSpec WindowCanvasPolicy
     '''.split()),
     'ui': set('''
-        AppPanel ApplicationSetEditor DockAutoHide DockCatalog DockDragOverlay DockFolderEditor
-        DockMenuPresentation DockPopover DockPreferencesPanel HostImeLayer HostModalSurface
-        ImeCompatBanner InsetBackdropHost MemorySamplingPolicy ParallelControlsPresentation
-        ParallelDividers ParallelDividerMenu ParallelDockGesture ParallelDockHandle ParallelDropFeedback
+        AppPanel ApplicationSetEditor DesktopModeController DesktopTaskbar DividerActionMenu DockAutoHide DockCatalog DockDragOverlay DockFolderEditor
+        DockMenuPresentation DockPopover DockPreferencesPanel FloatingHubEditor HostImeLayer HostModalSurface
+        ImeCompatBanner InsetBackdropHost MemorySamplingPolicy NotificationSettingsPanel ParallelControlsPresentation
+        OpenCanvasLayoutPicker OpenCanvasOverlay OpenCanvasResizePreview
+        ParallelDividerMenu ParallelDividers ParallelDockGesture ParallelDockHandle TiledDockHandle ParallelDropFeedback HyperQuickNavOverlay
         ParallelEdgeDrop ParallelEdgeGesture ParallelLayoutPicker ParallelSlotPicker ParallelWindowControls
         PickerBackdrop PortraitLayoutHint PreviewCopy RailAppBadge RailFramePreview RailGesture RailRadialMenu
-        SecureWindowBanner ShortcutsPanel SplitCardPanel SplitDivider SplitResizeOverlay SplitWindowMenu StageControls
-        StageDock StageLoadingView StageMenu StageMenuCustomization StageMenuCustomizerPanel
-        StageMenuPresentation StageMorePanel StageScene
-        TopRailHandle TransitionScale WallpaperBackdrop WindowArrangementPanel WindowArrangementPreview WindowChrome
-        WorkbenchDialog WorkbenchIcon WorkbenchUi WorkspaceBackground WorkspaceLabels
+        SecureWindowBanner ShortcutsPanel SplitCardPanel SplitDivider SplitWindowMenu StageControls
+        StageDock StageLoadingView StageMenu StageMenuCustomization StageMenuCustomizerPanel StageMenuPresentation StageMorePanel StageScene
+        TopRailHandle TransitionScale WallpaperBackdrop WindowActionMenu WindowArrangementPanel WindowArrangementPreview WindowChrome WindowHandleRenderer
+        WorkbenchDialog WorkbenchFloatingHub WorkbenchIcon WorkbenchUi WorkspaceBackground WorkspaceLabels
         WorkspaceStylePanel
     '''.split()),
 }

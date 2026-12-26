@@ -1,0 +1,20 @@
+plugins { id 'com.android.application' }
+
+// Independent packages let the regression inspect each Android task and its actual input stream.
+android {
+    namespace 'cn.paperfly.workbench.reader'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'cn.paperfly.workbench.reader'
+        minSdk 29
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    flavorDimensions += 'page'
+    productFlavors {
+        pageA { dimension 'page'; applicationIdSuffix '.a'; resValue 'string', 'app_name', '对照 A' }
+        pageB { dimension 'page'; applicationIdSuffix '.b'; resValue 'string', 'app_name', '对照 B' }
+        pageC { dimension 'page'; applicationIdSuffix '.c'; resValue 'string', 'app_name', '对照 C' }
+    }
+}

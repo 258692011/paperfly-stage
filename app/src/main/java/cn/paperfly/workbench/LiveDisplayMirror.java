@@ -1,6 +1,7 @@
 package cn.paperfly.workbench;
 
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.os.Build;
@@ -9,6 +10,7 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 
 /**
@@ -17,6 +19,7 @@ import android.widget.FrameLayout;
  * VirtualDisplay consumer and seamless fallback during window motion, drags, and 3D rail pose.
  */
 final class LiveDisplayMirror {
+    private static final long HANDOFF_TIMEOUT_MS = 350;
     interface Fetcher {
         void fetch(int displayId, float localCornerRadiusPx, int generation);
     }
@@ -30,6 +33,10 @@ final class LiveDisplayMirror {
     private int cropWidth;
     private int cropHeight;
     private boolean active;
+    private boolean screenshotFrame;
+    private Runnable handoff;
+    private Runnable handoffSubmitted;
+    private ViewTreeObserver handoffObserver;
     private boolean hostSurfaceReady;
     private boolean attachedToHost;
     private int appliedCropWidth;
@@ -42,7 +49,17 @@ final class LiveDisplayMirror {
 
     LiveDisplayMirror(Context context, FrameLayout host) {
         this.host = host;
-        this.surfaceView = new SurfaceView(context);
+        this.surfaceView = new SurfaceView(context) {
+            @Override public void draw(Canvas canvas) {
+                // This bufferless child only punches a hole for the mirror below the host.
+                // Stop clearing that region before removing the layer behind it.
+                if (handoff == null && !screenshotFrame) super.draw(canvas);
+            }
+
+            @Override protected void dispatchDraw(Canvas canvas) {
+                if (handoff == null && !screenshotFrame) super.dispatchDraw(canvas);
+            }
+        };
         // Keep the transparent region in the host draw instead of announcing a fully
         // transparent rectangle to the compositor before the mirror is attached.
         this.surfaceView.setWillNotDraw(false);
@@ -72,9 +89,9 @@ final class LiveDisplayMirror {
             @Override public void surfaceDestroyed(SurfaceHolder holder) {
                 hostSurfaceReady = false;
                 attachedToHost = false;
-                // SurfaceView removes its own SurfaceControl with the next host draw.
-                // Keep the mirror parented until then: a separate hide/reparent here
-                // would expose the old transparent hole before TextureView draws.
+                if (handoff != null) deactivate();
+                // Let the parent SurfaceView retire its mirror with the host draw.
+                // Hiding it separately exposes the hole before TextureView has drawn.
                 appliedCropWidth = 0;
                 appliedCropHeight = 0;
             }
@@ -86,6 +103,14 @@ final class LiveDisplayMirror {
 
     boolean isActive() {
         return active && attachedToHost;
+    }
+
+    // PixelCopy reads only the Presentation's buffer. Leave the underlying mirror attached
+    // and let the live TextureView fill its hole until that buffer has been copied.
+    void setScreenshotFrame(boolean enabled) {
+        if (screenshotFrame == enabled) return;
+        screenshotFrame = enabled;
+        surfaceView.invalidate();
     }
 
     boolean isAttachedTo(int displayId, int width, int height) {
@@ -181,6 +206,7 @@ final class LiveDisplayMirror {
     }
 
     void deactivate() {
+        cancelHandoff();
         if (!active && surfaceView.getVisibility() == View.GONE) return;
         active = false;
         if (surfaceView.getVisibility() != View.GONE) {
@@ -188,7 +214,42 @@ final class LiveDisplayMirror {
         }
     }
 
+    void handOffToTexture() {
+        if (handoff != null) return;
+        if (!isActive() || !surfaceView.isShown() || !surfaceView.isHardwareAccelerated()) {
+            deactivate();
+            return;
+        }
+        active = false;
+        handoff = new Runnable() {
+            @Override public void run() {
+                if (handoff == this) deactivate();
+            }
+        };
+        // Frame commit means submitted, not yet presented. Keep the mirror behind
+        // the TextureView until the next pulse, including on a GPU-bound first drag.
+        Runnable finish = handoff;
+        handoffSubmitted = () -> {
+            if (handoff == finish) surfaceView.postOnAnimation(finish);
+        };
+        handoffObserver = surfaceView.getViewTreeObserver();
+        handoffObserver.registerFrameCommitCallback(handoffSubmitted);
+        // Drawing may stop before the host commits another frame.
+        surfaceView.postDelayed(handoff, HANDOFF_TIMEOUT_MS);
+        surfaceView.invalidate();
+    }
+
+    private void cancelHandoff() {
+        if (handoff == null) return;
+        surfaceView.removeCallbacks(handoff);
+        if (handoffObserver.isAlive()) handoffObserver.unregisterFrameCommitCallback(handoffSubmitted);
+        handoffSubmitted = null;
+        handoffObserver = null;
+        handoff = null;
+    }
+
     void releaseControl() {
+        cancelHandoff();
         requestGeneration++;
         inFlightGeneration = -1;
         inFlightDisplayId = -1;
@@ -220,6 +281,10 @@ final class LiveDisplayMirror {
         if (mirrorControl == null || !mirrorControl.isValid()) {
             deactivate();
             return;
+        }
+        if (handoff != null) {
+            cancelHandoff();
+            surfaceView.invalidate();
         }
         active = true;
         if (surfaceView.getVisibility() != View.VISIBLE) {

@@ -58,6 +58,16 @@ public class LiveTaskCompatTest {
         assertEquals(-1, manager.requestedFocus);
     }
 
+    @Test public void phoneSearchTargetsTheVerifiedHostEvenWhenItIsAlreadyResumed() throws Exception {
+        ModernManager manager = new ModernManager();
+        LiveTaskCompat compat = new LiveTaskCompat(manager, 36);
+        compat.focusDisplay(0, -1, 12);
+        assertEquals(-1, manager.requestedRoot);
+        compat.focusDisplay(0, 19, 12);
+        assertEquals(19, manager.requestedRoot);
+        assertEquals(-1, manager.requestedDisplay);
+    }
+
     @Test public void usesModernRootTaskAndDisplayFocusMethods() throws Exception {
         ModernManager manager = new ModernManager();
         LiveTaskCompat compat = new LiveTaskCompat(manager, 34);
@@ -207,6 +217,8 @@ public class LiveTaskCompatTest {
         }
         public RootTaskInfo getFocusedRootTaskInfo() { return root; }
         public void moveRootTaskToDisplay(int taskId, int displayId) { moved = taskId; destination = displayId; }
+        int requestedRoot = -1;
+        public void setFocusedRootTask(int id) { requestedRoot = id; }
         public void focusTopTask(int displayId) { requestedDisplay = displayId; }
     }
 
@@ -226,5 +238,23 @@ public class LiveTaskCompatTest {
     public static class FakeWindowConfiguration {
         public int getActivityType() { return 1; }
         public int getWindowingMode() { return 1; }
+    }
+
+    @Test public void refocusesOnlyTheSameVisibleRootOnTheOwnedVirtualDisplay() throws Exception {
+        ModernManager manager = new ModernManager();
+        LiveTaskCompat tasks = new LiveTaskCompat(manager, 36);
+        LiveTaskCompat.Root resumed = tasks.focusedRoot();
+        LiveTaskCompat.Root visible = tasks.rootsOnDisplay(5).get(0);
+        assertFalse(tasks.refocusResumedWindow(0, 12, resumed, visible));
+        assertFalse(tasks.refocusResumedWindow(5, 10, resumed, visible));
+        assertFalse(tasks.refocusResumedWindow(5, 12, resumed, null));
+        LiveTaskCompat.Root reusedId = new LiveTaskCompat(new ModernManager(), 36).focusedRoot();
+        assertFalse(tasks.refocusResumedWindow(5, 12, resumed, reusedId));
+        manager.root.visible = false;
+        assertFalse(tasks.refocusResumedWindow(5, 12, resumed, tasks.rootsOnDisplay(5).get(0)));
+        assertEquals(-1, manager.requestedRoot);
+        assertTrue(tasks.refocusResumedWindow(5, 12, resumed, visible));
+        assertEquals(19, manager.requestedRoot);
+        assertEquals(-1, manager.requestedDisplay);
     }
 }

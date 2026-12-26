@@ -4,15 +4,15 @@
 
 <p><a href="README.md">简体中文</a> &nbsp;·&nbsp; <strong>English</strong></p>
 
-**A live multi-app workspace built for Android tablets and phones**
+**A multi-app workspace for Android phones, tablets and external displays**
 
-Keep your active apps live in a side or top card rail so you can see them at a glance. Tap to swap the primary window seamlessly, drag into the main stage to split-screen, and launch your favorite app combinations in one tap.
+Pin a lecture above your notes, drag a passage from the browser into a document, or arrange windows on an external display.
 
 <p>
   <a href="https://github.com/businiaoyo/paperfly-stage/releases/latest">
     <img src="https://img.shields.io/github/v/release/businiaoyo/paperfly-stage?style=flat-square&label=Latest%20Release&color=1b2029" alt="Latest Release" />
   </a>
-  <img src="https://img.shields.io/badge/Android-11%2B-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android 11+" />
+  <img src="https://img.shields.io/badge/Android-10%2B-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android 10+" />
   <img src="https://img.shields.io/badge/No_Root-Wireless_ADB_%2F_Shizuku-4b5563?style=flat-square" alt="No Root Required" />
   <a href="https://github.com/businiaoyo/paperfly-stage/releases/latest">
     <img src="https://img.shields.io/github/downloads/businiaoyo/paperfly-stage/total?style=flat-square&label=Downloads&color=2563eb" alt="Total Downloads" />
@@ -38,26 +38,40 @@ Keep your active apps live in a side or top card rail so you can see them at a g
 
 <img src="docs/screens/default.webp" alt="PaperFly Stage default interface" width="92%" />
 
-<sub>Captured on Xiaomi Pad 7S Pro · Live card rail on the left, full-size primary app on the right, and a bottom Dock for quick switching and adding apps</sub>
+<sub>1.x layout example on Xiaomi Pad 7S Pro · Live card rail on the left, full-size primary app on the right, and a bottom Dock for quick switching and adding apps</sub>
 
 </div>
 
 <br />
 
-## Why PaperFly Stage
+## Upgrading to 2.0.3
 
-| Feature | Experience |
+**Keep 1.x installed.** Download the APK from [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest), choose **Update** and reactivate when prompted. Your saved app sets and settings migrate on first launch. Future updates will follow the 2.x series.
+
+> [!WARNING]
+> This major update may crash or have display, input or activation issues on some devices. Save your work first. If you rely on the app for work or school, consider waiting. Version 1.x cannot read the upgraded settings. Data from the earlier standalone preview (package ending in `.v2`) stays separate.
+
+## What’s new in 2.0
+
+Open the workspace menu and select **切换模式** to switch layouts. The Chinese labels below match the app.
+
+| Mode | Try it |
 | --- | --- |
-| **Live Cards, Seamless Switching** | Side and top rail cards render live app surfaces. Tap to smoothly promote any card to the main stage while the previous app moves back to the rail with its state intact—no restarts, no reloads. |
-| **Built for Tablets & Phones** | Uses an immersive perspective side rail on tablets and landscape screens, and automatically switches to a **top horizontal card rail** in phone portrait mode with a full-width 1:1 main app for effortless one-handed use. |
-| **Flexible Split-Screen & Viewport Adaptation** | Drag a rail card straight into the stage to split-screen, or switch to freeform windows and **12 multitasking layouts**. Portrait-locked apps center cleanly in landscape as borderless rounded windows with 4 aspect ratios and 3 text-scale presets. |
-| **High Refresh Rate & Cross-App Handoff** | On Android 14+, virtual displays match the physical screen's peak refresh rate (tested at 144 / 240 Hz). When an app opens another app already in the stage, the target card automatically takes focus on the main stage. |
-| **App Sets & Independent Cloned Apps** | Save multi-app workflows as App Sets and pin them as home screen shortcuts for one-tap launch. Cloned/dual apps are recognized independently and can run side by side with their original counterparts and persist across restarts. |
-| **No-Root Activation & In-App Updates** | Activate via on-device Wireless ADB, USB, or Shizuku with no root required. Starting with V1.1.0, check, download, and verify official GitHub releases directly inside the app. |
+| 台前调度 · Stage | Tap a card to bring it forward. Drag it into the main area to split the view. |
+| 多任务平铺 · Tiles | Use two to four apps side by side and drag the dividers to resize them. |
+| 连排分屏 · Ribbon | Scroll through a row of windows. Landscape mode also supports a vertical stack. |
+| 全景屏 · Panorama | Arrange three apps across a larger workspace and bring the one you need into view. |
+| PC 多窗口 · Desktop | Resize windows, pin an app to the taskbar, or keep a reference window on top. |
+| 无限屏 · Infinite canvas | Choose **拼装** to keep just the useful area of a window. **还原窗** restores the full view. |
+| 怀旧服 · Classic | Choose **钉视频** to keep a video above the app you are using. |
 
----
+**Drag and drop.** Press and hold supported text or images, then drag to another app. Use the shelf to collect items temporarily. It clears when you exit the workspace.
 
-## Tablet Workspace: Keep Focus on What Matters
+**External displays.** Choose **扩展大屏** on compatible devices. Your phone or tablet can serve as a trackpad and keyboard. Available resolutions and refresh rates depend on the hardware.
+
+The screenshots below illustrate layouts from 1.x. Some controls have moved in 2.0.
+
+## Tablet workspace
 
 The default rail lets you monitor background apps at a glance. When writing, reading, or watching videos in landscape, shrink the rail to **Compact** or **Icons-Only** to give the primary app more room.
 
@@ -137,7 +151,7 @@ On narrow screens such as phones in portrait orientation, PaperFly Stage automat
 
 ## Multitasking Layouts
 
-Tap the multitasking icon in the top-left corner to enter tiled multitasking and interact with every window on screen directly. Use the layout button on the right side of the Dock to switch between **12 grid layouts** spanning 2, 3, or 4 windows in a single tap.
+Choose **切换模式 → 多任务平铺** in the workspace menu. Use the layout button on the right side of the Dock to switch between **12 grid layouts** spanning 2, 3, or 4 windows in a single tap.
 
 <table>
   <tr>
@@ -185,38 +199,21 @@ Save apps you frequently use together (for example, Video + Notes + Chat) as an 
 
 ## Get Started in 3 Steps
 
-> [!NOTE]
-> Requires **Android 11 or higher**. Wireless and USB activation require **no root**, and pairing/connection traffic stays strictly on the device's loopback interface (`127.0.0.1`).
+1. Install the latest `OpenWorkbench-*-public-debug.apk` from [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest).
+2. On **Android 11 or later**, start wireless pairing in the app, open **Developer options → Wireless debugging → Pair device with pairing code**, and enter the six-digit code in the pairing notification. On **Android 10**, use USB or Shizuku.
+3. Once connected, add an app or open a saved app set. Reactivate after an update or device reboot if prompted.
 
-1. **Install the app**: Download the latest `OpenWorkbench-*-public-debug.apk` from [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) and install it.
-2. **Pair via on-device Wireless ADB**: Open PaperFly Stage → **Wireless Activation** → enable **Wireless debugging** in Android Developer Options and choose **Pair device with pairing code** → pull down the notification shade and enter the 6-digit code in the activation notification (if notifications are unavailable, use split-screen and enter the port and code manually under **Advanced Options**).
-3. **Enter the Stage**: Return to the app to confirm the service is connected, then start adding apps. After a device reboot or app update, reconnect in one tap using your saved pairing identity.
+**Other activation options** include [macOS USB](scripts/activate-usb.command) and [Windows USB](scripts/activate-usb.bat) with [PowerShell](scripts/activate-usb.ps1). Install ADB first and keep both Windows files together. Primary users can also use Shizuku 13+ started through ADB. Root activation requires Android 14 or later and an existing root manager.
 
-> [!IMPORTANT]
-> - **Xiaomi / Redmi / MIUI & HyperOS users**: Enable both **USB debugging** and **USB debugging (Security settings)** in Developer Options; otherwise apps will render on screen but cannot receive touch or back input.
-> - **Honor / Huawei users**: Enable **Allow ADB debugging in charging only mode** so the debugging service stays active after unplugging USB.
-
-<details>
-<summary><strong>Other Activation Methods & Advanced Options</strong> (USB Script / Shizuku / Root)</summary>
-
-- **USB Activation via Computer**: Connect your device to a computer and run the [macOS USB activation script](scripts/activate-usb.command).
-- **Shizuku Activation**: Primary users with Shizuku 13+ installed and running can authorize and activate directly from the activation page.
-- **Root Activation**: Rooted primary users on Android 14+ can launch the service directly via their existing root manager (Magisk / KernelSU / APatch).
-- **Auto-Import Background Apps**: An empty workspace opens the app picker by default. To automatically import recent background apps instead, enable **Auto-add background apps** in **Home → Help & Settings**.
-
-</details>
-
----
+On Xiaomi and Redmi devices, check **USB debugging (Security settings)** if the app displays a window but touch input fails. On Honor or Huawei devices, check **Allow ADB debugging in charging only mode**.
 
 ## Compatibility & Updates
 
-- **Tested Devices**: Core workflows have been validated on Honor tablets, Xiaomi Pad 7 / 8 series, REDMI phones, OPPO / OnePlus devices, and Lenovo Xiaoxin Pad Pro GT.
-- **OEM & App Differences**: Vendor ROMs and individual apps may vary in soft-keyboard, rotation, and window-size behavior (for example, WeChat fullscreen on certain Honor devices preserves its native aspect ratio with letterboxing). See each GitHub Release's notes for per-version test coverage and known boundaries.
-- **In-App Updates**: On V1.1.0 and later, go to **Home → Help & Settings → Software Update** to check, download, and verify official GitHub releases. Updating in place preserves your workspace configuration and saved App Sets.
-
----
+App behavior varies by device, Android version and app. Some protected video and secure screens may remain blank. On supported builds, use **帮助与设置 → 软件更新** to check for updates. [Report a problem](https://github.com/businiaoyo/paperfly-stage/issues/new/choose) with your device, system version, workspace mode and steps to reproduce.
 
 ## Building from Source & Project Structure
+
+Stable releases are tagged on `main`. Use `dev` for ongoing development. See the [architecture](docs/architecture.md) and [contributor guide](AGENTS.md).
 
 Ensure **JDK 17** and **Android SDK Platform 34** are installed with `ANDROID_HOME` set, then run from the repository root:
 

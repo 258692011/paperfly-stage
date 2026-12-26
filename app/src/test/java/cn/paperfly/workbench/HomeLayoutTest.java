@@ -11,7 +11,7 @@ public final class HomeLayoutTest {
         assertEquals(HomeLayout.SizeClass.COMPACT, layout.sizeClass);
         assertEquals(1080, layout.panelWidthPx);
         assertEquals(16, layout.horizontalPaddingDp);
-        assertFalse(layout.showTagline);
+        assertTrue(layout.showTagline);
         assertFalse(layout.showWorkspacePreview);
         assertTrue(layout.heroActionsVertical);
         assertFalse(layout.sectionHeadingStacked);
@@ -29,6 +29,7 @@ public final class HomeLayoutTest {
         HomeLayout layout = HomeLayout.measure(1050, 2340, 3.0f);
         assertEquals(HomeLayout.SizeClass.COMPACT, layout.sizeClass);
         assertEquals(16, layout.horizontalPaddingDp);
+        assertTrue(layout.showTagline);
         // Hero inner tray: 350 - 32 - 36 - 30 = 252dp -> 5 total slots (4 icons + "+N" when >5 apps)
         assertEquals(5, layout.heroIconSlots);
         assertEquals(4, HomeLayout.visibleIcons(7, layout.heroIconSlots));
@@ -93,7 +94,7 @@ public final class HomeLayoutTest {
         // 2400x1080 @ 2.75x (~872.7dp x 392.7dp)
         HomeLayout layout = HomeLayout.measure(2400, 1080, 2.75f);
         assertEquals(HomeLayout.SizeClass.EXPANDED, layout.sizeClass);
-        assertFalse(layout.showTagline);
+        assertTrue(layout.showTagline);
         assertTrue(layout.showWorkspacePreview);
         assertEquals(174, layout.previewHeightDp);
         assertFalse(layout.heroActionsVertical);
@@ -158,15 +159,37 @@ public final class HomeLayoutTest {
     }
 
     @Test
+    public void taglineYieldsToTheTitleAndActionsWhenSpaceIsTight() {
+        assertFalse(HomeLayout.measure(320, 720, 1f).showTagline);
+        assertTrue(HomeLayout.measure(360, 800, 1f).showTagline);
+        assertFalse(HomeLayout.measure(360, 800, 1f, 1.7f).showTagline);
+        assertTrue(HomeLayout.measure(720, 1024, 1f, 1.7f).showTagline);
+    }
+
+    @Test
     public void narrowHeaderPrioritizesTheTitleOverTheMarkAtLargeFontSizes() {
         HomeLayout phone = HomeLayout.measure(1080, 2400, 3f, 1f);
         HomeLayout large = HomeLayout.measure(1080, 2400, 3f, 1.7f);
         HomeLayout veryNarrow = HomeLayout.measure(960, 2160, 3f, 2f);
         assertEquals(34, phone.brandIconDp);
         assertEquals(0, large.brandIconDp);
-        assertEquals(phone.brandTitleSp, large.brandTitleSp);
+        assertFalse(large.stackHeaderStatus);
+        assertTrue(large.brandTitleSp <= phone.brandTitleSp);
         assertEquals(0, veryNarrow.brandIconDp);
+        assertTrue(veryNarrow.stackHeaderStatus);
+        assertFalse(veryNarrow.showTagline);
         assertTrue(veryNarrow.brandTitleSp >= 14 && veryNarrow.brandTitleSp < large.brandTitleSp);
         assertNotEquals(phone, large);
+    }
+
+    @Test
+    public void statusMovesBelowTheTitleOnlyWhenTheMinimumTitleSizeCannotFit() {
+        HomeLayout inline = HomeLayout.measure(350, 800, 1f, 1.9f);
+        HomeLayout stacked = HomeLayout.measure(350, 800, 1f, 2f);
+        assertEquals(14, inline.brandTitleSp);
+        assertEquals(14, stacked.brandTitleSp);
+        assertFalse(inline.stackHeaderStatus);
+        assertTrue(stacked.stackHeaderStatus);
+        assertNotEquals(inline, stacked);
     }
 }

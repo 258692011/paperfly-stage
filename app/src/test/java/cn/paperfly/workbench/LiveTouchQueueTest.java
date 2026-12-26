@@ -12,6 +12,31 @@ import java.util.List;
 import org.junit.Test;
 
 public final class LiveTouchQueueTest {
+    @Test public void linkedMovesAreBoundedButNeverCrossATransitionOrFocusChange() {
+        LiveTouchQueue queue = new LiveTouchQueue(1);
+        Object session = new Object();
+        LiveTouchQueue.LinkedTouch down = new LiveTouchQueue.LinkedTouch(7, 9, 15, false, 1, "down", session);
+        LiveTouchQueue.LinkedTouch first = new LiveTouchQueue.LinkedTouch(7, 9, 15, true, 1, "move", session);
+        LiveTouchQueue.LinkedTouch last = new LiveTouchQueue.LinkedTouch(7, 9, 15, true, 1, "next", session);
+        LiveTouchQueue.Item focus = LiveTouchQueue.Item.focus(9, session);
+        LiveTouchQueue.LinkedTouch up = new LiveTouchQueue.LinkedTouch(7, 9, 15, false, 1, "up", session);
+        queue.enqueue(down);
+        queue.enqueue(first);
+        assertSame(first, queue.enqueue(last));
+        queue.enqueue(up);
+        queue.enqueue(focus);
+        queue.enqueue(LiveTouchQueue.Item.touch(7, true, 1, "ordinary", session));
+        assertSame(down, queue.poll());
+        assertSame(last, queue.poll());
+        assertEquals(9, last.peerDisplayId);
+        assertEquals(15, last.touchSlop);
+        assertSame(session, last.token);
+        assertSame(up, queue.poll());
+        assertSame(focus, queue.poll());
+        assertEquals("ordinary", queue.poll().payload);
+        assertNull(queue.poll());
+    }
+
     @Test public void preservesFifoOrderForFocusKeysAndNonMoveTouches() {
         LiveTouchQueue queue = new LiveTouchQueue(2);
         List<String> executed = new ArrayList<>();
@@ -252,6 +277,51 @@ public final class LiveTouchQueueTest {
                         first.pointerCount, i, token));
             }
             assertFalse(first.superseded());
+        }
+    }
+
+    @Test(timeout = 3000) public void nextInputEndsIdleWaitWithoutReordering() throws Exception {
+        LiveTouchQueue queue = new LiveTouchQueue();
+        Object session = new Object();
+        LiveTouchQueue.Item key = LiveTouchQueue.Item.key(7, "key", session);
+        LiveTouchQueue.Item focus = LiveTouchQueue.Item.focus(9, session);
+        Thread consumer = new Thread(() -> queue.yieldIfIdle(10000));
+        consumer.start();
+        try {
+            while (consumer.getState() != Thread.State.TIMED_WAITING) {
+                assertTrue(consumer.isAlive());
+                Thread.sleep(1);
+            }
+            queue.enqueue(key);
+            consumer.join();
+            queue.enqueue(focus);
+            queue.yieldIfIdle(10000);
+            assertSame(key, queue.take());
+            assertSame(focus, queue.take());
+        } finally {
+            consumer.interrupt();
+        }
+    }
+
+    @Test(timeout = 3000) public void anotherDownOrFocusWakesTapWaitAndStaysQueued() throws Exception {
+        LiveTouchQueue queue = new LiveTouchQueue();
+        Object session = new Object();
+        for (LiveTouchQueue.Item next : new LiveTouchQueue.Item[]{
+                LiveTouchQueue.Item.touch(4, false, 1, "down", session),
+                LiveTouchQueue.Item.focus(5, session)}) {
+            Thread consumer = new Thread(() -> queue.yieldIfIdle(10000));
+            consumer.start();
+            try {
+                while (consumer.getState() != Thread.State.TIMED_WAITING) {
+                    assertTrue(consumer.isAlive());
+                    Thread.sleep(1);
+                }
+                queue.enqueue(next);
+                consumer.join();
+                assertSame(next, queue.take());
+            } finally {
+                consumer.interrupt();
+            }
         }
     }
 }

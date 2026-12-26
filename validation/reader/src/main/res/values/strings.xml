@@ -1,0 +1,5 @@
+<resources>
+    <string name="row">%1$s     ·     %2$d</string>
+    <string name="status">%1$s    滚动 %2$d    点击 %3$d</string>
+    <string name="input_hint">输入数字</string>
+</resources>

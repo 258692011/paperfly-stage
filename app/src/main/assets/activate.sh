@@ -15,7 +15,7 @@ find_apk() {
 APK=$(pm path cn.paperfly.workbench | find_apk)
 [ -n "$APK" ] || APK=$(pm path --user 0 cn.paperfly.workbench | find_apk)
 [ -n "$APK" ] || APK=$(cmd package path cn.paperfly.workbench | find_apk)
-[ -n "$APK" ] || { echo 'OpenWorkbench is not installed'; exit 42; }
+[ -n "$APK" ] || { echo 'OpenWorkbench 2.0 is not installed'; exit 42; }
 [ -x /system/bin/app_process ] || command -v app_process >/dev/null 2>&1 || { echo 'app_process is unavailable'; exit 43; }
 PID_FILE=/data/local/tmp/paperfly-workbench-server.pid
 if [ -f "$PID_FILE" ]; then
@@ -28,4 +28,4 @@ fi
 CLASSPATH="$APK" nohup app_process /system/bin cn.paperfly.workbench.StandaloneServer \
   > /data/local/tmp/paperfly-workbench-server.log 2>&1 < /dev/null &
 echo $! > "$PID_FILE"
-echo 'OpenWorkbench helper started. Open the app to check activation.'
+echo 'OpenWorkbench 2.0 helper started. Open the app to check activation.'

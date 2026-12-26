@@ -62,6 +62,26 @@ public class LiveTouchTrackerTest {
         assertNull(tracker.snapshotCancel(315));
     }
 
+    @Test public void peerCancelRequiresTheSameSingleFingerStream() {
+        LiveTouchTracker tracker = new LiveTouchTracker();
+        tracker.recordInjected(8, LiveTouchTracker.ACTION_DOWN,
+                event(0, 123, 4098, new int[]{0}, new float[]{14}, new float[]{60}));
+        assertTrue(tracker.ownsSingleTouch(8, 123));
+        assertFalse(tracker.ownsSingleTouch(8, 122));
+        assertFalse(tracker.ownsSingleTouch(9, 123));
+        tracker.recordInjected(8, LiveTouchTracker.ACTION_POINTER_DOWN,
+                event(1, 123, 4098, new int[]{0, 1}, new float[]{14, 28}, new float[]{60, 80}));
+        assertFalse(tracker.ownsSingleTouch(8, 123));
+        tracker.recordInjected(8, LiveTouchTracker.ACTION_POINTER_UP,
+                event(0, 123, 4098, new int[]{0, 1}, new float[]{14, 28}, new float[]{60, 80}));
+        assertFalse(tracker.ownsSingleTouch(8, 123));
+        tracker.recordInjected(8, LiveTouchTracker.ACTION_CANCEL, null);
+        assertFalse(tracker.ownsSingleTouch(8, 123));
+        tracker.recordInjected(8, LiveTouchTracker.ACTION_DOWN,
+                event(0, 456, 4098, new int[]{0}, new float[]{14}, new float[]{60}, StylusInputPolicy.TOOL_TYPE_STYLUS));
+        assertFalse(tracker.ownsSingleTouch(8, 456));
+    }
+
     @Test
     public void multiPointerLeavesRemainingPointerForExactCancel() {
         LiveTouchTracker tracker = new LiveTouchTracker();

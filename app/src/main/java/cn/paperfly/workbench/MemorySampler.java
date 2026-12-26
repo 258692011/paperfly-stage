@@ -14,7 +14,7 @@ import java.util.TreeSet;
 
 /** Read-only, shell-side PSS sample. Shared PIDs are counted once, never once per window. */
 final class MemorySampler {
-    static final String HOST = "cn.paperfly.workbench";
+    static final String HOST = BuildConfig.APPLICATION_ID;
     static final String HELPER = "@helper";
 
     static Bundle sample(Context context, Set<String> apps) {

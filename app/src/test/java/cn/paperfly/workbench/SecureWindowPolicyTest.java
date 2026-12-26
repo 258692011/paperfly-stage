@@ -104,4 +104,108 @@ public final class SecureWindowPolicyTest {
         tracker.observe(SecureWindowPolicy.KIND_APP_WINDOW, "com.dragon.read/.VerifyCodeActivity");
         assertTrue(tracker.shouldShow());
     }
+
+    @Test public void dumpSecurityCheckDetectsProtectedClearAndFailsClosedWhenUnavailable() {
+        String clearDump =
+                "  Window #0 Window{111 u0 com.tencent.mm/.ui.LauncherUI}:\n"
+                        + "    mDisplayId=7 mHasSurface=true isVisible=true mViewVisibility=0x0\n"
+                        + "    mAttrs={(0,0)(fillxfill) fl=#81810100}\n";
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.VERIFIED_CLEAR,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(clearDump, 7));
+        // Wrong displayId -> fails closed (UNAVAILABLE)
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(clearDump, 8));
+        // Display 7 must not match Display 70
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(clearDump.replace("mDisplayId=7", "mDisplayId=70"), 7));
+
+        // Explicit FLAG_SECURE string
+        String flagSecureDump =
+                "  Window #0 Window{222 u0 com.bank.app/.LoginActivity}:\n"
+                        + "    mDisplayId=7 mHasSurface=true isVisible=true\n"
+                        + "    mAttrs={(0,0)(fillxfill) fl=#81812100 FLAG_SECURE}\n";
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.PROTECTED,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(flagSecureDump, 7));
+
+        // Hex-only FLAG_SECURE bit (0x2000) without text label
+        String hexSecureDump =
+                "  Window #0 Window{333 u0 com.bank.app/.PayActivity}:\n"
+                        + "    mDisplayId=7 mHasSurface=true isVisible=true\n"
+                        + "    mAttrs={(0,0)(fillxfill) fl=#01002100}\n";
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.PROTECTED,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(hexSecureDump, 7));
+
+        // Missing or empty dump -> fail closed
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(null, 7));
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE,
+                SecureWindowPolicy.inspectWindowDumpForDisplay("", 7));
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(clearDump, 0));
+    }
+
+    @Test public void dumpSecurityCheckFailsClosedOnTruncationMissingFieldsAndHandlesMultilineSecureAndMultiWindow() {
+        String clearWin =
+                "  Window #0 Window{111 u0 com.example.app/.MainActivity}:\n"
+                        + "    mDisplayId=7 mHasSurface=true isVisible=true mViewVisibility=0x0\n"
+                        + "    mAttrs={(0,0)(fillxfill) fl=#81810100}\n";
+
+        // 1. Truncated dump flag or marker -> fail closed (UNAVAILABLE) even when earlier window looked clear
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(clearWin, 7, true));
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(clearWin + "\n[输出超过上限，已截断]", 7, false));
+
+        // 2. Missing mAttrs or unclosed mAttrs -> fail closed (UNAVAILABLE)
+        String missingAttrs =
+                "  Window #0 Window{112 u0 com.example.app/.MainActivity}:\n"
+                        + "    mDisplayId=7 mHasSurface=true isVisible=true\n";
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(missingAttrs, 7, false));
+
+        String unclosedAttrs =
+                "  Window #0 Window{113 u0 com.example.app/.MainActivity}:\n"
+                        + "    mDisplayId=7 mHasSurface=true isVisible=true\n"
+                        + "    mAttrs={(0,0)(fillxfill) fl=LAYOUT_IN_SCREEN\n";
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(unclosedAttrs, 7, false));
+
+        // 3. Missing explicit visibility fields -> fail closed (UNAVAILABLE)
+        String missingVisibility =
+                "  Window #0 Window{114 u0 com.example.app/.MainActivity}:\n"
+                        + "    mDisplayId=7\n"
+                        + "    mAttrs={(0,0)(fillxfill) fl=#81810100}\n";
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(missingVisibility, 7, false));
+
+        // 4. Multi-line symbolic SECURE inside mAttrs -> PROTECTED (and must not confuse INSECURE)
+        String multilineSecure =
+                "  Window #0 Window{115 u0 com.bank.app/.VerifyActivity}:\n"
+                        + "    mDisplayId=7 mHasSurface=true isVisible=true\n"
+                        + "    mAttrs={(0,0)(fillxfill)\n"
+                        + "      fl=LAYOUT_IN_SCREEN\n"
+                        + "      SECURE HARDWARE_ACCELERATED\n"
+                        + "    }\n";
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.PROTECTED,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(multilineSecure, 7, false));
+
+        String nonMatchingSubstring =
+                "  Window #0 Window{116 u0 com.example.app/.NormalActivity}:\n"
+                        + "    mDisplayId=7 mHasSurface=true isVisible=true\n"
+                        + "    mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION title=INSECURE_DEMO}\n";
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.VERIFIED_CLEAR,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(nonMatchingSubstring, 7, false));
+
+        // 5. Same display with multiple visible windows: one clear + one protected -> PROTECTED
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.PROTECTED,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(clearWin + multilineSecure, 7, false));
+
+        // 6. Same display with one clear + one incomplete visible window -> UNAVAILABLE
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.UNAVAILABLE,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(clearWin + missingAttrs, 7, false));
+
+        // 7. Truncated dump that already observed a protected window still reports PROTECTED
+        assertEquals(SecureWindowPolicy.DisplaySecurityState.PROTECTED,
+                SecureWindowPolicy.inspectWindowDumpForDisplay(multilineSecure, 7, true));
+    }
 }

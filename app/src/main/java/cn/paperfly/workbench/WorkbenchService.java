@@ -26,6 +26,7 @@ import java.util.regex.Pattern;
 
 /** Hosts real windows in the privileged helper process. */
 public class WorkbenchService extends IWorkbenchService.Stub {
+    static final String LIVE_SURFACE_REFRESH = "liveSurfaceRefresh";
     private static final int OUTPUT_LIMIT = 65536;
     private static final int COMMAND_TIMEOUT_SECONDS = 8;
     private static final String LIVE_ONLY = "当前连接仅支持实时窗口工作台。";
@@ -38,6 +39,8 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     private static final Pattern USER = Pattern.compile("\\buserId=(\\d+)\\b");
     private static final Pattern RECT = Pattern.compile(
             "\\bbounds=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]");
+    private final TrackpadGestureGuard trackpadGuard;
+    private final ExternalModeOverride monitorMode;
     private final Context gestureContext;
     private final Object gestureLock = new Object();
     private DesktopGestureMonitor gestures;
@@ -47,6 +50,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     private final RecentTaskAccess recentTasks;
     private final CloneApplications cloneApps;
     private final LiveTouchQueue inputQueue = new LiveTouchQueue();
+    private final LiveFocusPolicy.ImeHandoff imeHandoff = new LiveFocusPolicy.ImeHandoff();
     private final Thread inputWorker;
 
     private volatile IBinder session;
@@ -54,11 +58,14 @@ public class WorkbenchService extends IWorkbenchService.Stub {
 
     WorkbenchService(int ownerUid, Context serviceContext, boolean legacyWindows) {
         this.ownerUid = ownerUid;
+        monitorMode = new ExternalModeOverride(serviceContext);
         gestureContext = legacyWindows ? serviceContext : null;
+        trackpadGuard = gestureContext != null && ownerUid < 100000 && android.os.Process.myUid() == 2000
+                ? new TrackpadGestureGuard(gestureContext, this) : null;
         // Physical-window commands and recovery journals belong to the standalone ADB helper.
         stageEngine = legacyWindows ? new StageEngine() : null;
         recentTasks = new RecentTaskAccess(serviceContext,ownerUid);
-        liveEngine = new LiveWindowEngine(serviceContext,recentTasks,ownerUid / 100000);
+        liveEngine = new LiveWindowEngine(serviceContext,recentTasks,ownerUid);
         cloneApps = new CloneApplications(serviceContext,ownerUid / 100000);
         inputWorker = new Thread(this::runInputLoop, "workbench-live-input");
         inputWorker.setDaemon(true);
@@ -87,6 +94,21 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     private void dispatchQueuedInput(LiveTouchQueue.Item item) {
+        if (imeHandoff.pending()) {
+            boolean touchItem = item.kind == LiveTouchQueue.KIND_TOUCH
+                    || item.kind == LiveTouchQueue.KIND_LINKED_TOUCH;
+            if (touchItem
+                    && item.token == session
+                    && item.payload instanceof android.view.MotionEvent motion
+                    && LiveFocusPolicy.ImeHandoff.isSupportedPointer(
+                            motion.getPointerCount(), motion.getToolType(0), motion.getButtonState())) {
+                long delay = imeHandoff.delayMs(item.displayId, motion.getActionMasked(),
+                        motion.getDownTime(), motion.getX(), motion.getY(), SystemClock.uptimeMillis());
+                if (delay > 0) inputQueue.yieldIfIdle(delay);
+            } else {
+                imeHandoff.clear();
+            }
+        }
         if (item.kind == LiveTouchQueue.KIND_TOUCH) {
             android.view.MotionEvent event = (android.view.MotionEvent) item.payload;
             long identity = Binder.clearCallingIdentity();
@@ -95,7 +117,34 @@ public class WorkbenchService extends IWorkbenchService.Stub {
                 // monitor across the engine lock or an injection.
                 synchronized (liveEngine) {
                     if (!item.superseded() && item.token != null && item.token.equals(session)) {
-                        liveEngine.touch(item.displayId, event);
+                        liveEngine.touch(item.displayId, event, imeHandoff);
+                    }
+                }
+            } finally {
+                event.recycle();
+                Binder.restoreCallingIdentity(identity);
+            }
+            return;
+        }
+        if (item instanceof LiveTouchQueue.LinkedTouch linked) {
+            android.view.MotionEvent event = (android.view.MotionEvent) linked.payload;
+            long identity = Binder.clearCallingIdentity();
+            try {
+                if (linked.token != null && linked.token.equals(session)) {
+                    boolean tap = liveEngine.linkedTouch(linked.displayId, linked.peerDisplayId, linked.touchSlop,
+                            linked.scroll, linked.tapCandidate, event, imeHandoff);
+                    if (tap) {
+                        // A tapped editor requests its keyboard asynchronously after UP. No engine
+                        // lock is held here and queued input wakes the worker immediately.
+                        inputQueue.yieldIfIdle(80);
+                        if (linked.token.equals(session)
+                                && liveEngine.commitLinkedTap(linked.displayId, linked.peerDisplayId)) {
+                            // InputDispatcher reports an implicit focus change after injection.
+                            inputQueue.yieldIfIdle(32);
+                            if (linked.token.equals(session)) {
+                                liveEngine.restoreScrollFocus(linked.displayId, linked.peerDisplayId);
+                            }
+                        }
                     }
                 }
             } finally {
@@ -117,7 +166,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         if (item.kind == LiveTouchQueue.KIND_FOCUS) {
             long identity = Binder.clearCallingIdentity();
             try {
-                if (item.token != null && item.token.equals(session)) liveEngine.focus(item.displayId);
+                if (item.token != null && item.token.equals(session)) liveEngine.focus(item.displayId, imeHandoff);
             } finally {
                 Binder.restoreCallingIdentity(identity);
             }
@@ -145,16 +194,42 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         }
     };
 
-    synchronized void recoverLocal() { if (stageEngine != null) stageEngine.recover(); }
+    @Override public int trackpadGestures(int displayId, IBinder token) {
+        checkCaller();
+        return trackpadGuard == null ? ThreeFingerLease.UNAVAILABLE : trackpadGuard.request(displayId, token);
+    }
+
+    @Override public synchronized boolean expandSystemPanel(boolean quickSettings, IBinder token) {
+        if (!ownsSession(token)) return false;
+        long identity = Binder.clearCallingIdentity();
+        try {
+            // A taskbar tap can arrive through the touch layer without moving keyboard focus
+            // off a virtual display. Give SystemUI the host focus before expanding the shade.
+            liveEngine.focus(0, imeHandoff);
+            return SystemBarPanels.expand(quickSettings);
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
+    synchronized void recoverLocal() {
+        if (trackpadGuard != null) trackpadGuard.recover();
+        if (stageEngine != null) stageEngine.recover();
+    }
     synchronized void cleanupLocal() {
+        monitorMode.release();
+        if (trackpadGuard != null) trackpadGuard.release();
         LiveStageCleanup.cleanupTerminal(Build.VERSION.SDK_INT, cleanupBackend);
     }
     private void detachSession() {
+        monitorMode.release();
         if (session != null && sessionDeath != null) session.unlinkToDeath(sessionDeath, 0);
+        liveEngine.resetImePreference();
         liveEngine.setPlayerSession(null);
         liveEngine.setScreenOnListener(null);
         session = null;
         sessionDeath = null;
+        if (trackpadGuard != null) trackpadGuard.release();
     }
     private void attachSession(IBinder token) throws RemoteException {
         if (token == null) throw new SecurityException("Missing stage session");
@@ -179,6 +254,11 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         });
     }
 
+    boolean ownsSession(IBinder token) {
+        checkCaller();
+        return token != null && token.equals(session) && token.isBinderAlive();
+    }
+
     private void checkCaller() {
         if (Binder.getCallingUid() != ownerUid) {
             throw new SecurityException("Only the Workbench application may call this service.");
@@ -189,6 +269,13 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         synchronized (gestureLock) {
             // The previous process can die after a replacement has already registered.
             if (gestures == dead) gestures = null;
+        }
+    }
+
+    @Override public String takeGestureEntry(String ticket, IBinder owner) {
+        checkCaller();
+        synchronized (gestureLock) {
+            return gestures == null ? null : gestures.takeEntry(ticket, owner);
         }
     }
 
@@ -287,8 +374,23 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge,userId);}finally{Binder.restoreCallingIdentity(identity);}
     }
     @Override public synchronized Bundle openLiveInstanceConfigured(String windowId,String component,int userId,android.view.Surface surface,int width,int height,int density,int hostTask,int bufferEdge,boolean ignoreSizeRestrictions,IBinder token)throws RemoteException{
+        return openLiveInstanceForOutput(windowId,component,userId,surface,width,height,density,hostTask,bufferEdge,ignoreSizeRestrictions,0f,token);
+    }
+    @Override public synchronized Bundle openLiveInstanceForOutput(String windowId,String component,int userId,android.view.Surface surface,
+            int width,int height,int density,int hostTask,int bufferEdge,boolean ignoreSizeRestrictions,float outputHz,IBinder token)throws RemoteException{
         checkCaller();attachSession(token);long identity=Binder.clearCallingIdentity();
-        try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge,userId,ignoreSizeRestrictions);}finally{Binder.restoreCallingIdentity(identity);}
+        try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge,userId,ignoreSizeRestrictions,outputHz);}
+        finally{Binder.restoreCallingIdentity(identity);}
+    }
+    @Override public synchronized boolean refreshLiveSurface(int displayId,String windowId,android.view.Surface surface,IBinder token){
+        boolean adopted=false;
+        try{
+            checkCaller();
+            if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
+            long identity=Binder.clearCallingIdentity();
+            try{adopted=liveEngine.refreshSurface(displayId,windowId,surface);return adopted;}
+            finally{Binder.restoreCallingIdentity(identity);}
+        }finally{if(!adopted&&surface!=null)surface.release();}
     }
     @Override public synchronized Bundle rebindInstanceSurface(String windowId,android.view.Surface surface,IBinder token){
         checkCaller();if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
@@ -317,6 +419,21 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         }
     }
 
+    @Override public void liveLinkedTouch(int displayId, int peer, int slop, android.view.MotionEvent event, IBinder token) {
+        livePairedTouch(displayId, peer, slop, true, false, event, token);
+    }
+
+    @Override public void livePairedTouch(int displayId, int peer, int slop, boolean scroll,
+            boolean tapCandidate, android.view.MotionEvent event, IBinder token) {
+        checkCaller();
+        if (event == null) return;
+        if (token == null || !token.equals(session)) { event.recycle(); return; }
+        LiveTouchQueue.Item dropped = inputQueue.enqueue(new LiveTouchQueue.LinkedTouch(displayId, peer, slop,
+                scroll, tapCandidate,
+                event.getActionMasked() == android.view.MotionEvent.ACTION_MOVE, event.getPointerCount(), event, token));
+        if (dropped != null && dropped.payload instanceof android.view.MotionEvent old) old.recycle();
+    }
+
     private static boolean isStylusMotionEvent(android.view.MotionEvent event, int pointerCount) {
         int source = event.getSource();
         for (int i = 0; i < pointerCount; i++) {
@@ -330,7 +447,12 @@ public class WorkbenchService extends IWorkbenchService.Stub {
             synchronized (this) { attachSession(token); }
         }
         long identity=Binder.clearCallingIdentity();
-        try{return liveEngine.inputStatus();}finally{Binder.restoreCallingIdentity(identity);}
+        try{
+            Bundle status=liveEngine.inputStatus();
+            status.putInt(CanvasSize.SERVICE_MAX_EDGE,CanvasSize.UHD_EDGE);
+            status.putBoolean(LIVE_SURFACE_REFRESH,true);
+            return status;
+        }finally{Binder.restoreCallingIdentity(identity);}
     }
 
     @Override public void liveKeyEvent(int displayId,android.view.KeyEvent event,IBinder token){
@@ -368,7 +490,10 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         checkCaller();
         if (token == null || !token.equals(session)) return "会话已结束";
         long identity = Binder.clearCallingIdentity();
-        try { return LiveStageCleanup.closeSession(cleanupBackend); }
+        try {
+            if (trackpadGuard != null) trackpadGuard.release();
+            return LiveStageCleanup.closeSession(cleanupBackend);
+        }
         finally { Binder.restoreCallingIdentity(identity); }
     }
 
@@ -377,6 +502,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         Bundle result = new Bundle();
         boolean owned = token != null && token.equals(session);
         result.putBoolean("sessionActive", owned);
+        result.putBoolean("linkedScroll", owned);
         if (!owned) {
             result.putStringArray("windowIds", new String[0]);
             result.putIntArray("displayIds", new int[0]);
@@ -384,8 +510,45 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         }
         long identity = Binder.clearCallingIdentity();
         try {
+            result.putBoolean("linkedTap", liveEngine.canCheckKeyboardVisibility());
             result.putAll(liveEngine.liveWindowsSnapshot());
             return result;
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
+    @Override public int[] liveSliceBounds(int displayId, String windowId, IBinder token) {
+        checkCaller();
+        if (token == null || !token.equals(session)) return null;
+        long identity = Binder.clearCallingIdentity();
+        try {
+            int[] bounds = liveEngine.sliceBounds(displayId, windowId);
+            return token.equals(session) ? bounds : null;
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
+    @Override public boolean canGrabLiveContent(int displayId, String windowId, IBinder token) {
+        checkCaller();
+        if (token == null || !token.equals(session)) return false;
+        long identity = Binder.clearCallingIdentity();
+        try {
+            return liveEngine.canGrabContent(displayId, windowId) && token.equals(session);
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
+    @Override public Bundle inspectLiveContent(int displayId, String windowId, int x, int y, IBinder token) {
+        checkCaller();
+        if (token == null || !token.equals(session)) return new Bundle();
+        long identity = Binder.clearCallingIdentity();
+        try {
+            Bundle inspected = liveEngine.inspectContent(displayId, windowId, x, y);
+            inspected.putBoolean(LiveContentInspector.KEY_GRAB_CHECK, true);
+            return token.equals(session) ? inspected : new Bundle();
         } finally {
             Binder.restoreCallingIdentity(identity);
         }
@@ -447,6 +610,14 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         try { return liveEngine.activityLayout(displayId); }
         finally { Binder.restoreCallingIdentity(identity); }
     }
+    @Override public synchronized boolean returnLiveWindow(int displayId, String windowId, IBinder token) {
+        checkCaller();
+        if (token == null || !token.equals(session)) return false;
+        long identity = Binder.clearCallingIdentity();
+        try { return liveEngine.returnWindow(displayId, windowId); }
+        finally { Binder.restoreCallingIdentity(identity); }
+    }
+
     @Override public synchronized String closeLiveWindow(int displayId, IBinder token) {
         checkCaller();
         if (token == null || !token.equals(session)) return "会话已结束";
@@ -479,10 +650,76 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         finally{Binder.restoreCallingIdentity(identity);}
     }
 
+    @Override public synchronized Bundle recoverPausedLiveWindow(int displayId, String windowId, IBinder token) {
+        checkCaller();
+        if (token == null || !token.equals(session)) throw new SecurityException("工作台会话已结束");
+        long identity = Binder.clearCallingIdentity();
+        try { return liveEngine.recoverPausedTask(displayId, windowId); }
+        finally { Binder.restoreCallingIdentity(identity); }
+    }
+
+    @Override public synchronized Bundle dispatchLiveShare(int displayId, String packageName, int userId,
+            String action, String mimeType, String text, String[] uris, IBinder token) {
+        return dispatchLiveShareTarget(displayId, packageName, null, userId, action, mimeType, text, uris, token);
+    }
+
+    @Override public synchronized Bundle dispatchLiveShareTarget(int displayId, String packageName,
+            String activityClass, int userId, String action, String mimeType, String text,
+            String[] uris, IBinder token) {
+        checkCaller();
+        if (token == null || !token.equals(session)) throw new SecurityException("工作台会话已结束");
+        // Session and display release use this monitor. The launch itself never holds
+        // the engine monitor used by live touch/key input.
+        long identity = Binder.clearCallingIdentity();
+        try {
+            return liveEngine.dispatchShareTarget(displayId, packageName, activityClass, userId,
+                    action, mimeType, text, uris == null ? null : uris.clone());
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
+    @Override public synchronized boolean temporaryExternalMode(int displayId, int modeId,
+            int width, int height, float hz, IBinder token) {
+        if (!ownsSession(token) || (modeId != 0 && !liveEngine.canRequestExternalMode())) return false;
+        long identity = Binder.clearCallingIdentity();
+        try { return monitorMode.request(displayId, modeId, width, height, hz); }
+        finally { Binder.restoreCallingIdentity(identity); }
+    }
+
+    @Override public synchronized boolean staleWindowIme(int displayId, IBinder token) {
+        if (!ownsSession(token) || displayId <= 0) return false;
+        long identity = Binder.clearCallingIdentity();
+        try { return liveEngine.staleWindowIme(displayId); }
+        finally { Binder.restoreCallingIdentity(identity); }
+    }
+
+    @Override public int setLiveImeOnPhone(boolean enabled, IBinder token) throws RemoteException {
+        return setLiveImeRoute(enabled, enabled, token) & ~LiveImePolicy.ROUTE_SUPPORTED;
+    }
+
+    @Override public synchronized int setLiveImeRoute(boolean extended, boolean enabled, IBinder token)
+            throws RemoteException {
+        checkCaller();
+        if (token == null || (session != null && !token.equals(session)))
+            throw new SecurityException("工作台会话已结束");
+        // A saved combination may start a fresh session on an already extended stage.
+        if (session == null) {
+            if (!extended) return LiveImePolicy.ROUTE_SUPPORTED;
+            if (liveEngine.hasWindows()) throw new SecurityException("工作台会话已结束");
+            attachSession(token);
+        }
+        long identity = Binder.clearCallingIdentity();
+        try { return LiveImePolicy.ROUTE_SUPPORTED | liveEngine.setImeRoute(extended, extended && enabled); }
+        finally { Binder.restoreCallingIdentity(identity); }
+    }
+
     @Override public synchronized Bundle setLiveStagePresented(boolean presented, IBinder token) {
         checkCaller();
         if (token == null || (session != null && !token.equals(session)))
             throw new SecurityException("工作台会话已结束");
+        if (!presented && trackpadGuard != null) trackpadGuard.release();
+        if (!presented) monitorMode.release();
         if (session == null) {
             Bundle result = new Bundle();
             result.putBoolean("success", true);
@@ -804,13 +1041,18 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     static CommandResult runWithTimeout(int timeoutSeconds, String... args) {
+        return runWithTimeout(timeoutSeconds, OUTPUT_LIMIT, args);
+    }
+
+    static CommandResult runWithTimeout(int timeoutSeconds, int maxOutputBytes, String... args) {
         int effectiveTimeout = Math.max(1, timeoutSeconds);
+        int effectiveLimit = Math.max(4096, maxOutputBytes);
         Process process = null;
         OutputCollector collector = null;
         Thread reader = null;
         try {
             process = new ProcessBuilder(args).redirectErrorStream(true).start();
-            collector = new OutputCollector(process.getInputStream());
+            collector = new OutputCollector(process.getInputStream(), effectiveLimit);
             reader = new Thread(collector, "workbench-command-output");
             reader.setDaemon(true);
             reader.start();
@@ -818,8 +1060,9 @@ public class WorkbenchService extends IWorkbenchService.Stub {
             if (!completed) process.destroyForcibly();
             reader.join(750);
             String output = collector.text();
-            if (!completed) return new CommandResult(-1, output, "命令超时（" + effectiveTimeout + "秒），未确认执行结果");
-            return new CommandResult(process.exitValue(), output, null);
+            boolean truncated = collector.isTruncated();
+            if (!completed) return new CommandResult(-1, output, "命令超时（" + effectiveTimeout + "秒），未确认执行结果", truncated);
+            return new CommandResult(process.exitValue(), output, null, truncated);
         } catch (IOException exception) {
             return new CommandResult(-1, "", "命令无法执行：" + exception.getMessage());
         } catch (InterruptedException exception) {
@@ -844,6 +1087,10 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     final void stopLocal() {
         long identity = Binder.clearCallingIdentity();
         try {
+            synchronized (gestureLock) {
+                if (gestures != null) gestures.close();
+                gestures = null;
+            }
             cleanupLocal();
         } finally {
             Binder.restoreCallingIdentity(identity);
@@ -883,10 +1130,15 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         final int exit;
         final String output;
         final String error;
+        final boolean truncated;
         CommandResult(int exit, String output, String error) {
+            this(exit, output, error, false);
+        }
+        CommandResult(int exit, String output, String error, boolean truncated) {
             this.exit = exit;
             this.output = output;
             this.error = error;
+            this.truncated = truncated;
         }
         boolean ok() {
             return exit == 0 && error == null && !output.contains("Error:")
@@ -902,25 +1154,32 @@ public class WorkbenchService extends IWorkbenchService.Stub {
 
     private static final class OutputCollector implements Runnable {
         private final InputStream stream;
+        private final int limitBytes;
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         private boolean truncated;
-        OutputCollector(InputStream stream) { this.stream = stream; }
+        OutputCollector(InputStream stream, int limitBytes) {
+            this.stream = stream;
+            this.limitBytes = limitBytes;
+        }
         @Override public void run() {
             byte[] buffer = new byte[4096];
             try {
                 int read;
                 while ((read = stream.read(buffer)) != -1) {
                     synchronized (this) {
-                        int keep = Math.min(read, OUTPUT_LIMIT - bytes.size());
+                        int keep = Math.min(read, limitBytes - bytes.size());
                         if (keep > 0) bytes.write(buffer, 0, keep);
                         if (keep < read) truncated = true;
                     }
                 }
             } catch (IOException ignored) { }
         }
+        synchronized boolean isTruncated() {
+            return truncated;
+        }
         synchronized String text() {
             return new String(bytes.toByteArray(), StandardCharsets.UTF_8)
-                    + (truncated ? "\n[输出超过 64 KiB，已截断]" : "");
+                    + (truncated ? "\n[输出超过上限，已截断]" : "");
         }
     }
 }

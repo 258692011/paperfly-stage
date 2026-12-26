@@ -14,7 +14,10 @@ final class BridgeState {
         final IBinder binder;
         final BridgeSource source;
 
-        Connection(IBinder binder, BridgeSource source) {
+        final IExternalCanvas canvas;
+
+        Connection(IBinder binder, BridgeSource source, IBinder canvas) {
+            this.canvas = source == BridgeSource.SHELL ? IExternalCanvas.Stub.asInterface(canvas) : null;
             this.binder = binder;
             this.source = source;
         }
@@ -28,7 +31,7 @@ final class BridgeState {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final CopyOnWriteArraySet<Runnable> LISTENERS = new CopyOnWriteArraySet<>();
 
-    static synchronized AttachResult attach(IBinder incoming, int uid, String request) throws RemoteException {
+    static synchronized AttachResult attach(IBinder incoming, int uid, String request, IBinder canvas) throws RemoteException {
         BridgeSource source = BridgeSource.standalone(uid);
         if (source == BridgeSource.NONE) return AttachResult.REJECTED;
         Connection current = liveConnection();
@@ -43,7 +46,7 @@ final class BridgeState {
             candidate = incoming;
             return AttachResult.PENDING;
         }
-        publish(incoming, source);
+        publish(incoming, source, canvas);
         return AttachResult.ATTACHED;
     }
 
@@ -59,7 +62,7 @@ final class BridgeState {
 
     static synchronized boolean confirmRoot(UUID request, IBinder verified) throws RemoteException {
         if (verified == null || verified != rootCandidate(request) || liveConnection() != null) return false;
-        publish(verified, BridgeSource.ROOT);
+        publish(verified, BridgeSource.ROOT, null);
         cancelRoot(request);
         return true;
     }
@@ -79,7 +82,7 @@ final class BridgeState {
     static synchronized boolean attachShizuku(UUID request, IBinder incoming) throws RemoteException {
         if (!sourceOf(liveConnection()).allowsShizukuAttach(request.equals(shizukuRequest))) return false;
         if (incoming == null || !IWorkbenchService.DESCRIPTOR.equals(incoming.getInterfaceDescriptor())) return false;
-        publish(incoming, BridgeSource.SHIZUKU);
+        publish(incoming, BridgeSource.SHIZUKU, null);
         cancelShizuku(request);
         return true;
     }
@@ -88,9 +91,9 @@ final class BridgeState {
         if (request.equals(shizukuRequest)) shizukuRequest = null;
     }
 
-    private static void publish(IBinder incoming, BridgeSource source) throws RemoteException {
+    private static void publish(IBinder incoming, BridgeSource source, IBinder canvas) throws RemoteException {
         if (!incoming.pingBinder()) throw new RemoteException("辅助进程未响应");
-        Connection next = new Connection(incoming, source);
+        Connection next = new Connection(incoming, source, canvas);
         incoming.linkToDeath(() -> {
             synchronized (BridgeState.class) {
                 if (connection == next) { connection = null; announce(); }
@@ -118,6 +121,11 @@ final class BridgeState {
 
     static boolean readyFrom(BridgeSource source) {
         return sourceOf(liveConnection()) == source;
+    }
+
+    static IExternalCanvas canvas() {
+        Connection current = liveConnection();
+        return current == null ? null : current.canvas;
     }
 
     static IWorkbenchService service() {

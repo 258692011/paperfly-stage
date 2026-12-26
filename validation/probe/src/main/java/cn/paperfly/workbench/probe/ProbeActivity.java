@@ -9,6 +9,11 @@ import android.graphics.Color;
 public final class ProbeActivity extends Activity {
  private int taps,ticks;private boolean secureEnabled;private final Handler handler=new Handler(Looper.getMainLooper());private final String identity=java.util.UUID.randomUUID().toString().substring(0,8);
  @Override public void onCreate(Bundle state){super.onCreate(state);
+  // An isolated regression AVD uses this private marker to exercise a launch without a first frame.
+  if(new java.io.File(getFilesDir(),"exit-on-launch").isFile()){
+   finishAndRemoveTask();
+   return;
+  }
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(24,24,24,24);root.setBackgroundColor(Color.rgb(236,246,246));setContentView(root);
   TextView heading=new TextView(this);heading.setTextSize(24);heading.setText("验证窗口 "+identity+" · task "+getTaskId());root.addView(heading);
   TextView counter=new TextView(this);counter.setTextSize(22);root.addView(counter);

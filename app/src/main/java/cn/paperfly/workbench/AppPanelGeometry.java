@@ -1,5 +1,7 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.AppPickerPreferences;
+
 final class AppPanelGeometry {
     static final float PHONE_MAX_WIDTH_DP = 600f;
     static final float COMPACT_PANEL_WIDTH_DP = 440f;
@@ -55,15 +57,40 @@ final class AppPanelGeometry {
         return Math.max(1, Math.min(Math.round(safeHeight * fraction), availableHeight - verticalMargin));
     }
 
+    static boolean fitsHeaderEditLabel(int panelWidth, float density, float fontScale) {
+        return density > 0f && panelWidth >= density * (360f + 90f * Math.max(0f, fontScale - 1f));
+    }
+
+    static int dropdownStart(int anchorLeft, int anchorRight, int width, int stageWidth, int margin, boolean rtl) {
+        int end = rtl ? stageWidth - anchorLeft : anchorRight;
+        return Math.max(margin, Math.min(end - width, stageWidth - width - margin));
+    }
+
+    static int dropdownTop(int anchorTop, int anchorBottom, int height, int stageHeight, int gap, int margin) {
+        int below = anchorBottom + gap;
+        int above = anchorTop - height - gap;
+        int lastTop = stageHeight - height - margin;
+        if (below > lastTop && above >= margin) return above;
+        return Math.max(margin, Math.min(below, lastTop));
+    }
+
     static int columns(int contentWidth, float density, boolean portrait) {
-        if (density <= 0f) return 4;
+        return columns(contentWidth, density, portrait, AppPickerPreferences.GridDensity.STANDARD);
+    }
+
+    static int columns(int contentWidth, float density, boolean portrait, AppPickerPreferences.GridDensity gridDensity) {
+        if (density <= 0f) return gridDensity == AppPickerPreferences.GridDensity.COMPACT ? 5 : 4;
         float contentDp = contentWidth / density;
+        boolean compactGrid = gridDensity == AppPickerPreferences.GridDensity.COMPACT;
         if (contentDp < COMPACT_PANEL_WIDTH_DP) {
-            int cols = Math.round((float) Math.floor(contentDp / 72f));
-            return Math.max(3, Math.min(4, cols));
+            float pitch = compactGrid ? 58f : 72f;
+            int maxCols = compactGrid ? 5 : 4;
+            int minCols = compactGrid ? 4 : 3;
+            int cols = Math.round((float) Math.floor(contentDp / pitch));
+            return Math.max(minCols, Math.min(maxCols, cols));
         }
-        int pitchDp = portrait ? 88 : 90;
-        int maxCols = portrait ? 6 : 8;
+        int pitchDp = compactGrid ? (portrait ? 72 : 76) : (portrait ? 88 : 90);
+        int maxCols = compactGrid ? (portrait ? 7 : 10) : (portrait ? 6 : 8);
         return Math.max(2, Math.min(maxCols, (int) (contentDp / pitchDp)));
     }
 }

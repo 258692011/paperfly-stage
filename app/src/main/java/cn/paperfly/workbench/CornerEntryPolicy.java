@@ -12,7 +12,7 @@ final class CornerEntryPolicy {
                 || !visible || pkg == null || pkg.isEmpty()) return null;
         if (activityType == 2) return new Target(taskId, pkg, enabled, true);
         if (!enabled.hasGlobal() || activityType != 1 || windowMode != 1) return null;
-        if (pkg.equals("cn.paperfly.workbench") || pkg.equals("android")
+        if (TaskTerminationPolicy.isProtectedWorkbenchPackage(pkg) || pkg.equals("android")
                 || pkg.equals("com.android.systemui") || pkg.endsWith(".permissioncontroller")
                 || pkg.endsWith(".packageinstaller") || pkg.endsWith(".credentialmanager")) return null;
         return new Target(taskId, pkg, enabled.inApps(), false);

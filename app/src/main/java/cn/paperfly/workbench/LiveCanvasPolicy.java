@@ -29,6 +29,18 @@ final class LiveCanvasPolicy {
     }
 
     /**
+     * On HyperOS (Xiaomi/Redmi API 36+), resizing a live {@code VirtualDisplay} while it is
+     * {@code STATE_ON} triggers {@code DeferredDisplayUpdater}'s {@code TRANSIT_CHANGE} transition,
+     * where {@code ScreenRotationAnimationImpl} reparents {@code transition snapshot: Display{#id}}
+     * onto Display 0's layer stack at (0, 0), flashing a ghost snapshot across the physical screen.
+     * Keep the surface detached until WM sees the new size while the display
+     * is still {@code STATE_OFF}, with a bounded fallback for vendor services.
+     */
+    static boolean needsSurfaceDetachForResize(String manufacturer, int sdk) {
+        return sdk >= 36 && ("xiaomi".equalsIgnoreCase(manufacturer) || "redmi".equalsIgnoreCase(manufacturer));
+    }
+
+    /**
      * WindowManager transition type used when revealing a hidden or adopted task on HyperOS 4+.
      * {@code TRANSIT_CHANGE} runs Shell's finish transaction to restore task leash alpha without
      * invoking {@code TRANSIT_TO_FRONT}'s default slide-in animation inside the virtual display.

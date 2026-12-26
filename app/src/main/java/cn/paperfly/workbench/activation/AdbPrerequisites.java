@@ -30,8 +30,8 @@ final class AdbPrerequisites {
         }
         if(exitCode==42||text.contains("OpenWorkbench is not installed")){
             if(!primaryUser)
-                return "当前位于手机分身、应用双开或辅助用户空间，无线激活仅支持在主用户中安装并启动纸飞工作台。";
-            return "本机包管理器未找到纸飞工作台安装包，请确认已在主用户正常安装后重试。";
+                return "当前位于手机分身、应用双开或辅助用户空间，无线激活仅支持在主用户中安装并启动纸飞工作台2.0。";
+            return "本机包管理器未找到纸飞工作台2.0安装包，请确认已在主用户正常安装后重试。";
         }
         if(exitCode==43||text.contains("app_process is unavailable"))
             return "当前系统缺少 app_process 运行环境，无法启动本机工作台服务。";

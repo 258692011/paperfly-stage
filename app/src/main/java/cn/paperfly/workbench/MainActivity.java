@@ -27,15 +27,20 @@ import cn.paperfly.workbench.model.WorkspaceLibrary;
 public final class MainActivity extends Activity {
     public static final String EXTRA_SHOW_HOME="show_workbench_home";
     static final String EXTRA_DESKTOP_GESTURE="workbench_desktop_gesture";
+    static final String EXTRA_GESTURE_TICKET="workbench_gesture_ticket";
+    static final String EXTRA_URI_TOKEN="workbench_uri_token";
     private static final String AUTHOR_PROFILE="https://space.bilibili.com/3493298314414346";
+    private String gestureComponent;
+    private boolean resolvingGesture;
     private boolean gestureAwaitingFocus;
     private EntryRoute route;
     private WorkbenchController controller;
     private HomeScreen home;
     private FrameLayout entryContainer;
     private View entryLoading;
+    private TextView entryTagline;
     private TextView entryStatus;
-    private View cancelRoot;
+    private TextView cancelRoot;
     private RootActivation rootActivation;
     private ShizukuActivation shizukuActivation;
     private boolean recentLoading;
@@ -43,12 +48,14 @@ public final class MainActivity extends Activity {
     private WorkspaceLibrary library;
     private WorkspaceLibrary renderedHomeLibrary;
     private Dialog activeDialog;
-    private boolean active,launching,routingStage,autoEntryFallback;
+    private boolean active,launching,routingStage;
     private boolean waitingForShizukuAtFallback;
     private int loadGeneration;
+    private int dialogNavGeneration;
     private int entryGeneration;
     private boolean authorized,workspaceLoaded,shortcutLoaded,resumingRetained;
     private String shortcutId;
+    private String pendingUriToken;
     private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
     private final RootActivation.Listener rootChanged=this::onRootChanged;
     private final Runnable shizukuChanged=this::onShizukuChanged;
@@ -57,13 +64,14 @@ public final class MainActivity extends Activity {
     };
     private final Runnable autoEntryTimeout=()->{
         tryAutoShizuku.run();
-        autoEntryFallback=true;
+        route.allowHomeFallback();
         waitingForShizukuAtFallback=shizukuActivation.isActivating();
         if(active&&route.pending()&&!waitingForShizukuAtFallback&&rootActivation.activateAutomatically())return;
+        if(!authorized&&!waitingForShizukuAtFallback&&!rootActivation.snapshot().busy)cancelPendingUriToken();
         if(home!=null)renderEntry();
     };
     private void armAutoEntryFallback(){
-        autoEntryFallback=false;waitingForShizukuAtFallback=false;cancelAutoEntryFallback();
+        waitingForShizukuAtFallback=false;cancelAutoEntryFallback();
         main.postDelayed(tryAutoShizuku,1050);
         main.postDelayed(autoEntryTimeout,1500);
     }
@@ -74,11 +82,13 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);shortcutId=getIntent().getStringExtra(WorkspaceShortcuts.EXTRA_ID);
         boolean showHome=getIntent().getBooleanExtra(EXTRA_SHOW_HOME,false);
+        if(saved==null&&!showHome&&shortcutId==null)readUriToken(getIntent());
         if(saved==null&&!showHome&&shortcutId==null){
-            if(deferGestureResume(getIntent()))routingStage=true;
-            else if(StageActivity.resumeRetained(this)){resumingRetained=true;finish();return;}
+            if(prepareGestureEntry(getIntent()))routingStage=true;
+            else if(resumeRetained()){resumingRetained=true;finish();return;}
         }
-        route=new EntryRoute(saved==null?!showHome:saved.getBoolean("auto_entry"));
+        route=new EntryRoute(saved==null?!showHome:saved.getBoolean("auto_entry"),
+                saved!=null&&saved.getBoolean("home_fallback_ready"));
         if(gestureAwaitingFocus)route.stayHome();
         rootActivation=RootActivation.get(this);
         shizukuActivation=ShizukuActivation.get(this);
@@ -99,18 +109,22 @@ public final class MainActivity extends Activity {
         entryContainer=entry;
         entry.setBackgroundColor(paper);
         entry.addView(home,new FrameLayout.LayoutParams(-1,-1));
-        TextView opening=WorkbenchUi.text(this,getString(R.string.home_entering_workspace),18,HomeScreen.inkColor(this));
-        opening.setGravity(Gravity.CENTER);
+        entryTagline=WorkbenchUi.text(this,getString(R.string.home_tagline),18,HomeScreen.inkColor(this));
+        entryTagline.setGravity(Gravity.CENTER);
         Drawable icon=getDrawable(R.drawable.ic_workbench);
         int iconSize=WorkbenchUi.dp(this,48);
         icon.setBounds(0,0,iconSize,iconSize);
-        opening.setCompoundDrawables(null,icon,null,null);
-        opening.setCompoundDrawablePadding(WorkbenchUi.dp(this,14));
-        opening.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        entryStatus=opening;
+        entryTagline.setCompoundDrawables(null,icon,null,null);
+        entryTagline.setCompoundDrawablePadding(WorkbenchUi.dp(this,14));
+        entryStatus=WorkbenchUi.text(this,getString(R.string.home_entering_workspace),14,HomeScreen.mutedColor(this));
+        entryStatus.setGravity(Gravity.CENTER);
+        entryStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout loading=new LinearLayout(this);
         loading.setOrientation(LinearLayout.VERTICAL);loading.setGravity(Gravity.CENTER);
-        loading.addView(opening,new LinearLayout.LayoutParams(-2,-2));
+        loading.addView(entryTagline,new LinearLayout.LayoutParams(-2,-2));
+        LinearLayout.LayoutParams statusParams=new LinearLayout.LayoutParams(-2,-2);
+        statusParams.topMargin=WorkbenchUi.dp(this,8);
+        loading.addView(entryStatus,statusParams);
         cancelRoot=WorkbenchUi.button(this,"取消激活",false);
         cancelRoot.setOnClickListener(v->rootActivation.cancel());
         LinearLayout.LayoutParams cancelParams=new LinearLayout.LayoutParams(-2,-2);
@@ -128,6 +142,21 @@ public final class MainActivity extends Activity {
     private void enterWorkspace(){
         if(!active||!authorized||!workspaceLoaded||launching)return;
         route.stayHome();
+        if(pendingUriToken!=null){
+            WorkbenchUriDispatch.Pending pending=WorkbenchUriDispatch.shared().peek(
+                    pendingUriToken,android.os.SystemClock.uptimeMillis());
+            if(pending==null){
+                pendingUriToken=null;
+            }else if(pending.command.action==WorkbenchUriPolicy.Action.WORKSPACE){
+                WorkbenchUriDispatch.Pending consumed=WorkbenchUriDispatch.shared().consume(
+                        pendingUriToken,android.os.SystemClock.uptimeMillis());
+                pendingUriToken=null;
+                if(consumed!=null){
+                    openSet(consumed.command.workspaceId);
+                    return;
+                }
+            }
+        }
         ReloadAppPolicy policy=library.reloadAppPolicy;
         if(policy==ReloadAppPolicy.RESTORE_LAST||library.current.cards.isEmpty()){
             launching=true;updateEnter();startStage();
@@ -157,11 +186,14 @@ public final class MainActivity extends Activity {
         RootActivation.Snapshot root=rootActivation.snapshot();
         boolean waitingRoot=route.pending()&&root.busy;
         boolean waitingShizuku=route.pending()&&shizukuActivation.isActivating();
-        boolean routing=EntryPresentation.hideHome(route.pending(),autoEntryFallback,routingStage,
+        boolean routing=EntryPresentation.hideHome(route.pending(),route.fallbackReady(),routingStage,
                 BridgeState.service()!=null,waitingRoot||waitingShizuku);
+        // Once a connection fallback exposes Home, a later manual launch owns its app list.
+        if(!routing)gestureComponent=null;
         entryStatus.setText(waitingRoot?R.string.home_root_activating:
                 waitingShizuku?R.string.home_shizuku_activating:R.string.home_entering_workspace);
         cancelRoot.setVisibility(waitingRoot?View.VISIBLE:View.GONE);
+        fitEntryTagline();
         home.setVisibility(routing?View.INVISIBLE:View.VISIBLE);
         entryLoading.setVisibility(routing?View.VISIBLE:View.GONE);
         if(!routing&&library!=null&&renderedHomeLibrary!=library){
@@ -172,7 +204,7 @@ public final class MainActivity extends Activity {
     private void onRootChanged(RootActivation.Snapshot state){
         if(!active||isFinishing()||isDestroyed())return;
         if(route.pending()&&state.automatic&&!state.busy){
-            autoEntryFallback=true;
+            route.allowHomeFallback();
             if(!ActivationHost.ready())Toast.makeText(this,state.message,Toast.LENGTH_LONG).show();
         }
         updateEnter();
@@ -204,6 +236,8 @@ public final class MainActivity extends Activity {
         });
     }
     private void recentFailed(String message){
+        gestureComponent=null;
+        cancelPendingUriToken();
         launching=false;recentLoading=false;routingStage=false;route.stayHome();
         if(active){Toast.makeText(this,message,Toast.LENGTH_LONG).show();reloadLibrary();updateEnter();}
     }
@@ -218,54 +252,114 @@ public final class MainActivity extends Activity {
         if(!active||isFinishing()||isDestroyed()){launching=false;return;}
         route.stayHome();routingStage=true;renderEntry();
         if(activeDialog!=null&&activeDialog.isShowing())activeDialog.dismiss();
-        startActivity(new Intent(this,StageActivity.class));
+        startActivity(stageIntent());
+    }
+    private Intent stageIntent(){
+        Intent next=new Intent(this,StageActivity.class);
+        if(gestureComponent!=null){
+            next.putExtra(StageActivity.EXTRA_GESTURE_APP,gestureComponent);
+            next.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            gestureComponent=null;
+        }
+        String token=pendingUriToken;
+        pendingUriToken=null;
+        if(token!=null&&WorkbenchUriDispatch.shared().peek(token,android.os.SystemClock.uptimeMillis())!=null){
+            next.putExtra(EXTRA_URI_TOKEN,token);
+        }
+        return next;
+    }
+    private boolean resumeRetained(){
+        if(!StageActivity.hasRetained())return false;
+        handOffPendingUriToRetainedStage();
+        startActivity(stageIntent().addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT|Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        return true;
+    }
+    private void readUriToken(Intent intent){
+        cancelPendingUriToken();
+        if(intent==null)return;
+        String token=intent.getStringExtra(EXTRA_URI_TOKEN);
+        if(token==null)return;
+        if(WorkbenchUriDispatch.shared().peek(token,android.os.SystemClock.uptimeMillis())!=null){
+            pendingUriToken=token;
+        }
+    }
+    private void cancelPendingUriToken(){
+        if(pendingUriToken!=null){
+            WorkbenchUriDispatch.shared().cancel(pendingUriToken);
+            pendingUriToken=null;
+        }
+    }
+    private void handOffPendingUriToRetainedStage(){
+        String token=pendingUriToken;
+        pendingUriToken=null;
+        if(token!=null&&WorkbenchUriDispatch.shared().peek(token,android.os.SystemClock.uptimeMillis())!=null){
+            StageActivity.queueUriToken(token);
+        }
     }
     // A shell launch can deliver the intent before Android considers Main visible.
     // Wait for actual window focus before bringing a retained task to the front.
-    private boolean deferGestureResume(Intent intent){
-        gestureAwaitingFocus=intent.getBooleanExtra(EXTRA_DESKTOP_GESTURE,false)
-                &&!hasWindowFocus()&&StageActivity.hasRetained();
+    private boolean prepareGestureEntry(Intent intent){
+        boolean gesture=intent.getBooleanExtra(EXTRA_DESKTOP_GESTURE,false);
+        String ticket=gesture?intent.getStringExtra(EXTRA_GESTURE_TICKET):null;
+        resolvingGesture=ticket!=null;
+        gestureAwaitingFocus=resolvingGesture||gesture&&!hasWindowFocus()&&StageActivity.hasRetained();
+        if(resolvingGesture){
+            intent.removeExtra(EXTRA_GESTURE_TICKET);
+            int request=++entryGeneration;
+            DesktopGestureSettings.takeEntry(ticket,component->{
+                if(request!=entryGeneration||isFinishing()||isDestroyed())return;
+                gestureComponent=component;
+                resolvingGesture=false;
+                continueGestureEntry();
+            });
+        }
         return gestureAwaitingFocus;
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
-        if(!focused||!gestureAwaitingFocus||!active||isFinishing()||isDestroyed())return;
+        if(focused)continueGestureEntry();
+    }
+    private void continueGestureEntry(){
+        if(!gestureAwaitingFocus||resolvingGesture||!active||isFinishing()||isDestroyed()||!hasWindowFocus())return;
         gestureAwaitingFocus=false;
-        if(!StageActivity.resumeRetained(this)){
+        if(!resumeRetained()){
             routingStage=false;
             route.launch(false);
             armAutoEntryFallback();
-            reloadLibrary();
+            if(workspaceLoaded)updateEnter();else reloadLibrary();
         }
     }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);setIntent(intent);
         entryGeneration++;recentEntry.cancel();
         shortcutId=intent.getStringExtra(WorkspaceShortcuts.EXTRA_ID);
-        gestureAwaitingFocus=false;
-        if(!intent.getBooleanExtra(EXTRA_SHOW_HOME,false)&&shortcutId==null){
-            if(deferGestureResume(intent)){
+        boolean showHome=intent.getBooleanExtra(EXTRA_SHOW_HOME,false);
+        if(!showHome&&shortcutId==null)readUriToken(intent);
+        else cancelPendingUriToken();
+        gestureAwaitingFocus=false;gestureComponent=null;resolvingGesture=false;
+        if(!showHome&&shortcutId==null){
+            if(prepareGestureEntry(intent)){
+                launching=false;recentLoading=false;
                 route.stayHome();
                 routingStage=true;
                 if(activeDialog!=null&&activeDialog.isShowing())activeDialog.dismiss();
                 renderEntry();
                 return;
             }
-            if(StageActivity.resumeRetained(this)){
-                // A new intent can arrive after onStart. Do not skip the next home start.
+            if(resumeRetained()){
+                // An intent delivered after onStart must not suppress the next visit to Home.
                 resumingRetained=!active;
                 routingStage=true;
                 renderEntry();
                 return;
             }
         }
-        resumingRetained=false;route.launch(intent.getBooleanExtra(EXTRA_SHOW_HOME,false));armAutoEntryFallback();
+        resumingRetained=false;route.launch(showHome);armAutoEntryFallback();
         shortcutLoaded=false;launching=false;recentLoading=false;routingStage=false;
         workspaceLoaded=false;StageActivity.closeForLaunch();renderEntry();reloadLibrary();if(controller!=null)controller.refresh();
     }
     @Override protected void onStart(){
-        super.onStart();
-        if(resumingRetained){resumingRetained=false;active=true;return;}
+        super.onStart();if(resumingRetained){resumingRetained=false;active=true;return;}
         rootActivation.observe(rootChanged);
         shizukuActivation.addListener(shizukuChanged);
         armAutoEntryFallback();active=true;launching=false;recentLoading=false;routingStage=gestureAwaitingFocus;workspaceLoaded=false;updateEnter();if(controller!=null)controller.refresh();reloadLibrary();
@@ -273,7 +367,7 @@ public final class MainActivity extends Activity {
     private void reloadLibrary(){
         int generation=++loadGeneration;
         WorkspacePersistence.get(this).library(loaded->showLibrary(generation,loaded),
-                message->{if(active&&!isFinishing()&&!isDestroyed()&&generation==loadGeneration){route.stayHome();home.error(message);workspaceLoaded=false;updateEnter();}});
+                message->{if(active&&!isFinishing()&&!isDestroyed()&&generation==loadGeneration){gestureComponent=null;route.stayHome();home.error(message);workspaceLoaded=false;updateEnter();}});
     }
     private void showLibrary(int generation, WorkspaceLibrary loaded) {
         if(!active||isFinishing()||isDestroyed()||generation!=loadGeneration)return;
@@ -283,11 +377,18 @@ public final class MainActivity extends Activity {
             home.library(loaded);
         }
     }
-    private void setReloadAppPolicy(ReloadAppPolicy policy) {
+    private void setReloadAppPolicy(ReloadAppPolicy policy, Runnable afterSaved) {
         int generation=++loadGeneration;
+        int navGen=dialogNavGeneration;
         workspaceLoaded=false;
         updateEnter();
-        WorkspacePersistence.get(this).setReloadAppPolicy(policy,loaded->showLibrary(generation,loaded),message->{
+        WorkspacePersistence.get(this).setReloadAppPolicy(policy,loaded->{
+            showLibrary(generation,loaded);
+            if(afterSaved!=null&&active&&!isFinishing()&&!isDestroyed()
+                    &&generation==loadGeneration&&navGen==dialogNavGeneration&&activeDialog==null){
+                afterSaved.run();
+            }
+        },message->{
             if(!active||isFinishing()||isDestroyed()||generation!=loadGeneration)return;
             Toast.makeText(this,message,Toast.LENGTH_LONG).show();
             reloadLibrary();
@@ -301,25 +402,32 @@ public final class MainActivity extends Activity {
     private void reloadPolicyPanel() {
         ReloadAppPolicy current = library == null ? ReloadAppPolicy.DEFAULT : library.reloadAppPolicy;
         WorkbenchDialog dialog = new WorkbenchDialog(this, getString(R.string.home_reload_policy),
-                getString(R.string.home_reload_policy_subtitle), 400);
-        addReloadPolicyOption(dialog, ReloadAppPolicy.KEEP_RUNNING, current,
-                R.string.home_reload_keep_running, R.string.home_reload_keep_running_detail);
-        addReloadPolicyOption(dialog, ReloadAppPolicy.START_EMPTY, current,
-                R.string.home_reload_start_empty, R.string.home_reload_start_empty_detail);
-        addReloadPolicyOption(dialog, ReloadAppPolicy.RESTORE_LAST, current,
-                R.string.home_reload_restore_last, R.string.home_reload_restore_last_detail);
+                getString(R.string.home_reload_policy_subtitle) + " · 选定后自动返回设置页", 440)
+                .panelSurface().backAction("帮助与设置", this::helpPanel);
+        LinearLayout group = dialog.settingsGroup("冷启动加载策略", "进入工作台时");
+        addReloadPolicyOption(dialog, group, ReloadAppPolicy.KEEP_RUNNING, current,
+                R.string.home_reload_keep_running, R.string.home_reload_keep_running_detail, true);
+        addReloadPolicyOption(dialog, group, ReloadAppPolicy.START_EMPTY, current,
+                R.string.home_reload_start_empty, R.string.home_reload_start_empty_detail, true);
+        addReloadPolicyOption(dialog, group, ReloadAppPolicy.RESTORE_LAST, current,
+                R.string.home_reload_restore_last, R.string.home_reload_restore_last_detail, false);
+        dialog.action("返回帮助与设置", false, () -> dialog.runAfterDismiss(this::helpPanel));
         showDialog(dialog);
     }
-    private void addReloadPolicyOption(WorkbenchDialog dialog, ReloadAppPolicy option, ReloadAppPolicy current,
-                                       int titleRes, int detailRes) {
-        WorkbenchIcon.Kind icon = option == current ? WorkbenchIcon.Kind.CHECK : WorkbenchIcon.Kind.APPS;
-        dialog.row(icon, getString(titleRes), getString(detailRes), false, false, () -> setReloadAppPolicy(option));
+    private void addReloadPolicyOption(WorkbenchDialog dialog, LinearLayout group, ReloadAppPolicy option,
+                                       ReloadAppPolicy current, int titleRes, int detailRes, boolean dividerBelow) {
+        boolean chosen = option == current;
+        WorkbenchIcon.Kind icon = chosen ? WorkbenchIcon.Kind.CHECK : WorkbenchIcon.Kind.APPS;
+        dialog.settingsRow(group, icon, getString(titleRes), getString(detailRes),
+                chosen ? "当前生效" : null, chosen, false, dividerBelow, true,
+                () -> setReloadAppPolicy(option, this::helpPanel));
     }
     private void createSet(){if(library!=null)new ApplicationSetEditor(this,library.current.style,this::showDialog,this::reloadLibrary).display();}
     private void manageSets(){if(library!=null)new WorkspaceManager(this,library.current,this::showDialog,definition->{
         if(!active)return;if(authorized){launching=true;updateEnter();startStage();}else{reloadLibrary();Toast.makeText(this,"已选择应用组合，请先完成激活",Toast.LENGTH_LONG).show();}
     }).display();}
     private void showDialog(Dialog dialog){
+        dialogNavGeneration++;
         activeDialog=dialog;dialog.setOnDismissListener(d->{if(activeDialog==dialog){activeDialog=null;if(active&&!launching)reloadLibrary();}});dialog.show();
     }
     private void updateEnter(){
@@ -329,40 +437,78 @@ public final class MainActivity extends Activity {
         if(entryReady&&workspaceLoaded&&!launching)tryShortcut();
         if(route.take(active,entryReady,workspaceLoaded,launching,shortcutId!=null)){routingStage=true;enterWorkspace();}
     }
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean("auto_entry",route.pending());}
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);
+        out.putBoolean("auto_entry",route.pending());
+        out.putBoolean("home_fallback_ready",route.fallbackReady());
+    }
+    private void fitEntryTagline(){
+        boolean show=EntryPresentation.showTagline(cancelRoot.getVisibility()==View.VISIBLE,
+                getResources().getConfiguration().screenHeightDp);
+        entryTagline.setVisibility(show?View.VISIBLE:View.GONE);
+    }
     private void syncAppearance(){
         int paper=HomeScreen.paperColor(this);
         getWindow().setStatusBarColor(paper);getWindow().setNavigationBarColor(paper);
         if(entryContainer!=null)entryContainer.setBackgroundColor(paper);
-        if(entryStatus!=null)entryStatus.setTextColor(HomeScreen.inkColor(this));
+        if(entryTagline!=null)entryTagline.setTextColor(HomeScreen.inkColor(this));
+        if(entryStatus!=null)entryStatus.setTextColor(HomeScreen.mutedColor(this));
+        if(cancelRoot!=null){
+            cancelRoot.setTextColor(HomeScreen.inkColor(this));
+            cancelRoot.setBackground(WorkbenchUi.touchBorder(this,0,HomeScreen.mutedColor(this),14));
+        }
         boolean lightBars=!HomeScreen.isDark(this);
         WindowCompat.setSystemBarsAppearance(getWindow(),lightBars,lightBars);
     }
     @Override public void onConfigurationChanged(Configuration config){
         super.onConfigurationChanged(config);
         syncAppearance();
+        if(entryTagline!=null)fitEntryTagline();
         if(home!=null)home.configurationChanged();
         if(activeDialog instanceof AppPanel)((AppPanel)activeDialog).configurationChanged();
         if(activeDialog instanceof WorkbenchDialog)((WorkbenchDialog)activeDialog).fit();
     }
     private void openActivation(){startActivity(new Intent(this,WirelessActivationActivity.class));}
     private void helpPanel(){
-        WorkbenchDialog dialog=new WorkbenchDialog(this,"帮助与设置","纸飞工作台 · "+BuildConfig.VERSION_NAME,400);
-        if(workspaceLoaded){
-            dialog.row(WorkbenchIcon.Kind.APPS,getString(R.string.home_reload_policy),
-                    reloadPolicyLabel(library.reloadAppPolicy),true,false,this::reloadPolicyPanel);
-            dialog.row(WorkbenchIcon.Kind.SHORTCUT,"桌面快捷手势",DesktopGestureSettings.summary(library.desktopGestures),
-                    true,false,()->showDialog(DesktopGestureSettings.panel(this,library.desktopGestures)));
+        WorkbenchDialog dialog=new WorkbenchDialog(this,"帮助与设置",getString(R.string.app_name)+" · "+BuildConfig.VERSION_NAME,440).panelSurface();
+        LinearLayout startupGroup=dialog.settingsGroup("启动与跨窗体验","首页 · 系统入口");
+        if(workspaceLoaded&&library!=null){
+            dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.APPS,getString(R.string.home_reload_policy),
+                    "控制冷启动或退出后再次进入工作台时保留哪些应用",
+                    reloadPolicyLabel(library.reloadAppPolicy),true,true,true,true,this::reloadPolicyPanel);
+            dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.SHORTCUT,"桌面快捷手势",
+                    DesktopGestureSettings.summary(library.desktopGestures),
+                    null,false,true,true,true,()->showDialog(DesktopGestureSettings.panel(this,library.desktopGestures)));
         }
-        dialog.row(WorkbenchIcon.Kind.PLUS,getString(R.string.home_qs_tile_title),
-                QuickSettingsTilePolicy.subtitle(Build.VERSION.SDK_INT),true,false,()->{dialog.dismiss();requestAddQuickSettingsTile();});
+        dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.SHORTCUT,"外部手势 / URL 调用",
+                "复制 paperfly:// 链接，供第三方手势软件调用",
+                null,false,true,true,true,()->UrlSchemePanel.show(this,library==null?null:library.saved,this::showDialog));
+        boolean overlayReady=VirtualDisplayDragCatcher.canUseOverlayCatcher(this);
+        dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.SPLIT,"跨窗拖放通信",
+                overlayReady?"已支持全应用二段长按抓文字/图片、原生文件直拖与「分享 → 传到工作台窗口」"
+                        :"全应用二段长按抓文字/图片与分享中转已可用；授权悬浮窗可额外开启图库/文件原生直拖",
+                overlayReady?"全能力就绪":"可增强原生文件直拖",overlayReady,true,true,true,this::openOverlayPermissionSettings);
+        dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.PLUS,getString(R.string.home_qs_tile_title),
+                QuickSettingsTilePolicy.subtitle(Build.VERSION.SDK_INT),
+                null,false,true,false,true,this::requestAddQuickSettingsTile);
+
+        LinearLayout serviceGroup=dialog.settingsGroup("激活与版本","服务连接");
+        dialog.settingsRow(serviceGroup,WorkbenchIcon.Kind.CHECK,authorized?"连接状态":"激活工作台",
+                authorized?"服务已连接，可查看激活方式与权限状态":
+                        PlatformCapabilities.supportsWirelessPairing(Build.VERSION.SDK_INT)
+                                ?"在本机通过无线调试激活，无需电脑":"使用 USB 或 Shizuku 激活",
+                authorized?"已连接":"待激活",authorized,true,true,true,this::openActivation);
+        dialog.settingsRow(serviceGroup,WorkbenchIcon.Kind.SHORTCUT,"USB 激活说明",
+                "使用电脑连接数据线执行激活命令的步骤指南",null,false,true,true,true,this::activation);
         String updateSource=UpdateClient.usesGitHub()?"从 GitHub 检查并安装新版本":"从 NAS 检查并安装新版本";
-        dialog.row(WorkbenchIcon.Kind.NEXT,"软件更新",updateSource,true,false,()->{dialog.dismiss();startActivity(new Intent(this,SoftwareUpdateActivity.class));});
-        dialog.row(WorkbenchIcon.Kind.CHECK,authorized?"连接状态":"激活工作台",authorized?"已连接，可查看激活设置":"在这台平板上完成，无需电脑",true,false,this::openActivation);
-        dialog.row(WorkbenchIcon.Kind.SHORTCUT,"USB 激活说明","使用电脑连接平板激活",true,false,this::activation);
-        dialog.divider();dialog.row(WorkbenchIcon.Kind.MEMORY,"诊断记录","查看最近的窗口运行情况",true,false,this::report);
-        dialog.row(WorkbenchIcon.Kind.SHORTCUT,getString(R.string.home_author_feedback),
-                getString(R.string.home_author_feedback_detail),false,false,this::openAuthorProfile);
+        dialog.settingsRow(serviceGroup,WorkbenchIcon.Kind.NEXT,"软件更新",updateSource,
+                BuildConfig.VERSION_NAME,false,true,false,true,()->startActivity(new Intent(this,SoftwareUpdateActivity.class)));
+
+        LinearLayout infoGroup=dialog.settingsGroup("诊断与反馈","关于应用");
+        dialog.settingsRow(infoGroup,WorkbenchIcon.Kind.MEMORY,"诊断记录","查看最近的窗口运行日志与异常记录",
+                null,false,true,true,true,this::report);
+        dialog.settingsRow(infoGroup,WorkbenchIcon.Kind.SHORTCUT,getString(R.string.home_author_feedback),
+                getString(R.string.home_author_feedback_detail),null,false,false,false,true,this::openAuthorProfile);
         showDialog(dialog);
     }
     private void openAuthorProfile(){
@@ -393,7 +539,7 @@ public final class MainActivity extends Activity {
                 .setMessage(getString(R.string.home_copy_failed,AUTHOR_PROFILE))
                 .setPositiveButton(android.R.string.ok,null).create());
     }
-    @Override protected void onStop(){gestureAwaitingFocus=false;active=false;entryGeneration++;cancelAutoEntryFallback();
+    @Override protected void onStop(){gestureAwaitingFocus=false;gestureComponent=null;resolvingGesture=false;active=false;entryGeneration++;cancelAutoEntryFallback();
         if(rootActivation!=null)rootActivation.unobserve(rootChanged);
         if(shizukuActivation!=null)shizukuActivation.removeListener(shizukuChanged);recentEntry.cancel();super.onStop();}
     private void requestAddQuickSettingsTile(){
@@ -422,15 +568,24 @@ public final class MainActivity extends Activity {
         }
         showQuickSettingsManualGuide();
     }
+    private void openOverlayPermissionSettings(){
+        try{
+            Intent intent=new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:"+getPackageName()));
+            startActivity(intent);
+        }catch(Exception error){
+            Toast.makeText(this,"请在系统设置 → 应用权限中开启「悬浮窗」权限",Toast.LENGTH_LONG).show();
+        }
+    }
     private void showQuickSettingsManualGuide(){
         new AlertDialog.Builder(this).setTitle(R.string.home_qs_tile_title)
                 .setMessage(QuickSettingsTilePolicy.manualGuide())
                 .setPositiveButton("知道了",null).show();
     }
     private void activation(){new AlertDialog.Builder(this).setTitle("USB 激活一次")
-        .setMessage("1. 平板开启 USB 调试，连接电脑并允许调试。\n2. 在电脑运行随安装包提供的激活脚本，或运行：\n\n"+Activation.COMMAND+"\n\n显示已激活后即可拔线使用。设备重启、更新 APK 或服务被系统终止后，需要再次激活。")
+        .setMessage("1. 在本机开启 USB 调试，连接电脑并允许调试。\n2. 在电脑运行随安装包提供的激活脚本，或运行：\n\n"+Activation.COMMAND+"\n\n显示已激活后即可拔线使用。设备重启、更新 APK 或服务被系统终止后，需要再次激活。")
         .setPositiveButton("检查激活",(d,w)->controller.refresh()).setNeutralButton("复制命令",(d,w)->getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("USB 激活",Activation.COMMAND))).show();}
     private void report(){String details=getSharedPreferences("workspace",MODE_PRIVATE).getString("last_stage_report","尚无窗口记录。");new AlertDialog.Builder(this).setTitle("最近的窗口记录").setMessage(details)
         .setPositiveButton("完成",null).setNeutralButton("设备诊断",(d,w)->controller.diagnose()).show();}
-    @Override protected void onDestroy(){active=false;loadGeneration++;cancelAutoEntryFallback();recentEntry.close();if(activeDialog!=null)activeDialog.dismiss();if(controller!=null)controller.close();if(home!=null)home.close();super.onDestroy();}
+    @Override protected void onDestroy(){cancelPendingUriToken();active=false;loadGeneration++;cancelAutoEntryFallback();recentEntry.close();if(activeDialog!=null)activeDialog.dismiss();if(controller!=null)controller.close();if(home!=null)home.close();super.onDestroy();}
 }

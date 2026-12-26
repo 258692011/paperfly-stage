@@ -9,77 +9,134 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewParent;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import cn.paperfly.workbench.model.FloatingHubConfig;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
-/** Soft pill navigation fitted to the rail above the app cards, harmonised with the Dock. */
+/**
+ * Unified customizable control capsule docked in the open space at the top or bottom of the
+ * left/right Stage rail (both normal and workspace-fullscreen). Renders the exact same 1..4
+ * actions configured in {@link FloatingHubConfig} — horizontal on wide rails, vertical on narrow
+ * portrait rails — and supports press-and-hold dragging to snap to corners or free edges.
+ */
 @SuppressLint("ViewConstructor")
 final class StageControls extends FrameLayout {
+    interface DragListener {
+        void onDragStart(float rawX, float rawY);
+        void onDragMove(float rawX, float rawY);
+        void onDragEnd(float rawX, float rawY, boolean commit);
+    }
+
     private static final int STRIP_HEIGHT_DP = 48;
+    private static final int VERTICAL_WIDTH_DP = 44;
     private static final int PILL_RADIUS_DP = 18;
     private static final int BUTTON_RADIUS_DP = 15;
     private static final int STRIP_INSET_X_DP = 2;
     private static final int STRIP_INSET_Y_DP = 6;
-    private static final int STRIP_PAD_X_DP = 5;
-    private static final int BUTTON_INSET_X_DP = 2;
-    private static final int BUTTON_INSET_Y_DP = 9;
-    private static final int ACTION_WIDTH_DP = 38;
-    private static final int TWO_BUTTONS_MIN_DP = 84;
-    private static final int THREE_BUTTONS_MIN_DP = 112;
+    private static final int STRIP_PAD_DP = 5;
+    private static final int ACTION_SIZE_DP = 38;
     private static final int ICON_DP = 19;
 
     private final LinearLayout strip;
-    private final FrameLayout menuButton;
-    private final ImageButton backButton, modeButton;
+    private final BiConsumer<FloatingHubConfig.Action, View> onAction;
+    private final Consumer<View> onOpenEditor;
     private final int chromeDescendantFocusability = getDescendantFocusability();
+    private final int touchSlop;
+    private final DecelerateInterpolator snapDecel = new DecelerateInterpolator(1.7f);
+    private DragListener dragListener;
+    private FloatingHubConfig config = FloatingHubConfig.DEFAULT;
+    private List<FloatingHubConfig.Action> builtActions;
     private boolean chromeInteractive = true;
-    private boolean singleButtonMode;
+    private boolean verticalLayout;
+    private int lastAvailableWidthPx;
+    private String currentAppName = "";
+    private boolean railActiveOn;
+    private boolean railActiveEditable = true;
+    private String railActiveDescription = FloatingHubConfig.Action.RAIL_ACTIVE.label;
+    private int activePointerId = MotionEvent.INVALID_POINTER_ID;
+    private boolean multiTouchCancelled;
+    private boolean cancellingTouch;
+    private boolean buttonTouchActive;
+    private boolean buttonHeld;
+    private boolean dragging;
+    private float downRawX, downRawY, startTx, startTy;
+    private float savedTranslationZ = Float.NaN;
 
-    StageControls(Context c, Runnable back, Runnable openMenu) {
-        this(c, back, openMenu, null);
+    StageControls(Context c, BiConsumer<FloatingHubConfig.Action, View> onAction,
+                  Consumer<View> onOpenEditor) {
+        super(c);
+        this.onAction = onAction;
+        this.onOpenEditor = onOpenEditor;
+        this.touchSlop = ViewConfiguration.get(c).getScaledTouchSlop();
+        strip = new LinearLayout(c);
+        strip.setGravity(Gravity.CENTER);
+        strip.setElevation(dp(4));
+        addView(strip, new LayoutParams(-2, -2, Gravity.CENTER));
+        rebuild(false);
     }
 
-    StageControls(Context c, Runnable back, Runnable openMenu, Runnable switchMode) {
-        super(c);
-        strip = new LinearLayout(c);
-        strip.setGravity(Gravity.CENTER_VERTICAL);
-        strip.setBackground(insetChrome(WorkbenchUi.glassBorderless(c, PILL_RADIUS_DP), STRIP_INSET_X_DP, STRIP_INSET_Y_DP));
-        // Insets shape the 36dp visual pill while preserving the 48dp touch height.
-        strip.setPadding(dp(STRIP_PAD_X_DP), 0, dp(STRIP_PAD_X_DP), 0);
-        strip.setElevation(dp(4));
+    void setDragListener(DragListener listener) {
+        this.dragListener = listener;
+    }
 
-        backButton = WorkbenchUi.iconButton(c, WorkbenchIcon.Kind.BACK, c.getString(R.string.stage_back_home));
-        backButton.setBackground(insetChrome(WorkbenchUi.touch(c, 0, BUTTON_RADIUS_DP), BUTTON_INSET_X_DP, BUTTON_INSET_Y_DP));
-        backButton.setPadding(dp(9), dp(14), dp(9), dp(14));
-        backButton.setOnClickListener(v -> back.run());
-        strip.addView(backButton, actionSize());
+    boolean isDragging() {
+        return dragging;
+    }
 
-        boolean modeAvailable = switchMode != null;
-        String modeLabel = c.getString(modeAvailable ? R.string.stage_switch_mode : R.string.stage_switch_mode_unavailable);
-        modeButton = WorkbenchUi.iconButton(c, WorkbenchIcon.Kind.MULTITASK, modeLabel);
-        modeButton.setBackground(insetChrome(WorkbenchUi.touch(c, 0, BUTTON_RADIUS_DP), BUTTON_INSET_X_DP, BUTTON_INSET_Y_DP));
-        modeButton.setPadding(dp(9), dp(14), dp(9), dp(14));
-        if (modeAvailable) {
-            modeButton.setOnClickListener(v -> switchMode.run());
+    boolean isHoldingOrDragging() {
+        return dragging || buttonHeld;
+    }
+
+    void snapTo(float targetX, float targetY, boolean animateMove) {
+        animate().cancel();
+        if (animateMove) {
+            animate().translationX(targetX).translationY(targetY).setDuration(190)
+                    .setInterpolator(snapDecel).start();
         } else {
-            modeButton.setEnabled(false);
-            modeButton.setFocusable(false);
-            modeButton.setAlpha(.4f);
+            setTranslationX(targetX);
+            setTranslationY(targetY);
         }
-        strip.addView(modeButton, actionSize());
+    }
 
-        menuButton = new FrameLayout(c);
-        menuButton.setBackground(insetChrome(WorkbenchUi.touch(c, 0x1cffffff, BUTTON_RADIUS_DP), BUTTON_INSET_X_DP, BUTTON_INSET_Y_DP));
-        menuButton.setFocusable(true);
-        menuButton.setOnClickListener(v -> openMenu.run());
-        menuButton.setContentDescription(c.getString(R.string.stage_menu_description));
-        menuButton.setTooltipText(c.getString(R.string.stage_menu_description));
-        ImageView icon = WorkbenchUi.icon(c, WorkbenchIcon.Kind.MENU, WorkbenchUi.INK);
-        menuButton.addView(icon, new FrameLayout.LayoutParams(dp(ICON_DP), dp(ICON_DP), Gravity.CENTER));
-        strip.addView(menuButton, actionSize());
-        addView(strip, new LayoutParams(-2, dp(STRIP_HEIGHT_DP), Gravity.CENTER));
+    void cancelDrag() {
+        cancelActiveTouch();
+    }
+
+    void cancelActiveTouch() {
+        if (cancellingTouch) return;
+        if (!dragging && !buttonHeld && !buttonTouchActive) return;
+        boolean needsSyntheticCancel = buttonTouchActive || buttonHeld;
+        boolean wasDragging = dragging;
+        multiTouchCancelled = true;
+        activePointerId = MotionEvent.INVALID_POINTER_ID;
+        buttonTouchActive = false;
+        buttonHeld = false;
+        dragging = false;
+        restoreDragVisuals();
+        if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+        if (needsSyntheticCancel) {
+            cancellingTouch = true;
+            try {
+                long now = android.os.SystemClock.uptimeMillis();
+                MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+                super.dispatchTouchEvent(cancel);
+                cancel.recycle();
+            } finally {
+                cancellingTouch = false;
+            }
+        }
+        if (wasDragging && dragListener != null) {
+            dragListener.onDragEnd(downRawX, downRawY, false);
+        }
     }
 
     /** Dual pill in phone portrait side rail: fixed menu button + customizable shortcut (auto-orients when wide enough). */
@@ -190,12 +247,36 @@ final class StageControls extends FrameLayout {
 
     View menuAnchor() { return strip; }
 
+    void applyConfig(FloatingHubConfig next) {
+        FloatingHubConfig resolved = next == null ? FloatingHubConfig.DEFAULT : next;
+        if (resolved.actions.equals(config.actions)) {
+            config = resolved;
+            return;
+        }
+        config = resolved;
+        if (lastAvailableWidthPx > 0) fit(lastAvailableWidthPx);
+        else rebuild(verticalLayout);
+    }
+
     void setChromeInteractive(boolean value) {
         if (chromeInteractive == value) return;
         chromeInteractive = value;
-        if (!value) clearFocus();
+        if (!value) {
+            cancelDrag();
+            clearFocus();
+        }
         setDescendantFocusability(value ? chromeDescendantFocusability : FOCUS_BLOCK_DESCENDANTS);
         setImportantForAccessibility(value ? IMPORTANT_FOR_ACCESSIBILITY_AUTO : IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+    }
+
+    @Override public void setVisibility(int visibility) {
+        if (visibility != VISIBLE) cancelDrag();
+        super.setVisibility(visibility);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        cancelDrag();
+        super.onDetachedFromWindow();
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
@@ -206,46 +287,277 @@ final class StageControls extends FrameLayout {
         return chromeInteractive && super.dispatchGenericMotionEvent(event);
     }
 
-    void appName(String name) {
-        menuButton.setContentDescription(getContext().getString(R.string.stage_menu_current_app, name));
-        menuButton.setTooltipText(getContext().getString(R.string.stage_menu_tooltip, name));
-    }
-
-    void fit(int width) {
-        int pad = dp(STRIP_PAD_X_DP);
-        int inner = Math.max(dp(36), width - 2 * pad - 2 * dp(STRIP_INSET_X_DP));
-        boolean showMode = width >= dp(THREE_BUTTONS_MIN_DP);
-        boolean showBack = width >= dp(TWO_BUTTONS_MIN_DP);
-        int count = 1 + (showBack ? 1 : 0) + (showMode ? 1 : 0);
-        int actionWidth = Math.min(dp(ACTION_WIDTH_DP), inner / count);
-        int singleWidth = Math.min(dp(44), inner);
-
-        boolean single = count == 1;
-        if (singleButtonMode != single) {
-            singleButtonMode = single;
-            menuButton.setBackground(insetChrome(WorkbenchUi.touch(getContext(), single ? 0 : 0x1cffffff, BUTTON_RADIUS_DP),
-                    BUTTON_INSET_X_DP, BUTTON_INSET_Y_DP));
+    @Override public boolean onInterceptTouchEvent(MotionEvent event) {
+        if (cancellingTouch || !chromeInteractive) return false;
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            activePointerId = event.getPointerId(0);
+            multiTouchCancelled = false;
+            buttonTouchActive = true;
+            buttonHeld = false;
+            dragging = false;
+            downRawX = event.getRawX();
+            downRawY = event.getRawY();
+            return false;
         }
-        backButton.setVisibility(showBack ? VISIBLE : GONE);
-        modeButton.setVisibility(showMode ? VISIBLE : GONE);
-        setActionWidth(backButton, actionWidth);
-        setActionWidth(modeButton, actionWidth);
-        setActionWidth(menuButton, single ? singleWidth : actionWidth);
+        if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            cancelActiveTouch();
+            return false;
+        }
+        if (action == MotionEvent.ACTION_POINTER_UP) {
+            int liftedId = event.getPointerId(event.getActionIndex());
+            if (liftedId == activePointerId) {
+                cancelActiveTouch();
+            }
+            return false;
+        }
+        if (action == MotionEvent.ACTION_MOVE) {
+            if (multiTouchCancelled || activePointerId == MotionEvent.INVALID_POINTER_ID) return false;
+            int idx = event.findPointerIndex(activePointerId);
+            if (idx < 0 || event.getPointerCount() > 1) return false;
+            if (buttonHeld && dragListener != null && !dragging) {
+                float rawX = pointerRawX(event, idx);
+                float rawY = pointerRawY(event, idx);
+                float dx = rawX - downRawX;
+                float dy = rawY - downRawY;
+                if (Math.hypot(dx, dy) >= touchSlop) {
+                    animate().cancel();
+                    dragging = true;
+                    buttonTouchActive = false;
+                    buttonHeld = false;
+                    startTx = getTranslationX();
+                    startTy = getTranslationY();
+                    savedTranslationZ = getTranslationZ();
+                    setTranslationZ(dp(70));
+                    if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                    dragListener.onDragStart(rawX, rawY);
+                    updateDragTranslation(rawX, rawY);
+                    dragListener.onDragMove(rawX, rawY);
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            boolean openEditor = !multiTouchCancelled && buttonHeld && !dragging && action == MotionEvent.ACTION_UP;
+            activePointerId = MotionEvent.INVALID_POINTER_ID;
+            multiTouchCancelled = false;
+            buttonTouchActive = false;
+            buttonHeld = false;
+            restoreDragVisuals();
+            if (openEditor && onOpenEditor != null) {
+                onOpenEditor.accept(strip);
+            }
+        }
+        return false;
     }
 
-    private LinearLayout.LayoutParams actionSize() {
-        return new LinearLayout.LayoutParams(dp(ACTION_WIDTH_DP), dp(STRIP_HEIGHT_DP));
+    @SuppressLint("ClickableViewAccessibility")
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        if (!dragging) return super.onTouchEvent(event);
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            multiTouchCancelled = true;
+            cancelDrag();
+            return true;
+        }
+        if (action == MotionEvent.ACTION_POINTER_UP) {
+            int liftedId = event.getPointerId(event.getActionIndex());
+            if (liftedId == activePointerId) {
+                multiTouchCancelled = true;
+                cancelDrag();
+            }
+            return true;
+        }
+        if (action == MotionEvent.ACTION_MOVE) {
+            int idx = event.findPointerIndex(activePointerId);
+            if (multiTouchCancelled || idx < 0) return true;
+            float rawX = pointerRawX(event, idx);
+            float rawY = pointerRawY(event, idx);
+            updateDragTranslation(rawX, rawY);
+            if (dragListener != null) dragListener.onDragMove(rawX, rawY);
+            return true;
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            int idx = event.findPointerIndex(activePointerId);
+            boolean commit = !multiTouchCancelled && action == MotionEvent.ACTION_UP && idx >= 0;
+            float rawX = idx >= 0 ? pointerRawX(event, idx) : downRawX;
+            float rawY = idx >= 0 ? pointerRawY(event, idx) : downRawY;
+            if (commit) updateDragTranslation(rawX, rawY);
+            dragging = false;
+            activePointerId = MotionEvent.INVALID_POINTER_ID;
+            multiTouchCancelled = false;
+            buttonTouchActive = false;
+            buttonHeld = false;
+            restoreDragVisuals();
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+            if (dragListener != null) dragListener.onDragEnd(rawX, rawY, commit);
+            return true;
+        }
+        return true;
+    }
+
+    private static float pointerRawX(MotionEvent event, int index) {
+        return event.getRawX() + (event.getX(index) - event.getX(0));
+    }
+
+    private static float pointerRawY(MotionEvent event, int index) {
+        return event.getRawY() + (event.getY(index) - event.getY(0));
+    }
+
+    private void updateDragTranslation(float rawX, float rawY) {
+        ViewParent parent = getParent();
+        if (!(parent instanceof View)) return;
+        View host = (View) parent;
+        float maxX = Math.max(0f, host.getWidth() - getWidth());
+        float maxY = Math.max(0f, host.getHeight() - getHeight());
+        setTranslationX(Math.max(0f, Math.min(maxX, startTx + rawX - downRawX)));
+        setTranslationY(Math.max(0f, Math.min(maxY, startTy + rawY - downRawY)));
+    }
+
+    private void restoreDragVisuals() {
+        strip.animate().cancel();
+        strip.setScaleX(1f);
+        strip.setScaleY(1f);
+        if (!Float.isNaN(savedTranslationZ)) {
+            setTranslationZ(savedTranslationZ);
+            savedTranslationZ = Float.NaN;
+        }
+    }
+
+    void appName(String name) {
+        currentAppName = name == null ? "" : name;
+        for (int i = 0; i < strip.getChildCount(); i++) {
+            View child = strip.getChildAt(i);
+            if (child.getTag() == FloatingHubConfig.Action.MENU) {
+                if (currentAppName.isEmpty()) {
+                    child.setContentDescription(getContext().getString(R.string.stage_menu_description));
+                    child.setTooltipText(getContext().getString(R.string.stage_menu_description));
+                } else {
+                    child.setContentDescription(getContext().getString(R.string.stage_menu_current_app, currentAppName));
+                    child.setTooltipText(getContext().getString(R.string.stage_menu_tooltip, currentAppName));
+                }
+            }
+        }
+    }
+
+    int desiredHeightPx(int availableWidthPx) {
+        boolean vertical = shouldStackVertically(availableWidthPx, config.actions.size());
+        if (!vertical) return dp(STRIP_HEIGHT_DP);
+        int count = config.actions.size();
+        return count * dp(ACTION_SIZE_DP) + dp(STRIP_PAD_DP * 2 + 8);
+    }
+
+    void fit(int widthPx) {
+        lastAvailableWidthPx = widthPx;
+        boolean vertical = shouldStackVertically(widthPx, config.actions.size());
+        rebuild(vertical);
+    }
+
+    private boolean shouldStackVertically(int availableWidthPx, int count) {
+        if (count <= 1) return false;
+        int neededHorizontal = count * dp(ACTION_SIZE_DP) + dp(STRIP_PAD_DP * 2 + STRIP_INSET_X_DP * 2);
+        return availableWidthPx > 0 && availableWidthPx < neededHorizontal;
+    }
+
+    private void rebuild(boolean vertical) {
+        if (builtActions != null && builtActions.equals(config.actions) && verticalLayout == vertical) {
+            return;
+        }
+        builtActions = new ArrayList<>(config.actions);
+        verticalLayout = vertical;
+        Context c = getContext();
+        strip.removeAllViews();
+        strip.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        if (vertical) {
+            strip.setBackground(insetChrome(WorkbenchUi.glassBorderless(c, PILL_RADIUS_DP), 0, 2));
+            strip.setPadding(dp(3), dp(STRIP_PAD_DP), dp(3), dp(STRIP_PAD_DP));
+            strip.setLayoutParams(new LayoutParams(dp(VERTICAL_WIDTH_DP), -2, Gravity.CENTER));
+        } else {
+            strip.setBackground(insetChrome(WorkbenchUi.glassBorderless(c, PILL_RADIUS_DP), STRIP_INSET_X_DP, STRIP_INSET_Y_DP));
+            strip.setPadding(dp(STRIP_PAD_DP), 0, dp(STRIP_PAD_DP), 0);
+            strip.setLayoutParams(new LayoutParams(-2, dp(STRIP_HEIGHT_DP), Gravity.CENTER));
+        }
+
+        List<FloatingHubConfig.Action> actions = vertical ? config.verticalOrderedActions() : config.actions;
+        boolean single = actions.size() == 1;
+        int btnW = dp(ACTION_SIZE_DP);
+        int btnH = vertical ? dp(ACTION_SIZE_DP) : dp(STRIP_HEIGHT_DP);
+        for (int i = 0; i < actions.size(); i++) {
+            FloatingHubConfig.Action action = actions.get(i);
+            boolean isMenu = action == FloatingHubConfig.Action.MENU;
+            FrameLayout btn = new FrameLayout(c);
+            btn.setTag(action);
+            int fill = (isMenu && !single) ? 0x1cffffff : 0;
+            btn.setBackground(vertical
+                    ? WorkbenchUi.touch(c, fill, BUTTON_RADIUS_DP)
+                    : insetChrome(WorkbenchUi.touch(c, fill, BUTTON_RADIUS_DP), 2, 9));
+            btn.setFocusable(true);
+            String desc = action.label;
+            if (isMenu && !currentAppName.isEmpty()) {
+                desc = c.getString(R.string.stage_menu_current_app, currentAppName);
+            }
+            btn.setContentDescription(desc);
+            btn.setTooltipText(action.label);
+            ImageView icon = WorkbenchUi.icon(c, WorkbenchFloatingHub.iconFor(action), WorkbenchUi.INK);
+            btn.addView(icon, new LayoutParams(dp(ICON_DP), dp(ICON_DP), Gravity.CENTER));
+            btn.setOnClickListener(v -> {
+                if (onAction != null) onAction.accept(action, strip);
+            });
+            if (onOpenEditor != null || dragListener != null) {
+                btn.setOnLongClickListener(v -> {
+                    if (multiTouchCancelled) return true;
+                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    if (buttonTouchActive && dragListener != null) {
+                        buttonHeld = true;
+                        strip.animate().scaleX(1.06f).scaleY(1.06f).setDuration(110).start();
+                    } else if (onOpenEditor != null) {
+                        onOpenEditor.accept(strip);
+                    }
+                    return true;
+                });
+            }
+            strip.addView(btn, new LinearLayout.LayoutParams(btnW, btnH));
+        }
+        applyRailActiveStateToButton();
+    }
+
+    void setRailActiveState(boolean active, boolean editable, String description) {
+        String resolvedDesc = description == null || description.isEmpty()
+                ? FloatingHubConfig.Action.RAIL_ACTIVE.label : description;
+        if (railActiveOn == active && railActiveEditable == editable
+                && java.util.Objects.equals(railActiveDescription, resolvedDesc)) {
+            return;
+        }
+        railActiveOn = active;
+        railActiveEditable = editable;
+        railActiveDescription = resolvedDesc;
+        applyRailActiveStateToButton();
+    }
+
+    private void applyRailActiveStateToButton() {
+        Context c = getContext();
+        boolean highlighted = railActiveEditable && railActiveOn;
+        int tint = highlighted ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK;
+        int fill = highlighted ? WorkbenchUi.ACCENT : 0;
+        for (int i = 0; i < strip.getChildCount(); i++) {
+            View child = strip.getChildAt(i);
+            if (child.getTag() != FloatingHubConfig.Action.RAIL_ACTIVE || !(child instanceof FrameLayout)) continue;
+            FrameLayout btn = (FrameLayout) child;
+            btn.setBackground(verticalLayout
+                    ? WorkbenchUi.touch(c, fill, BUTTON_RADIUS_DP)
+                    : insetChrome(WorkbenchUi.touch(c, fill, BUTTON_RADIUS_DP), 2, 9));
+            btn.setAlpha(railActiveEditable ? 1f : 0.45f);
+            btn.setContentDescription(railActiveDescription);
+            btn.setTooltipText(railActiveDescription);
+            if (btn.getChildCount() > 0 && btn.getChildAt(0) instanceof ImageView) {
+                ((ImageView) btn.getChildAt(0)).setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.LIVE, tint));
+            }
+        }
     }
 
     private Drawable insetChrome(Drawable drawable, int insetX, int insetY) {
         return new InsetDrawable(drawable, dp(insetX), dp(insetY), dp(insetX), dp(insetY));
-    }
-
-    private static void setActionWidth(View view, int width) {
-        LinearLayout.LayoutParams size = (LinearLayout.LayoutParams) view.getLayoutParams();
-        if (size.width == width) return;
-        size.width = width;
-        view.setLayoutParams(size);
     }
 
     private int dp(float value) { return WorkbenchUi.dp(getContext(), value); }

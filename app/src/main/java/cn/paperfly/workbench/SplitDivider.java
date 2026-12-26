@@ -10,6 +10,7 @@ import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
 import cn.paperfly.workbench.model.WorkspaceCard;
+import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.*;
 
 /** One independently accessible handle per adjacent pair; preview is never persisted here. */
@@ -19,7 +20,9 @@ final class SplitDivider extends FrameLayout {
         void begin(WorkspaceCard card);
         void preview(WorkspaceCard card,List<Float> weights);
         void end(WorkspaceCard card,List<Float> weights,boolean commit);
+        void releaseTap();
         void edit(WorkspaceCard card,int boundary,boolean horizontal,View anchor);
+        void swap(WorkspaceCard card,int boundary);
     }
     private final Actions actions;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -32,13 +35,34 @@ final class SplitDivider extends FrameLayout {
     private int active=-1;
     private final int[] origin=new int[2];
     private final int slop;
+    private int linkedBoundary=-1;
+    private Handle pendingTap;
+    private long firstUp;
+    private boolean doubleTapEnabled,secondTap;
+    private final Runnable openMenu=()->{
+        Handle tapped=pendingTap;
+        pendingTap=null;
+        if(tapped!=null&&!dragging()&&tapped.isShown())tapped.performClick();
+    };
+
+    void setLinkedBoundary(int boundary){
+        if(linkedBoundary==boundary)return;
+        linkedBoundary=boundary;
+        for(Handle h:handles){h.describe();h.invalidate();}
+    }
 
     SplitDivider(Context context,Actions actions){
         super(context);this.actions=actions;slop=ViewConfiguration.get(context).getScaledTouchSlop();setWillNotDraw(false);setClipChildren(false);setClipToPadding(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
-    void configure(WorkspaceCard value,StageLayout.Bounds area,boolean across,float spacing){
-        if(dragging()&&(!value.id.equals(card.id)||!value.apps.equals(card.apps)||!value.weights.equals(card.weights)
+    void configure(WorkspaceCard value,StageLayout.Bounds area,boolean across,float spacing,WorkspaceMode mode){
+        boolean allowDoubleTap=DividerActionSpec.supportsDoubleTapSwap(mode);
+        if(allowDoubleTap!=doubleTapEnabled){
+            cancel();
+            doubleTapEnabled=allowDoubleTap;
+            for(Handle handle:handles)handle.describe();
+        }
+        if((dragging()||pendingTap!=null)&&(!value.id.equals(card.id)||!value.apps.equals(card.apps)||!value.weights.equals(card.weights)
                 ||across!=horizontal||gap!=spacing||bounds.left!=area.left||bounds.top!=area.top||bounds.right!=area.right||bounds.bottom!=area.bottom))cancel();
         card=value;bounds=area;horizontal=across;gap=spacing;if(!dragging())preview=value.weights;
         while(handles.size()>value.apps.size()-1)removeView(handles.remove(handles.size()-1));
@@ -48,7 +72,17 @@ final class SplitDivider extends FrameLayout {
     boolean dragging(){return active>=0;}
     boolean resizing(){return active>=0&&moved;}
     int activeBoundary(){return active;}
+    void cancelPendingTap(){
+        if(pendingTap==null)return;
+        removeCallbacks(openMenu);
+        pendingTap=null;
+    }
+    @Override protected void onDetachedFromWindow(){
+        cancelPendingTap();
+        super.onDetachedFromWindow();
+    }
     void cancel(){
+        cancelPendingTap();
         if(!dragging())return;
         preview=card.weights;
         finish(false);
@@ -71,8 +105,7 @@ final class SplitDivider extends FrameLayout {
                 handle.lastActive=isActive;handle.lastHorizontal=horizontal;handleChanged=true;
             }
             if(handle.getContentDescription()==null){
-                handle.setContentDescription("第 "+(i+1)+" 和第 "+(i+2)+" 个应用的分隔条：拖动调比例，轻点管理窗口");
-                handle.setTooltipText("拖动调比例 · 轻点管理窗口");
+                handle.describe();
             }
             if(handleChanged){handle.invalidate();anyChanged=true;}
         }
@@ -91,34 +124,63 @@ final class SplitDivider extends FrameLayout {
         canvas.drawText(Math.round(preview.get(active)*100)+"% / "+Math.round(preview.get(active+1)*100)+"%",x,y-dp(1),paint);
     }
     private void finish(boolean commit){
+        boolean resized=moved;
         WorkspaceCard original=card;List<Float> selected=preview;active=-1;moved=false;position();
-        actions.end(original,selected,commit);
+        if(resized)actions.end(original,selected,commit);
+        else actions.releaseTap();
     }
     private final class Handle extends View {
         final int index;
         boolean lastActive;
         boolean lastHorizontal;
         Handle(Context context,int index){super(context);this.index=index;setFocusable(true);setOnClickListener(v->{if(card!=null&&index+1<card.apps.size())actions.edit(card,index,horizontal,this);});}
+        void describe(){
+            String hint=(index==linkedBoundary?"双窗同步已开启，":"")+"轻点管理窗口，"
+                    +(doubleTapEnabled?"双击交换位置，":"")+"拖动调比例";
+            setContentDescription("第 "+(index+1)+" 和第 "+(index+2)+" 个应用的分隔条，"+hint);
+            setTooltipText(hint);
+        }
         @Override protected void onDraw(Canvas canvas){
-            paint.setColor(index==active?WorkbenchUi.ACCENT:0xddffffff);float x=getWidth()/2f,y=getHeight()/2f;
+            paint.setColor(index==linkedBoundary?StageScrollLink.HIGHLIGHT:index==active?WorkbenchUi.ACCENT:0xddffffff);float x=getWidth()/2f,y=getHeight()/2f;
             canvas.drawRoundRect(x-dp(horizontal?2:22),y-dp(horizontal?22:2),x+dp(horizontal?2:22),y+dp(horizontal?22:2),dp(2),dp(2),paint);
         }
-        @Override public boolean performClick(){super.performClick();return true;}
+        @Override public boolean performClick(){cancelPendingTap();super.performClick();return true;}
         @Override public boolean onTouchEvent(MotionEvent event){
             int action=event.getActionMasked();SplitDivider.this.getLocationOnScreen(origin);
             float x=event.getRawX()-origin[0],y=event.getRawY()-origin[1];
             if(action==MotionEvent.ACTION_DOWN){
-                if(card==null||dragging())return false;active=index;preview=card.weights;downX=x;downY=y;grabOffset=(horizontal?x:y)-coordinate(index);moved=false;
-                getParent().requestDisallowInterceptTouchEvent(true);actions.begin(card);position();
+                if(card==null||dragging())return false;
+                secondTap=pendingTap==this&&event.getEventTime()-firstUp<=ViewConfiguration.getDoubleTapTimeout();
+                cancelPendingTap();
+                active=index;preview=card.weights;downX=x;downY=y;grabOffset=(horizontal?x:y)-coordinate(index);moved=false;
+                getParent().requestDisallowInterceptTouchEvent(true);position();
                 return true;
             }
             if(active!=index)return false;
             if(action==MotionEvent.ACTION_CANCEL||event.getPointerCount()>1){cancel();return true;}
             if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP){
-                if(!moved&&Math.hypot(x-downX,y-downY)>slop)moved=true;
+                // A tap or double tap must not switch input focus or start a resize session.
+                if(!moved&&Math.hypot(x-downX,y-downY)>slop){
+                    moved=true;
+                    actions.begin(card);
+                }
                 if(moved){List<Float> next=PaneLayout.moveDivider(bounds,card.weights,index,(horizontal?x:y)-grabOffset,horizontal,gap,dp(100));
                     if(!next.equals(preview)){preview=next;actions.preview(card,preview);position();}}
-                if(action==MotionEvent.ACTION_UP){boolean click=!moved;finish(moved);if(click)performClick();}
+                if(action==MotionEvent.ACTION_UP){
+                    boolean tap=!moved;
+                    WorkspaceCard touched=card;
+                    finish(moved);
+                    if(!tap||!isShown())return true;
+                    if(!doubleTapEnabled||event.getEventTime()-event.getDownTime()>=ViewConfiguration.getLongPressTimeout()){
+                        performClick();
+                    }else if(secondTap){
+                        actions.swap(touched,index);
+                    }else{
+                        firstUp=event.getEventTime();
+                        pendingTap=this;
+                        postDelayed(openMenu,ViewConfiguration.getDoubleTapTimeout());
+                    }
+                }
             }return true;
         }
         @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info){

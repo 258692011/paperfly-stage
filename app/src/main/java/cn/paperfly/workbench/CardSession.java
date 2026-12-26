@@ -65,10 +65,31 @@ final class CardSession {
         return window==null||window.slot<0?-1:window.representative;
     }
     int primary(){ensure();return primaryId;}
+    /** Keep the saved alias and window ID. A clone with the same package belongs to another user. */
+    AppTarget entryMember(AppTarget incoming){
+        AppTarget fallback=null;
+        for(WorkspaceCard card:draft.snapshot().cards)for(AppTarget member:card.apps){
+            if(member.userId!=incoming.userId||!member.packageName.equals(incoming.packageName))continue;
+            if(!member.additionalInstance())return member;
+            if(fallback==null)fallback=member;
+        }
+        return fallback!=null?fallback:incoming;
+    }
+    /** Choose the first card before any surfaces or lazy-load requests are created. */
+    void preparePrimary(AppTarget incoming){
+        AppTarget member=entryMember(incoming);
+        draft.addInstance(member);
+        for(WorkspaceCard card:draft.snapshot().cards)if(card.apps.contains(member)){
+            select(card,member.id);
+            return;
+        }
+    }
     boolean select(int id){
         WorkspaceCard card=card(id);if(card==null)return false;
+        return select(card,bindings.get(id));
+    }
+    private boolean select(WorkspaceCard card,String selected){
         WorkspaceDefinition current=draft.snapshot();
-        String selected=bindings.get(id);
         boolean focusChanged=!card.focusedWindowId.equals(selected);
         // A missing card may precede the first active slot in the draft.
         if(!focusChanged&&current.cards.get(0)==card)return false;
@@ -78,6 +99,30 @@ final class CardSession {
         draft.replace(current.withCards(cards));return true;
     }
     void remove(int id){String component=bindings.remove(id);revision++;if(component!=null)draft.removeWindow(component);}
+    boolean canReplaceWindow(int previous,AppTarget target){
+        if(card(previous)==null)return false;
+        for(WorkspaceCard other:draft.snapshot().cards)for(AppTarget app:other.apps){
+            if(app.id.equals(target.id)||app.userId==target.userId&&app.packageName.equals(target.packageName))return false;
+        }
+        return true;
+    }
+    /** Replace just one member, including its layout keys, in the current draft. */
+    boolean replaceWindow(int previous,int incoming,AppTarget target){
+        if(bindings.containsKey(incoming)||!canReplaceWindow(previous,target))return false;
+        WorkspaceCard card=card(previous);
+        String old=bindings.get(previous);
+        List<AppTarget> apps=new ArrayList<>(card.apps);
+        for(int i=0;i<apps.size();i++)if(apps.get(i).id.equals(old)){apps.set(i,target);break;}
+        Map<String,Float> weights=new LinkedHashMap<>(card.paneWeights);
+        Map<String,WindowPlacement> placements=new LinkedHashMap<>(card.placements);
+        weights.put(target.id,weights.remove(old));
+        placements.put(target.id,placements.remove(old));
+        String focus=card.focusedWindowId.equals(old)?target.id:card.focusedWindowId;
+        replace(card,new WorkspaceCard(card.id,apps,focus,weights,card.axis,card.freeform,placements));
+        bindings.remove(previous);
+        add(incoming,target);
+        return true;
+    }
     boolean moveSide(int id,int delta){
         WorkspaceCard card=card(id);if(card==null||Math.abs(delta)!=1)return false;
         List<WorkspaceCard> cards=new ArrayList<>(draft.snapshot().cards);int from=cards.indexOf(card),to=from+delta;
@@ -111,11 +156,20 @@ final class CardSession {
         draft.replace(draft.snapshot().withCards(ordered));
         return true;
     }
-    void mergeIntoPrimary(int id){
+    void mergeIntoPrimary(int id){mergeIntoPrimary(id,-1);}
+    void mergeIntoPrimary(int id,int insertAt){mergeIntoPrimary(id,insertAt,null);}
+    void mergeIntoPrimary(int id,RailSplitDrop side){mergeIntoPrimary(id,-1,side);}
+    private void mergeIntoPrimary(int id,int insertAt,RailSplitDrop side){
         WorkspaceCard other=card(id),main=card(primary());if(other==null||main==null||other.id.equals(main.id))return;
-        List<AppTarget> apps=new ArrayList<>(main.apps);apps.addAll(other.apps);
+        if(main.effectiveFreeform())side=null;
+        if(side!=null&&side.before)insertAt=0;
+        if(insertAt < -1 || insertAt > main.apps.size())return;
+        List<AppTarget> apps=new ArrayList<>(main.apps);
+        apps.addAll(insertAt<0?apps.size():insertAt,other.apps);
         List<WorkspaceCard> cards=new ArrayList<>(draft.snapshot().cards);cards.remove(other);
-        cards.set(cards.indexOf(main),main.withApps(apps,main.focusedWindowId,SplitWeights.join(main.paneWeights,other.paneWeights)));
+        WorkspaceCard merged=main.withApps(apps,main.focusedWindowId,SplitWeights.join(main.paneWeights,other.paneWeights));
+        if(side!=null)merged=merged.withSplit(merged.weights,side.axis);
+        cards.set(cards.indexOf(main),merged);
         draft.replace(draft.snapshot().withCards(cards));
     }
     void splitPrimary(){
@@ -130,6 +184,17 @@ final class CardSession {
     }
     void splitOptions(List<Float> weights,int axis){
         WorkspaceCard card=card(primary());if(card!=null)replace(card,card.withSplit(weights,axis));
+    }
+    boolean swapPrimarySplitMembers(int firstIndex,int secondIndex){
+        WorkspaceCard card=card(primary());
+        if(card==null||firstIndex<0||secondIndex<0||firstIndex>=card.apps.size()
+                ||secondIndex>=card.apps.size()||firstIndex==secondIndex)return false;
+        List<AppTarget> reordered=new ArrayList<>(card.apps);
+        Collections.swap(reordered,firstIndex,secondIndex);
+        List<Float> swappedWeights=new ArrayList<>(card.weights);
+        Collections.swap(swappedWeights,firstIndex,secondIndex);
+        replace(card,card.withApps(reordered,card.focusedWindowId,SplitWeights.ordered(reordered,swappedWeights)));
+        return true;
     }
 
     void freeform(int id,boolean value){replace(card(id),card(id).withFreeform(value));}
@@ -147,12 +212,15 @@ final class CardSession {
         cards.add(at+1,WorkspaceCard.single(UUID.randomUUID().toString(),target).withFreeform(card.freeform));
         draft.replace(draft.snapshot().withCards(cards));return true;
     }
-    void moveMember(int id,int targetId){
+    void moveMember(int id,int targetId){moveMember(id,targetId,-1);}
+    void moveMember(int id,int targetId,int insertAt){
         WorkspaceCard source=card(id),target=card(targetId);if(source==null||target==null||source.id.equals(target.id))return;
+        if(insertAt < -1 || insertAt > target.apps.size())return;
         String component=bindings.get(id);AppTarget app=source.apps.stream().filter(a->a.id.equals(component)).findFirst().get();
         List<WorkspaceCard> cards=new ArrayList<>(draft.snapshot().cards);List<AppTarget> remaining=new ArrayList<>(source.apps);remaining.remove(app);
         if(remaining.isEmpty())cards.remove(source);else cards.set(cards.indexOf(source),source.withApps(remaining,source.focusedWindowId.equals(component)?remaining.get(0).id:source.focusedWindowId));
-        List<AppTarget> joined=new ArrayList<>(target.apps);joined.add(app);cards.set(cards.indexOf(target),target.withApps(joined,component));
+        List<AppTarget> joined=new ArrayList<>(target.apps);joined.add(insertAt<0?joined.size():insertAt,app);
+        cards.set(cards.indexOf(target),target.withApps(joined,component));
         draft.replace(draft.snapshot().withCards(cards));
     }
     List<Integer> ids(){return new ArrayList<>(bindings.keySet());}

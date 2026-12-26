@@ -39,6 +39,7 @@ final class DockDragOverlay extends FrameLayout {
     private boolean active, animatingFrame, hasTarget, hasAdd;
     private float originX, originY, lastX, velocityTilt, highlightAlpha, targetAlpha, cornerRadiusDp = 12f;
     private String dropLabel;
+    private SplitDrop.Slot splitTarget;
 
     private final Runnable frameTicker = new Runnable() {
         @Override public void run() {
@@ -137,6 +138,15 @@ final class DockDragOverlay extends FrameLayout {
         return active;
     }
 
+    /** System drags already have a drag shadow. Only draw the same insertion target. */
+    void beginTargetOnly(float radiusDp) {
+        clearImmediate();
+        active = true;
+        cornerRadiusDp = radiusDp;
+        velocityTilt = 0f;
+        setVisibility(VISIBLE);
+    }
+
     void begin(Drawable icon, float anchorX, float anchorY, float sceneX, float sceneY, float radiusDp) {
         removeCallbacks(frameTicker);
         animatingFrame = false;
@@ -150,6 +160,7 @@ final class DockDragOverlay extends FrameLayout {
         hasTarget = false;
         hasAdd = false;
         dropLabel = null;
+        splitTarget = null;
         highlightAlpha = 0f;
         targetAlpha = 0f;
 
@@ -190,8 +201,18 @@ final class DockDragOverlay extends FrameLayout {
         scheduleFrame();
     }
 
+    void setSplitTarget(SplitDrop.Slot slot) {
+        if (!active || (slot == splitTarget && hasTarget == (slot != null))) return;
+        setDropTarget(slot == null ? null : slot.bounds(), slot == null ? null : slot.label());
+        splitTarget = slot;
+        // Draw the exact pane on the first frame. No animated resize or fading stale label.
+        highlightAlpha = targetAlpha;
+        if (slot != null) currentRect.set(targetRect);
+    }
+
     void setDropTarget(StageLayout.Bounds bounds, String label) {
         if (!active) return;
+        splitTarget = null;
         boolean nextHasTarget = bounds != null;
         if (nextHasTarget) {
             targetRect.set(bounds.left, bounds.top, bounds.right, bounds.bottom);
@@ -202,7 +223,9 @@ final class DockDragOverlay extends FrameLayout {
             targetAlpha = hasTarget ? 1f : 0f;
             float targetScale = hasTarget ? 0.96f : 1.08f;
             cardBg.setStroke(Math.max(1, (int) dp(1.4f)), hasTarget ? 0xb8ffffff : 0x58ffffff);
-            card.animate().scaleX(targetScale).scaleY(targetScale).setDuration(120).setInterpolator(decel).start();
+            if (card.getVisibility() == VISIBLE) {
+                card.animate().scaleX(targetScale).scaleY(targetScale).setDuration(120).setInterpolator(decel).start();
+            }
         } else if (hasTarget) {
             dropLabel = label;
         }
@@ -291,6 +314,7 @@ final class DockDragOverlay extends FrameLayout {
         highlightAlpha = 0f;
         targetAlpha = 0f;
         dropLabel = null;
+        splitTarget = null;
         card.setVisibility(GONE);
         setVisibility(GONE);
     }
@@ -306,14 +330,20 @@ final class DockDragOverlay extends FrameLayout {
         if (highlightAlpha > 0.01f && currentRect.width() > 2f && currentRect.height() > 2f) {
             float inset = dp(1.5f);
             float r = dp(cornerRadiusDp);
-            fillPaint.setAlpha(Math.round(0x26 * highlightAlpha));
+            if (splitTarget == null) {
+                fillPaint.setAlpha(Math.round(0x26 * highlightAlpha));
+                canvas.drawRoundRect(currentRect.left + inset, currentRect.top + inset,
+                        currentRect.right - inset, currentRect.bottom - inset, r, r, fillPaint);
+            }
+            strokePaint.setColor(splitTarget == null ? WorkbenchUi.ACCENT : WorkbenchUi.SUCCESS);
             strokePaint.setAlpha(Math.round(0xee * highlightAlpha));
             canvas.drawRoundRect(currentRect.left + inset, currentRect.top + inset,
-                    currentRect.right - inset, currentRect.bottom - inset, r, r, fillPaint);
-            canvas.drawRoundRect(currentRect.left + inset, currentRect.top + inset,
                     currentRect.right - inset, currentRect.bottom - inset, r, r, strokePaint);
+            strokePaint.setColor(WorkbenchUi.ACCENT);
             if (dropLabel != null && !dropLabel.isEmpty()) {
-                drawPillBadge(canvas, dropLabel, currentRect.centerX(), currentRect.centerY(),
+                float badgeY = splitTarget == null ? currentRect.centerY()
+                        : currentRect.top + Math.min(dp(38), currentRect.height() * .5f);
+                drawPillBadge(canvas, dropLabel, currentRect.centerX(), badgeY,
                         Math.max(dp(80), currentRect.width() - dp(28)), highlightAlpha);
             }
         }
@@ -344,8 +374,7 @@ final class DockDragOverlay extends FrameLayout {
         badgeTextPaint.setAlpha(Math.round(0xff * alpha));
         canvas.drawRoundRect(left, top, left + w, top + h, r, r, badgeBgPaint);
         canvas.drawRoundRect(left, top, left + w, top + h, r, r, badgeRimPaint);
-        Paint.FontMetrics fm = badgeTextPaint.getFontMetrics();
-        float baseline = cy - (fm.ascent + fm.descent) / 2f;
+        float baseline = cy - (badgeTextPaint.ascent() + badgeTextPaint.descent()) / 2f;
         canvas.drawText(ellipsized, cx, baseline, badgeTextPaint);
     }
 

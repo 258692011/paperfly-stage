@@ -44,7 +44,7 @@ public final class QuickSettingsTilePolicyTest {
     public void adaptsSubtitleAndManualGuideByApiLevel() {
         assertTrue(QuickSettingsTilePolicy.subtitle(33).contains("一键添加"));
         assertTrue(QuickSettingsTilePolicy.subtitle(32).contains("下拉控制中心"));
-        assertTrue(QuickSettingsTilePolicy.manualGuide().contains("纸飞工作台"));
+        assertTrue(QuickSettingsTilePolicy.manualGuide().contains("纸飞工作台2.0"));
         assertTrue(QuickSettingsTilePolicy.manualGuide().contains("编辑"));
     }
 }

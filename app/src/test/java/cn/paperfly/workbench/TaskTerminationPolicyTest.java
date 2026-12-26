@@ -52,13 +52,20 @@ public class TaskTerminationPolicyTest {
 
     @Test
     public void neverForceStopsWorkbenchItself() {
-        assertFalse(TaskTerminationPolicy.canForceStop(
-                TaskTerminationPolicy.WORKBENCH_PACKAGE, 0, Collections.emptyList()));
-        TaskTerminationPolicy.Plan plan = TaskTerminationPolicy.plan(
-                10, TaskTerminationPolicy.WORKBENCH_PACKAGE, 0, 11,
-                Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
-        assertFalse(plan.forceStop);
-        assertTrue(plan.taskIdsToRemove.isEmpty());
+        for (String protectedPkg : Arrays.asList(
+                TaskTerminationPolicy.WORKBENCH_PACKAGE,
+                TaskTerminationPolicy.PREVIEW_WORKBENCH_PACKAGE)) {
+            assertTrue(TaskTerminationPolicy.isProtectedWorkbenchPackage(protectedPkg));
+            assertFalse(TaskTerminationPolicy.canForceStop(protectedPkg, 0, Collections.emptyList()));
+            List<TaskTerminationPolicy.OwnedTask> tasks = Collections.singletonList(
+                    new TaskTerminationPolicy.OwnedTask(11, 10, 0, protectedPkg, protectedPkg));
+            TaskTerminationPolicy.Plan plan = TaskTerminationPolicy.plan(
+                    10, protectedPkg, 0, 11,
+                    tasks, Collections.emptyList(), Collections.emptyList());
+            assertFalse(plan.forceStop);
+            assertTrue(plan.taskIdsToRemove.isEmpty());
+        }
+        assertFalse(TaskTerminationPolicy.isProtectedWorkbenchPackage("com.example.app"));
     }
 
     @Test

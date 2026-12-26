@@ -9,9 +9,14 @@ import java.util.Set;
 
 /** Pure Java decision policy for terminating a closed single window's tasks and background process. */
 final class TaskTerminationPolicy {
-    static final String WORKBENCH_PACKAGE = "cn.paperfly.workbench";
+    static final String WORKBENCH_PACKAGE = BuildConfig.APPLICATION_ID;
+    static final String PREVIEW_WORKBENCH_PACKAGE = "cn.paperfly.workbench.v2";
 
     private TaskTerminationPolicy() {}
+
+    static boolean isProtectedWorkbenchPackage(String packageName) {
+        return WORKBENCH_PACKAGE.equals(packageName) || PREVIEW_WORKBENCH_PACKAGE.equals(packageName);
+    }
 
     static final class PeerWindow {
         final String packageName;
@@ -53,7 +58,7 @@ final class TaskTerminationPolicy {
 
     static boolean canForceStop(String targetPackage, int targetUser, Collection<PeerWindow> remainingWindows) {
         if (targetPackage == null || targetPackage.isEmpty()) return false;
-        if (WORKBENCH_PACKAGE.equals(targetPackage)) return false;
+        if (isProtectedWorkbenchPackage(targetPackage)) return false;
         if (targetUser < 0) return false;
         if (remainingWindows != null) {
             for (PeerWindow peer : remainingWindows) {
@@ -90,7 +95,11 @@ final class TaskTerminationPolicy {
                     continue;
                 }
                 if (matchesTargetPackage(task, targetPackage)) {
-                    removeIds.add(task.taskId);
+                    if (isProtectedWorkbenchPackage(targetPackage)) {
+                        hasOtherTasks = true;
+                    } else {
+                        removeIds.add(task.taskId);
+                    }
                 } else {
                     hasOtherTasks = true;
                 }
@@ -99,7 +108,7 @@ final class TaskTerminationPolicy {
         if (knownTaskId >= 0
                 && targetPackage != null
                 && !targetPackage.isEmpty()
-                && !WORKBENCH_PACKAGE.equals(targetPackage)
+                && !isProtectedWorkbenchPackage(targetPackage)
                 && (remainingTaskIds == null || !remainingTaskIds.contains(knownTaskId))) {
             removeIds.add(knownTaskId);
         }

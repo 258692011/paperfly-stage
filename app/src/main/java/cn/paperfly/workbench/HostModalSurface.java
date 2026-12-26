@@ -13,7 +13,10 @@ import java.util.List;
 
 /** A modal surface in the existing window; never changes wallpaper or live Surface ownership. */
 final class HostModalSurface {
+    /** A drawn control may occupy just a small part of the anchor view. */
+    interface MenuAnchor { void menuBounds(Rect local); }
     private final FrameLayout host;
+    private final boolean customHost;
     private final FrameLayout overlay;
     private final View panel;
     private final View previousFocus;
@@ -23,9 +26,16 @@ final class HostModalSurface {
     private boolean showing,exiting,positioned,previewPeek;
 
     HostModalSurface(Activity activity,View panel,Runnable dismiss,Runnable fit){
-        host=activity.findViewById(android.R.id.content);this.panel=panel;previousFocus=activity.getCurrentFocus();
-        overlay=new FrameLayout(activity);overlay.setBackgroundColor(0x5e080a0e);
+        this(activity.findViewById(android.R.id.content),false,activity.getCurrentFocus(),panel,dismiss,fit);
+    }
+    HostModalSurface(FrameLayout targetHost,View previousFocus,View panel,Runnable dismiss,Runnable fit){
+        this(targetHost,true,previousFocus,panel,dismiss,fit);
+    }
+    private HostModalSurface(FrameLayout targetHost,boolean customHost,View previousFocus,View panel,Runnable dismiss,Runnable fit){
+        host=targetHost;this.customHost=customHost;this.panel=panel;this.previousFocus=previousFocus;
+        overlay=new FrameLayout(host.getContext());overlay.setBackgroundColor(0x5e080a0e);
         overlay.setClickable(true);overlay.setOnClickListener(v->dismiss.run());
+        if(customHost)overlay.setOnGenericMotionListener((v,event)->true);
         overlay.setTranslationZ(WorkbenchUi.dp(panel.getContext(),100));
         overlay.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(showing&&(r-l!=or-ol||b-t!=ob-ot))fit.run();});
         overlay.setOnApplyWindowInsetsListener((v,insets)->{if(showing)overlay.post(fit);return insets;});
@@ -56,16 +66,33 @@ final class HostModalSurface {
         overlay.setBackgroundColor(active?0x00000000:0x5e080a0e);
         panel.setElevation(active?0f:WorkbenchUi.dp(panel.getContext(),24));
     }
+    boolean isCustomHost(){return customHost;}
+    int hostWidth(){return host.getWidth();}
+    int hostHeight(){return host.getHeight();}
     Rect available(Rect screen,Insets safe,int keyboard){
+        if(customHost){
+            int w=host.getWidth()>0?host.getWidth():screen.width();
+            int h=host.getHeight()>0?host.getHeight():screen.height();
+            return new Rect(0,0,w,h);
+        }
         int[] origin=new int[2];host.getLocationOnScreen(origin);
         int w=host.getWidth()>0?host.getWidth():screen.width(),h=host.getHeight()>0?host.getHeight():screen.height();
         return new Rect(Math.max(0,screen.left+safe.left-origin[0]),Math.max(0,screen.top+safe.top-origin[1]),
                 Math.min(w,screen.right-safe.right-origin[0]),Math.min(h,screen.bottom-Math.max(safe.bottom,keyboard)-origin[1]));
     }
+    void placeCentered(int width,int height){
+        FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)panel.getLayoutParams();
+        if(lp.width==width&&lp.height==height&&lp.gravity==android.view.Gravity.CENTER)return;
+        lp.width=width;lp.height=height;lp.gravity=android.view.Gravity.CENTER;
+        panel.setLayoutParams(lp);
+    }
     void place(int width,int height,Rect safe,View anchor){
-        place(width,height,safe,anchor,false);
+        place(width,height,safe,anchor,false,false);
     }
     void place(int width,int height,Rect safe,View anchor,boolean centerAnchor){
+        place(width,height,safe,anchor,centerAnchor,false);
+    }
+    void place(int width,int height,Rect safe,View anchor,boolean centerAnchor,boolean centerBelowAnchor){
         int gap=WorkbenchUi.dp(panel.getContext(),16);
         FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)panel.getLayoutParams();
         int x,y;
@@ -76,14 +103,28 @@ final class HostModalSurface {
             x=safe.left+(safe.width()-width)/2;y=safe.top+(safe.height()-height)/2;
             if(anchor!=null&&anchor.isAttachedToWindow()&&anchor.isShown()&&anchor.getWidth()>0&&anchor.getHeight()>0){
                 int[] a=new int[2],o=new int[2];anchor.getLocationOnScreen(a);host.getLocationOnScreen(o);
+                int aw=anchor.getWidth(),ah=anchor.getHeight();
+                if(anchor instanceof MenuAnchor){
+                    Rect local=new Rect();
+                    ((MenuAnchor)anchor).menuBounds(local);
+                    a[0]+=local.left;a[1]+=local.top;aw=local.width();ah=local.height();
+                }
                 if(centerAnchor){
-                    int cx=a[0]+anchor.getWidth()/2-o[0];
-                    int cy=a[1]+anchor.getHeight()/2-o[1];
+                    int cx=a[0]+aw/2-o[0];
+                    int cy=a[1]+ah/2-o[1];
                     x=Math.max(safe.left+gap,Math.min(cx-width/2,safe.right-width-gap));
                     y=Math.max(safe.top+gap,Math.min(cy-height/2,safe.bottom-height-gap));
                 }else{
-                    x=Math.max(safe.left+gap,Math.min(a[0]-o[0],safe.right-width-gap));
-                    y=Math.max(safe.top+gap,Math.min(a[1]+anchor.getHeight()-o[1]+gap/2,safe.bottom-height-gap));
+                    int belowY=a[1]+ah-o[1]+gap/2;
+                    int aboveY=a[1]-o[1]-height-gap/2;
+                    if(belowY+height>safe.bottom-gap&&aboveY>=safe.top+gap){
+                        x=Math.max(safe.left+gap,Math.min(a[0]-o[0]+(aw-width)/2,safe.right-width-gap));
+                        y=aboveY;
+                    }else{
+                        int rawX=centerBelowAnchor?a[0]-o[0]+(aw-width)/2:a[0]-o[0];
+                        x=Math.max(safe.left+gap,Math.min(rawX,safe.right-width-gap));
+                        y=Math.max(safe.top+gap,Math.min(belowY,safe.bottom-height-gap));
+                    }
                 }
             }
             positioned=true;placedSafe.set(safe);

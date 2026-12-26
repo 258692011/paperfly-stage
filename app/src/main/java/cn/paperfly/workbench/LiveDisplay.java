@@ -82,6 +82,12 @@ final class LiveDisplay {
         return preferredRefreshRate(manager.getDisplay(Display.DEFAULT_DISPLAY));
     }
 
+    // A VirtualDisplay's refresh request is fixed at creation. Keep the local peak for unplug,
+    // and allow a faster external signal without ever rebuilding a live task for a rate change.
+    static float virtualRefreshRate(float localPeak, float outputHz) {
+        return outputHz >= 24f && outputHz <= 480f ? Math.max(localPeak, outputHz) : localPeak;
+    }
+
     static VirtualDisplay create(DisplayManager manager, String packageName, int width, int height,
             int density, Surface surface, int flags) {
         boolean ignoreSize = Build.VERSION.SDK_INT >= 36 && LiveCanvasPolicy.ignoreActivitySizeRestrictions(
@@ -114,14 +120,15 @@ final class LiveDisplay {
     static Created createResult(DisplayManager manager, String packageName, int width, int height,
             int density, Surface surface, int flags, boolean ignoreSizeRestrictions) {
         return createResult(manager, packageName, width, height, density, surface, flags,
-                ignoreSizeRestrictions, null);
+                ignoreSizeRestrictions, null, 0f);
     }
 
     static Created createResult(DisplayManager manager, String packageName, int width, int height,
-            int density, Surface surface, int flags, boolean ignoreSizeRestrictions, IStageSession session) {
+            int density, Surface surface, int flags, boolean ignoreSizeRestrictions, IStageSession session,
+            float outputHz) {
         IStageSession player = PlayerBrightness.supported(Build.VERSION.SDK_INT, packageName) ? session : null;
         String name = "OpenWorkbench " + packageName;
-        float refreshRate = Build.VERSION.SDK_INT >= 34 ? hostRefreshRate(manager) : 0f;
+        float refreshRate = Build.VERSION.SDK_INT >= 34 ? virtualRefreshRate(hostRefreshRate(manager), outputHz) : 0f;
         boolean ignoreSize = Build.VERSION.SDK_INT >= 36 && ignoreSizeRestrictions;
         DisplayCreator<Created> configCreator = Build.VERSION.SDK_INT >= 34
                 ? (activeFlags, allowIgnore) -> createWithConfig(

@@ -4,15 +4,15 @@
 
 <p><strong>简体中文</strong> &nbsp;·&nbsp; <a href="README_EN.md">English</a></p>
 
-**为 Android 平板与手机打造的实时多应用工作台**
+**手机、平板和外接显示器上的 Android 多任务工作台**
 
-把正在用的应用留在侧栏或顶部卡片栏，随时一眼看清实时画面；轻点即切主窗口，拖入主区即成分屏，常用组合一键唤醒。
+把网课钉在笔记上方，把网页里的一段话拖进文档，或把几扇窗口移到外接大屏上。
 
 <p>
   <a href="https://github.com/businiaoyo/paperfly-stage/releases/latest">
     <img src="https://img.shields.io/github/v/release/businiaoyo/paperfly-stage?style=flat-square&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=1b2029" alt="最新版本" />
   </a>
-  <img src="https://img.shields.io/badge/Android-11%2B-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android 11+" />
+  <img src="https://img.shields.io/badge/Android-10%2B-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android 10+" />
   <img src="https://img.shields.io/badge/%E6%97%A0%E9%9C%80_Root-%E6%97%A0%E7%BA%BF_ADB_%2F_Shizuku-4b5563?style=flat-square" alt="无需 Root" />
   <a href="https://github.com/businiaoyo/paperfly-stage/releases/latest">
     <img src="https://img.shields.io/github/downloads/businiaoyo/paperfly-stage/total?style=flat-square&label=%E7%B4%AF%E8%AE%A1%E4%B8%8B%E8%BD%BD&color=2563eb" alt="累计下载" />
@@ -38,26 +38,40 @@
 
 <img src="docs/screens/default.webp" alt="纸飞工作台默认界面" width="92%" />
 
-<sub>小米平板 7S Pro 实机截图 · 左侧实时卡片栏，右侧全尺寸主应用，底部 Dock 快速切换与添加应用</sub>
+<sub>1.x 布局示例 · 小米平板 7S Pro · 左侧实时卡片栏，右侧全尺寸主应用，底部 Dock 快速切换与添加应用</sub>
 
 </div>
 
 <br />
 
-## 为什么选择纸飞工作台
+## 从 1.x 升级到 2.0.3
 
-| 特性 | 实际体验 |
+**请保留 1.x，直接覆盖安装。** 从 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) 下载新版 APK，打开后选「更新」，按提示重新激活。原有的应用组合和设置会自动迁移。后续只维护 2.x。
+
+> [!WARNING]
+> 2.0 初期可能不够稳定，部分设备上可能出现闪退、显示或输入异常、激活失败等问题。请先保存手头的工作。若每天依赖工作台办公或上课，建议暂缓升级。1.x 无法读取升级后的配置。早期独立测试包（包名以 `.v2` 结尾）的数据不会自动合并。
+
+## 2.0 的七种工作台模式
+
+打开工作台主菜单，点「切换模式」，就能用不同的方式摆放窗口。
+
+| 模式 | 可以这样用 |
 | --- | --- |
-| **实时卡片，无感换主** | 侧栏与顶部卡片均呈现应用真实画面；轻点即可平滑切为主应用，原应用退回卡片栏继续保留现场，不重启、不重载。 |
-| **平板 & 手机双形态** | 平板与横屏采用沉浸透视侧栏；手机竖屏自动切换为**顶部横排卡片栏**，主应用全宽 1:1 铺满，单手操作同样顺手。 |
-| **灵活分屏 & 视口适配** | 拖拽侧卡直达分屏，支持自由移动缩放与 **12 种多任务布局**；锁竖屏应用在横屏自动以无黑边圆角竖窗居中，支持四档比例与三档字号。 |
-| **高刷跟手 & 跨应用归位** | Android 14+ 自有虚拟屏对齐物理主屏高刷（实测 144 / 240 Hz）；应用内跳转拉起工作台另一应用时自动归位并切为主卡。 |
-| **应用组合 & 分身独立运行** | 把常用多应用工作流存成组合，支持桌面快捷方式一键拉起；支持系统分身应用独立识别、同台运行与持久化保存。 |
-| **免 Root 激活 & 应用内升级** | 通过本机无线 ADB、USB 或 Shizuku 激活，无需 Root；V1.1.0 起支持在 App 内直接检查、下载并校验 GitHub 正式版更新。 |
+| 台前调度 | 轻点侧卡切换主窗，把卡片拖入主区组成分屏。 |
+| 多任务平铺 | 同时操作两到四个应用，拖动分隔条调整大小。 |
+| 连排分屏 | 左右滑动浏览一排窗口，横屏时还可以切换为上下连排。 |
+| 全景屏 | 把三个应用放在一张大画布上，按需切换视野。 |
+| PC 多窗口 | 自由缩放和置顶窗口，在桌面添加快捷方式，把常用应用固定到任务栏。 |
+| 无限屏 | 从窗口菜单点「拼装」，框选每个应用里想保留的画面。点「还原窗」恢复完整窗口。 |
+| 怀旧服 | 点「钉视频」把网课留在上方，在下方写笔记或查资料。 |
 
----
+**跨窗拖放**　长按可拖动的文字或图片，拖给支持接收的应用。想分几次收集内容，可以先放进「暂存架」。退出工作台时暂存架会清空。
 
-## 平板工作台：把空间留给正在做的事
+**外接显示器**　设备支持时，连接显示器后选择「扩展大屏」，就可以用手机或平板当触控板和键盘。可选分辨率和刷新率取决于设备、线材和显示器。
+
+[查看 2.0 操作指南](docs/workspace-guide.md) · 下方截图沿用 1.x 的布局示例，2.0 的部分控件位置有所调整。
+
+## 平板工作台
 
 默认侧栏方便随时预览后台应用动态；横屏写作、阅读或追剧时，可将侧栏收紧为**紧凑**或**仅图标**，把更多宽度释放给主应用。
 
@@ -137,7 +151,7 @@ Dock 可按需隐藏或自动收起，所有常用开关（「侧栏保持活跃
 
 ## 多任务布局
 
-点击左上角多任务图标即可进入平铺多任务，直接操作屏幕上的每一个窗口；通过 Dock 右侧的布局按钮可在双窗、三窗、四窗的 **12 种网格布局**间一键切换。
+在工作台菜单中选择「切换模式 → 多任务平铺」。用布局按钮切换两窗、三窗或四窗的 **12 种网格布局**。
 
 <table>
   <tr>
@@ -185,38 +199,21 @@ Dock 可按需隐藏或自动收起，所有常用开关（「侧栏保持活跃
 
 ## 3 步快速上手
 
-> [!NOTE]
-> 系统要求 **Android 11 及以上**，无线 / USB 激活全程**无需 Root**，配对与连接仅限本机回环地址。
+1. 在 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) 下载并安装最新的 `OpenWorkbench-*-public-debug.apk`。
+2. **Android 11 及以上**可在激活页点「开始首次配对」，进入「开发者选项 → 无线调试 → 使用配对码配对设备」，在配对通知中输入 6 位配对码。**Android 10** 请使用 USB 或 Shizuku。
+3. 连接成功后，添加应用或打开已保存的组合。更新应用、重启设备后，按提示重新激活。
 
-1. **安装应用**：前往 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) 下载最新 `OpenWorkbench-*-public-debug.apk` 并安装。
-2. **本机无线配对**：打开工作台进入「无线激活」→ 在系统开发者选项中开启「无线调试」并选择「使用配对码配对设备」→ 下拉通知栏在激活通知中输入 6 位配对码（若看不到通知，可分屏在「高级选项」手动输入）。
-3. **进入工作台**：返回确认服务已连接后即可添加应用；重启设备或覆盖安装后，直接使用已配对身份一键重连即可。
+**其他激活方式**　电脑安装 ADB 后，可运行 [macOS 脚本](scripts/activate-usb.command)。Windows 请把 [启动脚本](scripts/activate-usb.bat) 和 [PowerShell 脚本](scripts/activate-usb.ps1) 放在同一目录。主用户也可以用 ADB 启动的 Shizuku 13+ 激活。已有 Root 管理器的 Android 14 及以上设备还可在主用户下选择 Root 激活。
 
-> [!IMPORTANT]
-> - **小米 / Redmi / MIUI 用户**：请在开发者选项中同时开启 **「USB 调试」** 与 **「USB 调试（安全设置）」**，否则应用可以显示画面但无法接收触摸或返回输入。
-> - **荣耀 / 华为用户**：请开启 **「仅充电模式下允许 ADB 调试」**，避免拔线后调试服务停止。
-
-<details>
-<summary><strong>其他激活方式与进阶选项</strong>（USB 脚本 / Shizuku / Root）</summary>
-
-- **USB 电脑激活**：连接电脑后运行 [macOS USB 激活脚本](scripts/activate-usb.command)。
-- **Shizuku 激活**：已安装 Shizuku 13+ 的主用户可在激活页直接选择 Shizuku 方式。
-- **Root 激活**：已 Root 的 Android 14+ 主用户可直接通过现有 Root 管理器授权启动。
-- **自动导入后台应用**：空工作台默认打开应用选择器；如需自动带入最近的后台应用，可在管理首页「帮助与设置」中开启「自动添加后台应用」。
-
-</details>
-
----
+小米或 Redmi 设备上若能显示但无法触摸，请检查「USB 调试（安全设置）」。荣耀或华为设备可检查「仅充电模式下允许 ADB 调试」。
 
 ## 兼容性与更新
 
-- **已验证设备**：开发期间已在荣耀平板、小米平板 7 / 8 系列、REDMI 手机、OPPO / 一加设备与联想小新平板 Pro GT 上验证过核心场景。
-- **系统差异说明**：不同厂商 ROM 与应用本身会影响软键盘、旋转及窗口尺寸响应（例如荣耀部分设备的微信全屏会保持原生比例，可能留边）；每版实测边界详见对应的 GitHub Release 说明。
-- **应用内在线更新**：V1.1.0 及以上版本可在「管理首页 → 帮助与设置 → 软件更新」直接检查、下载并校验 GitHub 正式版，覆盖安装完整保留原工作台配置与已保存组合。
-
----
+不同系统和应用对输入法、旋转和窗口尺寸的支持有差异，受保护的画面可能无法显示。支持应用内更新的版本可以在「帮助与设置 → 软件更新」查新。[反馈问题](https://github.com/businiaoyo/paperfly-stage/issues/new/choose)时请附上设备型号、系统版本、工作台模式和复现步骤。
 
 ## 从源码构建与项目结构
+
+正式版从 `main` 打标签，日常开发在 `dev` 集成。参阅[架构设计](docs/architecture.md)、[开发约定](AGENTS.md)和[更新说明](docs/github-update.md)。
 
 准备 **JDK 17** 与 **Android SDK Platform 34**，将 `ANDROID_HOME` 指向 SDK 目录，在项目根目录执行：
 

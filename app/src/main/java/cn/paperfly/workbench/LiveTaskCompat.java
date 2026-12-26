@@ -172,7 +172,46 @@ final class LiveTaskCompat {
             }
             return;
         }
+        // A Presentation can hold window focus while its host is already the top resumed
+        // activity. focusTopTask then short-circuits. The engine verified this visible
+        // host immediately before the call. Never use a generic display-0 top task here.
+        if (displayId == 0) {
+            if (hostTask >= 0) methods.setFocused().invoke(manager, hostTask);
+            return;
+        }
         focusTop.invoke(manager, displayId);
+    }
+
+    // A native tap can focus the Presentation without changing the resumed task.
+    // Reuse the two existing snapshots. focusTopTask alone may skip this transition.
+    boolean refocusResumedWindow(int displayId, int user, Root resumed, Root visible)
+            throws ReflectiveOperationException {
+        if (legacy || displayId <= 0 || resumed == null || visible == null || !visible.visible
+                || resumed.displayId != displayId || visible.displayId != displayId
+                || resumed.userId != user || visible.userId != user || resumed.id < 0
+                || visible.id != resumed.id || resumed.token == null || !resumed.token.equals(visible.token)) {
+            return false;
+        }
+        try {
+            methods.setFocused().invoke(manager, visible.id);
+            return true;
+        } catch (NoSuchMethodException unavailable) {
+            return false;
+        }
+    }
+
+    boolean focusExternalHost(Root expected) throws ReflectiveOperationException {
+        if (legacy || expected.displayId <= 0 || expected.token == null || expected.topActivity == null) return false;
+        for (Root root : rootsOnDisplay(expected.displayId)) {
+            if (root.id != expected.id || root.userId != expected.userId || !root.visible
+                    || root.displayId != expected.displayId || !expected.token.equals(root.token)
+                    || !expected.topActivity.equals(root.topActivity)) continue;
+            methods.setFocused().invoke(manager, root.id);
+            Root focused = focusedRoot();
+            return focused != null && focused.displayId == root.displayId && focused.id == root.id
+                    && focused.userId == root.userId && root.token.equals(focused.token);
+        }
+        return false;
     }
 
     boolean focusRootOnDisplay0(Root expected) throws ReflectiveOperationException {
