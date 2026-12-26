@@ -1,5 +1,9 @@
 # 开放工作台
 
+**安卓多任务的终极形态**
+
+在纸飞工作台 2.0 里，把浏览器和笔记存成应用组合，下次就能一键打开。分屏阅读时，还可以把网页上的文字和图片拖到旁边的笔记里。
+
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-dc2626?style=flat-square)](LICENSE)
 
 **从 1.x 迁到 2.0**　公开更新沿用同一个 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases) 入口，后续只维护 2.x。请在发布页选择 2.x 的 APK 单独安装并激活。两个版本可以并存，应用组合和设置各自独立。已安装 2.x 的用户可在「帮助与设置 → 软件更新」检查新版，返回时直接回到首页。
