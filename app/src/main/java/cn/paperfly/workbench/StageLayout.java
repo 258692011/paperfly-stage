@@ -542,6 +542,14 @@ final class StageLayout {
         return new Bounds(left,top,left+canvasWidth,top+canvasHeight);
     }
 
+    /** Preserve an old local frame inside the new scene without covering the returning Dock. */
+    Bounds transitionFrame(Bounds pane, int canvasWidth, int canvasHeight) {
+        float left = Math.max(0, pane.left), right = Math.min(width, pane.right);
+        float top = Math.max(0, pane.top), bottom = Math.min(height - dockInset, pane.bottom);
+        if (right <= left || bottom <= top || canvasWidth <= 0 || canvasHeight <= 0) return null;
+        return fitCanvas(new Bounds(left, top, right, bottom), canvasWidth, canvasHeight);
+    }
+
     /** Fit the existing canvas without stretching, cropping or changing application configuration. */
     static Bounds fitCanvas(Bounds pane, int canvasWidth, int canvasHeight) {
         float scale = Math.min(pane.width() / canvasWidth, pane.height() / canvasHeight);

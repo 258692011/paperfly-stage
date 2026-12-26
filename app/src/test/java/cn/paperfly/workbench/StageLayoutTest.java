@@ -5,6 +5,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StageLayoutTest {
+    @Test public void stagePreviewKeepsOldAspectAndClearsDockOnReturn(){
+        WorkspaceStyle compact=new WorkspaceStyle(0,0,0,112,190,.19f,false,true,1,"",0);
+        StageLayout full=new StageLayout(1800,2560,2,true,2,compact);
+        StageLayout.Bounds old=new StageLayout.Bounds(172,730,1784,1636);
+        StageLayout.Bounds enter=full.transitionFrame(old,1612,906);
+        assertEquals(old.left,enter.left,.01f);
+        assertEquals(old.bottom,enter.bottom,.01f);
+        StageLayout normal=new StageLayout(1800,2448,2,false,2,compact);
+        normal.dockInset=124;
+        StageLayout.Bounds exit=normal.transitionFrame(new StageLayout.Bounds(172,-48,1800,2512),1628,2560);
+        assertEquals(0,exit.top,.01f);
+        assertEquals(2324,exit.bottom,.01f);
+        assertEquals(1628f/2560,exit.width()/exit.height(),.0001f);
+        assertNull(normal.transitionFrame(new StageLayout.Bounds(200,2350,800,2500),600,150));
+    }
     @Test public void compactCanvasUsesMeasuredSceneEvenWhenMetricsOverstateHeight(){
         float density=2.0625f;
         WorkspaceStyle compact=new WorkspaceStyle(0,0,0,112,190,.19f,false,true,1,"",0);
