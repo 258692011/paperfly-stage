@@ -81,6 +81,7 @@ final class DesktopModeController implements StageModeController {
     private final ArrayList<Frame> frameList = new ArrayList<>();
     private DesktopTaskbar bar;
     private PanelRequest panelRequest;
+    private DesktopShortcutLayer shortcuts;
     private Frame pressed;
     private float dp;
     private boolean hasActiveVeil;
@@ -98,6 +99,12 @@ final class DesktopModeController implements StageModeController {
         this.host = host;
     }
 
+    void setShortcutLayer(DesktopShortcutLayer layer) {
+        shortcuts = layer;
+        if (bar != null) layer.setDensity(dp);
+        scene.addView(layer, 0, new FrameLayout.LayoutParams(-1, -1));
+    }
+
     void setDisplayDensity(float density) {
         densityOverride = density > 0f ? density : 0f;
         if (bar != null && dp != effectiveDensity()) createTaskbar();
@@ -113,6 +120,7 @@ final class DesktopModeController implements StageModeController {
     // phone's density, even when the desktop and its 48 dp work-area inset do not.
     private void createTaskbar() {
         dp = effectiveDensity();
+        if (shortcuts != null) shortcuts.setDensity(dp);
         Configuration override = new Configuration();
         override.densityDpi = Math.round(160 * dp);
         Context context = scene.getContext().createConfigurationContext(override);
@@ -142,6 +150,7 @@ final class DesktopModeController implements StageModeController {
 
     @Override public void onEnter() {
         if (bar == null || dp != effectiveDensity()) createTaskbar();
+        if (shortcuts != null) shortcuts.activate(true);
         bar.setVisibility(View.VISIBLE);
         bar.setTrayActive(true);
         syncWindows();
@@ -149,6 +158,7 @@ final class DesktopModeController implements StageModeController {
     @Override public void onExit() {
         releasePanelFocus();
         cancel();
+        if (shortcuts != null) shortcuts.activate(false);
         clearVeilsImmediate();
         if (bar != null) {
             bar.setTrayActive(false);
@@ -185,7 +195,7 @@ final class DesktopModeController implements StageModeController {
     }
 
     boolean gripPressed() { return pressed != null && pressed.hit == Hit.RESIZE; }
-    boolean taskbarFocused() { return bar != null && bar.hasFocus(); }
+    boolean taskbarFocused() { return (bar != null && bar.hasFocus()) || (shortcuts != null && shortcuts.hasFocus()); }
     boolean hasActiveVeil() { return hasActiveVeil; }
 
     void remove(String id) {
@@ -243,6 +253,7 @@ final class DesktopModeController implements StageModeController {
     void cancel() {
         // Rotation invalidates queued work, but cannot dismiss a panel already sent to SystemUI.
         if (panelRequest != null && panelRequest.claim()) panelRequest = null;
+        if (shortcuts != null) shortcuts.cancelDrag();
         Window restored = desktop.cancel();
         if (pressed != null) {
             pressed.clear();

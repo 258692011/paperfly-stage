@@ -37,6 +37,14 @@ public final class DesktopShortcuts {
 
     private static String identity(AppTarget app) { return app.userId + ":" + app.packageName; }
 
+    /** Menu targets survive a grid rebuild, including an app changing its launcher alias. */
+    public Pin find(AppTarget app) {
+        for (Pin pin : pins) {
+            if (pin.app.userId == app.userId && pin.app.packageName.equals(app.packageName)) return pin;
+        }
+        return null;
+    }
+
     public DesktopShortcuts remove(Pin pin) {
         List<Pin> changed = new ArrayList<>(pins);
         return changed.remove(pin) ? new DesktopShortcuts(changed) : this;
