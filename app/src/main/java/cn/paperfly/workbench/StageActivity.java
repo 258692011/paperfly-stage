@@ -6797,11 +6797,10 @@ public final class StageActivity extends Activity {
         switch(action){
             case DOCK:
                 if(floatingControlsMode())setFloatingControlsVisible(!presentation.floatingControlsVisible());
-                else if(!dockVisibility.enabled())notice("Dock 栏已关闭，可在外观设置中开启");
                 else{
                     if(presentation.stageEnlarged())setStageEnlarged(false);
                     if(presentation.immersive())setFullscreen(false);
-                    dockVisibility.reveal();
+                    dockVisibility.revealFromHub();
                 }
                 break;
             case SWITCH_MODE:
