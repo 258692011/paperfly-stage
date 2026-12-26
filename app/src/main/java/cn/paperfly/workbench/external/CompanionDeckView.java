@@ -23,6 +23,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.EnumMap;
 import java.util.Map;
@@ -45,7 +46,7 @@ public final class CompanionDeckView extends FrameLayout {
         void onSecondaryClick(float x, float y);
         void onScroll(float x, float y, float hScroll, float vScroll);
         void onThreeFingerSwipe(TrackpadEngine.SwipeDirection direction);
-        void onRelayText(String text, boolean appendEnter);
+        boolean onRelayText(String text, boolean appendEnter);
         void onVirtualKey(int keyCode, int metaState);
         void onBackApp();
         void onCycleWindow(boolean reverse);
@@ -97,6 +98,8 @@ public final class CompanionDeckView extends FrameLayout {
     private TextView dragLockButton;
     private TextView touchpadHint;
     private EditText relayInput;
+    private PickerSearchInput pickerSearch;
+    private boolean pendingDraft;
     private boolean ctrlLocked, altLocked, shiftLocked;
     private TextView ctrlKeyView, altKeyView, shiftKeyView;
     private ExternalDisplayPolicy.DeckTab activeTab = ExternalDisplayPolicy.DeckTab.TOUCHPAD;
@@ -302,21 +305,69 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     public boolean isLocalImeFocused() {
-        return relayInput != null && relayInput.hasFocus();
+        return (relayInput != null && relayInput.hasFocus()) || (pickerSearch != null && pickerSearch.phone.hasFocus());
+    }
+
+    public boolean hasPendingDraft() {
+        return pendingDraft && !blackoutActive && activeTab == ExternalDisplayPolicy.DeckTab.KEYBOARD
+                && relayInput.length() > 0;
+    }
+
+    public void resumeDraft() {
+        if (hasPendingDraft()) relayInput.requestFocus();
+    }
+
+    /** The app picker owns its query. Keep it separate from any unsent manual text. */
+    public void setPickerSearch(EditText target) {
+        if (target == null && isLocalImeFocused()) {
+            // Dismiss the keyboard with the picker. Further hardware keys must not go to
+            // the app behind a still-visible, unsent draft.
+            if (relayInput.hasFocus()) pendingDraft = relayInput.length() > 0;
+            clearLocalImeFocus();
+        }
+        if (pickerSearch != null) {
+            if (pickerSearch.monitor == target) return;
+            if (pickerSearch.phone.hasFocus()) clearLocalImeFocus();
+            pickerSearch.detach();
+            touchpadTab.removeView(pickerSearch.phone);
+            pickerSearch = null;
+        }
+        if (target == null) return;
+        pickerSearch = new PickerSearchInput(getContext(), target, () -> {
+            if (activeTab != ExternalDisplayPolicy.DeckTab.TOUCHPAD) selectTab(ExternalDisplayPolicy.DeckTab.TOUCHPAD);
+        });
+        EditText phone = pickerSearch.phone;
+        phone.setOnFocusChangeListener(this::onEditorFocusChanged);
+        phone.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId != EditorInfo.IME_ACTION_SEARCH) return false;
+            clearLocalImeFocus();
+            return true;
+        });
+        phone.setBackground(rounded(BG_SURFACE, STROKE_SUBTLE, 15));
+        phone.setTextColor(INK);
+        phone.setHintTextColor(MUTED);
+        phone.setPadding(dp(14), 0, dp(14), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(44));
+        lp.bottomMargin = dp(8);
+        touchpadTab.addView(phone, 1, lp);
+    }
+
+    private void onEditorFocusChanged(View view, boolean focused) {
+        actions.onLocalImeEditingChanged(focused);
+        if (focused) PickerSearchInput.showKeyboard((EditText) view);
     }
 
     public void clearLocalImeFocus() {
-        if (relayInput != null && relayInput.hasFocus()) {
-            relayInput.clearFocus();
-            InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
-            if (imm != null) imm.hideSoftInputFromWindow(relayInput.getWindowToken(), 0);
-            actions.onLocalImeEditingChanged(false);
-        }
+        if (!isLocalImeFocused()) return;
+        requestFocus();
+        InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
+        if (imm != null) imm.hideSoftInputFromWindow(getWindowToken(), 0);
     }
 
     public void releaseSession() {
         if (blackoutActive) setBlackout(false);
         clearLocalImeFocus();
+        setPickerSearch(null);
         trackpad.setDragLocked(false);
         trackpad.onCancel();
     }
@@ -419,9 +470,13 @@ public final class CompanionDeckView extends FrameLayout {
         relayInput.setSingleLine(true);
         relayInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         relayInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
-        relayInput.setOnFocusChangeListener((v, hasFocus) -> actions.onLocalImeEditingChanged(hasFocus));
+        relayInput.setOnFocusChangeListener(this::onEditorFocusChanged);
         relayInput.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
+                if (hasPendingDraft()) {
+                    Toast.makeText(context, "输入目标已切换，请点「发送」确认", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
                 submitRelayText(false);
                 return true;
             }
@@ -598,8 +653,10 @@ public final class CompanionDeckView extends FrameLayout {
         if (relayInput == null) return;
         String text = relayInput.getText() == null ? "" : relayInput.getText().toString();
         if (text.isEmpty() && !appendEnter) return;
-        relayInput.setText("");
-        actions.onRelayText(text, appendEnter);
+        if (actions.onRelayText(text, appendEnter)) {
+            pendingDraft = false;
+            relayInput.setText("");
+        }
     }
 
     private void sendAsciiChar(char upper) {

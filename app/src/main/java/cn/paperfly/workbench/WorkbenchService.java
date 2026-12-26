@@ -180,6 +180,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
     private void detachSession() {
         if (session != null && sessionDeath != null) session.unlinkToDeath(sessionDeath, 0);
+        liveEngine.resetImePreference();
         liveEngine.setPlayerSession(null);
         liveEngine.setScreenOnListener(null);
         session = null;
@@ -584,6 +585,21 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         } finally {
             Binder.restoreCallingIdentity(identity);
         }
+    }
+
+    @Override public synchronized int setLiveImeOnPhone(boolean enabled, IBinder token) throws RemoteException {
+        checkCaller();
+        if (token == null || (session != null && !token.equals(session)))
+            throw new SecurityException("工作台会话已结束");
+        // A saved combination may start a fresh session on an already extended stage.
+        if (session == null) {
+            if (!enabled) return 0;
+            if (liveEngine.hasWindows()) throw new SecurityException("工作台会话已结束");
+            attachSession(token);
+        }
+        long identity = Binder.clearCallingIdentity();
+        try { return liveEngine.setImeOnPhone(enabled); }
+        finally { Binder.restoreCallingIdentity(identity); }
     }
 
     @Override public synchronized Bundle setLiveStagePresented(boolean presented, IBinder token) {

@@ -33,7 +33,7 @@ final class LiveFocusPolicy {
 
     /**
      * InputDispatcher focus can precede the app's asynchronous HIDE_UNSPECIFIED_WINDOW
-     * when focus enters a local-IME virtual display (from another virtual display, the
+     * when focus enters a local-IME or extended-stage virtual display (from another display, the
      * host menu/dialog on display 0, or a reset state after resize/reclaim).
      * Keep DOWN immediate. Give that hide a bounded window to clear before the editor
      * requests SHOW on UP. Only the single input worker touches this one-shot state.

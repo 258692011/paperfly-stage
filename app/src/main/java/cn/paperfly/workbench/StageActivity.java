@@ -412,6 +412,8 @@ public final class StageActivity extends Activity {
     private ParallelEdgeGesture parallelEdgeGesture;
     private float parallelEdgeProgress;
     private HostImeLayer imeLayer;
+    private int imeRouteGeneration;
+    private boolean retryLocalImeOnResume;
     private HostTouchLayer touchLayer;
     private List<android.graphics.Rect> appliedSceneExclusionRects=Collections.emptyList();
     private final int[] gestureExclusionOrigin=new int[2];
@@ -1138,6 +1140,7 @@ public final class StageActivity extends Activity {
         if(draft==null)return;
         if(!started&&!backdropHost.isSceneReady()){scene.post(this::connect);return;}
         if(!started){started=true;restoring=true;
+            if(externalStageActive())setExternalImeOnPhone(true);
             lastSceneWidth=scene.getWidth();lastSceneHeight=scene.getHeight();
             if(gestureApp!=null&&workspaceMode()==WorkspaceMode.STAGE){
                 slots.preparePrimary(gestureApp);
@@ -2546,6 +2549,7 @@ public final class StageActivity extends Activity {
                         w.emptyReleaseOnly=false;
                         if(screenOffPaused)reconcileScreenOffDisplays();
                         w.bufferEdge=result.getInt("bufferEdge");w.sizeRenderTarget();
+                        if(result.getBoolean("phoneImeFailed")&&externalStageActive())noticePhoneImeFailure();
                         if(rebind&&w.frames==0&&railActivity.inactive(openedDisplay)&&!w.returnAfterOpen){
                             w.pauseFrameGate.resizeResumed(0,0);
                             resumeRailCard(w,StageActivity.this::syncRailActivity,null);
@@ -6084,6 +6088,8 @@ public final class StageActivity extends Activity {
     }
     private void focusInputTarget(){
         syncPlayerBrightness();
+        // Surface reattachment may request focus before the IME layer has received it.
+        if(imeLayer!=null&&imeLayer.rebinding())return;
         AppWindow w=inputTarget();
         try{
             if(w!=null&&w.ready&&!stageSurfaceBlocksInput(w)&&!railNeedsResume(w)&&service!=null){
@@ -6098,7 +6104,12 @@ public final class StageActivity extends Activity {
         }catch(Exception e){focusGate.invalidate();notice("输入连接中断");}
     }
     private void focusPicker(){focusGate.recordFocusRequested(0);try{if(service!=null)service.focusLiveWindow(0,session);}catch(Exception ignored){}}
-    private void sendBack(){sendBack(inputTarget());}
+    private void sendBack(){
+        // A restored editor may think the automatically shown phone IME is already hidden.
+        if(externalStageActive()&&WindowCompat.isImeVisible(localRoot.getRootWindowInsets(),localRoot)
+                &&rebindLiveIme(imeRouteGeneration))return;
+        sendBack(inputTarget());
+    }
     private void sendBack(AppWindow w){
         if(w==null||w.removed||w.closing||!w.ready||stageSurfaceBlocksInput(w)||railNeedsResume(w)||service==null)return;w.cancelTouch();
         activityProbe.markActive(SystemClock.uptimeMillis());
@@ -7770,7 +7781,13 @@ public final class StageActivity extends Activity {
         },error->{});
         syncParallelEdgeGesture();
         panel.setOnDismissListener(d->{if(activeDialog==panel)activeDialog=null;if(appPanel==panel)appPanel=null;recoverAfterDialog();});
-        panel.show();backGesture.watchDialog(panel);focusPicker();updateDockHold();
+        panel.show();backGesture.watchDialog(panel);
+        // A panel in the Presentation has no IME window of its own. Drop the covered app's
+        // input connection even if Android is still animating its keyboard onto the phone.
+        if(panel.inHost()&&imeLayer!=null&&!externalPresenter.editingCompanionText()){
+            imeLayer.rebind(()->{if(!ending&&!paused&&!stopped&&activeDialog==null)focusCurrent();});
+        }
+        focusPicker();updateDockHold();
     }
     private void closeParallelCard(String cardId){
         for(AppWindow w:new ArrayList<>(windows)){
@@ -7783,7 +7800,9 @@ public final class StageActivity extends Activity {
         if(presentation.immersive())WindowCompat.setSystemBarsVisible(getWindow(),false);
         updateDockHold();
         syncParallelEdgeGesture();
-        focusCurrent();scheduleLoads();syncRailActivity();updateSecureWindowBanner();
+        if(externalPresenter!=null&&externalPresenter.hasPendingDraft())focusPicker();
+        else focusCurrent();
+        scheduleLoads();syncRailActivity();updateSecureWindowBanner();
     }
     private void changed(){
         refreshDock();memoryGeneration++;saveState();if(appPanel!=null)appPanel.refresh();renderMemory();
@@ -8501,6 +8520,7 @@ public final class StageActivity extends Activity {
     @Override protected void onPause(){
         gestureApp=null;
         gestureWindow=null;
+        cancelImeRebind();
         if(pendingNotification!=null&&!pendingNotification.onHostPaused())finishNotification(null);
         if(stageMenuDialog instanceof WorkbenchDialog)StageMenu.cancelActiveSliderPreview((WorkbenchDialog)stageMenuDialog);
         cancelStylePreview();
@@ -8926,6 +8946,7 @@ public final class StageActivity extends Activity {
     }
     private void resumeStageUi(boolean deferFocusAndRail){
         if(paused||ending||switchingDefinition)return;
+        if(retryLocalImeOnResume&&!externalStageActive())setExternalImeOnPhone(false,true);
         activityProbe.markActive(SystemClock.uptimeMillis());
         main.removeCallbacks(portraitTick);
         main.postDelayed(portraitTick,PORTRAIT_PROBE_INTERVAL_MS);
@@ -9344,6 +9365,8 @@ public final class StageActivity extends Activity {
         releaseAllDisplayMirrors();backgroundPickReturn=null;main.removeCallbacks(relaxRefreshRate);main.removeCallbacks(flushPendingImeCompat);main.removeCallbacks(transferEdgeScrollTick);unregisterDefaultImeObserver();unregisterScreenOffUnlockReceiver();if(rotationController!=null)rotationController.onDestroy();if(transferController!=null)transferController.destroy();if(oneStepController!=null)oneStepController.release();if(touchLayer!=null)touchLayer.close();if(imeLayer!=null)imeLayer.close();if(backGesture!=null)backGesture.close();if(active.get()==this){active.clear();WorkbenchUriDispatch.shared().cancel(queuedUriToken);queuedUriToken=null;}BridgeState.remove(bridgeListener);if(!ending)release();ending=true;uriCommandGeneration++;worker.shutdown();sampler.shutdown();icons.shutdownNow();background.close();dockRecents.close();uriRecents.close();dockVisibility.close();if(dockCatalog!=null)dockCatalog.close();if(packageEvents!=null)packageEvents.close();super.onDestroy();}
     @Override public void onConfigurationChanged(Configuration config){
         discardPreparedFrame();
+        if(externalStageActive()&&imeLayer!=null&&imeLayer.needsRotationRefresh(config.orientation))
+            scheduleRotatedImeRefresh(inputTarget());
         if(board!=null)board.cancel();
         if(desktopController!=null)desktopController.cancel();
         if(activeDialog instanceof SliceEditor)activeDialog.dismiss();
@@ -9703,6 +9726,7 @@ public final class StageActivity extends Activity {
                     railActivity.forget(w.display);railActivity.forget(updatedDisplay);
                     w.setLiveDisplay(updatedDisplay);
                     update.effectiveDisplay=updatedDisplay;
+                    if(resized.getBoolean("phoneImeFailed")&&externalStageActive())noticePhoneImeFailure();
                     w.activityPaused=false;w.pauseEscapeGuard.onResumedOrReset();railActivityFailed=false;
                     w.portraitLayout.reset();w.portraitSourceValid=false;w.portraitImeKnown=false;
                     w.portraitImeVisible=false;w.portraitProbedAt=0;
@@ -9902,7 +9926,7 @@ public final class StageActivity extends Activity {
         CanvasSize baseline=externalPresenter!=null
                 ?externalPresenter.applyCanvasOverrides(plan.canvas(),w.packageName)
                 :plan.canvas();
-        boolean localIme=w.bufferEdge==0&&w.plannedBufferEdge==0
+        boolean localIme=!externalStageActive()&&w.bufferEdge==0&&w.plannedBufferEdge==0
                 &&!LiveCanvasPolicy.stableCanvasAllowed(android.os.Build.MANUFACTURER,android.os.Build.DEVICE,
                         android.os.Build.VERSION.SDK_INT,w.packageName);
         ImeCanvasCompat.Resolution imeCompat=currentImeCompat();
@@ -10573,7 +10597,7 @@ public final class StageActivity extends Activity {
         WorkspaceCard card=slots.card(w.id);
         boolean freeform=card!=null&&card.effectiveFreeform();
         boolean standalone=!floatingControlsMode()&&card!=null&&card.apps.size()==1;
-        boolean localIme=w.bufferEdge==0&&w.plannedBufferEdge==0
+        boolean localIme=!externalStageActive()&&w.bufferEdge==0&&w.plannedBufferEdge==0
                 &&!LiveCanvasPolicy.stableCanvasAllowed(android.os.Build.MANUFACTURER,android.os.Build.DEVICE,
                         android.os.Build.VERSION.SDK_INT,w.packageName);
         CanvasSize current=CanvasSize.nativeDisplay(w.canvasWidth,w.canvasHeight,w.canvasDensity);
@@ -11148,6 +11172,8 @@ public final class StageActivity extends Activity {
         selection.clear();
         emphasis=null;
         presentation.setStageEnlarged(false);
+        cancelImeRebind();
+        retryLocalImeOnResume=false;
         switchingDefinition=true;
         clearNotifications();
         board.cancel();
@@ -12609,7 +12635,8 @@ public final class StageActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent e){
         if(ending||switchingDefinition){keyboard.discardPending();return true;}
         if(keyboard.commandRelease(e))return true;
-        if(externalAppPicker()!=null&&!externalPresenter.editingCompanionText()){
+        if(externalPresenter!=null&&externalPresenter.localEditorOwnsKey(e))return dispatchHostKey(e);
+        if(externalAppPicker()!=null){
             if(e.isSystem()&&e.getKeyCode()!=KeyEvent.KEYCODE_BACK)return dispatchHostKey(e);
             keyboard.discardPending();
             return appPanel.dispatchKeyEvent(e);
@@ -13514,6 +13541,72 @@ public final class StageActivity extends Activity {
             }
         }
     }
+    private void scheduleRotatedImeRefresh(AppWindow target){
+        int generation=imeRouteGeneration;
+        if(target==null||!canRebindIme(generation))return;
+        int inputGeneration=target.portraitInputGeneration;
+        // Wait for WindowManager to replace the rotated IME surface. A new tap owns its own focus.
+        localRoot.postDelayed(()->{
+            if(canRebindIme(generation)&&target==inputTarget()&&inputGeneration==target.portraitInputGeneration
+                    &&WindowCompat.isImeVisible(localRoot.getRootWindowInsets()))rebindLiveIme(generation);
+        },350L);
+    }
+    private void cancelImeRebind(){
+        imeRouteGeneration++;
+        if(imeLayer!=null)imeLayer.cancelRebind();
+    }
+    private void setExternalImeOnPhone(boolean enabled){
+        setExternalImeOnPhone(enabled,false);
+    }
+    private void setExternalImeOnPhone(boolean enabled,boolean retry){
+        retryLocalImeOnResume=false;
+        cancelImeRebind();
+        int generation=imeRouteGeneration;
+        IWorkbenchService remote=service;
+        if(remote==null||ending)return;
+        for(AppWindow w:windows){
+            w.portraitInputGeneration++;
+            w.portraitImeKnown=false;
+            w.portraitImeVisible=false;
+            w.portraitProbedAt=0;
+            w.imeResize.clear();
+            w.imeInsetTop=1f;
+        }
+        boolean refresh=!paused&&!stopped;
+        worker.execute(()->{
+            int result=LiveImePolicy.FAILED;
+            try{
+                result=remote.setLiveImeOnPhone(enabled,session);
+            }catch(RemoteException|RuntimeException|LinkageError error){
+                android.util.Log.w("WorkbenchScene","Unable to switch keyboard display",error);
+            }
+            if(refresh&&LiveImePolicy.needsRebind(result,enabled))main.post(()->rebindLiveIme(generation));
+            if((result&LiveImePolicy.FAILED)==0)return;
+            main.post(()->{
+                if(ending||service!=remote||imeRouteGeneration!=generation||externalStageActive()!=enabled)return;
+                retryLocalImeOnResume=!enabled&&!retry;
+                if(paused||stopped)return;
+                if(enabled)noticePhoneImeFailure();
+                else notice(retry?"未能恢复窗口内键盘，请重新打开工作台"
+                        :"未能恢复窗口内键盘，返回工作台时会重试");
+            });
+        });
+    }
+    private void noticePhoneImeFailure(){
+        notice("系统未能切换键盘，可用手机上的「键盘输入」");
+    }
+    private boolean rebindLiveIme(int generation){
+        if(!canRebindIme(generation)||imeLayer==null)return false;
+        if(imeLayer.rebinding())return true;
+        if(!imeLayer.rebind(()->{if(canRebindIme(generation))focusCurrent();}))return false;
+        focusPicker();
+        return true;
+    }
+    private boolean canRebindIme(int generation){
+        return generation==imeRouteGeneration&&!ending&&!isFinishing()&&!isDestroyed()
+                &&!paused&&!stopped&&!switchingDefinition&&!externalPicker&&activeDialog==null
+                &&(externalPresenter==null||!externalPresenter.editingCompanionText());
+    }
     private boolean externalStageActive(){return externalPresenter!=null&&externalPresenter.isActive();}
     private float stageDensity(){return externalPresenter!=null?externalPresenter.stageDensity():getResources().getDisplayMetrics().density;}
     private int stageDensityDpi(){return externalPresenter!=null?externalPresenter.stageDensityDpi():getResources().getDisplayMetrics().densityDpi;}
@@ -13582,6 +13675,7 @@ public final class StageActivity extends Activity {
             @Override public void switchWorkspaceMode(WorkspaceMode targetMode){
                 StageActivity.this.switchWorkspaceMode(targetMode);
             }
+            @Override public void setImeOnPhone(boolean enabled){setExternalImeOnPhone(enabled);}
             @Override public void onStageMetricsChanged(boolean externalActive){
                 syncPlayerBrightness();
                 syncModeControllerDensities();

@@ -42,6 +42,7 @@ final class StageExternalPresenter {
         String activeAppName();
         String activeAppPackage();
         void switchWorkspaceMode(WorkspaceMode mode);
+        void setImeOnPhone(boolean enabled);
         void onStageMetricsChanged(boolean externalActive);
         void onAppScaleChanged(String packageName);
         boolean dispatchExternalTouch(MotionEvent event);
@@ -237,11 +238,22 @@ final class StageExternalPresenter {
     void preparePicker(AppPanel picker) {
         if (!isActive()) return;
         if (inputRelay != null) inputRelay.cancelPendingEnter();
-        picker.onExternalStage(backdropHost, presentation.getContext(), densityDpi);
+        picker.onExternalStage(backdropHost, presentation.getContext(), densityDpi, companionDeck::setPickerSearch);
     }
 
     boolean editingCompanionText() {
         return companionDeck != null && companionDeck.isLocalImeFocused();
+    }
+
+    boolean hasPendingDraft() {
+        return companionDeck != null && companionDeck.hasPendingDraft();
+    }
+
+    boolean localEditorOwnsKey(KeyEvent event) {
+        if (editingCompanionText()) return true;
+        if (!hasPendingDraft() || !InputPolicy.allowedKey(event.getKeyCode())) return false;
+        if (event.getAction() == KeyEvent.ACTION_DOWN) companionDeck.resumeDraft();
+        return true;
     }
 
     private void dismissPicker() {
@@ -632,6 +644,7 @@ final class StageExternalPresenter {
             return;
         }
 
+        host.setImeOnPhone(true);
         ensureInputRelay();
         CompanionDeckView deck = createCompanionDeck();
         deck.updateDisplayInfo(stageDisplayInfo(info, stageWidth, stageHeight),
@@ -702,6 +715,7 @@ final class StageExternalPresenter {
         }
         ExternalStagePresentation pres = presentation;
         presentation = null;
+        if (pres != null) host.setImeOnPhone(false);
         stageWidth = stageHeight = densityDpi = windowWidth = windowHeight = 0;
         if (pres != null) {
             pres.closeExplicitly();
@@ -781,14 +795,22 @@ final class StageExternalPresenter {
                     case DOWN: host.onOpenMenu(); break;
                 }
             }
-            @Override public void onRelayText(String text, boolean appendEnter) {
+            @Override public boolean onRelayText(String text, boolean appendEnter) {
                 AppPanel picker = host.externalAppPicker();
                 if (picker != null) {
-                    picker.inputSearchText(text);
-                    return;
+                    if (picker.inputSearchText(text)) return true;
+                    host.notice("请回到应用列表搜索，输入内容已保留");
+                    return false;
                 }
+                if (host.activeTargetDisplayId() <= 0) {
+                    host.notice("请先选择输入窗口，输入内容已保留");
+                    return false;
+                }
+                // The relay hands focus to the app. Don't leave the phone editor looking active.
+                if (companionDeck != null) companionDeck.clearLocalImeFocus();
                 ensureInputRelay();
                 inputRelay.relayText(text, appendEnter);
+                return true;
             }
             @Override public void onVirtualKey(int keyCode, int metaState) {
                 AppPanel picker = host.externalAppPicker();

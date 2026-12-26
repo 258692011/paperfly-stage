@@ -1,0 +1,70 @@
+package cn.paperfly.workbench.external;
+
+import android.content.Context;
+import android.text.Editable;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+
+/** Binds only the two workbench-owned search fields for the lifetime of the visible picker. */
+final class PickerSearchInput implements TextWatcher {
+    final EditText phone;
+    final EditText monitor;
+    private final Runnable focusPhone;
+
+    PickerSearchInput(Context context, EditText target, Runnable showTouchpad) {
+        monitor = target;
+        phone = new EditText(context);
+        phone.setSingleLine();
+        phone.setHint("搜索应用、拼音");
+        phone.setTextSize(15);
+        phone.setSaveEnabled(false);
+        phone.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        phone.setText(monitor.getText().toString());
+        phone.setSelection(phone.length());
+        phone.addTextChangedListener(this);
+        monitor.addTextChangedListener(this);
+        focusPhone = () -> {
+            if (!monitor.isShown() || !phone.isAttachedToWindow()) return;
+            showTouchpad.run();
+            if (phone.hasFocus()) showKeyboard(phone);
+            else phone.requestFocus();
+            int start = monitor.getSelectionStart(), end = monitor.getSelectionEnd();
+            if (start >= 0 && end >= 0 && Math.max(start, end) <= phone.length()) phone.setSelection(start, end);
+        };
+        monitor.setOnClickListener(v -> {
+            // Wait for the original tap to position the cursor before copying the selection.
+            monitor.removeCallbacks(focusPhone);
+            monitor.postOnAnimation(focusPhone);
+        });
+    }
+
+    // The host clears ALT_FOCUSABLE_IM on focus. Ask after that frame's window update.
+    static void showKeyboard(EditText field) {
+        field.postOnAnimation(() -> field.post(() -> {
+            if (!field.hasFocus() || !field.isShown() || !field.isAttachedToWindow()) return;
+            InputMethodManager imm = field.getContext().getSystemService(InputMethodManager.class);
+            if (imm != null) imm.showSoftInput(field, 0);
+        }));
+    }
+
+    @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+    @Override public void onTextChanged(CharSequence text, int start, int before, int count) {}
+
+    @Override public void afterTextChanged(Editable text) {
+        EditText other = text == phone.getText() ? monitor : phone;
+        // Leave composing spans and IME state on the field that owns the edit.
+        if (TextUtils.equals(text, other.getText())) return;
+        other.setText(text.toString());
+        other.setSelection(other.length());
+    }
+
+    void detach() {
+        monitor.removeCallbacks(focusPhone);
+        monitor.setOnClickListener(null);
+        monitor.removeTextChangedListener(this);
+        phone.removeTextChangedListener(this);
+    }
+}
