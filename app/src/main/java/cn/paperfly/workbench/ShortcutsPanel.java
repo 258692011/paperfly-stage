@@ -123,7 +123,7 @@ final class ShortcutsPanel {
                 () -> UrlSchemePanel.show(activity, null, show));
 
         LinearLayout gestures = dialog.settingsGroup("触控与控件手势", "按屏幕区域");
-        gestureRow(c, gestures, "文件与图片 · 跨窗拖放", "按上方选定的指法拖到目标窗口，或拖到顶部中央暂存。原文件需应用支持拖出，也可通过系统分享传到工作台。", true);
+        gestureRow(c, gestures, "文件与图片 · 跨窗拖放", "拖到目标窗口或顶部中央暂存。拖原文件需来源应用支持并允许工作台显示悬浮窗，也可用系统分享。", true);
         gestureRow(c, gestures, "贴边银条 · 轻点 / 向内轻滑", "展开悬浮胶囊，向边缘推回收起", true);
         gestureRow(c, gestures, "银条或按钮 · 长按", "拖动调高度或换边，原地松手编辑按钮", true);
         gestureRow(c, gestures, "连排分屏 · 轻点银条再按住", "横向滑动快速切窗", true);
