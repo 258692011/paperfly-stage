@@ -481,6 +481,25 @@ public final class StageChromePolicyTest {
     }
 
     @Test
+    public void sidebarCapsuleClearsHandleThroughoutPullAndRetraction() {
+        for (float density : new float[]{0.75f, 1f, 1.5f, 2.625f, 3.5f}) {
+            int inset = Math.round(28 * density) + Math.round(8 * density);
+            for (boolean right : new boolean[]{false, true}) {
+                int margin = Math.round(StageChromePolicy.sidebarBarMarginDp("OPPO", right) * density);
+                float slide = StageChromePolicy.sidebarSlideDistancePx(inset, margin, density);
+                assertTrue(slide > 0f);
+                float handleEnd = margin + (4.5f + 1.35f) * density;
+                for (int travel = 0; travel <= 90; travel++) {
+                    float pull = StageChromePolicy.sidebarReveal(0f, travel, 8f, false);
+                    float push = StageChromePolicy.sidebarReveal(1f, travel, 8f, true);
+                    assertTrue(inset - slide * (1f - pull) > handleEnd);
+                    assertTrue(inset - slide * (1f - push) > handleEnd);
+                }
+            }
+        }
+    }
+
+    @Test
     public void sidebarTravelIsContinuousAndOverdragIsBounded() {
         assertEquals(0f, StageChromePolicy.dampedSidebarProgress(-1f, 60f), 0f);
         assertEquals(0f, StageChromePolicy.dampedSidebarProgress(10f, 0f), 0f);

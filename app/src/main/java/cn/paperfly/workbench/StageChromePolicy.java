@@ -316,6 +316,12 @@ final class StageChromePolicy {
         return right && "OPPO".equalsIgnoreCase(manufacturer) ? 20 : 3;
     }
 
+    // Leave room for the silver handle, its dark outline and a small gap, even on OPPO.
+    // Use the rounded layout offsets so the resting capsule and its starting pose agree.
+    static float sidebarSlideDistancePx(int capsuleInsetPx, int barMarginPx, float density) {
+        return Math.max(1f, capsuleInsetPx - barMarginPx - 12f * density);
+    }
+
     // Distances are in dp, velocity is positive in the direction of the current gesture.
     private static final float DETENT_DP = 20f;
     private static final float RELEASE_DP = 14f;
