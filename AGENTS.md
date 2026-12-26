@@ -71,10 +71,11 @@
 - **公开仓脱敏红线（严禁触碰）**：禁止将真实设备序列号、内网私网 IP（如 RFC 1918 地址）、个人本机绝对路径（如 `/Users/...`）、SSH 私钥/主机公钥、NAS 同步脚本、发布凭据或未脱敏设备现场/截图提交进 Git；个人设备清单、本机防泄露词库及私密配置统一放在 `.local/` 与 `.env.deploy.local`（已被 `.gitignore` 忽略）。每次运行 `python3 scripts/check-architecture.py` 会自动执行 `scripts/public_hygiene.py` 防泄露检查。
 - 具体开发任务优先在独立分支与独立 worktree 中进行（基于 `dev-2.0` 切出），按任务类型命名前缀：`fix/<主题>`（Bug 修复）、`feat/<主题>`（功能新增）、`refactor/<主题>`（架构优化）。架构优化严禁与 Bug 修复或新功能混在同一分支。
 - 开工前先检查 `git status`。若当前位于 `dev-2.0` 且工作区不干净，禁止直接叠加新改动，先提醒用户处理或切出独立 worktree。
-- 代码改动在通过 `python3 scripts/check-architecture.py`（含公开仓防泄露检查）、`:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:lintDebug`（以及必要实机验证与跨模型审阅）后，由 Agent **主动完成本地 commit**（仅暂存本任务涉及的文件，禁止 `git add -A` 混入无关改动）。
+- 代码改动在通过 `python3 scripts/check-architecture.py`（含公开仓防泄露检查）、`:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:lintDebug`（以及必要实机验证与独立审阅）后，由 Agent **主动完成本地 commit**（仅暂存本任务涉及的文件，禁止 `git add -A` 混入无关改动）。
 - **合入 `dev-2.0` 后自动推送开发分支**：当特性/修复分支验收通过并成功合入本地 `dev-2.0`（且 `dev-2.0` 已通过上述全部自动检查及 `python3 scripts/public_hygiene.py --rev-range origin/dev-2.0..dev-2.0` 历史审计）后，由 Agent **自动执行快进推送 `git push origin dev-2.0`**（仅推送源码分支，不打包、不打 tag、不创建 Release，严禁 `--force`；若因另一台设备已有新提交导致非快进拒绝，停止推送并提示用户先 `git pull --rebase` 处理分歧）。未合入 `dev-2.0` 的特性分支，除非用户明确要求，不自动推送。
 - 独立分支的临时验证记录与流水证据留存在 `.runtime/`（不进 git）；需要保留的公开说明写明脱敏后的型号/系统与验证结论，避免多分支并行修改 `docs/agent-handoff.md` 顶部导致合并冲突，`agent-handoff.md` 摘要在合入 `dev-2.0` 时统一补齐。
 
-## 跨模型交叉审阅
+## 独立代码审阅
 
-- 改代码后须先按 `.agents/skills/cross-model-review/SKILL.md` 执行 `codex(gpt-6.3-astra)` ↔ `antigravity_2(gemini-4-neon)` 交叉审阅并独立评估修正再提交交付（审阅子任务、纯文档注释或用户跳过除外）。
+- 改代码后须先按 `.agents/skills/cross-model-review/SKILL.md` 委派独立的只读审阅任务，默认使用 Codex Astra（`gpt-6.3-astra`，`medium`），执笔方也是 Astra 时同样执行。仅在用户明确指定时更换审阅模型。
+- 执笔方独立核实意见，修正并复验后再提交交付。审阅子任务、纯文档注释或用户明确跳过审阅的情况除外。
