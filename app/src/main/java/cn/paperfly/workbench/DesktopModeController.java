@@ -57,6 +57,7 @@ final class DesktopModeController implements StageModeController {
     private final Map<String, Frame> frames = new HashMap<>();
     private final ArrayList<Frame> frameList = new ArrayList<>();
     private DesktopTaskbar bar;
+    private DesktopShortcutLayer shortcuts;
     private Frame pressed;
     private float dp;
     private boolean hasActiveVeil;
@@ -74,8 +75,14 @@ final class DesktopModeController implements StageModeController {
         this.host = host;
     }
 
+    void setShortcutLayer(DesktopShortcutLayer layer) {
+        shortcuts = layer;
+        scene.addView(layer, 0, new FrameLayout.LayoutParams(-1, -1));
+    }
+
     void setDisplayDensity(float density) {
         densityOverride = density > 0f ? density : 0f;
+        if (shortcuts != null) shortcuts.setDensity(effectiveDensity());
         if (bar != null) {
             float effective = effectiveDensity();
             if (dp != effective) {
@@ -107,12 +114,15 @@ final class DesktopModeController implements StageModeController {
             });
             scene.addView(bar, new FrameLayout.LayoutParams(-1, Math.round(dp * DesktopTaskbar.HEIGHT_DP), Gravity.BOTTOM));
         }
+        shortcuts.setDensity(dp);
+        shortcuts.activate(true);
         bar.setVisibility(View.VISIBLE);
         bar.setTrayActive(true);
         syncWindows();
     }
     @Override public void onExit() {
         cancel();
+        shortcuts.activate(false);
         clearVeilsImmediate();
         if (bar != null) {
             bar.setTrayActive(false);
@@ -124,6 +134,7 @@ final class DesktopModeController implements StageModeController {
         float density = effectiveDensity();
         if (dp != density) {
             dp = density;
+            shortcuts.setDensity(dp);
             FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) bar.getLayoutParams();
             params.height = Math.round(dp * DesktopTaskbar.HEIGHT_DP);
             bar.setLayoutParams(params);
@@ -151,7 +162,7 @@ final class DesktopModeController implements StageModeController {
     }
 
     boolean gripPressed() { return pressed != null && pressed.hit == Hit.RESIZE; }
-    boolean taskbarFocused() { return bar != null && bar.hasFocus(); }
+    boolean taskbarFocused() { return (bar != null && bar.hasFocus()) || (shortcuts != null && shortcuts.hasFocus()); }
     boolean hasActiveVeil() { return hasActiveVeil; }
 
     void remove(String id) {
@@ -177,6 +188,7 @@ final class DesktopModeController implements StageModeController {
         frames.clear();
     }
     void cancel() {
+        if (shortcuts != null) shortcuts.cancelDrag();
         Window restored = desktop.cancel();
         if (pressed != null) {
             pressed.clear();

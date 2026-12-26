@@ -2547,4 +2547,60 @@ public class WorkspaceRepositoryTest {
         JSONObject future = new JSONObject(disk.document).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
         rejectWithoutWriting(future);
     }
+
+    @Test public void desktopShortcutsMigrateAndSurviveDraftRecipeAndWriteFailure() throws Exception {
+        Disk disk = new Disk();
+        disk.document = developmentFixture(43).toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        WorkspaceLibrary seed = repo.load();
+        assertTrue(seed.desktopShortcuts.pins.isEmpty());
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        DesktopShortcuts added = seed.desktopShortcuts.new Grid(4, 5).add(Arrays.asList(
+                new AppTarget("gone/.Main"), new AppTarget("gone/.Alias"), new AppTarget("gone/.Main", 10)));
+        DesktopShortcuts moved = added.new Grid(4, 5).move(1, 12);
+        String previous = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setDesktopShortcuts(moved));
+        assertSame(seed, repo.load());
+        assertEquals(previous, disk.document);
+        disk.fail = false;
+        repo.setDesktopShortcuts(moved);
+        repo.saveCurrent(codec.migrateLegacy("[]").current);
+        repo.setAutoImportRecentApps(true);
+        repo.activate("preset");
+        WorkspaceLibrary restored = new WorkspaceRepository(disk).load();
+        assertEquals(2, restored.desktopShortcuts.pins.size());
+        assertEquals("gone/gone.Main", restored.desktopShortcuts.pins.get(0).app.component);
+        assertEquals(10, restored.desktopShortcuts.new Grid(4, 5).at(12).app.userId);
+        assertEquals("split", restored.saved.get(0).cards.get(0).id);
+        assertEquals(2, restored.saved.get(0).cards.get(0).apps.size());
+        assertEquals("split", restored.current.cards.get(0).id);
+        assertEquals(2, restored.current.cards.get(0).apps.size());
+    }
+
+    @Test public void damagedOrMismatchedDesktopShortcutsCannotOverwriteStorage() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[]");
+        DesktopShortcuts shortcuts = DesktopShortcuts.EMPTY.new Grid(2, 3).add(Arrays.asList(
+                new AppTarget("a/.Main"), new AppTarget("b/.Main")));
+        String encoded = codec.encode(seed.withDesktopShortcuts(shortcuts));
+        JSONObject missing = new JSONObject(encoded);
+        missing.remove("desktopShortcuts");
+        rejectWithoutWriting(missing);
+        rejectWithoutWriting(new JSONObject(encoded).put("schemaVersion", 43));
+        rejectWithoutWriting(new JSONObject(encoded).put("schemaVersion", 44));
+        rejectWithoutWriting(developmentFixture(44));
+        rejectWithoutWriting(developmentFixture(44).put("unknownFields", true));
+        rejectWithoutWriting(new JSONObject(encoded).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1));
+        for (String key : Arrays.asList("row", "column", "userId", "component")) {
+            JSONObject malformed = new JSONObject(encoded);
+            malformed.getJSONArray("desktopShortcuts").getJSONObject(0).put(key, -1);
+            rejectWithoutWriting(malformed);
+        }
+        JSONObject duplicate = new JSONObject(encoded);
+        duplicate.getJSONArray("desktopShortcuts").getJSONObject(1).put("component", "a/.Alias");
+        rejectWithoutWriting(duplicate);
+        JSONObject occupied = new JSONObject(encoded);
+        occupied.getJSONArray("desktopShortcuts").getJSONObject(1).put("row", 0);
+        rejectWithoutWriting(occupied);
+    }
 }

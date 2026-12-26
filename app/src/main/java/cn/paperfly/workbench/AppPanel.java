@@ -47,6 +47,7 @@ import android.widget.Toast;
 
 import cn.paperfly.workbench.model.AppPickerPreferences;
 import cn.paperfly.workbench.model.AppTarget;
+import cn.paperfly.workbench.model.DesktopShortcuts;
 import cn.paperfly.workbench.model.WorkspaceCard;
 import cn.paperfly.workbench.model.WorkspaceDefinition;
 
@@ -76,7 +77,7 @@ final class AppPanel extends Dialog {
     private static final int VIEW_GRID_ROW = 5;
     private static final int VIEW_TYPE_COUNT = 6;
 
-    private static void applyIconClip(ImageView view) {
+    static void applyIconClip(ImageView view) {
         view.setScaleType(ImageView.ScaleType.FIT_CENTER);
         view.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View target, Outline outline) {
@@ -195,7 +196,7 @@ final class AppPanel extends Dialog {
 
     private boolean workbenchPicker, phoneLandscape, portrait, keyboardVisible;
     private boolean managing, editing, starEditing, batchSelecting;
-    private boolean compact, pinning, bounded, folder, observed;
+    private boolean compact, pinning, bounded, folder, observed, desktopPins;
     private String replacement;
     private boolean replacementAny;
     private String windowToReplace;
@@ -223,6 +224,28 @@ final class AppPanel extends Dialog {
     }
 
     boolean inHost() { return external != null; }
+
+    static AppPanel desktopShortcuts(Activity activity, DesktopShortcuts current, Consumer<List<AppTarget>> commit) {
+        List<Item> pinned = new ArrayList<>();
+        for (DesktopShortcuts.Pin pin : current.pins) {
+            AppTarget app = pin.app;
+            int index = pinned.size();
+            pinned.add(new Item(index, app.component, app.packageName, false, false, false,
+                    index, current.pins.size(), app.userId));
+        }
+        AppPanel picker = new AppPanel(activity, new Host() {
+            @Override public List<Item> selected() { return pinned; }
+            @Override public boolean supportsClones() { return true; }
+            @Override public void add(String component) {}
+            @Override public void remove(int id) {}
+            @Override public void move(int id, int delta) {}
+            @Override public void select(int id) {}
+        }).forPins().withBatchAdd(commit);
+        picker.workbenchPicker = true;
+        picker.desktopPins = true;
+        picker.batchSelecting = true;
+        return picker;
+    }
 
     AppPanel forPins() {
         pinning = true;
@@ -309,7 +332,7 @@ final class AppPanel extends Dialog {
     private boolean canCustomize() { return showCustomSections(); }
 
     private boolean canToggleMultiSelect() {
-        return workbenchPicker && bounded && batchAddCallback != null && replacement == null && !replacementAny && windowToReplace == null && !choosing();
+        return !desktopPins && workbenchPicker && bounded && batchAddCallback != null && replacement == null && !replacementAny && windowToReplace == null && !choosing();
     }
 
     private AppListOrder.Mode activeListOrder() {
@@ -975,7 +998,7 @@ final class AppPanel extends Dialog {
         if (starEditing) { exitStarEditing(); return; }
         if (editing) { enterEditing(false); return; }
         if (managing) { enterManaging(false); return; }
-        if (batchSelecting) { toggleBatchSelecting(); return; }
+        if (batchSelecting && !desktopPins) { toggleBatchSelecting(); return; }
         Runnable closeAction = onClose;
         if (inHost()) dismiss();
         else super.onBackPressed();
@@ -1309,7 +1332,7 @@ final class AppPanel extends Dialog {
         }
         if (starEditing) title.setText("管理常用收藏");
         else if (editing) title.setText("自定义添加页");
-        else if (batchSelecting) title.setText("批量添加应用");
+        else if (batchSelecting) title.setText(desktopPins ? "添加快捷方式" : "批量添加应用");
         else if (folder) title.setText(managing ? "应用顺序" : "选择应用");
         else if (pinning) title.setText(managing ? "固定应用顺序" : "固定应用");
         else if (choosing()) title.setText(managing ? "组合顺序" : "选择组合应用");
@@ -1350,7 +1373,7 @@ final class AppPanel extends Dialog {
         if (multiIconRow == null) return;
         multiIconRow.removeAllViews();
         if (batchPicked.isEmpty()) {
-            TextView prompt = WorkbenchUi.text(ui, "点选要批量加入的应用", 12, MUTED);
+            TextView prompt = WorkbenchUi.text(ui, desktopPins ? "选择要放到桌面的应用" : "点选要批量加入的应用", 12, MUTED);
             multiIconRow.addView(prompt, new LinearLayout.LayoutParams(-2, dp(30)));
         } else {
             for (AppCatalog.Entry entry : batchPicked) {
@@ -1366,7 +1389,8 @@ final class AppPanel extends Dialog {
         int count = batchPicked.size();
         multiConfirmButton.setEnabled(count > 0);
         multiConfirmButton.setAlpha(count > 0 ? 1f : 0.42f);
-        multiConfirmButton.setText(count > 0 ? "加入工作台 (" + count + ")" : "加入工作台");
+        String label = desktopPins ? "添加到桌面" : "加入工作台";
+        multiConfirmButton.setText(count > 0 ? label + " (" + count + ")" : label);
     }
 
     private void refreshMultiBarIcon(String key) {
@@ -2346,7 +2370,7 @@ final class AppPanel extends Dialog {
                         pickBadge.setBackground(ring);
                     }
                 }
-                setContentDescription(entry.name + (pickIdx >= 0 ? "，已勾选第 " + (pickIdx + 1) + " 项" : "，点按勾选"));
+                setContentDescription(entry.name + (desktopPins && selected != null ? "，已固定到桌面" : pickIdx >= 0 ? "，已勾选第 " + (pickIdx + 1) + " 项" : "，点按勾选"));
             } else {
                 starBadge.setVisibility(View.GONE);
                 pickBadge.setVisibility(View.GONE);
@@ -2398,7 +2422,7 @@ final class AppPanel extends Dialog {
             Item selected = selectedItemFor(boundEntry);
             if (batchSelecting) {
                 if (selected != null) {
-                    Toast.makeText(activity, boundEntry.name + " 已在当前工作台中", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, boundEntry.name + (desktopPins ? " 已固定到桌面" : " 已在当前工作台中"), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 int idx = batchPickIndex(key);

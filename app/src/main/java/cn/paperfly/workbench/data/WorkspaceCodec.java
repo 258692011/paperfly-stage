@@ -16,6 +16,7 @@ import cn.paperfly.workbench.model.MenuSlots;
 import cn.paperfly.workbench.model.NotificationTargets;
 import cn.paperfly.workbench.model.ParallelLayoutPreferences;
 import cn.paperfly.workbench.model.DesktopGestures;
+import cn.paperfly.workbench.model.DesktopShortcuts;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import cn.paperfly.workbench.model.WorkspaceOptions;
@@ -55,7 +56,8 @@ public final class WorkspaceCodec {
     private static final int HYPER_LANDSCAPE_VERTICAL = 41;
     private static final int FLOATING_HUB_PLACEMENT = 42;
     private static final int FLOATING_HUB_ENLARGE_ACTION = 43;
-    public static final int SCHEMA_VERSION = FLOATING_HUB_ENLARGE_ACTION;
+    private static final int DESKTOP_SHORTCUTS = 45;
+    public static final int SCHEMA_VERSION = DESKTOP_SHORTCUTS;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -71,7 +73,8 @@ public final class WorkspaceCodec {
             Object rawVersion = root.get("schemaVersion");
             if (!(rawVersion instanceof Integer)) throw new IllegalArgumentException("Invalid schema version");
             int version = (Integer) rawVersion;
-            if (version < 1 || version > SCHEMA_VERSION) throw new IOException("工作台数据版本不受支持，请使用对应版本的 App");
+            // Schema 44 belongs to the independent two-finger drag change. Never drop its fields.
+            if (version < 1 || version == 44 || version > SCHEMA_VERSION) throw new IOException("工作台数据版本不受支持，请使用对应版本的 App");
             if (version == 25 || version == 26) {
                 migrateDevelopmentFields(root, version);
                 version = UNIFIED_PREFERENCES;
@@ -93,6 +96,8 @@ public final class WorkspaceCodec {
                 }
                 requireTopRail = hasTopRail;
             }
+            if ((version >= DESKTOP_SHORTCUTS) != root.has("desktopShortcuts"))
+                throw new IllegalArgumentException("Unexpected desktop shortcuts");
             SchemaFormat format = SchemaFormat.resolve(root, version);
             if (format.hasScenes != root.has("scenes"))
                 throw new IllegalArgumentException("Unexpected scenes format");
@@ -127,7 +132,9 @@ public final class WorkspaceCodec {
                 return new WorkspaceLibrary(current, saved, choices,
                         (Boolean) autoImport, menuPreferences, profiles, reloadAppPolicy, imeWidthCompat,
                         readGestures(root, version, format),
-                        format.hasScenes ? readScenes(root.getJSONObject("scenes"), current) : SceneLibrary.EMPTY, parallelLayouts);
+                        format.hasScenes ? readScenes(root.getJSONObject("scenes"), current) : SceneLibrary.EMPTY, parallelLayouts,
+                        version >= DESKTOP_SHORTCUTS ? readDesktopShortcuts(root.getJSONArray("desktopShortcuts"))
+                                : DesktopShortcuts.EMPTY);
             }
             return new WorkspaceLibrary(readDefinition(currentJson, version, requireTopRail, format), saved, choices,
                     (Boolean) autoImport, menuPreferences).withParallelLayouts(parallelLayouts);
@@ -297,6 +304,7 @@ public final class WorkspaceCodec {
             }
             return new JSONObject().put("schemaVersion", SCHEMA_VERSION)
                     .put("scenes", writeScenes(library.scenes))
+                    .put("desktopShortcuts", writeDesktopShortcuts(library.desktopShortcuts))
                     .put("current", writeDefinition(library.current)).put("saved", saved)
                     .put("portraitChoices", choices)
                     .put("displayProfiles", profiles)
@@ -307,6 +315,25 @@ public final class WorkspaceCodec {
                     .put("menuPreferences", writeMenuPreferences(library.menuPreferences))
                     .put("parallelLayouts", writeParallelLayouts(library.parallelLayouts)).toString();
         } catch (JSONException error) { throw new IOException("工作台配置无法保存", error); }
+    }
+
+    private DesktopShortcuts readDesktopShortcuts(JSONArray entries) throws JSONException {
+        List<DesktopShortcuts.Pin> pins = new ArrayList<>();
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.getJSONObject(i);
+            AppTarget app = new AppTarget(requiredString(entry, "component"), requiredInt(entry, "userId"));
+            pins.add(new DesktopShortcuts.Pin(app, requiredInt(entry, "column"), requiredInt(entry, "row")));
+        }
+        return new DesktopShortcuts(pins);
+    }
+
+    private JSONArray writeDesktopShortcuts(DesktopShortcuts shortcuts) throws JSONException {
+        JSONArray entries = new JSONArray();
+        for (DesktopShortcuts.Pin pin : shortcuts.pins) {
+            entries.put(new JSONObject().put("component", pin.app.component).put("userId", pin.app.userId)
+                    .put("column", pin.column).put("row", pin.row));
+        }
+        return entries;
     }
 
     private ParallelLayoutPreferences readParallelLayouts(JSONObject value) throws JSONException {

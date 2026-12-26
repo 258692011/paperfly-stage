@@ -7,6 +7,7 @@ import cn.paperfly.workbench.model.AppDisplayProfile;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
 import cn.paperfly.workbench.model.MenuPreferences;
 import cn.paperfly.workbench.model.DesktopGestures;
+import cn.paperfly.workbench.model.DesktopShortcuts;
 import cn.paperfly.workbench.model.ParallelLayoutPreferences;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceDefinition;
@@ -121,6 +122,9 @@ public final class WorkspacePersistence {
     }
     public void setMenuPreferences(MenuPreferences preferences, Consumer<WorkspaceLibrary> done, Consumer<String> failed) {
         submit(() -> repository.setMenuPreferences(preferences), done, failed);
+    }
+    public void setDesktopShortcuts(DesktopShortcuts shortcuts, Consumer<WorkspaceLibrary> done, Consumer<String> failed) {
+        submit(() -> repository.setDesktopShortcuts(shortcuts), done, failed);
     }
     public void setParallelLayouts(ParallelLayoutPreferences layouts, Consumer<WorkspaceLibrary> done, Consumer<String> failed) {
         submit(() -> repository.setParallelLayouts(layouts), done, failed);
