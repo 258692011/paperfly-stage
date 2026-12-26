@@ -9,7 +9,7 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.RemoteException;
 
-/** Transfers one typed Binder from the user-activated shell process. Exposes no data or commands. */
+/** Receives typed capabilities from the user-activated helper. Exposes no data or commands. */
 public final class BridgeProvider extends ContentProvider {
     @Override public boolean onCreate() { return true; }
     @Override public Bundle call(String method, String arg, Bundle extras) {
@@ -22,7 +22,10 @@ public final class BridgeProvider extends ContentProvider {
         try {
             if (service == null || !"cn.paperfly.workbench.IWorkbenchService".equals(service.getInterfaceDescriptor()))
                 throw new SecurityException("Unexpected service interface");
-            BridgeState.AttachResult result = BridgeState.attach(service, uid, extras.getString("root_request"));
+            IBinder canvas = uid == 2000 ? extras.getBinder("canvas") : null;
+            if (canvas != null && !IExternalCanvas.DESCRIPTOR.equals(canvas.getInterfaceDescriptor()))
+                throw new SecurityException("Unexpected canvas interface");
+            BridgeState.AttachResult result = BridgeState.attach(service, uid, extras.getString("root_request"), canvas);
             if (uid == 2000 && result == BridgeState.AttachResult.ATTACHED)
                 DesktopGestureSettings.attached(getContext());
             response.putBoolean("attached", result == BridgeState.AttachResult.ATTACHED);

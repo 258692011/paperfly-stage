@@ -1,5 +1,7 @@
 package cn.paperfly.workbench.external;
 
+import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayInfo;
+import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayModeInfo;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.Arrays;
 import java.util.Collections;
@@ -71,6 +73,95 @@ public final class ExternalDisplayPolicyTest {
         assertEquals(220, ExternalDisplayPolicy.chooseSquarePixelMode(216, 3408, 2272, 3943, 2272, modes));
         // When already in native 2560x1440 (square pixels), no switch is needed.
         assertEquals(0, ExternalDisplayPolicy.chooseSquarePixelMode(220, 2560, 1440, 2560, 1440, modes));
+    }
+
+    @Test public void xiaomi18FindsNativeHighRefreshEvenWhenLogicalSizeEqualsSignal() {
+        DisplayModeInfo active = new DisplayModeInfo(202, 3408, 2272, 60.000004f);
+        DisplayModeInfo qhd = new DisplayModeInfo(203, 2560, 1440, 120.00001f);
+        DisplayModeInfo qhd60 = new DisplayModeInfo(204, 2560, 1440, 60f);
+        DisplayModeInfo hd = new DisplayModeInfo(213, 1280, 720, 120f);
+        DisplayModeInfo svga = new DisplayModeInfo(216, 800, 600, 60f);
+        DisplayInfo info = DisplayInfo.detected(5, "Monitor", 3408, 2272, 3408, 2272, 232, 60f, 202,
+                Arrays.asList(active, hd, qhd60, qhd, svga,
+                        new DisplayModeInfo(217, 3943, 2272, 60f),
+                        new DisplayModeInfo(219, 1041, 600, 60f)), 146.71729f, 169.73177f);
+        assertEquals(qhd.modeId, info.recommendedModeId);
+        assertEquals(qhd, ExternalDisplayPolicy.chooseOutputMode(info, false));
+        assertEquals(qhd, ExternalDisplayPolicy.chooseOutputMode(info, true));
+        assertEquals(Arrays.asList(active, qhd, qhd60, hd, svga), ExternalDisplayPolicy.outputModes(info));
+
+        DisplayInfo relayout = info.withWindowSize(1680, 1050);
+        assertEquals(1680, relayout.width);
+        assertEquals(3408, relayout.signalWidth);
+        assertEquals(202, relayout.activeModeId);
+        assertEquals(qhd, ExternalDisplayPolicy.chooseOutputMode(relayout, false));
+        assertEquals(info, relayout.withWindowSize(3408, 2272));
+    }
+
+    @Test public void maskedDpiRequiresBothCorrespondingSiblingAndRealAlternative() {
+        DisplayModeInfo active = new DisplayModeInfo(202, 3408, 2272, 60f);
+        DisplayModeInfo derivative = new DisplayModeInfo(217, 3943, 2272, 60f);
+        DisplayModeInfo qhd = new DisplayModeInfo(203, 2560, 1440, 120f);
+        for (float dpi : new float[]{0f, 160f}) {
+            DisplayInfo masked = new DisplayInfo(5, "Monitor", 3408, 2272, 3408, 2272, 232, 60f, 202, 0,
+                    Arrays.asList(active, derivative, qhd), dpi, dpi);
+            assertEquals(qhd, ExternalDisplayPolicy.chooseOutputMode(masked, false));
+            assertEquals(qhd, ExternalDisplayPolicy.chooseOutputMode(masked, true));
+            assertEquals(Arrays.asList(active, qhd), ExternalDisplayPolicy.outputModes(masked));
+        }
+        assertEquals(qhd.modeId, ExternalDisplayPolicy.chooseSquarePixelMode(202, 3408, 2272, 3408, 2272,
+                Arrays.asList(active, derivative, qhd)));
+        DisplayInfo missing = new DisplayInfo(5, "Monitor", 3408, 2272, 3408, 2272, 232, 60f, 202, 0,
+                Arrays.asList(active, derivative));
+        assertEquals(active, ExternalDisplayPolicy.chooseOutputMode(missing, false));
+        assertEquals(Collections.singletonList(active), ExternalDisplayPolicy.outputModes(missing));
+        DisplayInfo otherRate = new DisplayInfo(5, "Monitor", 3408, 2272, 3408, 2272, 232, 60f, 202, 0,
+                Arrays.asList(active, new DisplayModeInfo(217, 3943, 2272, 120f), qhd));
+        assertEquals(active, ExternalDisplayPolicy.chooseOutputMode(otherRate, true));
+    }
+
+    @Test public void nativeThreeByTwoAndUltrawideDoNotGetReplacedByFasterWidescreen() {
+        DisplayModeInfo wide = new DisplayModeInfo(1, 2560, 1440, 165f);
+        DisplayModeInfo threeByTwo = new DisplayModeInfo(2, 3408, 2272, 60f);
+        DisplayModeInfo ultrawide = new DisplayModeInfo(3, 3440, 1440, 100f);
+        DisplayModeInfo ultraFast = new DisplayModeInfo(4, 3440, 1440, 120f);
+        DisplayInfo nativePanel = new DisplayInfo(6, "Monitor", 3408, 2272, 3408, 2272, 220, 60f,
+                2, 0, Arrays.asList(wide, threeByTwo), 160f, 160f);
+        assertEquals(threeByTwo, ExternalDisplayPolicy.chooseOutputMode(nativePanel, false));
+        assertEquals(threeByTwo, ExternalDisplayPolicy.chooseOutputMode(nativePanel, true));
+
+        DisplayInfo rotated = new DisplayInfo(6, "Monitor", 1440, 3440, 3440, 1440, 160, 100f,
+                3, 0, Arrays.asList(wide, ultrawide, ultraFast), Float.NaN, Float.POSITIVE_INFINITY);
+        assertEquals(ultraFast, ExternalDisplayPolicy.chooseOutputMode(rotated, false));
+        assertEquals(ultraFast, ExternalDisplayPolicy.chooseOutputMode(rotated, true));
+        assertEquals(Arrays.asList(ultraFast, ultrawide, wide), ExternalDisplayPolicy.outputModes(rotated));
+    }
+
+    @Test public void highRefreshTradesResolutionWithinAspectAndKeepsFullHdFloor() {
+        DisplayModeInfo uhd = new DisplayModeInfo(7, 3840, 2160, 60f);
+        DisplayModeInfo qhd = new DisplayModeInfo(8, 2560, 1440, 119.88f);
+        DisplayModeInfo fhd = new DisplayModeInfo(9, 1920, 1080, 120f);
+        DisplayModeInfo hd = new DisplayModeInfo(10, 1280, 720, 240f);
+        DisplayInfo info = new DisplayInfo(2, "HDMI", 3840, 2160, 3840, 2160, 160, 60f, 7, 0,
+                Arrays.asList(fhd, hd, uhd, qhd, new DisplayModeInfo(11, 2560, 1600, 165f)));
+        assertEquals(uhd, ExternalDisplayPolicy.chooseOutputMode(info, false));
+        assertEquals(qhd, ExternalDisplayPolicy.chooseOutputMode(info, true));
+    }
+
+    @Test public void automaticStaysAtNegotiatedResolutionAndFiltersBadAndDuplicateRows() {
+        DisplayModeInfo current = new DisplayModeInfo(7, 1920, 1080, 59.94f);
+        DisplayModeInfo uhd = new DisplayModeInfo(8, 3840, 2160, 60f);
+        DisplayInfo info = new DisplayInfo(5, "Monitor", 1920, 1080, 1920, 1080, 160, 59.94f, 7, 0,
+                Arrays.asList(uhd, new DisplayModeInfo(9, 1920, 1080, 60f), current,
+                        null, new DisplayModeInfo(0, 1920, 1080, 120f),
+                        new DisplayModeInfo(10, 0, 1440, 90f),
+                        new DisplayModeInfo(11, 2560, 1440, Float.NaN),
+                        new DisplayModeInfo(12, 2560, 1440, Float.POSITIVE_INFINITY)), 122f, 38f);
+        assertEquals(Arrays.asList(uhd, current), ExternalDisplayPolicy.outputModes(info));
+        assertEquals(current, ExternalDisplayPolicy.chooseOutputMode(info, false));
+        assertNull(ExternalDisplayPolicy.chooseOutputMode(new DisplayInfo(2, "HDMI", 1280, 720, 160, 60f), true));
+        assertNull(ExternalDisplayPolicy.chooseOutputMode(null, false));
+        assertTrue(ExternalDisplayPolicy.outputModes(null).isEmpty());
     }
 
     @Test public void computeViewportHandlesSquareAnisotropicAndUltrawideMonitorsUniversally() {

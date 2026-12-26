@@ -28,6 +28,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 import cn.paperfly.workbench.DesktopSession.Window;
+import cn.paperfly.workbench.external.ExternalPointerTarget;
+import cn.paperfly.workbench.external.ExternalPointerTarget.Shape;
 import cn.paperfly.workbench.model.WorkspaceMode;
 
 /** Each frame sits immediately above its own live surface, below the next app in the stack. */
@@ -319,10 +321,24 @@ final class DesktopModeController implements StageModeController {
         return DesktopSession.EDGE_NONE;
     }
 
+    static Shape resizePointer(int edges) {
+        switch (edges) {
+            case DesktopSession.EDGE_LEFT:
+            case DesktopSession.EDGE_RIGHT: return Shape.HORIZONTAL;
+            case DesktopSession.EDGE_TOP:
+            case DesktopSession.EDGE_BOTTOM: return Shape.VERTICAL;
+            case DesktopSession.EDGE_LEFT | DesktopSession.EDGE_TOP:
+            case DesktopSession.EDGE_RIGHT | DesktopSession.EDGE_BOTTOM: return Shape.DIAGONAL_DOWN;
+            case DesktopSession.EDGE_RIGHT | DesktopSession.EDGE_TOP:
+            case DesktopSession.EDGE_LEFT | DesktopSession.EDGE_BOTTOM: return Shape.DIAGONAL_UP;
+            default: return Shape.ARROW;
+        }
+    }
+
     private enum Hit { NONE, MOVE, RESIZE, MINIMIZE, MAXIMIZE, CLOSE }
 
     @SuppressLint("ViewConstructor")
-    private final class Frame extends View {
+    private final class Frame extends View implements ExternalPointerTarget {
         private final Window window;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -374,6 +390,15 @@ final class DesktopModeController implements StageModeController {
             invalidate();
         }
 
+        @Override public Shape pointerShape(float x, float y) {
+            switch (hit(x, y)) {
+                case NONE: return null;
+                case MOVE: return Shape.GRAB;
+                case RESIZE: return resizePointer(resizeMaskAt(x, y));
+                default: return Shape.HAND;
+            }
+        }
+
         private Hit hit(float x, float y) {
             float right = window.left + window.width, bottom = window.top + window.height;
             float titleTop = window.top - desktop.titleHeight();
@@ -389,7 +414,7 @@ final class DesktopModeController implements StageModeController {
             return Hit.MOVE;
         }
 
-        private int resizeMaskAt(float x, float y, float right, float bottom) {
+        private int resizeMaskAt(float x, float y) {
             return resizeMaskFor(window.left, window.top, window.width, window.height,
                     desktop.titleHeight(), buttonWidth(), dp, window.maximized(), x, y);
         }
@@ -463,7 +488,7 @@ final class DesktopModeController implements StageModeController {
                 pressed = this;
                 hit = target;
                 resizeEdges = target == Hit.RESIZE
-                        ? resizeMaskAt(x, y, window.left + window.width, window.top + window.height)
+                        ? resizeMaskAt(x, y)
                         : DesktopSession.EDGE_NONE;
                 startWidth = window.width;
                 startHeight = window.height;

@@ -303,4 +303,16 @@ public final class DesktopSessionTest {
         assertEquals(originalTop + 50, b.top, 1f);
         assertEquals(originalLeft + 40, b.left, 1f);
     }
+
+    @Test public void externalTaskbarTogglePreservesFreeWindowsAndReprojectsMaximizedWindows() {
+        desk.toggleMax(a);
+        StageLayout.Bounds maximized = a.content(), free = b.content();
+        desk.viewport(1280, 844, 1, true);
+        same(free, b);
+        assertEquals(844, a.top + a.height, .01f);
+        assertSame(a, desk.front());
+        desk.viewport(1280, 844, 1);
+        same(maximized, a);
+        same(free, b);
+    }
 }

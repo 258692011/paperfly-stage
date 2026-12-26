@@ -85,6 +85,7 @@ public final class StandaloneServer {
                     Bundle extras = new Bundle();
                     extras.putInt("version", BuildConfig.VERSION_CODE);
                     extras.putBinder("service", service.asBinder());
+                    if (uid == 2000) extras.putBinder("canvas", new ExternalCanvasCalibration(context, service));
                     if (request != null) extras.putString("root_request", request);
                     Bundle response = deliver(extras, uid, ownerUid / 100000);
                     if (response != null && response.getBoolean("attached")) {
@@ -152,9 +153,37 @@ public final class StandaloneServer {
         return match;
     }
 
-    /** Same external-provider acquisition as Android's shell `content` command. */
     private static Bundle deliver(Bundle extras, int uid, int user) throws Exception {
-        String authority = APP + ".bridge";
+        return callProvider(APP + ".bridge", "attach", null, extras, uid, user);
+    }
+
+    // The system context's ContentResolver attributes a standalone process to "android".
+    // Use the same explicit shell attribution as activation. No setting parameters cross Binder.
+    static final class GestureSettings implements ThreeFingerLease.Switch {
+        @Override public String read(String key) {
+            try {
+                Bundle result = callProvider("settings", "GET_system", key, new Bundle(), 2000, 0);
+                if (result != null) return result.getString("value");
+            } catch (Exception | LinkageError unavailable) {
+                throw new IllegalStateException(unavailable);
+            }
+            throw new IllegalStateException("Settings provider unavailable");
+        }
+
+        @Override public void writeMaster(String value) {
+            Bundle data = new Bundle();
+            data.putString("value", value);
+            try {
+                callProvider("settings", "PUT_system", ThreeFingerLease.MASTER, data, 2000, 0);
+            } catch (Exception | LinkageError unavailable) {
+                throw new IllegalStateException(unavailable);
+            }
+        }
+    }
+
+    /** Same external-provider acquisition as Android's shell `content` command. */
+    private static Bundle callProvider(String authority, String method, String argument,
+                                       Bundle extras, int uid, int user) throws Exception {
         Object manager = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
         android.os.IBinder token = new android.os.Binder();
         Object holder;
@@ -176,16 +205,16 @@ public final class StandaloneServer {
                         .setPackageName(uid == 0 ? "root" : "com.android.shell").build();
                 return (Bundle) provider.getClass().getMethod("call", android.content.AttributionSource.class,
                         String.class, String.class, String.class, Bundle.class)
-                        .invoke(provider, source, authority, "attach", null, extras);
+                        .invoke(provider, source, authority, method, argument, extras);
             }
             if (PlatformCapabilities.supportsProviderAttributionTag(android.os.Build.VERSION.SDK_INT)) {
                 return (Bundle) provider.getClass().getMethod("call", String.class, String.class,
                         String.class, String.class, String.class, Bundle.class)
-                        .invoke(provider, "com.android.shell", null, authority, "attach", null, extras);
+                        .invoke(provider, "com.android.shell", null, authority, method, argument, extras);
             }
             return (Bundle) provider.getClass().getMethod("call", String.class,
                     String.class, String.class, String.class, Bundle.class)
-                    .invoke(provider, "com.android.shell", authority, "attach", null, extras);
+                    .invoke(provider, "com.android.shell", authority, method, argument, extras);
         } finally {
             try {
                 manager.getClass().getMethod("removeContentProviderExternalAsUser", String.class,

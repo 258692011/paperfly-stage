@@ -42,6 +42,7 @@ final class DesktopSession {
     private final ArrayList<String> desktopHidden = new ArrayList<>();
     private float dp = 1, margin, areaW = 1, areaH = 2, workH = 2, title = 1;
     private int sceneW, sceneH;
+    private boolean taskbarHidden;
     private Window held;
     private float downX, downY, initialX, initialY, initialW, initialH;
     private boolean unsnapping;
@@ -71,18 +72,30 @@ final class DesktopSession {
     }
 
     void viewport(int width, int height, float density) {
-        if (width <= 0 || height <= 0 || density <= 0
-                || width == sceneW && height == sceneH && dp == density) return;
+        viewport(width, height, density, false);
+    }
+
+    void viewport(int width, int height, float density, boolean hideTaskbar) {
+        if (width <= 0 || height <= 0 || density <= 0) return;
+        boolean sameScreen = width == sceneW && height == sceneH && dp == density;
+        if (sameScreen && taskbarHidden == hideTaskbar) return;
         cancel();
+        taskbarHidden = hideTaskbar;
         sceneW = width;
         sceneH = height;
         dp = density;
         margin = Math.min(Math.round(6 * dp), Math.min(width, height) * .04f);
-        workH = Math.max(2, height - Math.round(TASKBAR_DP * dp));
+        workH = Math.max(2, height - (hideTaskbar ? 0 : Math.round(TASKBAR_DP * dp)));
         areaW = Math.max(1, width - margin * 2);
         areaH = Math.max(2, workH - margin * 2);
         title = Math.min(Math.round(TITLE_DP * dp), areaH * .4f);
-        for (Window window : stack) project(window);
+        for (Window window : stack) {
+            // A taskbar toggle should never resize a free window that still fits.
+            if (sameScreen && window.snap == Snap.NONE) {
+                position(window, window.left, window.top - title, window.width, window.height + title);
+                remember(window);
+            } else project(window);
+        }
     }
 
     Window add(String id) {

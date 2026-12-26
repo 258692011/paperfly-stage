@@ -1,28 +1,27 @@
 ---
 name: cross-model-review
 description: >-
-  Mandatory cross-model code review workflow between codex (gpt-6.3-astra)
-  and antigravity_2 (gemini-4-neon) in T3 Code. Activate automatically in the
-  main conversation after non-trivial code changes (before commit or final
-  handoff) so the peer model reviews the diff with medium effort, and the
-  author critically evaluates findings and applies valid fixes. Skip when
-  running as a review subagent, for pure doc/comment edits, or when the user
-  explicitly skips review.
+  Independent read-only code review in T3 Code. After non-trivial code changes
+  and before commit or handoff, delegate a separate review to Codex Astra
+  (gpt-6.3-astra, medium effort) by default, including when Astra wrote the code.
+  Check findings and verify fixes. Skip in review tasks, for documentation or
+  comment-only changes, or when the user explicitly skips review.
 ---
 
-# 跨模型交叉审阅（Cross-Model Review）
+# 独立代码审阅
 
-本工作流用于在 T3 Code 中自动协同用户的两个收藏模型进行双向交叉审阅：由执笔方（Role A）完成代码修改与本地自检后，委派对方模型（Role B）以只读身份审阅，再由 Role A 结合真实代码独立判断、采纳合理意见并修正。
+执笔方（Role A）完成修改和本地自检后，委派独立的只读审阅任务（Role B）。执笔方根据实际代码核实意见，修正并复验。
 
-## 1. 双向模型映射（审阅推理强度统一为 `medium`）
+## 1. 默认审阅模型
 
-| 当前执笔方（Role A） | 审阅方（Role B） | `delegate_task.target` |
-| :--- | :--- | :--- |
-| `codex` / `gpt-6.3-astra` | `antigravity_2` / `gemini-4-neon` | `{"providerInstanceId": "antigravity_2", "model": "gemini-4-neon", "options": {"thought_level": "medium"}}` |
-| `antigravity_2` / `gemini-4-neon`（或 `antigravity` 同模型） | `codex` / `gpt-6.3-astra` | `{"providerInstanceId": "codex", "model": "gpt-6.3-astra", "options": {"reasoningEffort": "medium"}}` |
+- 无论执笔方使用哪个模型，初审和复审都默认使用 Codex Astra（`gpt-6.3-astra`，推理强度 `medium`）。执笔方也是 Astra 时，仍须新建独立的审阅任务。
+- 只有用户明确指定其他审阅模型时才更换。默认模型不可用时，向用户说明原因，不自动切换到 Gemini 或其他模型，也不得用执笔方自审代替独立审阅。
+- 每条主线程首次委派前调用一次 `orchestrator_capabilities`。核对审阅模型和参数，使用同一提供方时检查 `canRunChildTask`，跨提供方时检查 `canRunCrossProviderChildTask`。
+- 默认的 `delegate_task.target` 如下。
 
-- 每条主线程首次发起委派前，先调用一次 `orchestrator_capabilities`，根据 `inheritedProviderInstanceId` / `inheritedModel` 确认当前身份及对方 Provider 可用（`canRunCrossProviderChildTask: true`）。
-- 若目标 Provider 或模型不可用，如实向用户说明原因；**严禁**静默改用其他模型、原模型自审或回退到普通同 Provider subagent。
+```json
+{"providerInstanceId": "codex", "model": "gpt-6.3-astra", "options": {"reasoningEffort": "medium"}}
+```
 
 ## 2. 触发范围、防递归与轮次上限
 
@@ -40,13 +39,13 @@ description: >-
 ### 步骤 1：先完成本地自检
 在调用审阅前，先按本仓库 `AGENTS.md` 执行必要的编译、测试、Lint 或架构边界检查，确保送审改动本身可编译并通过基础验证。
 
-### 步骤 2：发起只读交叉审阅（`delegate_task`）
+### 步骤 2：发起独立只读审阅（`delegate_task`）
 固定使用以下关键参数：
 - `role`: `"review"`
 - `mode`: `"async"`
 - `isolation`: `"shared"`（必须使用 `shared`，确保只读审阅方能直接读取当前未提交的工作区与 `git diff`；不要用 `worktree`，否则未提交改动不可见）
-- `title`: `"交叉审阅：<简短任务摘要>"`
-- `target`: 按第 1 节表格填写对方模型的 `providerInstanceId`、`model` 与 `medium` 推理选项
+- `title`: `"独立审阅：<简短任务摘要>"`
+- `target`: 使用第 1 节的默认配置，用户明确指定其他模型时按其要求填写
 - `task`: 按第 4 节模板编写审阅简报（严禁包含密钥或凭据）
 
 **调用方式**：
@@ -58,7 +57,7 @@ PAYLOAD=$(python3 - <<'PY'
 import json, uuid
 
 payload = {
-    "title": "交叉审阅：<简短任务摘要>",
+    "title": "独立审阅：<简短任务摘要>",
     "role": "review",
     "mode": "async",
     "isolation": "shared",
@@ -77,7 +76,7 @@ ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" ${T3_ACP_MCP_ENTRYPOINT:+"$T3_ACP_MCP_
 ```
 
 **等待结果（严禁轮询）**：
-- 严格遵循 `delegate_task` 返回的 `next` 指示：简短告知用户已完成初步改动并委派对方模型交叉审阅，然后直接结束当前回合等待系统自动唤醒。
+- 严格遵循 `delegate_task` 返回的 `next` 指示：简短告知用户已完成初步改动并已委派独立审阅任务，然后直接结束当前回合等待系统自动唤醒。
 - 严禁调用 `sleep` 或循环轮询 `task_status`。
 
 ### 步骤 3：独立审慎地评估审阅意见并修正
@@ -99,7 +98,7 @@ ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" ${T3_ACP_MCP_ENTRYPOINT:+"$T3_ACP_MCP_
 - 若仓库约定要求本地 commit（且当前适合提交），在审阅修正与复验全部通过后再完成 commit。
 - 最终回复用户时，简要列出：
   1. 本次改动与本地验证结果；
-  2. 交叉审阅模型（以及返回的线程 `link`，如有请原样保留）；
+  2. 独立审阅模型（以及返回的线程 `link`，如有请原样保留）；
   3. 关键审阅意见的逐条判断（`已采纳并修改` / `未采纳及理由`）；
   4. 修正后的复验结果。
 

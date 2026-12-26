@@ -5,11 +5,14 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -23,6 +26,8 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import cn.paperfly.workbench.model.TrackpadConfig;
+import cn.paperfly.workbench.model.TrackpadConfig.SwipeDirection;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.EnumMap;
 import java.util.Map;
@@ -33,18 +38,27 @@ import java.util.Map;
  * 1) Precision touchpad with multi-finger gestures & mouse buttons
  * 2) Local IME text relay (supporting Chinese/voice/emoji) + virtual full keyboard
  * 3) Quick control / macro deck
- * 4) Pure-black OLED power-save touchpad overlay
+ * 4) Full-surface and OLED power-save touchpads, sharing one input engine
  */
 public final class CompanionDeckView extends FrameLayout {
     public interface Actions {
         void onCursorMove(float x, float y, boolean dragging);
         void onPrimaryClick(float x, float y);
-        void onPrimaryDragStart(float x, float y);
+        void onPrimaryDragStart(float x, float y, boolean mouse);
         void onPrimaryDragMove(float x, float y);
         void onPrimaryDragEnd(float x, float y, boolean cancel);
         void onSecondaryClick(float x, float y);
         void onScroll(float x, float y, float hScroll, float vScroll);
-        void onThreeFingerSwipe(TrackpadEngine.SwipeDirection direction);
+        void onScrollEnd();
+        void onPureChanged(boolean pure);
+        void onTutorialSeen();
+        void onCancelSyntheticInput();
+        void onDragInterrupted();
+        void onTrackpadSettings();
+        void onTouchpadVisibilityChanged();
+        void onPinch(float x, float y, float scale, int phase);
+        void onSmartZoom(float x, float y);
+        void onShortcutSwipe(SwipeDirection direction);
         void onRelayText(String text, boolean appendEnter);
         void onVirtualKey(int keyCode, int metaState);
         void onBackApp();
@@ -91,6 +105,25 @@ public final class CompanionDeckView extends FrameLayout {
     private final LinearLayout keyboardTab;
     private final ScrollView shortcutsTab;
     private final FrameLayout blackoutOverlay;
+    private final FrameLayout pureOverlay;
+    private final LinearLayout pureToolbar;
+    private TextView pureHold, toolsToggle, padToggle;
+    private LinearLayout tools;
+    private boolean landscape, consoleOpen;
+    private LinearLayout reconnectNotice;
+    private TextView reconnectTitle, reconnectConfirm, reconnectHint;
+    private TrackpadGuide guide;
+    private TrackpadConfig config;
+    private boolean pure;
+    private boolean gestureConflict, canPauseGestures, interruptionReported;
+    private boolean frameRequested;
+    private long wakeTime = Long.MAX_VALUE;
+    private final ColorDrawable shade = new ColorDrawable(0xB3000000);
+    private final Runnable dim = this::dimIfIdle;
+
+    private void dimIfIdle() { if (!trackpad.isDragging()) setForeground(shade); }
+    private final Runnable frame = this::advanceFrame;
+    private final Runnable wake = this::advanceDeadline;
 
     private TextView privacyButton;
     private TextView appScaleHeading;
@@ -111,6 +144,8 @@ public final class CompanionDeckView extends FrameLayout {
         this.actions = actions;
         setBackgroundColor(BG_PAGE);
         setClickable(true);
+        // All fingers belong to the first touch target, even over the floating toolbar.
+        setMotionEventSplittingEnabled(false);
         setFocusableInTouchMode(true);
 
         float density = context.getResources().getDisplayMetrics().density;
@@ -122,24 +157,44 @@ public final class CompanionDeckView extends FrameLayout {
             @Override public void onPrimaryClick(float x, float y) { actions.onPrimaryClick(x, y); }
             @Override public void onPrimaryDragStart(float x, float y) {
                 updateDragLockVisual();
-                actions.onPrimaryDragStart(x, y);
+                dragFeedback(true);
+                // The explicit hold button remains a touchscreen long press for drag-and-drop.
+                actions.onPrimaryDragStart(x, y, !trackpad.isDragLocked());
             }
             @Override public void onPrimaryDragMove(float x, float y) { actions.onPrimaryDragMove(x, y); }
             @Override public void onPrimaryDragEnd(float x, float y, boolean cancel) {
                 updateDragLockVisual();
+                if (!cancel) dragFeedback(false);
                 actions.onPrimaryDragEnd(x, y, cancel);
             }
             @Override public void onSecondaryClick(float x, float y) { actions.onSecondaryClick(x, y); }
             @Override public void onScroll(float x, float y, float hScroll, float vScroll) {
                 actions.onScroll(x, y, hScroll, vScroll);
             }
-            @Override public void onThreeFingerSwipe(TrackpadEngine.SwipeDirection direction) {
-                actions.onThreeFingerSwipe(direction);
+            @Override public void onScrollEnd() { actions.onScrollEnd(); }
+            @Override public void onPinch(float x, float y, float scale, int phase) {
+                actions.onPinch(x, y, scale, phase);
+            }
+            @Override public void onSmartZoom(float x, float y) { actions.onSmartZoom(x, y); }
+            @Override public void onRequestFrame() {
+                if (frameRequested || !isAttachedToWindow()) return;
+                frameRequested = true;
+                postOnAnimation(frame);
+            }
+            @Override public void onRequestWakeup(long uptimeMs) {
+                if (uptimeMs >= wakeTime || !isAttachedToWindow()) return;
+                if (wakeTime != Long.MAX_VALUE) removeCallbacks(wake);
+                wakeTime = uptimeMs;
+                postDelayed(wake, Math.max(0L, uptimeMs - SystemClock.uptimeMillis()));
+            }
+            @Override public void onShortcutSwipe(SwipeDirection direction) {
+                actions.onShortcutSwipe(direction);
             }
         });
 
         mainColumn = new LinearLayout(context);
         mainColumn.setOrientation(LinearLayout.VERTICAL);
+        mainColumn.setMotionEventSplittingEnabled(false);
         addView(mainColumn, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Top header bar (monitor status + quick buttons)
@@ -151,7 +206,7 @@ public final class CompanionDeckView extends FrameLayout {
         LinearLayout titleCol = new LinearLayout(context);
         titleCol.setOrientation(LinearLayout.VERTICAL);
         displayBadge = label("外接显示器 · 已连接", 14, INK, true);
-        displayBadge.setSingleLine(true);
+        displayBadge.setMaxLines(2);
         displayBadge.setEllipsize(TextUtils.TruncateAt.END);
         activeAppLabel = label("当前应用：工作台", 11, MUTED, false);
         activeAppLabel.setSingleLine(true);
@@ -191,6 +246,15 @@ public final class CompanionDeckView extends FrameLayout {
         contentHost.addView(keyboardTab, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         contentHost.addView(shortcutsTab, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        pureOverlay = new FrameLayout(context);
+        pureOverlay.setMotionEventSplittingEnabled(false);
+        pureOverlay.setBackgroundColor(0xFF0A0D12);
+        pureOverlay.addView(new TouchpadSurfaceView(context, false), new LayoutParams(-1, -1));
+        pureToolbar = buildPureToolbar(context);
+        pureOverlay.addView(pureToolbar, new LayoutParams(-2, dp(40), Gravity.TOP | Gravity.END));
+        pureOverlay.setVisibility(GONE);
+        addView(pureOverlay, new LayoutParams(-1, -1));
+
         blackoutOverlay = buildBlackoutOverlay(context);
         blackoutOverlay.setVisibility(GONE);
         addView(blackoutOverlay, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -200,7 +264,21 @@ public final class CompanionDeckView extends FrameLayout {
             return insets;
         });
 
+        landscape = getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         selectTab(ExternalDisplayPolicy.DeckTab.TOUCHPAD);
+    }
+
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        int w = MeasureSpec.getSize(widthSpec), h = MeasureSpec.getSize(heightSpec);
+        // Switch before measuring children: a newly visible toggle has no previous width.
+        if (w > 0 && h > 0 && landscape != (w > h)) {
+            landscape = w > h;
+            consoleOpen = false;
+            cancelInput();
+            updatePadLayout();
+        }
+        super.onMeasure(widthSpec, heightSpec);
     }
 
     @Override protected void onAttachedToWindow() {
@@ -208,6 +286,120 @@ public final class CompanionDeckView extends FrameLayout {
         WindowInsets rootInsets = getRootWindowInsets();
         if (rootInsets != null) applyInsets(rootInsets);
         requestApplyInsets();
+        armDim();
+        actions.onTouchpadVisibilityChanged();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        cancelInput();
+        removeCallbacks(dim);
+        super.onDetachedFromWindow();
+        actions.onTouchpadVisibilityChanged();
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            removeCallbacks(dim);
+            if (getForeground() == shade) setForeground(null);
+        }
+        boolean handled = super.dispatchTouchEvent(event);
+        // A control beside the pad should also interrupt momentum. Let the pad brake first.
+        if (action == MotionEvent.ACTION_DOWN) stopScroll();
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) armDim();
+        return handled;
+    }
+
+    private void armDim() {
+        removeCallbacks(dim);
+        if (reconnectNotice == null && isAttachedToWindow() && activeTab == ExternalDisplayPolicy.DeckTab.TOUCHPAD
+                && !blackoutActive && guide == null) postDelayed(dim, 25000L);
+    }
+
+    private void advanceFrame() {
+        frameRequested = false;
+        trackpad.onFrame(SystemClock.uptimeMillis());
+    }
+
+    private void advanceDeadline() {
+        wakeTime = Long.MAX_VALUE;
+        trackpad.onFrame(SystemClock.uptimeMillis());
+    }
+
+    public void stopScroll() {
+        trackpad.stopScroll();
+        if (frameRequested) removeCallbacks(frame);
+        frameRequested = false;
+    }
+
+    public void cancelInput() {
+        trackpad.cancelAll();
+        actions.onCancelSyntheticInput();
+        if (frameRequested) removeCallbacks(frame);
+        frameRequested = false;
+        if (wakeTime != Long.MAX_VALUE) removeCallbacks(wake);
+        wakeTime = Long.MAX_VALUE;
+    }
+
+    private void dragFeedback(boolean start) {
+        if (config == null || !config.haptics) return;
+        performHapticFeedback(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? (start ? HapticFeedbackConstants.GESTURE_START : HapticFeedbackConstants.GESTURE_END)
+                : HapticFeedbackConstants.CLOCK_TICK);
+    }
+
+    public void configureTrackpad(TrackpadConfig next, boolean conflict, boolean canPause) {
+        boolean initial = config == null;
+        if (initial || config.preset != next.preset || config.inertia != next.inertia
+                || config.pinch != next.pinch || config.smartZoom != next.smartZoom) {
+            if (!initial) cancelInput();
+            trackpad.setConfig(next);
+        }
+        config = next;
+        gestureConflict = conflict;
+        canPauseGestures = canPause;
+        if (pure != next.pure) {
+            pure = next.pure;
+            selectTab(ExternalDisplayPolicy.DeckTab.TOUCHPAD);
+        }
+        touchpadHint.setText(TrackpadGuide.hint(next));
+        if (!next.tutorialSeen || guide != null) showGuide();
+        actions.onTouchpadVisibilityChanged();
+    }
+
+    private void showGuide() {
+        if (config == null) return;
+        if (guide != null) {
+            guide.bind(config, gestureConflict, canPauseGestures);
+            return;
+        }
+        cancelInput();
+        clearLocalImeFocus();
+        removeCallbacks(dim);
+        setForeground(null);
+        guide = new TrackpadGuide(getContext(), this::dismissTrackpadGuide, () -> {
+            dismissTrackpadGuide();
+            actions.onTrackpadSettings();
+        });
+        guide.bind(config, gestureConflict, canPauseGestures);
+        guide.setPadding(mainColumn.getPaddingLeft(), mainColumn.getPaddingTop(),
+                mainColumn.getPaddingRight(), mainColumn.getPaddingBottom());
+        mainColumn.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        pureOverlay.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        addView(guide, new LayoutParams(-1, -1));
+        actions.onTouchpadVisibilityChanged();
+    }
+
+    public boolean dismissTrackpadGuide() {
+        if (guide == null) return false;
+        mainColumn.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        pureOverlay.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        removeView(guide);
+        guide = null;
+        if (!config.tutorialSeen) actions.onTutorialSeen();
+        actions.onTouchpadVisibilityChanged();
+        armDim();
+        return true;
     }
 
     private void applyInsets(WindowInsets insets) {
@@ -227,11 +419,19 @@ public final class CompanionDeckView extends FrameLayout {
             bottom = insets.getSystemWindowInsetBottom();
         }
         mainColumn.setPadding(left, top, right, bottom);
+        if (guide != null) guide.setPadding(left, top, right, bottom);
+        // Keep the toolbar clear of cutouts without shrinking the usable touch surface.
+        LayoutParams lp = (LayoutParams) pureToolbar.getLayoutParams();
+        int insetLeft = left + dp(8), insetTop = top + dp(2), insetRight = right + dp(8);
+        if (lp.leftMargin != insetLeft || lp.topMargin != insetTop || lp.rightMargin != insetRight) {
+            lp.setMargins(insetLeft, insetTop, insetRight, 0);
+            pureToolbar.setLayoutParams(lp);
+        }
     }
 
     public void updateDisplayInfo(ExternalDisplayPolicy.DisplayInfo info, float sensitivity, boolean naturalScroll) {
         if (info != null) {
-            displayBadge.setText("外接大屏 · " + info.summary());
+            displayBadge.setText(info.signalLabel());
             trackpad.setDisplaySize(info.width, info.height);
         }
         trackpad.setSensitivity(sensitivity);
@@ -243,6 +443,7 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     public void updateActiveApp(String appName, ExternalDisplayPolicy.AppScalePreset preset) {
+        stopScroll();
         activeAppScale = preset == null ? ExternalDisplayPolicy.AppScalePreset.AUTO : preset;
         activeAppLabel.setText(TextUtils.isEmpty(appName) ? "当前焦点：工作台" : "当前焦点：" + appName);
         if (appScaleHeading != null) {
@@ -255,6 +456,9 @@ public final class CompanionDeckView extends FrameLayout {
 
     public void updateWorkspaceMode(WorkspaceMode mode) {
         if (mode == null) return;
+        if (mode != activeWorkspaceMode) stopScroll();
+        // Horizontal wheel events are discrete window switches in panoramic mode.
+        trackpad.setHorizontalMomentum(mode != WorkspaceMode.OPEN_CANVAS);
         activeWorkspaceMode = mode;
         for (Map.Entry<WorkspaceMode, TextView> entry : modeButtons.entrySet()) {
             boolean selected = entry.getKey() == mode;
@@ -273,6 +477,7 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     public void updatePrivacyCurtain(boolean enabled) {
+        if (enabled != privacyCurtainActive) stopScroll();
         privacyCurtainActive = enabled;
         if (privacyButton != null) {
             privacyButton.setText(enabled ? "已遮屏" : "遮屏");
@@ -289,16 +494,24 @@ public final class CompanionDeckView extends FrameLayout {
         }
     }
 
+    public boolean touchpadVisible() {
+        return reconnectNotice == null && isAttachedToWindow() && guide == null
+                && (blackoutActive || activeTab == ExternalDisplayPolicy.DeckTab.TOUCHPAD);
+    }
+
     public boolean isBlackout() {
         return blackoutActive;
     }
 
     public void setBlackout(boolean enabled) {
         if (blackoutActive == enabled) return;
+        cancelInput();
         blackoutActive = enabled;
         if (enabled) clearLocalImeFocus();
         blackoutOverlay.setVisibility(enabled ? VISIBLE : GONE);
         actions.onBlackoutChanged(enabled);
+        actions.onTouchpadVisibilityChanged();
+        armDim();
     }
 
     public boolean isLocalImeFocused() {
@@ -314,15 +527,88 @@ public final class CompanionDeckView extends FrameLayout {
         }
     }
 
+    public void setReconnecting(boolean waiting) {
+        if (waiting == (reconnectNotice != null)) return;
+        if (waiting) {
+            releaseSession();
+            setForeground(null);
+            reconnectNotice = new LinearLayout(getContext());
+            reconnectNotice.setOrientation(LinearLayout.VERTICAL);
+            reconnectNotice.setGravity(Gravity.CENTER);
+            reconnectNotice.setClickable(true);
+            reconnectNotice.setBackgroundColor(BG_SURFACE);
+            reconnectNotice.setPadding(dp(24), dp(12), dp(24), dp(12));
+            reconnectTitle = label("", 16, INK, true);
+            reconnectTitle.setGravity(Gravity.CENTER);
+            reconnectTitle.setMaxLines(2);
+            reconnectTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            reconnectNotice.addView(reconnectTitle, new LinearLayout.LayoutParams(-2, -2));
+            reconnectHint = label("切回手机后，系统可能会镜像手机画面", 13, MUTED, false);
+            reconnectHint.setPadding(0, dp(6), 0, 0);
+            reconnectHint.setGravity(Gravity.CENTER);
+            reconnectHint.setVisibility(GONE);
+            reconnectNotice.addView(reconnectHint, new LinearLayout.LayoutParams(-2, -2));
+            LinearLayout choices = new LinearLayout(getContext());
+            TextView back = pillButton("切回手机", BG_TILE, INK, actions::onSwitchToMirror);
+            choices.addView(back, new LinearLayout.LayoutParams(-2, dp(44)));
+            reconnectConfirm = label("继续扩展", 13, ON_ACCENT, true);
+            reconnectConfirm.setBackground(rounded(ACCENT, 0, 18));
+            reconnectConfirm.setPadding(dp(18), 0, dp(18), 0);
+            reconnectConfirm.setGravity(Gravity.CENTER);
+            reconnectConfirm.setVisibility(GONE);
+            LinearLayout.LayoutParams confirmLp = new LinearLayout.LayoutParams(-2, dp(44));
+            confirmLp.leftMargin = dp(12);
+            choices.addView(reconnectConfirm, confirmLp);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.topMargin = dp(16);
+            reconnectNotice.addView(choices, lp);
+            mainColumn.setVisibility(GONE);
+            pureOverlay.setVisibility(GONE);
+            if (guide != null) guide.setVisibility(GONE);
+            addView(reconnectNotice, new LayoutParams(-1, -1));
+            updateReconnectNotice(null, null);
+        } else {
+            removeView(reconnectNotice);
+            reconnectNotice = null;
+            reconnectTitle = reconnectConfirm = reconnectHint = null;
+            if (guide != null) guide.setVisibility(VISIBLE);
+            updatePadLayout();
+            armDim();
+        }
+        actions.onTouchpadVisibilityChanged();
+    }
+
+    public void updateReconnectNotice(String title, Runnable confirm) {
+        if (reconnectNotice == null) return;
+        reconnectTitle.setText(title == null ? "正在等待外屏恢复…" : title);
+        reconnectHint.setVisibility(title == null ? GONE : VISIBLE);
+        if (confirm == null) {
+            reconnectConfirm.cancelPendingInputEvents();
+            reconnectConfirm.setPressed(false);
+        }
+        reconnectConfirm.setVisibility(confirm != null ? VISIBLE : GONE);
+        reconnectConfirm.setOnClickListener(confirm == null ? null : v -> confirm.run());
+    }
+
     public void releaseSession() {
         if (blackoutActive) setBlackout(false);
         clearLocalImeFocus();
-        trackpad.setDragLocked(false);
-        trackpad.onCancel();
+        cancelInput();
+        removeCallbacks(dim);
+    }
+
+    private void usePure(boolean enabled) {
+        pure = enabled;
+        selectTab(ExternalDisplayPolicy.DeckTab.TOUCHPAD);
+        actions.onPureChanged(enabled);
     }
 
     private void selectTab(ExternalDisplayPolicy.DeckTab tab) {
+        if (config != null) cancelInput();
         activeTab = tab;
+        consoleOpen = false;
+        updatePadLayout();
+        armDim();
         if (tab != ExternalDisplayPolicy.DeckTab.KEYBOARD) clearLocalImeFocus();
         touchpadTab.setVisibility(tab == ExternalDisplayPolicy.DeckTab.TOUCHPAD ? VISIBLE : GONE);
         keyboardTab.setVisibility(tab == ExternalDisplayPolicy.DeckTab.KEYBOARD ? VISIBLE : GONE);
@@ -332,6 +618,35 @@ public final class CompanionDeckView extends FrameLayout {
             entry.getValue().setBackground(rounded(selected ? ACCENT : BG_SURFACE, selected ? 0x55FFFFFF : STROKE_SUBTLE, 18));
             entry.getValue().setTextColor(selected ? ON_ACCENT : MUTED);
         }
+        if (config != null) actions.onTouchpadVisibilityChanged();
+    }
+
+    // Landscape is a temporary layout. Rotating the phone must not rewrite the portrait preference.
+    private void updatePadLayout() {
+        if (reconnectNotice != null) return;
+        boolean fullPad = activeTab == ExternalDisplayPolicy.DeckTab.TOUCHPAD
+                && (landscape ? !consoleOpen : pure);
+        pureOverlay.setVisibility(fullPad ? VISIBLE : GONE);
+        mainColumn.setVisibility(fullPad ? GONE : VISIBLE);
+        tabButtons.get(ExternalDisplayPolicy.DeckTab.TOUCHPAD).setText(!landscape && pure ? "纯触控板" : "触控板");
+        padToggle.setText(landscape ? "收起控制台" : "纯触控板");
+        toolsToggle.setVisibility(landscape ? VISIBLE : GONE);
+        setToolsOpen(!landscape);
+    }
+
+    private void setToolsOpen(boolean open) {
+        tools.setVisibility(open ? VISIBLE : GONE);
+        toolsToggle.setText(open ? "收起" : "工具");
+        toolsToggle.setContentDescription(open ? "收起触控板工具" : "展开触控板工具");
+    }
+
+    private void showConsole() {
+        if (!landscape) {
+            usePure(false);
+            return;
+        }
+        consoleOpen = true;
+        updatePadLayout();
     }
 
     private LinearLayout buildTouchpadTab(Context context) {
@@ -339,12 +654,19 @@ public final class CompanionDeckView extends FrameLayout {
         column.setOrientation(LinearLayout.VERTICAL);
         column.setPadding(dp(14), 0, dp(14), dp(12));
 
+        column.setMotionEventSplittingEnabled(false);
+
         // Quick action ribbon above touchpad
         HorizontalScrollView stripScroll = new HorizontalScrollView(context);
         stripScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout strip = new LinearLayout(context);
         strip.setOrientation(LinearLayout.HORIZONTAL);
         strip.setGravity(Gravity.CENTER_VERTICAL);
+        padToggle = addStripAction(strip, "纯触控板", () -> {
+            if (landscape) selectTab(ExternalDisplayPolicy.DeckTab.TOUCHPAD);
+            else usePure(true);
+        });
+        addStripAction(strip, "手势", this::showGuide);
         addStripAction(strip, "返回", actions::onBackApp);
         addStripAction(strip, "上个应用", () -> actions.onCycleWindow(true));
         addStripAction(strip, "下个应用", () -> actions.onCycleWindow(false));
@@ -363,11 +685,12 @@ public final class CompanionDeckView extends FrameLayout {
         FrameLayout padFrame = new FrameLayout(context);
         padFrame.setBackground(rounded(BG_PAD, STROKE_SUBTLE, 22));
         padFrame.setClipToOutline(true);
-        TouchpadSurfaceView padSurface = new TouchpadSurfaceView(context, trackpad, false);
+        TouchpadSurfaceView padSurface = new TouchpadSurfaceView(context, false);
         padFrame.addView(padSurface, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        touchpadHint = label("单指移动/轻点 · 双击拖移 · 双指右键/滚动 · 三指切窗", 11, 0x66C8D0DC, false);
+        touchpadHint = label("", 12, MUTED, false);
         touchpadHint.setGravity(Gravity.CENTER);
+        touchpadHint.setPadding(dp(10), 0, dp(10), 0);
         LayoutParams hintLp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         hintLp.bottomMargin = dp(12);
         padFrame.addView(touchpadHint, hintLp);
@@ -382,6 +705,7 @@ public final class CompanionDeckView extends FrameLayout {
 
         TextView leftBtn = mouseButton("左键", BG_TILE, INK, trackpad::triggerPrimaryClick);
         dragLockButton = mouseButton("拖动锁定", BG_SURFACE, MUTED, () -> {
+            trackpad.setPadSize(padSurface.getWidth(), padSurface.getHeight());
             trackpad.setDragLocked(!trackpad.isDragLocked());
             updateDragLockVisual();
         });
@@ -581,10 +905,62 @@ public final class CompanionDeckView extends FrameLayout {
         return scroll;
     }
 
+    private LinearLayout buildPureToolbar(Context context) {
+        LinearLayout container = new LinearLayout(context);
+        container.setGravity(Gravity.CENTER_VERTICAL);
+        container.setClickable(true);
+        container.setMotionEventSplittingEnabled(false);
+        container.setPadding(dp(4), dp(3), dp(4), dp(3));
+        container.setBackground(rounded(BG_SURFACE, STROKE_SUBTLE, 20));
+        LinearLayout bar = new LinearLayout(context);
+        tools = bar;
+        bar.setMotionEventSplittingEnabled(false);
+        container.addView(bar, new LinearLayout.LayoutParams(-2, -1, 1f));
+        addTool(bar, "控制台", this::showConsole);
+        addTool(bar, "返回", actions::onBackApp);
+        addTool(bar, "切窗", () -> actions.onCycleWindow(false));
+        // Hold the primary button across strokes for native long press and cross-window grab.
+        pureHold = addTool(bar, "按住", null);
+        pureHold.setContentDescription("按住光标位置，稍候可拖移内容");
+        pureHold.setOnClickListener(v -> {
+            trackpad.setPadSize(pureOverlay.getWidth(), pureOverlay.getHeight());
+            trackpad.setDragLocked(!trackpad.isDragLocked());
+            updateDragLockVisual();
+        });
+        addTool(bar, "键盘", () -> selectTab(ExternalDisplayPolicy.DeckTab.KEYBOARD));
+        addTool(bar, "手势", this::showGuide);
+        addTool(bar, "设置", actions::onOpenExternalSettings);
+        toolsToggle = label("工具", 13, INK, true);
+        toolsToggle.setGravity(Gravity.CENTER);
+        toolsToggle.setOnClickListener(v -> {
+            if (trackpad.isDragLocked()) cancelInput();
+            setToolsOpen(tools.getVisibility() != VISIBLE);
+        });
+        container.addView(toolsToggle, new LinearLayout.LayoutParams(dp(48), -1));
+        return container;
+    }
+
+    private TextView addTool(LinearLayout bar, String name, Runnable action) {
+        boolean first = bar.getChildCount() == 0;
+        TextView button = label(name, 13, first ? ON_ACCENT : INK, true);
+        button.setGravity(Gravity.CENTER);
+        button.setSingleLine(true);
+        button.setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        if (first) button.setBackground(rounded(ACCENT, 0, 17));
+        if (action != null) button.setOnClickListener(v -> {
+            cancelInput();
+            if (landscape) setToolsOpen(false);
+            action.run();
+        });
+        bar.addView(button, new LinearLayout.LayoutParams(dp(first ? 68 : 48), -1, first ? 1.35f : 1f));
+        return button;
+    }
+
     private FrameLayout buildBlackoutOverlay(Context context) {
         FrameLayout overlay = new FrameLayout(context);
+        overlay.setMotionEventSplittingEnabled(false);
         overlay.setBackgroundColor(Color.BLACK);
-        TouchpadSurfaceView pad = new TouchpadSurfaceView(context, trackpad, true);
+        TouchpadSurfaceView pad = new TouchpadSurfaceView(context, true);
         overlay.addView(pad, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         TextView wakePill = pillButton("纯黑省电触控中 · 点此唤醒本机屏幕", 0x1AFFFFFF, 0x66FFFFFF, () -> setBlackout(false));
@@ -636,8 +1012,16 @@ public final class CompanionDeckView extends FrameLayout {
 
     private void updateDragLockVisual() {
         if (dragLockButton == null) return;
-        boolean dragging = trackpad.isDragging();
-        dragLockButton.setText(trackpad.isDragLocked() ? "拖移中(点释放)" : "拖动锁定");
+        boolean dragging = trackpad.isDragLocked();
+        if (dragLockButton.isSelected() == dragging) return;
+        dragLockButton.setSelected(dragging);
+        if (pureHold != null) {
+            pureHold.setText(dragging ? "放下" : "按住");
+            pureHold.setContentDescription(dragging ? "放下" : "按住光标位置，稍候可拖移内容");
+            pureHold.setTextColor(dragging ? ON_ACCENT : INK);
+            pureHold.setBackground(dragging ? rounded(ACCENT, 0, 17) : null);
+        }
+        dragLockButton.setText(dragging ? "点按放下" : "拖动锁定");
         dragLockButton.setBackground(rounded(dragging ? ACCENT : BG_SURFACE, dragging ? 0x66FFFFFF : STROKE_SUBTLE, 14));
         dragLockButton.setTextColor(dragging ? ON_ACCENT : MUTED);
     }
@@ -683,11 +1067,12 @@ public final class CompanionDeckView extends FrameLayout {
         return tv;
     }
 
-    private void addStripAction(LinearLayout strip, String title, Runnable onClick) {
+    private TextView addStripAction(LinearLayout strip, String title, Runnable onClick) {
         TextView btn = pillButton(title, BG_TILE, INK, onClick);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
         if (strip.getChildCount() > 0) lp.leftMargin = dp(6);
         strip.addView(btn, lp);
+        return btn;
     }
 
     private TextView sectionHeading(String title) {
@@ -738,7 +1123,10 @@ public final class CompanionDeckView extends FrameLayout {
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(dp(12), dp(7), dp(12), dp(7));
         btn.setBackground(rounded(fill, STROKE_SUBTLE, 18));
-        btn.setOnClickListener(v -> onClick.run());
+        btn.setOnClickListener(v -> {
+            cancelInput();
+            onClick.run();
+        });
         return btn;
     }
 
@@ -777,17 +1165,15 @@ public final class CompanionDeckView extends FrameLayout {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private static final class TouchpadSurfaceView extends View {
-        private final TrackpadEngine engine;
+    private final class TouchpadSurfaceView extends View {
         private final boolean blackout;
         private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float spacingPx;
         private final float dotRadiusPx;
         private final float[] centroidBuf = new float[2];
 
-        TouchpadSurfaceView(Context context, TrackpadEngine engine, boolean blackout) {
+        TouchpadSurfaceView(Context context, boolean blackout) {
             super(context);
-            this.engine = engine;
             this.blackout = blackout;
             float density = context.getResources().getDisplayMetrics().density;
             this.spacingPx = 28f * density;
@@ -795,6 +1181,11 @@ public final class CompanionDeckView extends FrameLayout {
             dotPaint.setColor(0x16FFFFFF);
             dotPaint.setStyle(Paint.Style.FILL);
             setContentDescription("外接显示器触控板区域");
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+            super.onSizeChanged(w, h, oldW, oldH);
+            if (isShown() && oldW > 0 && oldH > 0) cancelInput();
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -815,36 +1206,53 @@ public final class CompanionDeckView extends FrameLayout {
             int action = event.getActionMasked();
             int count = event.getPointerCount();
             long time = event.getEventTime();
+            if ((action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_UP)
+                    && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
+                action = MotionEvent.ACTION_CANCEL;
+            }
             switch (action) {
                 case MotionEvent.ACTION_DOWN:
                     requestUnbufferedDispatch(event);
-                    engine.onDown(event.getX(0), event.getY(0), 1, time);
+                    trackpad.setPadSize(getWidth(), getHeight());
+                    trackpad.onDown(event.getX(0), event.getY(0), 1, time);
                     return true;
                 case MotionEvent.ACTION_POINTER_DOWN: {
                     computeCentroid(event, -1, centroidBuf);
-                    engine.onPointerCountChanged(centroidBuf[0], centroidBuf[1], count, time);
+                    trackpad.onPointerCountChanged(centroidBuf[0], centroidBuf[1], count, time, span(event));
                     return true;
                 }
                 case MotionEvent.ACTION_MOVE: {
                     computeCentroid(event, -1, centroidBuf);
-                    engine.onMove(centroidBuf[0], centroidBuf[1], count, time);
+                    trackpad.onMove(centroidBuf[0], centroidBuf[1], count, time, span(event));
                     return true;
                 }
                 case MotionEvent.ACTION_POINTER_UP: {
                     int upIndex = event.getActionIndex();
                     computeCentroid(event, upIndex, centroidBuf);
-                    engine.onPointerCountChanged(centroidBuf[0], centroidBuf[1], Math.max(1, count - 1), time);
+                    trackpad.onPointerCountChanged(centroidBuf[0], centroidBuf[1], Math.max(1, count - 1), time);
                     return true;
                 }
                 case MotionEvent.ACTION_UP:
-                    engine.onUp(time);
+                    trackpad.onUp(time);
                     return true;
                 case MotionEvent.ACTION_CANCEL:
-                    engine.onCancel();
+                    boolean interrupted = !interruptionReported && trackpad.interruptedThreeFingerDrag();
+                    cancelInput();
+                    if (interrupted && isShown()) {
+                        interruptionReported = true;
+                        actions.onDragInterrupted();
+                    }
                     return true;
                 default:
                     return true;
             }
+        }
+
+        private static float span(MotionEvent event) {
+            if (event.getPointerCount() != 2) return 0f;
+            float x = event.getX(1) - event.getX(0);
+            float y = event.getY(1) - event.getY(0);
+            return (float) Math.sqrt(x * x + y * y);
         }
 
         private static void computeCentroid(MotionEvent event, int excludeIndex, float[] out) {

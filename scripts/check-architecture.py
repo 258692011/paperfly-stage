@@ -14,7 +14,7 @@ android_storage = {
 pure_java = {
     'DiagnosticRedactor.java', 'FreeformGestureExclusion.java', 'LiveStageCleanup.java',
     'PlatformCapabilities.java', 'SecureWindowPolicy.java', 'ShellV2Result.java',
-    'StylusInputPolicy.java', 'SyncScrollPolicy.java', 'SplitEmphasis.java',
+    'StylusInputPolicy.java', 'SyncScrollPolicy.java', 'TouchScrollGesture.java', 'SplitEmphasis.java',
     'DesktopSession.java', 'SpatialCanvasSession.java', 'SpatialDisplayPolicy.java', 'SliceGeometry.java', 'SliceSnap.java', 'TransferShelf.java',
     'StageLayout.java', 'StagePresentation.java', 'StageMenuCustomization.java', 'StageSelection.java', 'WorkspaceModeSpec.java',
     'StageChromePolicy.java', 'StageSettingsSpec.java', 'WindowActionSpec.java', 'DividerActionSpec.java',
@@ -35,7 +35,7 @@ pure_java = {
     'AppOrientationPolicy.java', 'LiveTouchQueue.java', 'LiveTouchTracker.java',
     'ActivityProbePolicy.java', 'PowerMonitorPolicy.java', 'StageReclaimPolicy.java',
     'QuickSettingsTilePolicy.java', 'WorkbenchUriPolicy.java', 'WorkbenchUriDispatch.java', 'DesktopGesture.java', 'GestureEntry.java', 'CornerEntryPolicy.java', 'DesktopTouchPanel.java', 'LiveCanvasPolicy.java', 'LiveMirrorPolicy.java',
-    'ExternalDisplayPolicy.java', 'TrackpadEngine.java', 'ExternalInputCodec.java',
+    'ExternalDisplayPolicy.java', 'TrackpadEngine.java', 'TrackpadPointer.java', 'TrackpadScroll.java', 'ExternalInputCodec.java',
 }
 for path in sorted(root.rglob('*.java')):
     rel = path.relative_to(root)
