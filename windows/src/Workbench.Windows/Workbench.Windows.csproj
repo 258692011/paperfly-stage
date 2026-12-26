@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Workbench.Windows.Tests" />
+    <ProjectReference Include="../Workbench.Core/Workbench.Core.csproj" />
+    <ProjectReference Include="../Workbench.Data/Workbench.Data.csproj" />
+  </ItemGroup>
+</Project>

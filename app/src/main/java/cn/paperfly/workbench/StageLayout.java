@@ -122,6 +122,7 @@ final class StageLayout {
     private final int width, height, windowCount;
     private final float density;
     private final boolean fullscreen;
+    final boolean enlarged;
     private final WorkspaceStyle style;
     private final boolean sideActionAllowed;
     final boolean sideActionPair;
@@ -132,6 +133,18 @@ final class StageLayout {
     float dockInset;
     // Auto-hide keeps the reveal button beside the cards without resizing the app canvas.
     int dockRevealWidth;
+    // Vertical side-rail control bar slot:
+    //  TOP    = default/legacy top-of-rail control bar (reserves topControlReservePx or base top inset)
+    //  BOTTOM = bottom-of-rail control bar (releases top space, reserves bottomControlReservePx)
+    //  NONE   = detached floating hub (releases both top and bottom rail control reserves)
+    static final int RAIL_CONTROL_TOP = 0;
+    static final int RAIL_CONTROL_BOTTOM = 1;
+    static final int RAIL_CONTROL_NONE = -1;
+    int railControlSlot = RAIL_CONTROL_TOP;
+    // Actual top-of-rail control capsule height (+ fullscreen cutout) so vertical capsules never overlap side cards.
+    int topControlReservePx;
+    // Actual bottom-of-rail control capsule height (+ Dock lift or cutout) when the capsule is docked at the rail bottom.
+    int bottomControlReservePx;
     float railAspectRatio;
     float railReferenceHeight;
 
@@ -141,23 +154,35 @@ final class StageLayout {
 
     StageLayout(int width, int height, float density, boolean fullscreen, int windowCount,
                 WorkspaceStyle style, boolean canMoveToPhysicalScreen) {
+        this(width, height, density, fullscreen, windowCount, style, canMoveToPhysicalScreen, false);
+    }
+
+    StageLayout(int width, int height, float density, boolean fullscreen, int windowCount,
+                WorkspaceStyle style, boolean canMoveToPhysicalScreen, boolean enlarged) {
         if (width < 0 || height < 0 || density <= 0 || !Float.isFinite(density)
                 || windowCount < 0)
             throw new IllegalArgumentException("Invalid scene dimensions");
         this.width = width; this.height = height; this.density = density; this.fullscreen = fullscreen;
+        this.enlarged = enlarged;
         this.windowCount = windowCount; this.style = style;
         this.sideActionAllowed = canMoveToPhysicalScreen;
-        edge = style.railHidden ? WorkspaceStyle.RailEdge.SIDE : style.edgeFor(phonePortrait());
-        sideActionPair = canMoveToPhysicalScreen && phonePortraitSideRail();
+        edge = (style.railHidden || enlarged) ? WorkspaceStyle.RailEdge.SIDE : style.edgeFor(phonePortrait());
+        sideActionPair = canMoveToPhysicalScreen && !enlarged && phonePortraitSideRail();
     }
 
     boolean matches(int width, int height, float density, boolean fullscreen, int windowCount, WorkspaceStyle style) {
-        return matches(width, height, density, fullscreen, windowCount, style, sideActionAllowed);
+        return matches(width, height, density, fullscreen, windowCount, style, sideActionAllowed, false);
     }
 
     boolean matches(int width, int height, float density, boolean fullscreen, int windowCount, WorkspaceStyle style,
                     boolean canShowSideActionPair) {
+        return matches(width, height, density, fullscreen, windowCount, style, canShowSideActionPair, false);
+    }
+
+    boolean matches(int width, int height, float density, boolean fullscreen, int windowCount, WorkspaceStyle style,
+                    boolean canShowSideActionPair, boolean enlarged) {
         return this.width == width && this.height == height && this.density == density && this.fullscreen == fullscreen
+                && this.enlarged == enlarged
                 && this.windowCount == windowCount && this.style == style && this.sideActionAllowed == canShowSideActionPair;
     }
 
@@ -257,8 +282,11 @@ final class StageLayout {
     }
 
     private int dp(float value) { return Math.round(value * density); }
+    int viewportWidth() { return width; }
+    int viewportHeight() { return height; }
+
     private boolean portrait() { return height > width; }
-    boolean railHidden() { return style.railHidden; }
+    boolean railHidden() { return style.railHidden || enlarged; }
     boolean topRail() { return edge == WorkspaceStyle.RailEdge.TOP; }
     boolean bottomRail() { return edge == WorkspaceStyle.RailEdge.BOTTOM; }
     boolean horizontalRail() { return edge != WorkspaceStyle.RailEdge.SIDE; }
@@ -267,7 +295,7 @@ final class StageLayout {
     boolean phonePortraitSideRail() { return isPhonePortraitSideRail(width, height, density, style); }
     boolean phoneLandscape() { return isPhoneLandscape(width, height, density); }
     boolean reservesDockCanvas(boolean dockVisible, boolean dockAutoHide) {
-        if (fullscreen || !dockVisible) return false;
+        if (fullscreen || enlarged || !dockVisible) return false;
         return !(dockAutoHide && (phonePortrait() || phoneLandscape()));
     }
     float dockInsetDp() {
@@ -305,14 +333,28 @@ final class StageLayout {
     private int actionPairSpace() { return actionPairHeight() + actionPairInset() + dp(PAIR_INSET_DP); }
 
     float railTop() {
-        if (sideActionPair && !fullscreen) return actionPairSpace();
         if (bottomRail()) return railBottom() - horizontalRailHeight();
-        return topRail() ? dp(horizontalEdgeDp()) : (fullscreen ? dp(8) : dp(phoneLandscape() || phonePortraitSideRail() ? 48 : 56));
+        if (topRail()) return dp(horizontalEdgeDp());
+        if (railControlSlot != RAIL_CONTROL_TOP) {
+            return fullscreen ? dp(4) : dp(phoneLandscape() || phonePortraitSideRail() ? 0 : 8);
+        }
+        if (sideActionPair && !fullscreen) return Math.max(actionPairSpace(), topControlReservePx);
+        float base = dp(phoneLandscape() || phonePortraitSideRail() ? 48 : 56);
+        return Math.max(base, topControlReservePx);
     }
     float railBottom() {
-        if (sideActionPair && fullscreen) return height - actionPairSpace();
         if (bottomRail()) return height - dockInset - dp(horizontalEdgeDp());
-        return topRail() ? railTop() + horizontalRailHeight() : height - dp(fullscreen ? 56 : (phoneLandscape() || phonePortraitSideRail() ? 0 : 8));
+        if (topRail()) return railTop() + horizontalRailHeight();
+        if (railControlSlot == RAIL_CONTROL_BOTTOM) {
+            int base = dp(phoneLandscape() || phonePortraitSideRail() ? 48 : 56);
+            int reserve = Math.max(base, bottomControlReservePx);
+            return Math.max(railTop() + dp(60), height - reserve);
+        }
+        if (railControlSlot == RAIL_CONTROL_NONE) {
+            return height - dp(phoneLandscape() || phonePortraitSideRail() ? 0 : 8);
+        }
+        if (sideActionPair && fullscreen) return height - actionPairSpace();
+        return height - dp(phoneLandscape() || phonePortraitSideRail() ? 0 : 8);
     }
     float menuHandleTop(float presentedRailBottom, int touchHeight, int safeTop) {
         // Only a top strip displaces the menu. Keep the whole touch target off the app's bottom edge.
@@ -329,7 +371,7 @@ final class StageLayout {
     float perspectiveCenterX() { return (railLeft() + railRight()) / 2; }
     float railHeight() { return horizontalRail() ? horizontalRailHeight() : Math.max(dp(100), railBottom() - railTop()); }
     float railViewport() { return horizontalRail() ? Math.max(dp(100), railRight() - railLeft()) : railHeight(); }
-    float railWidth() { return railWidthFor(width, height, density, style); }
+    float railWidth() { return enlarged ? 0f : railWidthFor(width, height, density, style); }
     int railEntries() { return Math.max(1, windowCount); } // N - 1 side cards and one Add card.
     float railGap() {
         if (style.cardMode == WorkspaceStyle.CARDS_CUSTOM) return dp(CUSTOM_CARD_GAP_DP);
@@ -357,11 +399,13 @@ final class StageLayout {
         return style.compactCards ? Math.max(dp(63), Math.round(base * COMPACT_RAIL_SCALE)) : base;
     }
     private float horizontalRailCardWidth() {
-        float h = horizontalRailHeight();
+        return horizontalRailCardWidthFor(railViewport(), horizontalRailHeight());
+    }
+    private float horizontalRailCardWidthFor(float viewport, float h) {
         if (style.cardMode == WorkspaceStyle.CARDS_ICONS) return h;
         float ratio = railCardRatio();
         float widthCapFraction = style.cardMode == WorkspaceStyle.CARDS_CUSTOM ? .65f : .42f;
-        float maxCardWidth = Math.max(dp(48), railViewport() * widthCapFraction);
+        float maxCardWidth = Math.max(dp(48), viewport * widthCapFraction);
         return Math.max(dp(40), Math.min(maxCardWidth, h * ratio));
     }
     private float railCardRatio() {
@@ -369,8 +413,7 @@ final class StageLayout {
         Bounds ref = normalPrimaryCanvas();
         return ref.width() / ref.height();
     }
-    private float sideRailCardRatio() {
-        float ratio = railCardRatio();
+    private float sideRailCardRatio(float ratio) {
         float maxRatio = phoneLandscape() ? PHONE_LANDSCAPE_RAIL_MAX_ASPECT_RATIO : SIDE_RAIL_MAX_ASPECT_RATIO;
         return Math.min(ratio, maxRatio);
     }
@@ -425,29 +468,42 @@ final class StageLayout {
     }
     private float railCardHeight() {
         if(style.cardMode==WorkspaceStyle.CARDS_ICONS){
-            float railW=style.railHidden?baseRailWidthFor(width,height,density,style):railWidth();
+            float railW=railHidden()?baseRailWidthFor(width,height,density,style):railWidth();
             return Math.max(1,Math.min(dp(56),railW-gap()));
         }
-        float ratio=sideRailCardRatio();
-        boolean customMode=style.cardMode==WorkspaceStyle.CARDS_CUSTOM;
-        float railW=style.railHidden?baseRailWidthFor(width,height,density,style):railWidth();
+        float ratio=railCardRatio();
+        float railW=railHidden()?baseRailWidthFor(width,height,density,style):railWidth();
         float available=Math.max(1f,railW-gap());
         float referenceHeight=railReferenceHeight>0&&Float.isFinite(railReferenceHeight)
                 ?Math.min(railHeight(),railReferenceHeight):railHeight();
-        // A custom width keeps one preview and the Add card in view. Scroll additional cards.
-        boolean customWidth=customMode||style.maxRailFraction>WorkspaceStyle.DEFAULT.maxRailFraction;
-        float slot=referenceHeight/(customWidth?2:Math.min(4,railEntries()))-railGap();
-        if (style.compactCards) slot *= COMPACT_RAIL_SCALE;
-        return Math.max(1f,Math.min(available/ratio,slot));
+        // Match the canvas before perspective projection. Extra cards scroll instead
+        // of reducing the height of every preview to fit a fixed number of rows.
+        float contentWidth=sideTilt()==0f?available:available/SIDE_PROJECTED_SCALE;
+        float naturalHeight=Math.max(available/sideRailCardRatio(ratio),contentWidth/ratio);
+        return Math.max(1f,Math.min(naturalHeight,referenceHeight-railGap()));
     }
-    float clampOffset(float offset) { return RailLayout.clamp(offset, railEntries(), railItem(), railViewport()); }
+    float clampOffset(float offset) {
+        if (enlarged) return Math.max(0f, Float.isFinite(offset) ? offset : 0f);
+        return RailLayout.clamp(offset, railEntries(), railItem(), railViewport());
+    }
     boolean railScrollable() { return RailLayout.maxOffset(railEntries(), railItem(), railViewport()) > 0.5f; }
 
+    private boolean horizontalSplit(int axis) {
+        return axis == 1 || (axis == 0 && !portrait());
+    }
+    record SplitArea(Bounds bounds, boolean horizontal, float gap) {}
+    SplitArea splitArea(Bounds target, int axis) {
+        Bounds reference = canvasTarget(0, 0);
+        Bounds area = fullscreen || enlarged ? target : mapMember(target, reference, reference);
+        boolean horizontal = horizontalSplit(axis);
+        float scale = horizontal ? area.width() / reference.width() : area.height() / reference.height();
+        return new SplitArea(area, horizontal, dp(4) * scale);
+    }
     Bounds member(Bounds card, int index, int count, float firstWeight, int axis) {
-        return PaneLayout.member(card, index, count, firstWeight, axis == 0 ? (portrait() ? 2 : 1) : axis, dp(4));
+        return PaneLayout.member(card, index, count, firstWeight, horizontalSplit(axis) ? 1 : 2, dp(4));
     }
     Bounds member(Bounds card,int index,java.util.List<Float> weights,int axis) {
-        return PaneLayout.member(card,index,weights,axis==0?(portrait()?2:1):axis,dp(4));
+        return PaneLayout.member(card,index,weights,horizontalSplit(axis)?1:2,dp(4));
     }
 
     /** Map a whole split card together, so fullscreen/rail previews cannot add gaps per member. */
@@ -495,6 +551,14 @@ final class StageLayout {
         return new Bounds(left,top,left+canvasWidth,top+canvasHeight);
     }
 
+    /** Preserve an old local frame inside the new scene without covering the returning Dock. */
+    Bounds transitionFrame(Bounds pane, int canvasWidth, int canvasHeight) {
+        float left = Math.max(0, pane.left), right = Math.min(width, pane.right);
+        float top = Math.max(0, pane.top), bottom = Math.min(height - dockInset, pane.bottom);
+        if (right <= left || bottom <= top || canvasWidth <= 0 || canvasHeight <= 0) return null;
+        return fitCanvas(new Bounds(left, top, right, bottom), canvasWidth, canvasHeight);
+    }
+
     /** Fit the existing canvas without stretching, cropping or changing application configuration. */
     static Bounds fitCanvas(Bounds pane, int canvasWidth, int canvasHeight) {
         float scale = Math.min(pane.width() / canvasWidth, pane.height() / canvasHeight);
@@ -509,7 +573,7 @@ final class StageLayout {
     /** When flatCard is true (freeform cards, 2D overlays, hit bounds), omit 3D perspective inflation. */
     Bounds target(int slot,float railOffset,boolean flatCard){
         Bounds result=canvasTarget(slot,railOffset,flatCard);
-        if(slot==0&&!fullscreen&&style.primaryScale<1f){float w=result.width()*style.primaryScale,h=result.height()*style.primaryScale;
+        if(slot==0&&!fullscreen&&!enlarged&&style.primaryScale<1f){float w=result.width()*style.primaryScale,h=result.height()*style.primaryScale;
             result=new Bounds(result.left+(result.width()-w)/2,result.top+(result.height()-h)/2,result.left+(result.width()+w)/2,result.top+(result.height()+h)/2);}
         return result;
     }
@@ -519,13 +583,34 @@ final class StageLayout {
     }
     Bounds canvasTarget(int slot,float railOffset,boolean flatCard){
         Bounds result=leftTarget(slot,railOffset,flatCard);
-        if(slot==0&&!horizontalRail()&&dockInset>0)result=new Bounds(result.left,result.top,result.right,Math.max(result.top+1,result.bottom-dockInset));
-        if(slot==0&&!fullscreen&&style.aspectRatio>0){float w=Math.min(result.width(),result.height()*style.aspectRatio),h=w/style.aspectRatio;
+        if(slot==0&&!horizontalRail()&&!enlarged&&dockInset>0)result=new Bounds(result.left,result.top,result.right,Math.max(result.top+1,result.bottom-dockInset));
+        if(slot==0&&!fullscreen&&!enlarged&&style.aspectRatio>0){float w=Math.min(result.width(),result.height()*style.aspectRatio),h=w/style.aspectRatio;
             result=new Bounds(result.left+(result.width()-w)/2,result.top+(result.height()-h)/2,result.left+(result.width()+w)/2,result.top+(result.height()+h)/2);}
-        return !horizontalRail() && style.railRight ? new Bounds(width - result.right, result.top, width - result.left, result.bottom) : result;
+        boolean parkedHorizontal=enlarged&&slot>0&&!style.railHidden
+                &&style.edgeFor(phonePortrait())!=WorkspaceStyle.RailEdge.SIDE;
+        return !horizontalRail() && style.railRight && !parkedHorizontal
+                ? new Bounds(width - result.right, result.top, width - result.left, result.bottom) : result;
     }
     private Bounds leftTarget(int slot, float railOffset, boolean flatCard) {
         if (slot < 0) throw new IllegalArgumentException("Unknown slot");
+        if (enlarged && slot == 0) {
+            return new Bounds(0, 0, width, height);
+        }
+        if (enlarged && slot > 0 && !style.railHidden) {
+            WorkspaceStyle.RailEdge originalEdge = style.edgeFor(phonePortrait());
+            if (originalEdge != WorkspaceStyle.RailEdge.SIDE) {
+                float margin = dp(horizontalOuterMarginDp());
+                float hLeft = margin;
+                float hRight = Math.max(hLeft + 1, width - margin);
+                float hViewport = Math.max(dp(100), hRight - hLeft);
+                float visualH = horizontalRailHeight();
+                float w = horizontalRailCardWidthFor(hViewport, visualH);
+                float item = w + railGap();
+                float x = hLeft + RailLayout.itemTop(slot - 1, railEntries(), item, hViewport, railOffset) + railGap() / 2;
+                float y = originalEdge == WorkspaceStyle.RailEdge.BOTTOM ? height : -visualH;
+                return new Bounds(x, y, x + w, y + visualH);
+            }
+        }
         if (horizontalRail()) {
             if (slot == 0) return horizontalPrimary(fullscreen ? 0 : dp(horizontalOuterMarginDp()), dockInset);
             float visualH = horizontalRailHeight(), w = horizontalRailCardWidth(), item = railItem();
@@ -553,10 +638,11 @@ final class StageLayout {
         }else{
             // Fill the rail's visual width (minus inner inset) and compensate 3D foreshortening when tilted
             // so default, compact and custom share the same tight visual gap to primary even on short screens.
-            float visualW=Math.max(1f,rail-gap);
+            float visualRail = railHidden() ? baseRailWidthFor(width, height, density, style) : rail;
+            float visualW=Math.max(1f,visualRail-gap);
             w=!flatCard&&sideTilt()!=0f?visualW/SIDE_PROJECTED_SCALE:visualW;
         }
-        float x=style.railHidden?-w:(style.cardMode!=WorkspaceStyle.CARDS_ICONS||phonePortraitSideRail()?(rail-w)/2:(rail+gap-w)/2);
+        float x=railHidden()?-w:(style.cardMode!=WorkspaceStyle.CARDS_ICONS||phonePortraitSideRail()?(rail-w)/2:(rail+gap-w)/2);
         float y = top + RailLayout.itemTop(slot - 1, railEntries(), item, ah, railOffset)+railGap()/2;
         return new Bounds(x, y, x + w, y + h);
     }

@@ -1,0 +1,36 @@
+package cn.paperfly.workbench;
+
+/** Space for the optional PC status, in measured pixels on the current output. */
+final class DesktopTaskbarLayout {
+    static final int COMPACT_BUTTON_DP = 31;
+    static final int COMPACT_TASK_DP = 34;
+
+    // Leave one task reachable; additional running and pinned icons scroll.
+    static int trayBudget(int width, int margins, int controls, int firstTask) {
+        return Math.max(0, width - margins - controls - firstTask);
+    }
+
+    // The bell sits beside the clock on wide screens and below it on narrow ones.
+    static int clockLines(boolean wide, int height, int time, int date, int bell) {
+        if (!wide) return time + bell <= height ? 1 : 0;
+        if (time > height) return 0;
+        return time + date <= height ? 2 : 1;
+    }
+
+    enum Status { HIDDEN, TITLE, COUNT, FULL }
+
+    private DesktopTaskbarLayout() {}
+
+    static Status status(int available, int height, int titleWidth, int titleHeight,
+                         int subtitleHeight, int countWidth, int fullWidth) {
+        if (titleWidth > available || titleHeight > height) return Status.HIDDEN;
+        if (titleHeight + subtitleHeight > height || countWidth > available) return Status.TITLE;
+        return fullWidth <= available ? Status.FULL : Status.COUNT;
+    }
+
+    // Keep the task buttons reachable before granting space to power and temperature.
+    static int leftBudget(int width, int tray, int margins, int buttons, int taskSlot, int tasks) {
+        int remaining = width - tray - margins - buttons - Math.min(3, tasks) * taskSlot;
+        return Math.max(0, Math.min(width / 4, remaining));
+    }
+}

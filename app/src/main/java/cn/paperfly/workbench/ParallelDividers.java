@@ -14,7 +14,6 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.PointerIcon;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
 import android.widget.SeekBar;
@@ -24,16 +23,18 @@ import cn.paperfly.workbench.ParallelLayout.Axis;
 @SuppressLint("ViewConstructor")
 final class ParallelDividers extends FrameLayout {
     interface Listener {
+        void tap(Axis axis, float sceneX, float sceneY, View anchor);
         boolean begin(Axis axis);
         void move(Axis axis, float sceneCoordinate);
         void end(boolean commit);
         void step(Axis axis, int direction);
-        default void tap(Axis axis, View anchor) {}
+        default void reset(Axis axis) {}
     }
 
-    private final Listener listener;
-    private final Handle columns, rows, trailingRows, secondColumns, secondRows;
     private final View tapAnchor;
+    private final Listener listener;
+    private final int touchSlop;
+    private final Handle columns, rows, trailingRows, secondColumns, secondRows;
     private final Paint dropPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dropFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint maskFill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -44,10 +45,33 @@ final class ParallelDividers extends FrameLayout {
     private ParallelLayout layout;
     private StageLayout.Bounds dropTarget, addTarget;
     private String dropLabel;
+    private boolean linked;
+
+    void setLinked(boolean value) {
+        if (linked == value) return;
+        linked = value;
+        describeAll(true);
+    }
+
+    private void describeAll(boolean invalidateAll) {
+        columns.describe();
+        rows.describe();
+        trailingRows.describe();
+        secondColumns.describe();
+        secondRows.describe();
+        if (invalidateAll) {
+            columns.invalidate();
+            rows.invalidate();
+            trailingRows.invalidate();
+            secondColumns.invalidate();
+            secondRows.invalidate();
+        }
+    }
 
     ParallelDividers(Context context, Listener listener) {
         super(context);
         this.listener = listener;
+        touchSlop = android.view.ViewConfiguration.get(context).getScaledTouchSlop();
         setWillNotDraw(false);
         float density = getResources().getDisplayMetrics().density;
         dropPaint.setStyle(Paint.Style.STROKE);
@@ -96,7 +120,14 @@ final class ParallelDividers extends FrameLayout {
 
     void update(ParallelLayout layout, float[] fractions) {
         if (layout == null && this.layout == null && getVisibility() == GONE && active == null) return;
+        ParallelLayout.Preset prevPreset = this.layout == null ? null : this.layout.preset();
+        int prevTiles = this.layout == null ? 0 : this.layout.tileCount();
         this.layout = layout;
+        ParallelLayout.Preset nextPreset = layout == null ? null : layout.preset();
+        int nextTiles = layout == null ? 0 : layout.tileCount();
+        if (prevPreset != nextPreset || prevTiles != nextTiles) {
+            describeAll(false);
+        }
         columns.position(fractions[Axis.COLUMNS.ordinal()]);
         rows.position(fractions[Axis.ROWS.ordinal()]);
         trailingRows.position(fractions[Axis.TRAILING_ROWS.ordinal()]);
@@ -165,6 +196,11 @@ final class ParallelDividers extends FrameLayout {
 
     void cancel() {
         if (active != null) active.finish(false);
+        columns.cancelTap();
+        rows.cancelTap();
+        trailingRows.cancelTap();
+        secondColumns.cancelTap();
+        secondRows.cancelTap();
     }
 
     boolean dragging() {
@@ -181,11 +217,25 @@ final class ParallelDividers extends FrameLayout {
     private final class Handle extends View {
         private final Axis axis;
         private final boolean column;
-        private final int touchSlop;
+        private final String label;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF gutter = new RectF();
-        private float center, grabOffset, downCoordinate, downX, downY, emphasis;
-        private boolean resizing;
+        private float center, grabOffset, downCoordinate, downAlong, downSceneX, downSceneY, emphasis;
+        private boolean resizing, tapCandidate;
+        private long lastTapMs;
+        private float tapX, tapY;
+        private final Runnable singleTap = this::openAtTap;
+        private void openAtTap() {
+            lastTapMs = 0;
+            if (isShown() && active == null && layout != null && layout.adjacentTilesAt(axis, downSceneX, downSceneY) != null) {
+                listener.tap(axis, downSceneX, downSceneY, positionTapAnchor(downSceneX, downSceneY));
+            }
+        }
+
+        private void cancelTap() {
+            if (lastTapMs != 0) removeCallbacks(singleTap);
+            lastTapMs = 0;
+        }
         private ValueAnimator highlight;
         private int percentage = -1;
         private float lastGutterL, lastGutterT, lastGutterR, lastGutterB;
@@ -193,19 +243,29 @@ final class ParallelDividers extends FrameLayout {
         Handle(Context context, Axis axis, String label) {
             super(context);
             this.axis = axis;
+            this.label = label;
             column = axis.isColumn();
-            touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
             setVisibility(GONE);
             setFocusable(true);
-            setContentDescription(label);
-            setTooltipText(column ? "左右拖动调整列宽 · 轻点打开分屏选项" : "上下拖动调整行高 · 轻点打开分屏选项");
+            describe();
             setPointerIcon(PointerIcon.getSystemIcon(context, column
                     ? PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW : PointerIcon.TYPE_VERTICAL_DOUBLE_ARROW));
         }
 
+        void describe() {
+            boolean tappable = layout != null && layout.adjacentTiles(axis) != null;
+            setClickable(tappable);
+            String hint = !tappable ? "" : linked ? " · 已开启双窗同步，轻点管理双窗" : " · 轻点管理双窗";
+            setContentDescription(label + hint);
+            setTooltipText((column ? "左右拖动调整列宽" : "上下拖动调整行高") + hint);
+        }
+
         void position(float fraction) {
+            boolean tappable = layout != null && layout.adjacentTiles(axis) != null;
+            if (isClickable() != tappable) describe();
             StageLayout.Bounds hit = layout == null ? null : layout.dividerHit(axis);
             if (hit == null) {
+                cancelTap();
                 setVisibility(GONE);
                 return;
             }
@@ -249,8 +309,8 @@ final class ParallelDividers extends FrameLayout {
             canvas.drawRect(gutter, paint);
             paint.setAlpha(106 + Math.round(25 * emphasis));
             drawGrip(canvas, halfThickness + pixels(.75f), halfLength + pixels(.75f));
-            paint.setColor(0xffeef3f7);
-            paint.setAlpha(168 + Math.round(72 * emphasis));
+            paint.setColor(linked ? StageScrollLink.HIGHLIGHT : 0xffeef3f7);
+            paint.setAlpha(linked ? 255 : 168 + Math.round(72 * emphasis));
             drawGrip(canvas, halfThickness, halfLength);
         }
 
@@ -294,10 +354,14 @@ final class ParallelDividers extends FrameLayout {
                 ParallelDividers.this.getLocationOnScreen(sceneOrigin);
                 float x = event.getRawX() - sceneOrigin[0], y = event.getRawY() - sceneOrigin[1];
                 if (layout.dividerAt(x, y) != axis) return false;
+                removeCallbacks(singleTap);
                 active = this;
-                downX = x;
-                downY = y;
+                downSceneX = x;
+                downSceneY = y;
+                tapX = x; tapY = y;
                 downCoordinate = column ? x : y;
+                downAlong = column ? event.getRawY() : event.getRawX();
+                tapCandidate = true;
                 grabOffset = downCoordinate - center;
                 requestDisallowAncestors(true);
                 updateHighlight();
@@ -305,11 +369,12 @@ final class ParallelDividers extends FrameLayout {
             }
             if (active != this) return false;
             if (action == MotionEvent.ACTION_CANCEL || event.getPointerCount() > 1) {
+                cancelTap();
                 finish(false);
             } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
-                ParallelDividers.this.getLocationOnScreen(sceneOrigin);
-                float x = event.getRawX() - sceneOrigin[0], y = event.getRawY() - sceneOrigin[1];
-                float coordinate = column ? x : y;
+                float coordinate = sceneCoordinate(event);
+                if (tapCandidate && Math.abs((column ? event.getRawY() : event.getRawX()) - downAlong) > touchSlop)
+                    tapCandidate = false;
                 float slop = event.isFromSource(InputDevice.SOURCE_MOUSE) ? 0 : touchSlop;
                 if (!resizing && Math.abs(coordinate - downCoordinate) > slop) {
                     resizing = listener.begin(axis);
@@ -321,18 +386,27 @@ final class ParallelDividers extends FrameLayout {
                 if (action == MotionEvent.ACTION_UP && active == this) {
                     boolean wasResizing = resizing;
                     finish(true);
-                    if (!wasResizing && Math.hypot(x - downX, y - downY) <= Math.max(slop, pixels(12))) {
-                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                        listener.tap(axis, positionTapAnchor(x, y));
-                    }
+                    if (!wasResizing && tapCandidate && event.getEventTime() - event.getDownTime()
+                            < android.view.ViewConfiguration.getLongPressTimeout()) {
+                        lastTapMs = 0;
+                        performClick();
+                    } else lastTapMs = 0;
                 }
             }
             return true;
         }
 
-        private void openMenuAtCenter() {
-            listener.tap(axis, positionTapAnchor(getTranslationX() + gutter.centerX(),
-                    getTranslationY() + gutter.centerY()));
+        @Override public boolean performClick() {
+            super.performClick();
+            if (isShown() && layout != null && layout.adjacentTilesAt(axis, downSceneX, downSceneY) != null) {
+                listener.tap(axis, downSceneX, downSceneY, positionTapAnchor(downSceneX, downSceneY));
+            }
+            return true;
+        }
+
+        private float sceneCoordinate(MotionEvent event) {
+            ParallelDividers.this.getLocationOnScreen(sceneOrigin);
+            return column ? event.getRawX() - sceneOrigin[0] : event.getRawY() - sceneOrigin[1];
         }
 
         private void requestDisallowAncestors(boolean disallow) {
@@ -360,7 +434,7 @@ final class ParallelDividers extends FrameLayout {
             if (!handlesKey(code)) return super.onKeyDown(code, event);
             if (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_DPAD_CENTER
                     || code == KeyEvent.KEYCODE_SPACE) {
-                openMenuAtCenter();
+                performClick();
                 return true;
             }
             listener.step(axis, code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
@@ -390,7 +464,7 @@ final class ParallelDividers extends FrameLayout {
 
         @Override public boolean performAccessibilityAction(int action, Bundle arguments) {
             if (isShown() && action == AccessibilityNodeInfo.ACTION_CLICK) {
-                openMenuAtCenter();
+                performClick();
                 return true;
             }
             if (isShown() && (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD

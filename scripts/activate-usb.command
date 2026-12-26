@@ -42,12 +42,12 @@ else
 fi
 adb_device() { "$adb_bin" -s "$serial" "$@"; }
 
-echo "正在激活设备 $serial 上的开放工作台…"
-adb_device shell am start -n cn.paperfly.workbench/.MainActivity >/dev/null
+echo "正在激活设备 $serial 上的纸飞工作台2.0…"
+adb_device shell am start -n cn.paperfly.workbench/cn.paperfly.workbench.MainActivity >/dev/null
 sleep 1
 adb_device shell -T sh <<'WORKBENCH_USB'
 APK=$(pm path cn.paperfly.workbench | sed -n 's/^package://p' | head -n 1)
-[ -n "$APK" ] || { echo 'OpenWorkbench is not installed'; exit 1; }
+[ -n "$APK" ] || { echo 'OpenWorkbench 2.0 is not installed'; exit 1; }
 if SCRIPT=$(unzip -p "$APK" assets/activate.sh 2>/dev/null) && [ -n "$SCRIPT" ]; then
   printf '%s\n' "$SCRIPT" | sh
 else
@@ -58,12 +58,12 @@ WORKBENCH_USB
 for attempt in {1..15}; do
   if adb_device shell cat /data/local/tmp/paperfly-workbench-server.log 2>/dev/null |
       awk '/Attached to app process|Another workbench helper is already attached/ { ok=1 } END { exit !ok }'; then
-    echo '已激活。平板显示“已激活”后，可以拔线，只使用开放工作台。'
+    echo '设备显示“已激活”后，即可拔线使用纸飞工作台2.0。'
     echo '设备重启或更新 APK 后，再连接 USB 运行本文件即可。'
     exit 0
   fi
   sleep 1
 done
 adb_device shell cat /data/local/tmp/paperfly-workbench-server.log
-echo '尚未确认与 App 连接，请保持平板解锁，重新运行本文件。'
+echo '尚未确认与 App 连接，请保持设备解锁，重新运行本文件。'
 exit 1

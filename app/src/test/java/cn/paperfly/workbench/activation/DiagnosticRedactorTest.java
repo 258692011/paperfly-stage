@@ -34,7 +34,7 @@ public final class DiagnosticRedactorTest {
                 + "密钥：myChineseKey99 令牌=cnTok888 密码: hunter2\n"
                 + "https://alice:topsecret@127.0.0.1:8080/path\n"
                 + "uuid=550e8400-e29b-41d4-a716-446655440000 hex=0123456789abcdef0123456789abcdef\n"
-                + "peer=adb-EXAMP123-AbCdEf\n"
+                + "peer=adb-TESTDEV01-AbCdEf\n"
                 + "QAAAAL2k3j4h5g6f7d8s9a0z1x2c3v4b5n6m7q8w9e0r1t2y3u4i==\n"
                 + "Use a standard ADB shell for this activation (uid=2000)";
         String out = DiagnosticRedactor.sanitizeDetail(raw);
@@ -43,7 +43,7 @@ public final class DiagnosticRedactorTest {
                 "eyJhbGci", "SflKxwRJSMe", "abc123", "SuperSecretToken99", "MySecretPass1",
                 "sk_test_123456", "myChineseKey99", "cnTok888", "hunter2", "alice:topsecret",
                 "550e8400-e29b-41d4-a716-446655440000", "0123456789abcdef0123456789abcdef",
-                "adb-EXAMP123-AbCdEf", "QAAAAL2k3j4h5g6f7d8s9a0z1x2c3v4b5n6m7q8w9e0r1t2y3u4i=="
+                "adb-TESTDEV01-AbCdEf", "QAAAAL2k3j4h5g6f7d8s9a0z1x2c3v4b5n6m7q8w9e0r1t2y3u4i=="
         }) {
             assertFalse("must not leak " + leaked + ": " + out, out.contains(leaked));
         }
@@ -246,13 +246,13 @@ public final class DiagnosticRedactorTest {
                 41,
                 "Authorization: Bearer topSecretToken123\nUse a standard ADB shell for this activation (uid=0)");
         IOException wrapper = new IOException(
-                "SPAKE2 handshake rejected 482913 on peer adb-EXAMP123-AbCdEf\n"
+                "SPAKE2 handshake rejected 482913 on peer adb-TESTDEV01-AbCdEf\n"
                         + "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEF",
                 root);
 
-        String detail = DiagnosticRedactor.formatThrowableDetail(wrapper, "482913", "adb-EXAMP123-AbCdEf");
+        String detail = DiagnosticRedactor.formatThrowableDetail(wrapper, "482913", "adb-TESTDEV01-AbCdEf");
         assertFalse(detail.contains("482913"));
-        assertFalse(detail.contains("adb-EXAMP123-AbCdEf"));
+        assertFalse(detail.contains("adb-TESTDEV01-AbCdEf"));
         assertFalse(detail.contains("topSecretToken123"));
         assertFalse(detail.contains("MIIEvQIB"));
         assertTrue(detail.contains("IOException: SPAKE2 handshake rejected [REDACTED] on peer [REDACTED] [REDACTED]"));

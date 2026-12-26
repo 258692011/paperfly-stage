@@ -108,4 +108,36 @@ public class WindowLoadQueueTest {
         q.failed("b",2000);
         assertEquals(-1L,q.nextDelayMs(2000));
     }
+
+    @Test public void settledPanSkipsOnlyTheInteractionDelayForTheVisibleHead(){
+        WindowLoadQueue<String> q=new WindowLoadQueue<>();
+        q.add("first");q.add("shown");q.add("later");
+        assertEquals("first",q.next(0));
+        q.interaction(80);
+        assertFalse(q.expediteVisible("later"));
+        assertTrue(q.expediteVisible("shown"));
+        assertNull(q.next(110));
+        q.opened("first",120,true);
+        assertNull(q.next(130));
+        q.frame("first",140);
+        assertEquals(180,q.nextDelayMs(140));
+        assertNull(q.next(319));
+        assertEquals("shown",q.next(320));
+        q.opened("shown",330,true);q.frame("shown",340);
+        assertNull(q.next(520));
+        assertEquals("later",q.next(580));
+    }
+
+    @Test public void anotherGestureOrCancelledWindowRevokesEarlyStart(){
+        WindowLoadQueue<String> q=new WindowLoadQueue<>();
+        q.add("a");q.add("b");q.interaction(100);
+        assertTrue(q.expediteVisible("a"));
+        assertEquals(0,q.nextDelayMs(101));
+        q.interaction(110);
+        assertNull(q.next(120));
+        assertTrue(q.expediteVisible("a"));
+        q.cancel("a",130);
+        assertNull(q.next(609));
+        assertEquals("b",q.next(610));
+    }
 }

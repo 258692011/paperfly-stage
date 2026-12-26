@@ -19,10 +19,20 @@ final class WorkspaceManager {
     private final Consumer<Dialog> show;
     private final Consumer<WorkspaceDefinition> open;
     private final WorkspaceDefinition current;
-    WorkspaceManager(Activity activity,WorkspaceDefinition current,Consumer<Dialog> show,Consumer<WorkspaceDefinition> open){this.activity=activity;this.current=current;this.show=show;this.open=open;store=WorkspacePersistence.get(activity);}
+    private final View anchor;
+    private final Runnable onBack;
+    private final String backLabel;
+    WorkspaceManager(Activity activity,WorkspaceDefinition current,Consumer<Dialog> show,Consumer<WorkspaceDefinition> open){
+        this(activity,null,current,show,open,null,null);
+    }
+    WorkspaceManager(Activity activity,View anchor,WorkspaceDefinition current,Consumer<Dialog> show,Consumer<WorkspaceDefinition> open,Runnable onBack,String backLabel){
+        this.activity=activity;this.anchor=anchor;this.current=current;this.show=show;this.open=open;this.onBack=onBack;this.backLabel=backLabel;store=WorkspacePersistence.get(activity);
+    }
     void display(){store.library(library->{
         if(activity.isFinishing())return;
-        WorkbenchDialog dialog=new WorkbenchDialog(activity,"应用组合","保存常用的应用列表，下次一键打开",500);
+        WorkbenchDialog dialog=new WorkbenchDialog(activity,"应用组合","保存常用的应用列表，下次一键打开",500).panelSurface();
+        if(anchor!=null)dialog.anchoredTo(anchor);
+        if(onBack!=null)dialog.backAction(backLabel==null?"主菜单":backLabel,onBack);
         Context c=dialog.getContext();
         LinearLayout quickRow=new LinearLayout(c);quickRow.setBaselineAligned(false);
         addQuickCard(dialog,quickRow,WorkbenchIcon.Kind.PLUS,"新建应用组合","自由挑选应用保存",
@@ -55,7 +65,12 @@ final class WorkspaceManager {
         LinearLayout blankRow=WorkbenchUi.row(c,WorkbenchIcon.Kind.APPS,"创建空白工作台","清空当前应用列表重新开始",false,false);
         blankRow.setOnClickListener(v->dialog.runAfterDismiss(()->{WorkspaceDefinition empty=new WorkspaceDefinition(WorkspaceDefinition.CURRENT_ID,"新建工作台",Collections.emptyList(),current.style);store.saveCurrent(empty,this::toast);open.accept(empty);}));
         blankBox.addView(blankRow);dialog.body.addView(blankBox);
-        dialog.action("完成",false,dialog::dismiss);show.accept(dialog);
+        if(onBack!=null){
+            dialog.action("返回"+(backLabel==null?"主菜单":backLabel),false,()->dialog.runAfterDismiss(onBack));
+        }else{
+            dialog.action("完成",false,dialog::dismiss);
+        }
+        show.accept(dialog);
     },this::toast);}
 
     private void addQuickCard(WorkbenchDialog dialog,LinearLayout row,WorkbenchIcon.Kind icon,String title,String subtitle,Runnable action){
@@ -102,7 +117,7 @@ final class WorkspaceManager {
         name.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);
         titleRow.addView(name,new LinearLayout.LayoutParams(-2,-2));
-        TextView pill=WorkbenchUi.text(c,count+" 应用",11,WorkbenchUi.MUTED);
+        TextView pill=WorkbenchUi.text(c,count+" 应用",12,WorkbenchUi.MUTED_READABLE);
         pill.setPadding(WorkbenchUi.dp(c,7),WorkbenchUi.dp(c,1),WorkbenchUi.dp(c,7),WorkbenchUi.dp(c,1));
         pill.setBackground(WorkbenchUi.shape(c,WorkbenchUi.FIELD,99));
         LinearLayout.LayoutParams pillLp=new LinearLayout.LayoutParams(-2,-2);pillLp.leftMargin=WorkbenchUi.dp(c,8);

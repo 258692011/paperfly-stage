@@ -76,7 +76,7 @@ public final class WirelessActivationActivity extends Activity implements Wirele
         else{content.addView(intro,new LinearLayout.LayoutParams(-1,-2));content.addView(actions,new LinearLayout.LayoutParams(-1,-2));}
 
         ImageView mark=new ImageView(this);mark.setImageResource(cn.paperfly.workbench.R.drawable.ic_workbench);intro.addView(mark,new LinearLayout.LayoutParams(dp(64),dp(64)));
-        add(intro,text("开启工作台",32,INK,true),20);add(intro,text("在这台平板上完成一次安全连接，即可把多个应用放在一起使用。",16,MUTED,false),12);
+        add(intro,text("开启工作台",32,INK,true),20);add(intro,text("在本机完成一次安全连接，即可同时使用多个应用。",16,MUTED,false),12);
         LinearLayout stateCard=card(ICE);stateCard.setPadding(dp(18),dp(16),dp(18),dp(16));
         LinearLayout stateRow=row();statusDot=new View(this);GradientDrawable dot=round(STEEL);dot.setShape(GradientDrawable.OVAL);statusDot.setBackground(dot);stateRow.addView(statusDot,new LinearLayout.LayoutParams(dp(10),dp(10)));
         statusHeadline=text("正在检查连接…",17,INK,true);LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(0,-2,1);hp.leftMargin=dp(12);stateRow.addView(statusHeadline,hp);
@@ -226,8 +226,12 @@ public final class WirelessActivationActivity extends Activity implements Wirele
             case NEEDS_PERMISSION -> R.string.activation_shizuku_needs_permission;
             case PERMISSION_DENIED -> sui?R.string.activation_sui_permission_denied:R.string.activation_shizuku_permission_denied;
             case UNSUPPORTED -> shizukuActivation.rootRequiresAndroid14()
-                    ? R.string.activation_shizuku_unsupported_root_sdk
-                    : R.string.activation_shizuku_unsupported;
+                    ? (wirelessPairingSupported
+                            ? R.string.activation_shizuku_unsupported_root_sdk
+                            : R.string.activation_shizuku_unsupported_root_sdk_legacy)
+                    : (wirelessPairingSupported
+                            ? R.string.activation_shizuku_unsupported
+                            : R.string.activation_shizuku_unsupported_legacy);
             case READY -> sui?R.string.activation_sui_ready:R.string.activation_shizuku_ready;
             case CONNECTING -> R.string.activation_shizuku_connecting;
             case CONNECTED -> R.string.activation_shizuku_connected;
@@ -299,11 +303,11 @@ public final class WirelessActivationActivity extends Activity implements Wirele
     }
     private void openNotificationSettings(){
         Intent intent=new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName());
-        try{startActivity(intent);}catch(Exception unavailable){Toast.makeText(this,"请在系统设置中开启纸飞工作台的通知权限",Toast.LENGTH_LONG).show();}
+        try{startActivity(intent);}catch(Exception unavailable){Toast.makeText(this,"请在系统设置中开启"+getString(R.string.app_name)+"的通知权限",Toast.LENGTH_LONG).show();}
     }
     private void copyDiagnostics(){
         String report=ActivationDiagnostics.get(this).exportReport(this);
-        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("纸飞工作台激活诊断",report));
+        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name)+"激活诊断",report));
         Toast.makeText(this,"已复制激活诊断信息（不含配对码与密钥）",Toast.LENGTH_LONG).show();
     }
     private void showAdvanced(boolean show){advancedVisible=show;if(advanced!=null)advanced.setVisibility(show?View.VISIBLE:View.GONE);if(advancedToggle!=null)advancedToggle.setText(show?"收起高级选项  ⌃":"高级选项  ›");}

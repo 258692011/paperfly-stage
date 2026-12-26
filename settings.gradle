@@ -13,3 +13,5 @@ project(':wireless-adb').projectDir = file('third_party/libadb-android-bc')
 // Optional disposable device fixture; never linked or packaged into :app.
 include ':probe'
 project(':probe').projectDir = file('validation/probe')
+include ':reader'
+project(':reader').projectDir = file('validation/reader')

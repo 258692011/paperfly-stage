@@ -57,6 +57,35 @@ public class EmptyDisplayRecoveryTest {
         state.finishRecovery();
     }
 
+    private static CrossAppLaunchPolicy.RootSnapshot root(int task, int display, String pkg, Object token) {
+        return new CrossAppLaunchPolicy.RootSnapshot(task, display, 0, false, pkg, pkg, token, true);
+    }
+
+    @Test public void missingMeansNoTaskTokenPackageOrDisplayMatchEvenWhenHidden() {
+        Object token = new Object();
+        var window = new CrossAppLaunchPolicy.WindowSnapshot("w", 3, "files", 0, 30, token, false, false);
+        var host = root(9, 0, "host", new Object());
+        assertTrue(EmptyDisplayRecovery.missingPausedTask(window, java.util.List.of(host)));
+        assertFalse(EmptyDisplayRecovery.missingPausedTask(window, java.util.List.of()));
+        assertFalse(EmptyDisplayRecovery.missingPausedTask(window, null));
+        for (var survivor : java.util.List.of(root(31, 3, "other", new Object()),
+                root(31, 0, "other", token), root(30, 4, "other", new Object()),
+                root(31, 0, "files", new Object()))) {
+            assertFalse(EmptyDisplayRecovery.missingPausedTask(window, java.util.List.of(host, survivor)));
+        }
+    }
+
+    @Test public void activeUntrackedAndAdditionalWindowsCannotBeReopenedByRailRetry() {
+        var roots = java.util.List.of(root(9, 0, "host", new Object()));
+        for (var window : java.util.List.of(
+                new CrossAppLaunchPolicy.WindowSnapshot("w", 3, "files", 0, 30, "token", true, false),
+                new CrossAppLaunchPolicy.WindowSnapshot("w", 3, "files", 0, 30, "token", false, true),
+                new CrossAppLaunchPolicy.WindowSnapshot("w", 3, "files", 0, 30, null, false, false),
+                new CrossAppLaunchPolicy.WindowSnapshot("w", 3, "files", 0, -1, "token", false, false))) {
+            assertFalse(EmptyDisplayRecovery.missingPausedTask(window, roots));
+        }
+    }
+
     @Test public void nonDestructiveReleaseOnlyDropsVerifiedEmptyDisplayWithoutKillingExternalTasksOrServices() {
         int[] released = {0}, insetsCleared = {0}, externalTaskRemoved = {0}, forceStopped = {0};
         // Display is empty while the app's task moved to Display 0 or background service is alive.

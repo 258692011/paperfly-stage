@@ -139,9 +139,7 @@ final class LiveActivityLayout {
                 }
                 int type = (Integer) getType.invoke(source);
                 if (type == imeType && Boolean.TRUE.equals(isVisible.invoke(source))) {
-                    if (overflowTarget != null && readImeWidthOverflow(ref, source, displayFrame)) {
-                        overflowTarget.putBoolean("imeWidthOverflow", true);
-                    }
+                    if (overflowTarget != null) reportImeFrame(ref, source, displayFrame, overflowTarget);
                     return Boolean.TRUE;
                 }
             }
@@ -152,7 +150,7 @@ final class LiveActivityLayout {
         }
     }
 
-    private static boolean readImeWidthOverflow(InsetsReflection ref, Object source, Rect displayFrame) {
+    private static void reportImeFrame(InsetsReflection ref, Object source, Rect displayFrame, Bundle result) {
         Object frameMethod = ref.sourceGetFrame;
         if (frameMethod == null) {
             try {
@@ -162,14 +160,18 @@ final class LiveActivityLayout {
             }
             ref.sourceGetFrame = frameMethod;
         }
-        if (!(frameMethod instanceof Method getFrame)) return false;
+        if (!(frameMethod instanceof Method getFrame)) return;
         try {
             Object frameObj = getFrame.invoke(source);
-            if (!(frameObj instanceof Rect imeFrame) || imeFrame.isEmpty()) return false;
-            return ImeCanvasCompat.isImeFrameOverflowingWidth(
-                    displayFrame.left, displayFrame.right, imeFrame.left, imeFrame.right);
+            if (!(frameObj instanceof Rect imeFrame)) return;
+            result.putFloat("imeInsetTop", HyperImeLayout.insetTop(
+                    displayFrame.top, displayFrame.bottom, imeFrame.top, imeFrame.bottom));
+            if (!imeFrame.isEmpty() && ImeCanvasCompat.isImeFrameOverflowingWidth(
+                    displayFrame.left, displayFrame.right, imeFrame.left, imeFrame.right)) {
+                result.putBoolean("imeWidthOverflow", true);
+            }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-            return false;
+            // Visibility alone is still useful if the OEM does not provide the IME frame.
         }
     }
 

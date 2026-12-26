@@ -17,7 +17,7 @@ import java.util.function.Consumer;
 
 /** One in-memory frame, captured before hiding a task can clear its real display buffer. */
 final class RailFramePreview extends View {
-    private static final int MAX_BUFFER_EDGE = 512;
+    static final int MAX_BUFFER_EDGE = 512;
 
     static boolean stationary(long frameNs, long nowNs) {
         return frameNs > 0 && nowNs - frameNs >= 70_000_000L;
@@ -31,9 +31,20 @@ final class RailFramePreview extends View {
     private final Rect source;
     private final int contentWidth, contentHeight;
     private final RectF destination = new RectF();
+    private final Rect cropRect = new Rect();
     private final Paint imagePaint = new Paint(Paint.FILTER_BITMAP_FLAG);
 
     static boolean hasReadablePixels(int right, int bottom, PixelSampler sampler) {
+        return hasPixels(right, bottom, sampler, ~0);
+    }
+
+    // A cleared virtual display can be opaque black. Prefer the app icon to a black
+    // rectangle in that case, without rejecting dark UI or zero-alpha RGBX video.
+    static boolean hasRibbonContent(int right, int bottom, PixelSampler sampler) {
+        return hasPixels(right, bottom, sampler, 0x00ffffff);
+    }
+
+    private static boolean hasPixels(int right, int bottom, PixelSampler sampler, int mask) {
         if (right <= 0 || bottom <= 0 || sampler == null) return false;
         int cols = Math.min(5, right);
         int rows = Math.min(5, bottom);
@@ -41,10 +52,49 @@ final class RailFramePreview extends View {
             int y = Math.min(bottom - 1, (int) (((row + 0.5f) * bottom) / rows));
             for (int col = 0; col < cols; col++) {
                 int x = Math.min(right - 1, (int) (((col + 0.5f) * right) / cols));
-                if (sampler.pixelAt(x, y) != 0) return true;
+                if ((sampler.pixelAt(x, y) & mask) != 0) return true;
             }
         }
         return false;
+    }
+
+    private OpenCanvasResizePreview canvasPreview;
+    private boolean fillPane;
+
+    // The retained preview may predate a pin or its removal. Fill the new pane until
+    // the first live frame arrives without stretching it or waking the side app.
+    void fillOneStepPane(boolean value) {
+        if (fillPane == value) return;
+        fillPane = value;
+        invalidate();
+    }
+
+    // A resumed side card can have a different aspect from its old rail frame.
+    // Until the resume gate releases it, do not expose a second app behind it.
+    void beginOpenCanvasResize(CanvasSize target) {
+        if (source.width() != image.getWidth() || source.height() != image.getHeight()) return;
+        canvasPreview = new OpenCanvasResizePreview(image, contentWidth, contentHeight, target);
+        canvasPreview.setCallback(this);
+        invalidate();
+    }
+
+    void setPaneSize(float width, float height) {
+        if (canvasPreview != null) canvasPreview.setPaneSize(width, height);
+    }
+
+    void endOpenCanvasResize() {
+        if (canvasPreview == null) return;
+        canvasPreview.setCallback(null);
+        canvasPreview = null;
+        invalidate();
+    }
+
+    @Override protected boolean verifyDrawable(android.graphics.drawable.Drawable who) {
+        return who == canvasPreview || super.verifyDrawable(who);
+    }
+
+    static RailFramePreview bufferFrame(TextureView texture, Bitmap image, int width, int height) {
+        return new RailFramePreview(texture, image, new Rect(0, 0, image.getWidth(), image.getHeight()), width, height);
     }
 
     static RailFramePreview capture(TextureView texture, int canvasWidth, int canvasHeight) {
@@ -128,6 +178,7 @@ final class RailFramePreview extends View {
             image.recycle();
             return null;
         }
+
         // Stable canvases use the upper-left part of a square TextureView.
         int contentWidth = Math.min(width, canvasWidth);
         int contentHeight = Math.min(height, canvasHeight);
@@ -155,7 +206,51 @@ final class RailFramePreview extends View {
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
+    static void ribbonCrop(Rect out, int width, int height, float ratio) {
+        if (!(ratio > 0f) || width <= 0 || height <= 0) {
+            out.set(0, 0, Math.max(0, width), Math.max(0, height));
+            return;
+        }
+        if (ratio > 1f) {
+            int cropH = Math.max(1, Math.min(height, Math.round(height / ratio)));
+            int top = (height - cropH) / 2;
+            out.set(0, top, width, top + cropH);
+        } else {
+            int cropW = Math.max(1, Math.min(width, Math.round(width * ratio)));
+            int left = (width - cropW) / 2;
+            out.set(left, 0, left + cropW, height);
+        }
+    }
+
+    void drawInto(Canvas canvas, Rect crop, RectF destination) {
+        if (image == null || image.isRecycled() || destination == null || destination.isEmpty()) return;
+        Rect src;
+        if (crop != null && !crop.isEmpty()) {
+            src = crop;
+        } else {
+            // Preserve aspect ratio within the valid logical content sub-rect (important for square buffers).
+            float targetAspect = destination.width() / Math.max(1f, destination.height());
+            float sourceAspect = contentWidth > 0 && contentHeight > 0
+                    ? (float) contentWidth / contentHeight
+                    : (float) source.width() / Math.max(1, source.height());
+            ribbonCrop(cropRect, source.width(), source.height(), targetAspect / Math.max(0.01f, sourceAspect));
+            cropRect.offset(source.left, source.top);
+            src = cropRect;
+        }
+        canvas.drawBitmap(image, src, destination, imagePaint);
+    }
+
     @Override protected void onDraw(Canvas canvas) {
+        if (canvasPreview != null) {
+            canvasPreview.setBounds(0, 0, getWidth(), getHeight());
+            canvasPreview.draw(canvas);
+            return;
+        }
+        if (fillPane) {
+            destination.set(0, 0, getWidth(), getHeight());
+            drawInto(canvas, null, destination);
+            return;
+        }
         float scale = Math.min((float) getWidth() / contentWidth, (float) getHeight() / contentHeight);
         float left = (getWidth() - contentWidth * scale) / 2f;
         float top = (getHeight() - contentHeight * scale) / 2f;

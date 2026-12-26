@@ -77,7 +77,7 @@ class HealthTest(unittest.TestCase):
                 'android:taskAffinity=".stage"/>')
             scripts = project / 'scripts'
             scripts.mkdir()
-            for name in ('check-architecture.py', 'architecture_health.py',
+            for name in ('check-architecture.py', 'public_hygiene.py', 'architecture_health.py',
                          'architecture_features.py', 'architecture_health.html.in'):
                 shutil.copy(Path(__file__).with_name(name), scripts)
 

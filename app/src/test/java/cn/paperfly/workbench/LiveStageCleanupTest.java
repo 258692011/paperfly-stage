@@ -213,6 +213,8 @@ public class LiveStageCleanupTest {
         boolean budgetReserved;
         boolean enqueuedAutoLoad;
         boolean enqueuedRebind;
+        final CanvasCommitQueue commits = new CanvasCommitQueue();
+        boolean inputBlocked, pendingLayout, replanResize;
 
         FakeClientWindow(String windowId, int displayId, boolean primary, boolean ready) {
             this.windowId = windowId;
@@ -275,6 +277,9 @@ public class LiveStageCleanupTest {
                     case IGNORE:
                         break;
                     case KEEP_READY:
+                        boolean interrupted = w.commits.cancelForRecovery(false, w.inputBlocked);
+                        w.replanResize = recovery.needsCanvasReplan(interrupted, w.pendingLayout);
+                        if (interrupted) w.inputBlocked = false;
                         w.hasPendingLoad = false;
                         w.pendingCloseDisplayId = -1;
                         break;
@@ -341,7 +346,7 @@ public class LiveStageCleanupTest {
         }
 
         boolean forwardTouch(FakeClientWindow w) {
-            if (!w.ready || w.displayId < 0) return false;
+            if (!w.ready || w.displayId < 0 || w.inputBlocked) return false;
             service.engine.touchedDisplays.add(w.displayId);
             return true;
         }
@@ -654,6 +659,49 @@ public class LiveStageCleanupTest {
         assertEquals(30, rail.displayId);
         assertEquals(List.of("win-rail"), engine.openedWindowIds);
         assertEquals(20, primary.displayId);
+    }
+
+    @Test public void cancelledUnsentPreviewStillRelayoutsAfterFailedReturn() {
+        FakeEngine engine = new FakeEngine();
+        engine.registerWindow(11, "clock");
+        engine.insetFails.add(11);
+        FakeStageClient client = new FakeStageClient(new FakeServiceSession(36, engine, "session"),
+                "session", List.of("clock"));
+        FakeClientWindow w = new FakeClientWindow("clock", 11, true, true);
+        client.windows.add(w);
+        // The unsubmitted batch rolled back its request, preview and input gate.
+        w.pendingLayout = true;
+        assertFalse(client.attemptCloseAndRecover(null));
+        assertTrue(w.replanResize);
+        assertTrue(client.forwardTouch(w));
+        assertTrue(engine.openedWindowIds.isEmpty());
+        w.pendingLayout = false;
+        assertFalse(client.attemptCloseAndRecover(null));
+        assertFalse(w.replanResize);
+    }
+
+    @Test public void failedReturnDuringResizeDropsOldFenceAndRestoresTouchOnSurvivingTask() {
+        FakeEngine engine = new FakeEngine();
+        engine.registerWindow(11, "clock");
+        engine.insetFails.add(11);
+        FakeServiceSession service = new FakeServiceSession(36, engine, "session");
+        FakeStageClient client = new FakeStageClient(service, "session", List.of("clock"));
+        FakeClientWindow w = new FakeClientWindow("clock", 11, true, true);
+        client.windows.add(w);
+        w.inputBlocked = true;
+        w.commits.add(CanvasSize.nativeDisplay(1628, 2560, 320), 500);
+        w.commits.deferInteraction();
+        assertFalse(client.forwardTouch(w));
+        assertFalse(client.attemptCloseAndRecover(null));
+        assertTrue(w.replanResize);
+        assertFalse(w.commits.interactionDeferred());
+        assertTrue(client.forwardTouch(w));
+        assertEquals(List.of(11), engine.touchedDisplays);
+        CanvasSize next = CanvasSize.nativeDisplay(1612, 906, 320);
+        w.commits.add(next, 800);
+        assertNull(w.commits.ready(600));
+        assertSame(next, w.commits.ready(800));
+        assertTrue(engine.openedWindowIds.isEmpty());
     }
 
     @Test public void fullCloseFailureKeepsAllSurvivingMembersReadyWithoutDuplicationAndRetries() {

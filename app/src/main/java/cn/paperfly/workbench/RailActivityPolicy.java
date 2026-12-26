@@ -1,5 +1,7 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.WorkspaceMode;
+
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -203,11 +205,17 @@ final class RailActivityPolicy {
     }
     private final Set<Integer> paused=new HashSet<>(),pausing=new HashSet<>(),resumeRequired=new HashSet<>();
     private final Map<String,CardOverride> cardOverrides=new HashMap<>();
-    private boolean keepActive=false,interactive,supported=true;
+    private boolean keepActive=false,interactive,supported=true,viewportOnly;
     private long generation;
     private String signature="";
     boolean keepActive(){return keepActive;}
-    boolean effectiveKeepActive(){return keepActive||interactive||!supported;}
+    boolean effectiveKeepActive(){return !supported||(!viewportOnly&&(keepActive||interactive));}
+    void setWorkspaceMode(WorkspaceMode mode){
+        setViewportOnly(mode==WorkspaceMode.SPATIAL_CANVAS);
+        setInteractive(WorkspaceModeSpec.of(mode).requiresAllDisplaysActive());
+    }
+    // Spatial activity follows the current viewport. Leave the user's regular rail settings intact.
+    void setViewportOnly(boolean value){if(viewportOnly!=value){viewportOnly=value;generation++;}}
     void setKeepActive(boolean value){if(keepActive!=value){keepActive=value;generation++;}}
     void setInteractive(boolean value){if(interactive!=value){interactive=value;generation++;}}
     void setSupported(boolean value){if(supported!=value){supported=value;generation++;}}
@@ -227,6 +235,7 @@ final class RailActivityPolicy {
         return true;
     }
     boolean isCardKeptActive(String cardId){
+        if(viewportOnly)return !supported;
         if(interactive||!supported)return true;
         CardOverride override=cardOverride(cardId);
         if(override==CardOverride.KEEP_ACTIVE)return true;
@@ -251,8 +260,11 @@ final class RailActivityPolicy {
     void forgetCard(String cardId){
         if(cardId!=null&&cardOverrides.remove(cardId)!=null)generation++;
     }
-    void clearCardOverrides(){
-        if(!cardOverrides.isEmpty()){cardOverrides.clear();generation++;}
+    // A failed handoff restores the old windows, sometimes on new displays.
+    void finishDefinitionSwitch(boolean completed){
+        if(!completed||cardOverrides.isEmpty())return;
+        cardOverrides.clear();
+        generation++;
     }
     Request sync(List<Card> cards,boolean settled){
         Set<Integer> known=new HashSet<>();StringBuilder next=new StringBuilder();
@@ -299,6 +311,9 @@ final class RailActivityPolicy {
         return new Completion(request.generation==generation,success);
     }
     boolean complete(Request request,boolean success){return finish(request,success).current();}
+    boolean pendingPause(Request request,int display){
+        return !request.active&&request.generation==generation&&pausing.contains(display);
+    }
     void cancelUndispatchedPause(Request request){
         for(int display:request.displays)pausing.remove(display);
     }

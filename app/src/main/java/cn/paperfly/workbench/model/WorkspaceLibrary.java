@@ -22,6 +22,8 @@ public final class WorkspaceLibrary {
     public final MenuPreferences menuPreferences;
     public final ReloadAppPolicy reloadAppPolicy;
     public final DesktopGestures desktopGestures;
+    public final DesktopShortcuts desktopShortcuts;
+    public final SceneLibrary scenes;
     public final ParallelLayoutPreferences parallelLayouts;
 
     public WorkspaceLibrary(WorkspaceDefinition current, List<WorkspaceDefinition> saved) {
@@ -80,7 +82,7 @@ public final class WorkspaceLibrary {
                             ReloadAppPolicy reloadAppPolicy,
                             Map<String, ImeWidthCompatChoice> imeWidthCompat, DesktopGestures desktopGestures) {
         this(current, saved, portraitChoices, autoImportRecentApps, menuPreferences, displayProfiles,
-                reloadAppPolicy, imeWidthCompat, desktopGestures, ParallelLayoutPreferences.DEFAULT);
+                reloadAppPolicy, imeWidthCompat, desktopGestures, SceneLibrary.EMPTY);
     }
 
     public WorkspaceLibrary(WorkspaceDefinition current, List<WorkspaceDefinition> saved,
@@ -89,11 +91,37 @@ public final class WorkspaceLibrary {
                             Map<String, AppDisplayProfile> displayProfiles,
                             ReloadAppPolicy reloadAppPolicy,
                             Map<String, ImeWidthCompatChoice> imeWidthCompat, DesktopGestures desktopGestures,
-                            ParallelLayoutPreferences parallelLayouts) {
-        if (desktopGestures == null) throw new IllegalArgumentException("Invalid gesture setting");
-        if (parallelLayouts == null) throw new IllegalArgumentException("Invalid parallel layout preferences");
-        this.desktopGestures = desktopGestures;
+                            SceneLibrary scenes) {
+        this(current, saved, portraitChoices, autoImportRecentApps, menuPreferences, displayProfiles,
+                reloadAppPolicy, imeWidthCompat, desktopGestures, scenes, ParallelLayoutPreferences.DEFAULT);
+    }
+
+    public WorkspaceLibrary(WorkspaceDefinition current, List<WorkspaceDefinition> saved,
+                            Map<String, PortraitChoice> portraitChoices, boolean autoImportRecentApps,
+                            MenuPreferences menuPreferences,
+                            Map<String, AppDisplayProfile> displayProfiles,
+                            ReloadAppPolicy reloadAppPolicy,
+                            Map<String, ImeWidthCompatChoice> imeWidthCompat, DesktopGestures desktopGestures,
+                            SceneLibrary scenes, ParallelLayoutPreferences parallelLayouts) {
+        this(current, saved, portraitChoices, autoImportRecentApps, menuPreferences, displayProfiles,
+                reloadAppPolicy, imeWidthCompat, desktopGestures, scenes, parallelLayouts, DesktopShortcuts.EMPTY);
+    }
+
+    public WorkspaceLibrary(WorkspaceDefinition current, List<WorkspaceDefinition> saved,
+                            Map<String, PortraitChoice> portraitChoices, boolean autoImportRecentApps,
+                            MenuPreferences menuPreferences,
+                            Map<String, AppDisplayProfile> displayProfiles,
+                            ReloadAppPolicy reloadAppPolicy,
+                            Map<String, ImeWidthCompatChoice> imeWidthCompat, DesktopGestures desktopGestures,
+                            SceneLibrary scenes, ParallelLayoutPreferences parallelLayouts,
+                            DesktopShortcuts desktopShortcuts) {
+        if (desktopShortcuts == null) throw new IllegalArgumentException("Invalid desktop shortcuts");
+        this.desktopShortcuts = desktopShortcuts;
+        if (parallelLayouts == null) throw new IllegalArgumentException("Invalid parallel layouts");
         this.parallelLayouts = parallelLayouts;
+        this.scenes = scenes.forDraft(current);
+        if (desktopGestures == null) throw new IllegalArgumentException("Invalid gesture setting");
+        this.desktopGestures = desktopGestures;
         if (!WorkspaceDefinition.CURRENT_ID.equals(current.id)) throw new IllegalArgumentException("Invalid draft ID");
         if (menuPreferences == null) throw new IllegalArgumentException("Invalid menu preferences");
         if (reloadAppPolicy == null) throw new IllegalArgumentException("Invalid reload policy");
@@ -165,25 +193,33 @@ public final class WorkspaceLibrary {
         return autoImportRecentApps && current.cards.isEmpty();
     }
 
+    public WorkspaceLibrary withDesktopShortcuts(DesktopShortcuts shortcuts) {
+        return new WorkspaceLibrary(current, saved, portraitChoices, autoImportRecentApps, menuPreferences,
+                displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures, scenes, parallelLayouts, shortcuts);
+    }
+
+    public WorkspaceLibrary withParallelLayouts(ParallelLayoutPreferences layouts) {
+        return parallelLayouts.equals(layouts) ? this
+                : new WorkspaceLibrary(current, saved, portraitChoices, autoImportRecentApps, menuPreferences,
+                        displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures, scenes, layouts, desktopShortcuts);
+    }
+
+    public WorkspaceLibrary withScenes(SceneLibrary value) {
+        return new WorkspaceLibrary(current, saved, portraitChoices, autoImportRecentApps, menuPreferences,
+                displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures, value, parallelLayouts, desktopShortcuts);
+    }
+
     public WorkspaceLibrary withAutoImportRecentApps(boolean enabled) {
         return autoImportRecentApps == enabled
                 ? this
                 : new WorkspaceLibrary(current, saved, portraitChoices, enabled, menuPreferences,
-                        displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures, parallelLayouts);
+                        displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures, scenes, parallelLayouts, desktopShortcuts);
     }
 
     public WorkspaceLibrary withDesktopGestures(DesktopGestures gestures) {
         return desktopGestures == gestures ? this
                 : new WorkspaceLibrary(current, saved, portraitChoices, autoImportRecentApps, menuPreferences,
-                        displayProfiles, reloadAppPolicy, imeWidthCompat, gestures, parallelLayouts);
-    }
-
-    public WorkspaceLibrary withParallelLayouts(ParallelLayoutPreferences layouts) {
-        if (layouts == null) throw new IllegalArgumentException("Invalid parallel layout preferences");
-        return parallelLayouts.equals(layouts)
-                ? this
-                : new WorkspaceLibrary(current, saved, portraitChoices, autoImportRecentApps, menuPreferences,
-                        displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures, layouts);
+                        displayProfiles, reloadAppPolicy, imeWidthCompat, gestures, scenes, parallelLayouts, desktopShortcuts);
     }
 
     public WorkspaceLibrary withReloadAppPolicy(ReloadAppPolicy policy) {
@@ -191,7 +227,7 @@ public final class WorkspaceLibrary {
         return reloadAppPolicy == policy
                 ? this
                 : new WorkspaceLibrary(current, saved, portraitChoices, autoImportRecentApps, menuPreferences,
-                        displayProfiles, policy, imeWidthCompat, desktopGestures, parallelLayouts);
+                        displayProfiles, policy, imeWidthCompat, desktopGestures, scenes, parallelLayouts, desktopShortcuts);
     }
 
     public WorkspaceLibrary withMenuPreferences(MenuPreferences preferences) {
@@ -199,17 +235,17 @@ public final class WorkspaceLibrary {
         return menuPreferences.equals(preferences)
                 ? this
                 : new WorkspaceLibrary(current, saved, portraitChoices, autoImportRecentApps, preferences,
-                        displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures, parallelLayouts);
+                        displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures, scenes, parallelLayouts, desktopShortcuts);
     }
 
     public WorkspaceLibrary withCurrent(WorkspaceDefinition draft) {
         return new WorkspaceLibrary(draft, saved, portraitChoices, autoImportRecentApps, menuPreferences,
-                displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures, parallelLayouts);
+                displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures, scenes, parallelLayouts, desktopShortcuts);
     }
 
     public WorkspaceLibrary withSaved(List<WorkspaceDefinition> recipes) {
         return new WorkspaceLibrary(current, recipes, portraitChoices, autoImportRecentApps, menuPreferences,
-                displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures, parallelLayouts);
+                displayProfiles, reloadAppPolicy, imeWidthCompat, desktopGestures, scenes, parallelLayouts, desktopShortcuts);
     }
 
     /** Choices are shared across the draft and saved recipes. Null restores the undecided state. */
@@ -235,7 +271,7 @@ public final class WorkspaceLibrary {
         if (mapped == null) choices.remove(packageName);
         else choices.put(packageName, mapped);
         return new WorkspaceLibrary(current, saved, choices, autoImportRecentApps, menuPreferences,
-                profiles, reloadAppPolicy, imeWidthCompat, desktopGestures, parallelLayouts);
+                profiles, reloadAppPolicy, imeWidthCompat, desktopGestures, scenes, parallelLayouts, desktopShortcuts);
     }
 
     /** Per-IME width compatibility preference, shared across workspaces without mutating saved recipes. */
@@ -247,10 +283,10 @@ public final class WorkspaceLibrary {
         if (normalized == ImeWidthCompatChoice.AUTO) updated.remove(packageName);
         else updated.put(packageName, normalized);
         return new WorkspaceLibrary(current, saved, portraitChoices, autoImportRecentApps, menuPreferences,
-                displayProfiles, reloadAppPolicy, updated, desktopGestures, parallelLayouts);
+                displayProfiles, reloadAppPolicy, updated, desktopGestures, scenes, parallelLayouts, desktopShortcuts);
     }
 
-    private static void validatePackageName(String packageName) {
+    static void validatePackageName(String packageName) {
         if (packageName == null || !PACKAGE_NAME.matcher(packageName).matches())
             throw new IllegalArgumentException("Invalid package name");
     }

@@ -284,7 +284,9 @@ final class AppCatalog {
             for (ResolveInfo result : packages.queryIntentActivities(launchers, 0)) {
                 if (version != generation) return;
                 ActivityInfo activity = result.activityInfo;
-                if (!AppLaunchEntries.isPublicEntry(activity) || ownPackage.equals(activity.packageName)) continue;
+                if (!AppLaunchEntries.isPublicEntry(activity)
+                        || ownPackage.equals(activity.packageName)
+                        || TaskTerminationPolicy.isProtectedWorkbenchPackage(activity.packageName)) continue;
                 String component = AppLaunchEntries.component(activity).flattenToString();
                 String name = activity.packageName;
                 try {
@@ -343,7 +345,8 @@ final class AppCatalog {
                 if (version != generation) return;
                 ComponentName name = ComponentName.unflattenFromString(components.get(i));
                 int userId = users.get(i);
-                if (name == null || userId <= 0 || ownPackage.equals(name.getPackageName())) continue;
+                if (name == null || userId <= 0 || ownPackage.equals(name.getPackageName())
+                        || TaskTerminationPolicy.isProtectedWorkbenchPackage(name.getPackageName())) continue;
                 String label = labels.get(i), profile = profiles.get(i);
                 appendDistinct(entries, seen, new Entry(label + " · " + profile,
                         name.flattenToString(), name.getPackageName(), label, userId));

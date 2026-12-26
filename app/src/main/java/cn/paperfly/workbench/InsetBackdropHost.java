@@ -10,7 +10,7 @@ import android.widget.FrameLayout;
 /** One edge-to-edge background; only the live scene is inset around visible system controls. */
 final class InsetBackdropHost extends FrameLayout {
     final StageScene scene;
-    private boolean fullscreen,avoidIme,insetsApplied,marginLayoutPending;
+    private boolean fullscreen,avoidIme,externalDisplay,insetsApplied,marginLayoutPending;
     private Runnable onSceneLayoutSettled;
     private Insets normalBars, normalCutout;
     private Runnable onNormalInsetsChanged;
@@ -49,14 +49,33 @@ final class InsetBackdropHost extends FrameLayout {
     boolean isMarginLayoutPending(){return marginLayoutPending;}
 
     boolean isSceneReady(){
+        if(externalDisplay)return scene.getWidth()>0&&scene.getHeight()>0&&!marginLayoutPending;
         return StageReenterPolicy.isSceneReadyForConnect(
                 scene.getWidth(),scene.getHeight(),fullscreen,insetsApplied,marginLayoutPending);
     }
 
     void avoidIme(){avoidIme=true;requestApplyInsets();}
 
+    void setExternalDisplay(boolean external){
+        externalDisplay=external;
+        if(external){
+            LayoutParams layout=(LayoutParams)scene.getLayoutParams();
+            if(layout.leftMargin!=0||layout.topMargin!=0||layout.rightMargin!=0||layout.bottomMargin!=0){
+                layout.setMargins(0,0,0,0);
+                marginLayoutPending=true;
+                scene.setLayoutParams(layout);
+            }
+            return;
+        }
+        WindowInsets insets=getRootWindowInsets();
+        if(insets==null)insets=currentWindowMetricsInsets();
+        if(insets!=null)positionScene(insets);
+        requestApplyInsets();
+    }
+
     void fullscreen(boolean value){
         fullscreen=value;
+        if(externalDisplay)return;
         if(value&&!avoidIme){
             positionScene(null);
         }else{
@@ -78,7 +97,7 @@ final class InsetBackdropHost extends FrameLayout {
 
     private void positionScene(WindowInsets insets){
         Insets safe;
-        if(fullscreen){
+        if(fullscreen||externalDisplay){
             safe=Insets.NONE;
         }else{
             if(insets==null)return;

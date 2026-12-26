@@ -20,8 +20,31 @@ final class LiveTouchQueue {
     static final int KIND_TOUCH = 1;
     static final int KIND_KEY = 2;
     static final int KIND_FOCUS = 3;
+    static final int KIND_LINKED_TOUCH = 4;
 
-    static final class Item {
+    // Keep the ordinary touch item unchanged. Only linked gestures need the extra data.
+    static final class LinkedTouch extends Item {
+        final int peerDisplayId;
+        final int touchSlop;
+        final boolean scroll, tapCandidate;
+
+        LinkedTouch(int displayId, int peerDisplayId, int touchSlop,
+                boolean move, int pointerCount, Object event, Object token) {
+            this(displayId, peerDisplayId, touchSlop, true, false, move, pointerCount, event, token);
+        }
+
+        LinkedTouch(int displayId, int peerDisplayId, int touchSlop, boolean scroll, boolean tapCandidate,
+                boolean move, int pointerCount, Object event, Object token) {
+            super(KIND_LINKED_TOUCH, displayId, move, move ? COALESCE_MOVE : COALESCE_NONE,
+                    0, pointerCount, event, token);
+            this.peerDisplayId = peerDisplayId;
+            this.touchSlop = touchSlop;
+            this.scroll = scroll;
+            this.tapCandidate = tapCandidate;
+        }
+    }
+
+    static class Item {
         final int kind;
         final int displayId;
         final boolean coalescableMove;
@@ -159,6 +182,17 @@ final class LiveTouchQueue {
             dropped.onDrop.run();
         }
         return dropped;
+    }
+
+    // The single consumer still owns UP. Any new input wakes it via enqueue(), so
+    // the grace period never holds up a queued key, focus change or another touch.
+    synchronized void yieldIfIdle(long millis) {
+        if (millis <= 0 || !queue.isEmpty()) return;
+        try {
+            wait(millis);
+        } catch (InterruptedException stop) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     synchronized Item poll() {

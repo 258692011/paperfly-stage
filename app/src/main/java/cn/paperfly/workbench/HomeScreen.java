@@ -174,6 +174,10 @@ final class HomeScreen extends ScrollView implements AutoCloseable {
         return isDark(c) ? INK_DARK : INK;
     }
 
+    static int mutedColor(Context c) {
+        return isDark(c) ? MUTED_DARK : MUTED;
+    }
+
     private boolean dark() {
         return isDark(getContext());
     }
@@ -187,7 +191,7 @@ final class HomeScreen extends ScrollView implements AutoCloseable {
     }
 
     private int muted() {
-        return dark() ? MUTED_DARK : MUTED;
+        return mutedColor(getContext());
     }
 
     private int cardBg() {
@@ -356,7 +360,7 @@ final class HomeScreen extends ScrollView implements AutoCloseable {
         name.setEllipsize(TextUtils.TruncateAt.END);
         words.addView(name);
         if (layout.showTagline) {
-            TextView tagline = text(R.string.home_tagline, 12, muted(), false);
+            TextView tagline = text(R.string.home_tagline, HomeLayout.TAGLINE_SP, muted(), false);
             tagline.setMaxLines(1);
             tagline.setEllipsize(TextUtils.TruncateAt.END);
             add(words, tagline, 3);
@@ -380,7 +384,8 @@ final class HomeScreen extends ScrollView implements AutoCloseable {
         statusContainer.addView(status, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL));
         statusHitTarget = statusContainer;
         registerFocusTarget("status", statusContainer);
-        header.addView(statusContainer, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout statusParent = layout.stackHeaderStatus ? words : header;
+        statusParent.addView(statusContainer, new LinearLayout.LayoutParams(-2, -2));
 
         ImageButton help = new ImageButton(getContext());
         help.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.MORE, ink()));

@@ -1,6 +1,7 @@
 package cn.paperfly.workbench;
 
 import android.annotation.SuppressLint;
+import android.app.ActivityOptions;
 import android.graphics.Rect;
 import android.util.Log;
 import android.view.SurfaceControl;
@@ -94,6 +95,10 @@ final class LiveCanvasArea {
     }
 
     int bufferEdge(){return bufferEdge;}
+
+    void applyLaunchArea(ActivityOptions options) throws ReflectiveOperationException {
+        ActivityOptions.class.getMethod("setLaunchTaskDisplayArea", tokenType).invoke(options, token);
+    }
     long resize(int width, int height, int density) throws Exception {
         if (width < 320 || height < 320 || width > bufferEdge || height > bufferEdge
                 || density < 100 || density > 640) throw new IllegalArgumentException("画布尺寸无效");

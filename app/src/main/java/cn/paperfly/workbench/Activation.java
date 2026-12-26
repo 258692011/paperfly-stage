@@ -7,12 +7,36 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.UUID;
 
 final class Activation {
-    static final String COMMAND = "adb shell 'APK=$(pm path cn.paperfly.workbench | cut -d: -f2 | head -n 1); "
-            + "if [ -n \"$APK\" ] && SCRIPT=$(unzip -p \"$APK\" assets/activate.sh) && [ -n \"$SCRIPT\" ]; "
-            + "then printf \"%s\\n\" \"$SCRIPT\" | sh; else exit 1; fi'";
+    // Wrap the bootstrap body in a function invoked on the final line so truncated base64
+    // decoder output triggers an EOF syntax error in sh instead of executing partial commands.
+    static final String USB_BOOTSTRAP_SCRIPT = "run() {\n"
+            + "CR=$(printf '\\r')\n"
+            + "find_apk() {\n"
+            + "  while IFS= read -r L || [ -n \"$L\" ]; do\n"
+            + "    L=${L%\"$CR\"}\n"
+            + "    case \"$L\" in\n"
+            + "      package:*) printf '%s\\n' \"${L#package:}\"; return 0 ;;\n"
+            + "    esac\n"
+            + "  done\n"
+            + "  return 1\n"
+            + "}\n"
+            + "APK=$(pm path " + BuildConfig.APPLICATION_ID + " | find_apk)\n"
+            + "if [ -n \"$APK\" ] && SCRIPT=$(unzip -p \"$APK\" assets/activate.sh) && [ -n \"$SCRIPT\" ]; then\n"
+            + "  printf '%s\\n' \"$SCRIPT\" | sh\n"
+            + "else\n"
+            + "  exit 1\n"
+            + "fi\n"
+            + "}\n"
+            + "run\n";
+    // Outer double quotes + Base64 payload keep the copied command free of cross-shell metacharacters
+    // (', ", $, \, `, %, !, ^, ;) across Windows cmd.exe, PowerShell 5.1/7, Git Bash, and macOS/Linux.
+    static final String COMMAND = "adb shell \"echo "
+            + Base64.getEncoder().encodeToString(USB_BOOTSTRAP_SCRIPT.getBytes(StandardCharsets.UTF_8))
+            + " | base64 -d | sh\"";
     private Activation() {}
 
     // Keep the file available to USB launchers shipped before APK assets were supported.
@@ -54,7 +78,7 @@ final class Activation {
         // Never execute the USB script or follow files in the shell-owned temporary directory as root.
         return "PATH=/system/bin; export PATH\n"
                 + "[ \"$(id -u)\" = 0 ] || exit 41\n"
-                + "APK=$(pm path --user 0 cn.paperfly.workbench | sed -n 's/^package://p' | head -n 1)\n"
+                + "APK=$(pm path --user 0 " + BuildConfig.APPLICATION_ID + " | sed -n 's/^package://p' | head -n 1)\n"
                 + "[ -r \"$APK\" ] && [ -x /system/bin/app_process ] && [ -x /system/bin/nohup ] || exit 42\n"
                 + "CLASSPATH=\"$APK\" /system/bin/nohup /system/bin/app_process /system/bin"
                 + " cn.paperfly.workbench.StandaloneServer " + request + " >/dev/null 2>&1 </dev/null &\n";

@@ -5,6 +5,9 @@ import java.util.List;
 
 /** Card members share one rectangle; resize occurs only on explicit layout/configuration changes. */
 final class PaneLayout {
+    static boolean horizontal(StageLayout.Bounds card, int axis) {
+        return axis == 1 || (axis == 0 && card.width() >= card.height());
+    }
     static float divider(StageLayout.Bounds card,List<Float> weights,int index,boolean horizontal,float gap){
         float sum=0;for(int i=0;i<=index;i++)sum+=weights.get(i);
         return (horizontal?card.left:card.top)+((horizontal?card.width():card.height())-gap*(weights.size()-1))*sum+gap*(index+.5f);
@@ -22,7 +25,7 @@ final class PaneLayout {
     }
     static StageLayout.Bounds member(StageLayout.Bounds card,int index,List<Float> weights,int axis,float gap){
         if(weights.size()==1)return card;
-        boolean horizontal=axis==1||(axis==0&&card.width()>=card.height());
+        boolean horizontal=horizontal(card,axis);
         float available=(horizontal?card.width():card.height())-gap*(weights.size()-1),before=0;
         for(int i=0;i<index;i++)before+=weights.get(i);
         float start=available*before+gap*index,end=start+available*weights.get(index);
@@ -37,7 +40,7 @@ final class PaneLayout {
     }
     static StageLayout.Bounds member(StageLayout.Bounds card,int index,int count,float firstWeight,int axis,float gap){
         if(count<=1)return card;
-        boolean horizontal=axis==1||(axis==0&&card.width()>=card.height());
+        boolean horizontal=horizontal(card,axis);
         float length=horizontal?card.width():card.height(),available=length-gap*(count-1);
         float weight=index==0?firstWeight:(1-firstWeight)/(count-1);
         float before=index==0?0:available*(firstWeight+(index-1)*(1-firstWeight)/(count-1))+gap*index;

@@ -4,6 +4,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CanvasBudgetTest {
+    @Test public void externalGrowthChargesExistingWindowsAndPreservesBudgetFallback(){
+        CanvasBudget budget=new CanvasBudget();
+        CanvasSize uhd=CanvasSize.nativeDisplay(3840,2160,384);
+        long full=(long)uhd.width*uhd.height,small=1920L*1080;
+        for(int i=1;i<=5;i++)assertTrue(budget.reserve(i,small,small));
+        for(int i=1;i<=4;i++){
+            assertSame(uhd,budget.fitExternal(i,uhd));
+            budget.updatePixels(i,full);
+        }
+        assertTrue(budget.fitExternal(5,uhd).matches(1920,1080,192,false));
+        assertFalse(budget.reserve(6,full,small));
+        budget.release(1);
+        assertSame(uhd,budget.fitExternal(5,uhd));
+        assertEquals(1920,budget.fitExternal(6,uhd).width);
+    }
     @Test public void windowsKeepTheirInitialQualityWithinTheSession(){
         CanvasBudget budget=new CanvasBudget(1000);
         assertTrue(budget.reserve(1,600,300));

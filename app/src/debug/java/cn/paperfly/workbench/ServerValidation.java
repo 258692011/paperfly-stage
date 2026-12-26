@@ -29,7 +29,7 @@ final class ServerValidation {
                         Thread.sleep(8000);String adbd=WorkbenchService.run("/system/bin/pidof","adbd").output.trim();append(log,"adbd_after_8s="+adbd);
                         org.json.JSONObject signal=new org.json.JSONObject().put("run_id",nonce).put("usb_debugging",Integer.parseInt(usbSetting)).put("wireless_debugging",0)
                             .put("usb_connected",connected).put("condition",unplugged?"wireless_off_usb_unplugged":"both_debug_settings_off").put("helper_pid",android.os.Process.myPid()).put("adbd_pid_after_8s",adbd).put("at",System.currentTimeMillis());
-                        File external=new File("/sdcard/Android/data/cn.paperfly.workbench/files/offline-transports-off.json");
+                        File external=new File("/sdcard/Android/data/" + BuildConfig.APPLICATION_ID + "/files/offline-transports-off.json");
                         try(FileOutputStream out=new FileOutputStream(external)){out.write(signal.toString().getBytes(StandardCharsets.UTF_8));out.getFD().sync();}
                         Thread.sleep(42000);
                         if(!unplugged)WorkbenchService.run("/system/bin/settings","put","global","adb_enabled","1");

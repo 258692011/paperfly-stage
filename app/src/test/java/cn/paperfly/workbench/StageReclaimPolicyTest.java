@@ -28,6 +28,14 @@ public class StageReclaimPolicyTest {
         assertFalse(StageReclaimPolicy.decide(false, false, false, 0, failed, open).retry);
     }
 
+    @Test public void hiddenReclaimWorkaroundOnlyAppliesOnVerifiedDeviceAndSdk() {
+        assertTrue(StageReclaimPolicy.needsRevealBeforePause("Xiaomi", "marble", 35, true));
+        assertFalse(StageReclaimPolicy.needsRevealBeforePause("Xiaomi", "marble", 35, false));
+        assertFalse(StageReclaimPolicy.needsRevealBeforePause("Xiaomi", "marble", 36, true));
+        assertFalse(StageReclaimPolicy.needsRevealBeforePause("Xiaomi", "violin", 35, true));
+        assertFalse(StageReclaimPolicy.needsRevealBeforePause(null, "marble", 35, true));
+    }
+
     @Test
     public void hostPendingRetriesWithStagedBackoffAndKeepsPending() {
         int[] open = {11, 12};

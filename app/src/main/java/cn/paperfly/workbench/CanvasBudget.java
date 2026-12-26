@@ -18,10 +18,18 @@ final class CanvasBudget {
         used+=reservation.pixels;reservations.put(windowId,reservation);
         return nativePixelsAllowed;
     }
-    /** Optional phone scaling can replace the current reservation, never upgrade a fallback. */
+    /** Optional scaling can replace the current reservation, never upgrade a fallback. */
     boolean canFitNative(int windowId,long pixels){
         Reservation current=reservations.get(windowId);
         return current!=null&&current.nativePixels&&pixels>0&&pixels<=limit-(used-current.pixels);
+    }
+    /** Existing phone windows may grow on an external monitor. Never demote an unchanged buffer. */
+    CanvasSize fitExternal(int windowId,CanvasSize size){
+        Reservation current=reservations.get(windowId);
+        long pixels=(long)size.width*size.height;
+        if(current!=null&&current.nativePixels
+                &&(pixels<=current.pixels||pixels<=limit-(used-current.pixels)))return size;
+        return size.limitedTo(1920);
     }
     void updatePixels(int windowId,long pixels){
         Reservation existing=reservations.get(windowId);

@@ -33,6 +33,50 @@ public class AppOrientationPolicyTest {
     }
 
     @Test
+    public void distinguishesAppBrandSlotsFromOtherPortraitActivities() {
+        String base = "com.tencent.mm/.plugin.appbrand.ui.AppBrandUI";
+        for (String suffix : new String[]{"", "0", "00", "12"}) {
+            assertTrue(AppOrientationPolicy.isMiniProgram("com.tencent.mm", base + suffix));
+        }
+        assertFalse(AppOrientationPolicy.isMiniProgram("other", base + "00"));
+        for (String other : new String[]{null, "com.tencent.mm/.ui.LauncherUI", base + "Proxy",
+                base + "02Preview", "other/.plugin.appbrand.ui.AppBrandUI00"}) {
+            assertFalse(AppOrientationPolicy.isMiniProgram("com.tencent.mm", other));
+        }
+    }
+
+    @Test
+    public void miniProgramOverrideRequiresCompactUnconstrainedScreen() {
+        AppOrientationPolicy.Request mini = AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT;
+        for (int shortSide : new int[]{1120, 1799, 1800, 2140}) {
+            boolean phone = RotationHysteresisPolicy.isCompactPhoneDisplay(2436, shortSide, 3f, 3f);
+            assertEquals(shortSide < 1800, AppOrientationPolicy.shouldApplyAppOverride(phone, false, false, mini));
+        }
+        boolean zoomedTablet = RotationHysteresisPolicy.isCompactPhoneDisplay(1904, 3040, 3.375f, 2.75f);
+        assertFalse(AppOrientationPolicy.shouldApplyAppOverride(zoomedTablet, false, false, mini));
+        assertFalse(AppOrientationPolicy.shouldApplyAppOverride(true, true, false, mini));
+        assertFalse(AppOrientationPolicy.shouldApplyAppOverride(true, false, true, mini));
+    }
+
+    @Test
+    public void miniProgramReturnsToPortraitFromEitherSideAndYieldsToNextActivity() {
+        AppOrientationPolicy.Request mini = AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT;
+        for (int side : new int[]{RotationHysteresisPolicy.ROTATION_90, RotationHysteresisPolicy.ROTATION_270}) {
+            assertEquals(RotationHysteresisPolicy.ROTATION_0,
+                    AppOrientationPolicy.targetOverrideRotation(false, mini, side));
+            assertFalse(AppOrientationPolicy.allowsSensorTarget(false, mini, side));
+        }
+        assertEquals(RotationHysteresisPolicy.ROTATION_270, AppOrientationPolicy.targetOverrideRotation(
+                true, mini, RotationHysteresisPolicy.ROTATION_0));
+        AppOrientationPolicy.Request next = AppOrientationPolicy.resolveRequestTransition(
+                mini, true, AppOrientationPolicy.Request.PORTRAIT, false, RotationHysteresisPolicy.ROTATION_0);
+        assertFalse(AppOrientationPolicy.shouldApplyAppOverride(true, false, false, next));
+        assertTrue(AppOrientationPolicy.allowsSensorTarget(false, next, RotationHysteresisPolicy.ROTATION_90));
+        assertEquals(AppOrientationPolicy.Request.LANDSCAPE, AppOrientationPolicy.resolveRequestTransition(
+                mini, false, AppOrientationPolicy.Request.LANDSCAPE, false, RotationHysteresisPolicy.ROTATION_0));
+    }
+
+    @Test
     public void lockedOrientationPreservesActiveLandscapeSideAndIgnoresCrossWindowOrPortraitLock() {
         // Same window: Landscape -> LOCKED at ROTATION_90 locks to fixed LANDSCAPE.
         assertEquals(AppOrientationPolicy.Request.LANDSCAPE,
@@ -85,42 +129,42 @@ public class AppOrientationPolicyTest {
 
     @Test
     public void appliesLandscapeOverrideOnlyOnCompactNonLetterboxedSingleWindowPhone() {
-        assertTrue(AppOrientationPolicy.shouldApplyAppLandscapeOverride(
+        assertTrue(AppOrientationPolicy.shouldApplyAppOverride(
                 true, false, false, AppOrientationPolicy.Request.LANDSCAPE));
-        assertTrue(AppOrientationPolicy.shouldApplyAppLandscapeOverride(
+        assertTrue(AppOrientationPolicy.shouldApplyAppOverride(
                 true, false, false, AppOrientationPolicy.Request.SENSOR_LANDSCAPE));
-        assertTrue(AppOrientationPolicy.shouldApplyAppLandscapeOverride(
+        assertTrue(AppOrientationPolicy.shouldApplyAppOverride(
                 true, false, false, AppOrientationPolicy.Request.REVERSE_LANDSCAPE));
 
-        // Non-landscape requests never trigger override.
-        assertFalse(AppOrientationPolicy.shouldApplyAppLandscapeOverride(
+        // Ordinary apps requesting portrait still follow normal host rotation.
+        assertFalse(AppOrientationPolicy.shouldApplyAppOverride(
                 true, false, false, AppOrientationPolicy.Request.NONE));
-        assertFalse(AppOrientationPolicy.shouldApplyAppLandscapeOverride(
+        assertFalse(AppOrientationPolicy.shouldApplyAppOverride(
                 true, false, false, AppOrientationPolicy.Request.PORTRAIT));
 
         // Tablets, multi-window, and orientation-letterboxed hosts must never lock orientation.
-        assertFalse(AppOrientationPolicy.shouldApplyAppLandscapeOverride(
+        assertFalse(AppOrientationPolicy.shouldApplyAppOverride(
                 false, false, false, AppOrientationPolicy.Request.LANDSCAPE));
-        assertFalse(AppOrientationPolicy.shouldApplyAppLandscapeOverride(
+        assertFalse(AppOrientationPolicy.shouldApplyAppOverride(
                 true, true, false, AppOrientationPolicy.Request.LANDSCAPE));
-        assertFalse(AppOrientationPolicy.shouldApplyAppLandscapeOverride(
+        assertFalse(AppOrientationPolicy.shouldApplyAppOverride(
                 true, false, true, AppOrientationPolicy.Request.LANDSCAPE));
     }
 
     @Test
     public void resolvesTargetLandscapeRotationForNaturalPortraitPhone() {
         assertEquals(RotationHysteresisPolicy.ROTATION_90,
-                AppOrientationPolicy.targetLandscapeRotation(
+                AppOrientationPolicy.targetOverrideRotation(
                         false, AppOrientationPolicy.Request.LANDSCAPE, RotationHysteresisPolicy.ROTATION_0));
         assertEquals(RotationHysteresisPolicy.ROTATION_270,
-                AppOrientationPolicy.targetLandscapeRotation(
+                AppOrientationPolicy.targetOverrideRotation(
                         false, AppOrientationPolicy.Request.REVERSE_LANDSCAPE, RotationHysteresisPolicy.ROTATION_0));
         // SENSOR_LANDSCAPE preserves ROTATION_270 when already rotated clockwise.
         assertEquals(RotationHysteresisPolicy.ROTATION_270,
-                AppOrientationPolicy.targetLandscapeRotation(
+                AppOrientationPolicy.targetOverrideRotation(
                         false, AppOrientationPolicy.Request.SENSOR_LANDSCAPE, RotationHysteresisPolicy.ROTATION_270));
         assertEquals(RotationHysteresisPolicy.ROTATION_90,
-                AppOrientationPolicy.targetLandscapeRotation(
+                AppOrientationPolicy.targetOverrideRotation(
                         false, AppOrientationPolicy.Request.SENSOR_LANDSCAPE, RotationHysteresisPolicy.ROTATION_0));
     }
 
@@ -143,6 +187,19 @@ public class AppOrientationPolicyTest {
         // No override allows all targets.
         assertTrue(AppOrientationPolicy.allowsSensorTarget(
                 false, AppOrientationPolicy.Request.NONE, RotationHysteresisPolicy.ROTATION_0));
+    }
+
+    @Test
+    public void leavingMiniProgramKeepsUprightHoldInsteadOfReplayingOldLandscape() {
+        int portrait = RotationHysteresisPolicy.ROTATION_0;
+        for (int side : new int[]{RotationHysteresisPolicy.ROTATION_90, RotationHysteresisPolicy.ROTATION_270}) {
+            assertEquals(portrait, AppOrientationPolicy.rotationAfterOverrideCleared(
+                    false, AppOrientationPolicy.Request.NONE, side, portrait, portrait));
+            assertEquals(side, AppOrientationPolicy.rotationAfterOverrideCleared(
+                    false, AppOrientationPolicy.Request.NONE, side, portrait, -1));
+            assertEquals(side, AppOrientationPolicy.rotationAfterOverrideCleared(
+                    false, AppOrientationPolicy.Request.NONE, side, portrait, side));
+        }
     }
 
     @Test

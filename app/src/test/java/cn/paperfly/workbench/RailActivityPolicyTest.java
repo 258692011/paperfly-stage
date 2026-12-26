@@ -1,11 +1,34 @@
 package cn.paperfly.workbench;
 
 import org.junit.Test;
+import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.Arrays;
 import java.util.List;
 import static org.junit.Assert.*;
 
 public class RailActivityPolicyTest {
+    @Test public void desktopResumesMinimizedWindowsAndPreservesStagePreferences(){
+        RailActivityPolicy p=new RailActivityPolicy();
+        p.setKeepActive(true);
+        p.setCardOverride("a",RailActivityPolicy.CardOverride.PAUSE);
+        var windows=cards(card("a",false,true,10),card("b",false,true,20));
+        var pause=p.sync(windows,true);
+        assertArrayEquals(new int[]{10},pause.displays());
+        p.setWorkspaceMode(WorkspaceMode.PC_DESKTOP);
+        assertFalse(p.finish(pause,true).current());
+        var wake=p.sync(windows,false);
+        assertTrue(wake.active());
+        complete(p,wake);
+        p.setKeepActive(false);
+        assertNull(p.sync(windows,true));
+        p.setWorkspaceMode(WorkspaceMode.STAGE);
+        p.finishDefinitionSwitch(false);
+        assertEquals(RailActivityPolicy.CardOverride.PAUSE,p.cardOverride("a"));
+        assertFalse(p.sync(windows,true).active());
+        p.finishDefinitionSwitch(true);
+        assertEquals(RailActivityPolicy.CardOverride.DEFAULT,p.cardOverride("a"));
+    }
+
     @Test public void rolledBackPauseMustSleepButAlreadyPausedOrFailedWakeMustNot(){
         RailActivityPolicy policy=new RailActivityPolicy();
         RailActivityPolicy.Card side=card("side",false,true,20);
@@ -93,6 +116,20 @@ public class RailActivityPolicyTest {
         assertFalse(gate.canReveal(wake,199L,true));
         assertTrue(gate.canReveal(wake,200L,true));
         assertFalse(gate.canReveal(wake,201L,false));
+    }
+
+    @Test public void splitResizeRejectsWakeFramesAndStaleTimeoutUntilItsOwnFrameOrTimeout(){
+        var gate=new RailActivityPolicy.PreviewGate();
+        int wake=gate.await(100L);
+        assertTrue(gate.canReveal(wake,110L,true));
+        int resize=gate.await(300L);
+        assertFalse(gate.expire(wake));
+        assertFalse(gate.canReveal(wake,310L,true));
+        assertFalse(gate.canReveal(resize,299L,true));
+        assertTrue(gate.canReveal(resize,300L,true));
+        assertTrue(gate.expire(resize));
+        assertTrue(gate.canReveal(resize,110L,true));
+        assertFalse(gate.canReveal(resize,300L,false));
     }
 
     @Test public void previewTimeoutHandlesZeroDifferentClocksAndStaticFrames(){
@@ -525,7 +562,7 @@ public class RailActivityPolicyTest {
         assertFalse(policy.isPaused(20));
     }
 
-    @Test public void forgetCardAndClearOverridesRemoveStaleCardPolicies(){
+    @Test public void forgetCardAndSuccessfulSwitchRemoveStaleCardPolicies(){
         RailActivityPolicy policy=new RailActivityPolicy();
         policy.setKeepActive(false);
         policy.toggleCardActive("c1");
@@ -537,9 +574,68 @@ public class RailActivityPolicyTest {
         assertEquals(RailActivityPolicy.CardOverride.DEFAULT,policy.cardOverride("c1"));
         assertTrue(policy.hasCardPinnedActive("c2"));
 
-        policy.clearCardOverrides();
+        policy.finishDefinitionSwitch(true);
         assertEquals(RailActivityPolicy.CardOverride.DEFAULT,policy.cardOverride("c2"));
         assertFalse(policy.hasCardPinnedActive("c2"));
+    }
+
+    @Test public void ribbonPausesOffscreenAndResumesOnRevealOrModeSwitch(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        policy.setInteractive(WorkspaceModeSpec.of(WorkspaceMode.WORKBENCH_WINDOWS).requiresAllDisplaysActive());
+        List<RailActivityPolicy.Card> off=cards(card("A",false,true,10),card("B",true,true,20));
+        assertNull(policy.sync(off,false));
+        RailActivityPolicy.Request pause=policy.sync(off,true);
+        assertFalse(pause.active());
+        assertArrayEquals(new int[]{10},pause.displays());
+        complete(policy,pause);
+        RailActivityPolicy.Request resume=policy.sync(cards(card("A",true,true,10),card("B",true,true,20)),true);
+        assertTrue(resume.active());
+        complete(policy,resume);
+        complete(policy,policy.sync(off,true));
+        policy.setInteractive(WorkspaceModeSpec.of(WorkspaceMode.OPEN_CANVAS).requiresAllDisplaysActive());
+        assertTrue(policy.sync(off,false).active());
+        assertTrue(WorkspaceModeSpec.of(WorkspaceMode.PARALLEL).requiresAllDisplaysActive());
+        assertFalse(WorkspaceModeSpec.of(WorkspaceMode.ONE_STEP).requiresAllDisplaysActive());
+        assertFalse(WorkspaceModeSpec.of(WorkspaceMode.STAGE).requiresAllDisplaysActive());
+    }
+
+    @Test public void viewportSuspensionOverridesRailPreferencesOnlyWhileBoardIsOpen(){
+        RailActivityPolicy p=new RailActivityPolicy();
+        p.setKeepActive(true);
+        p.setCardOverride("a",RailActivityPolicy.CardOverride.KEEP_ACTIVE);
+        p.setViewportOnly(true);
+        assertFalse(p.effectiveKeepActive());
+        RailActivityPolicy.Request pause=p.sync(java.util.Collections.singletonList(
+                new RailActivityPolicy.Card("a",false,true,10)),true);
+        assertFalse(pause.active());
+        p.complete(pause,true);
+        RailActivityPolicy.Request wake=p.sync(java.util.Collections.singletonList(
+                new RailActivityPolicy.Card("a",true,true,10)),false);
+        assertTrue(wake.active());
+        p.complete(wake,true);
+        p.setSupported(false);
+        assertTrue(p.isCardKeptActive("a"));
+        p.setSupported(true);
+        p.setViewportOnly(false);
+        assertTrue(p.keepActive());
+        assertTrue(p.isCardKeptActive("a"));
+    }
+
+    @Test public void offscreenCopyCannotPauseAfterReselectionOrDisplayReplacement(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        var hidden=card("pane",false,true,31);
+        var pause=policy.sync(cards(hidden),true);
+        assertTrue(policy.pendingPause(pause,31));
+        assertFalse(policy.pendingPause(pause,32));
+        var selected=policy.resume(card("pane",true,true,31));
+        assertFalse(policy.pendingPause(pause,31));
+        policy.cancelUndispatchedPause(pause);
+        complete(policy,selected);
+        assertNull(policy.sync(cards(hidden),false));
+        var next=policy.sync(cards(hidden),true);
+        assertTrue(policy.pendingPause(next,31));
+        policy.forget(31);
+        assertFalse(policy.pendingPause(next,31));
     }
 
     @Test public void wakeGateClearsImmediatelyOnVerifiedPostWakeFrame(){

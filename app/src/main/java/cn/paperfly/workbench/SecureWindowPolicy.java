@@ -7,6 +7,12 @@ import java.util.Objects;
  * windows rendered black on non-secure workbench virtual displays.
  */
 final class SecureWindowPolicy {
+    enum DisplaySecurityState {
+        VERIFIED_CLEAR,
+        PROTECTED,
+        UNAVAILABLE
+    }
+
     static final int FLAG_SECURE = 0x00002000;
 
     static final int KIND_NONE = 0;
@@ -70,6 +76,123 @@ final class SecureWindowPolicy {
                 || type == TYPE_TOAST
                 || type == TYPE_SYSTEM_DIALOG
                 || type == TYPE_APPLICATION_OVERLAY;
+    }
+
+    /**
+     * Parses {@code dumpsys window windows} output for a specific owned virtual display.
+     * Strictly fails closed ({@link DisplaySecurityState#UNAVAILABLE}) when the dump is truncated,
+     * any visible matching window lacks complete attributes/visibility fields, or no visible window
+     * on {@code displayId} can be verified.
+     */
+    static DisplaySecurityState inspectWindowDumpForDisplay(String dump, int displayId) {
+        return inspectWindowDumpForDisplay(dump, displayId, false);
+    }
+
+    static DisplaySecurityState inspectWindowDumpForDisplay(String dump, int displayId, boolean truncated) {
+        if (displayId <= 0 || dump == null || dump.isEmpty()) return DisplaySecurityState.UNAVAILABLE;
+        boolean effectiveTruncated = truncated || dump.contains("已截断]");
+        String displayToken = "mDisplayId=" + displayId;
+        String[] blocks = dump.split("(?m)^\\s*Window #\\d+ ");
+        int verifiedVisible = 0;
+        boolean unparseableVisible = false;
+        for (int i = 1; i < blocks.length; i++) {
+            String block = blocks[i];
+            int idx = block.indexOf(displayToken);
+            if (idx < 0) continue;
+            int afterIdx = idx + displayToken.length();
+            if (afterIdx < block.length() && Character.isDigit(block.charAt(afterIdx))) continue;
+            if (block.contains("mHasSurface=false") || block.contains("isVisible=false")
+                    || block.contains("mViewVisibility=0x8") || block.contains("mViewVisibility=0x4")) {
+                continue;
+            }
+            boolean explicitlyVisible = block.contains("mHasSurface=true")
+                    || block.contains("isVisible=true")
+                    || block.contains("mViewVisibility=0x0");
+            if (!explicitlyVisible) {
+                unparseableVisible = true;
+                continue;
+            }
+            String attrs = extractCompleteAttrsBlock(block);
+            if (attrs == null) {
+                if (block.contains("FLAG_SECURE") || block.contains("isSecure=true")) {
+                    return DisplaySecurityState.PROTECTED;
+                }
+                unparseableVisible = true;
+                continue;
+            }
+            if (block.contains("isSecure=true") || attrsContainsSecure(attrs)) {
+                return DisplaySecurityState.PROTECTED;
+            }
+            verifiedVisible++;
+        }
+        if (effectiveTruncated || unparseableVisible) return DisplaySecurityState.UNAVAILABLE;
+        return verifiedVisible > 0 ? DisplaySecurityState.VERIFIED_CLEAR : DisplaySecurityState.UNAVAILABLE;
+    }
+
+    /** Extracts the full multi-line {@code mAttrs={...}} block, or null if missing or unclosed. */
+    private static String extractCompleteAttrsBlock(String block) {
+        int start = block.indexOf("mAttrs={");
+        if (start < 0) return null;
+        int depth = 0;
+        for (int i = start + "mAttrs=".length(); i < block.length(); i++) {
+            char c = block.charAt(i);
+            if (c == '{') depth++;
+            else if (c == '}') {
+                depth--;
+                if (depth == 0) return block.substring(start, i + 1);
+            }
+        }
+        return null;
+    }
+
+    private static boolean attrsContainsSecure(String attrs) {
+        if (attrs.contains("FLAG_SECURE")) return true;
+        // Scan all hex flag fields (fl=#... or fl=0x...) across every line inside mAttrs={...}.
+        int pos = 0;
+        while (pos < attrs.length()) {
+            int hashIdx = attrs.indexOf("fl=#", pos);
+            int hexIdx = attrs.indexOf("fl=0x", pos);
+            int flIdx;
+            int prefixLen;
+            if (hashIdx >= 0 && (hexIdx < 0 || hashIdx < hexIdx)) {
+                flIdx = hashIdx;
+                prefixLen = 4;
+            } else if (hexIdx >= 0) {
+                flIdx = hexIdx;
+                prefixLen = 5;
+            } else {
+                break;
+            }
+            int start = flIdx + prefixLen;
+            int end = start;
+            while (end < attrs.length() && isHexDigit(attrs.charAt(end))) end++;
+            if (end > start) {
+                try {
+                    long flags = Long.parseLong(attrs.substring(start, end), 16);
+                    if ((flags & FLAG_SECURE) != 0) return true;
+                } catch (NumberFormatException ignored) {}
+            }
+            pos = end;
+        }
+        // Check standalone symbolic SECURE token (e.g. "fl=LAYOUT_IN_SCREEN\n  SECURE") without matching substrings.
+        int len = attrs.length();
+        int idx = 0;
+        while ((idx = attrs.indexOf("SECURE", idx)) >= 0) {
+            boolean leftBoundary = idx == 0 || !isTokenChar(attrs.charAt(idx - 1));
+            int rightPos = idx + 6;
+            boolean rightBoundary = rightPos == len || !isTokenChar(attrs.charAt(rightPos));
+            if (leftBoundary && rightBoundary) return true;
+            idx += 6;
+        }
+        return false;
+    }
+
+    private static boolean isTokenChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_';
+    }
+
+    private static boolean isHexDigit(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
     }
 
     /**

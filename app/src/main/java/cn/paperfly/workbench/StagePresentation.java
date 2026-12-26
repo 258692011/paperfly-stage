@@ -1,6 +1,8 @@
 package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.model.ParallelLayoutPreferences;
+import cn.paperfly.workbench.model.WorkspaceMode;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -9,11 +11,13 @@ import java.util.Map;
 /** Transient presentation only. Never changes card ownership, focus, order or saved configuration. */
 final class StagePresentation {
     private boolean workspaceFullscreen;
+    private boolean stageEnlarged;
     private boolean primaryCanvasRequested;
-    private boolean parallelMode;
+    private WorkspaceMode workspaceMode=WorkspaceMode.DEFAULT;
     private boolean parallelControlsVisible;
     private boolean parallelMenusPinned = cn.paperfly.workbench.model.MenuPreferences.DEFAULT.parallelMenusPinned;
     enum WindowMenus { HIDDEN, PINNED, WITH_DOCK }
+    enum DockShortcutOutcome { TOGGLE_FLOATING_CONTROLS, EXIT_STAGE_ENLARGE, TOGGLE_PERSISTED_DOCK }
     private boolean parallelEdgeHidden;
     private int parallelPairAxis=ParallelLayout.PAIR_AUTO;
     private final ParallelLayout.Preset[] parallelPresets=new ParallelLayout.Preset[5];
@@ -30,6 +34,14 @@ final class StagePresentation {
     }
 
     boolean workspaceFullscreen() { return workspaceFullscreen; }
+    boolean stageEnlarged() { return workspaceMode == WorkspaceMode.STAGE && stageEnlarged; }
+    boolean setStageEnlarged(boolean value) {
+        boolean resolved = workspaceMode == WorkspaceMode.STAGE && value;
+        if (stageEnlarged == resolved) return false;
+        stageEnlarged = resolved;
+        clearPrimaryCanvasRequest();
+        return true;
+    }
     static boolean parkBackgroundSurfaces(String manufacturer,String device,int sdk) {
         // ZUXOS can freeze the host while its virtual displays still write to its buffers.
         return LiveCanvasPolicy.lenovoY700Gen4OnApi36(manufacturer,device,sdk);
@@ -56,24 +68,57 @@ final class StagePresentation {
         return interactive&&shouldPrepareBackgroundHandoff(
                 ending,started,changingConfigurations,externalPicker,alreadyPrepared,parkSurfaces);
     }
-    boolean immersive() { return workspaceFullscreen; }
-    boolean showsDock() { return !workspaceFullscreen; }
-    boolean parallelMode() { return parallelMode; }
-    boolean parallelControlsVisible() { return parallelMode&&parallelControlsVisible; }
+    boolean immersive() { return workspaceFullscreen || workspaceMode == WorkspaceMode.PC_DESKTOP; }
+    boolean dockSupportedByMode() { return workspaceMode != WorkspaceMode.ONE_STEP; }
+    boolean showsDock() { return !workspaceFullscreen && !stageEnlarged() && dockSupportedByMode(); }
+    DockShortcutOutcome dockShortcutOutcome() {
+        if (usesFloatingControls()) return DockShortcutOutcome.TOGGLE_FLOATING_CONTROLS;
+        if (stageEnlarged()) return DockShortcutOutcome.EXIT_STAGE_ENLARGE;
+        return DockShortcutOutcome.TOGGLE_PERSISTED_DOCK;
+    }
+    WorkspaceMode workspaceMode() { return workspaceMode; }
+    WorkspaceModeSpec modeSpec() { return WorkspaceModeSpec.of(workspaceMode); }
+    boolean parallelMode() { return workspaceMode==WorkspaceMode.PARALLEL; }
+    boolean openCanvasMode() { return workspaceMode==WorkspaceMode.OPEN_CANVAS; }
+    boolean oneStepMode() { return workspaceMode==WorkspaceMode.ONE_STEP; }
+    boolean usesFloatingControls() { return modeSpec().usesFloatingControls; }
+    boolean floatingControlsVisible() { return usesFloatingControls()&&parallelControlsVisible; }
+    boolean setFloatingControlsVisible(boolean visible) {
+        if (!usesFloatingControls()||parallelControlsVisible==visible) return false;
+        parallelControlsVisible=visible;
+        return true;
+    }
+    boolean parallelControlsVisible() { return floatingControlsVisible(); }
     boolean parallelMenusPinned() { return parallelMenusPinned; }
     void setParallelMenusPinned(boolean pinned) { parallelMenusPinned = pinned; }
     WindowMenus windowMenus() {
-        if (!parallelMode) return WindowMenus.HIDDEN;
+        if (!parallelMode()) return WindowMenus.HIDDEN;
         if (parallelControlsVisible) return WindowMenus.WITH_DOCK;
         return parallelMenusPinned ? WindowMenus.PINNED : WindowMenus.HIDDEN;
     }
     boolean setParallelControlsVisible(boolean visible) {
-        if (!parallelMode||parallelControlsVisible==visible) return false;
+        if (!usesFloatingControls()||parallelControlsVisible==visible) return false;
         parallelControlsVisible=visible;
         return true;
     }
     boolean parallelEdgeHidden() { return parallelEdgeHidden; }
     void toggleParallelEdge() { parallelEdgeHidden=!parallelEdgeHidden; }
+    // An adaptive scene uses logical axes and never overwrites a saved template.
+    private final float[] sceneFractions = {.5f, .5f, .5f, 2f/3f, 2f/3f};
+    float sceneFraction(ParallelLayout.Axis axis) { return sceneFractions[axis.ordinal()]; }
+    boolean setSceneFraction(ParallelLayout.Axis axis, float value) {
+        float fraction = ParallelLayout.clampFraction(value);
+        if (sceneFraction(axis) == fraction) return false;
+        sceneFractions[axis.ordinal()] = fraction;
+        return true;
+    }
+    // The same logical split must follow its role when the adaptive three-tile grid rotates.
+    static ParallelLayout.Axis sceneAxis(ParallelLayout.Axis axis, boolean portrait, int sceneSlots) {
+        if (!portrait || sceneSlots != 3) return axis;
+        if (axis == ParallelLayout.Axis.ROWS) return ParallelLayout.Axis.COLUMNS;
+        if (axis == ParallelLayout.Axis.COLUMNS) return ParallelLayout.Axis.TRAILING_ROWS;
+        return axis;
+    }
     float parallelFraction(ParallelLayout.Preset preset, ParallelLayout.Axis axis) {
         if (preset == null) return ParallelLayout.defaultFraction(null, axis);
         return parallelFractions[preset.ordinal()][axis.ordinal()];
@@ -88,14 +133,21 @@ final class StagePresentation {
         System.arraycopy(parallelFractions[preset.ordinal()], 0, out, 0, out.length);
     }
     int parallelPairAxis() { return parallelPairAxis; }
-    boolean setParallelPairAxis(int axis) {
-        if (axis<ParallelLayout.PAIR_AUTO||axis>ParallelLayout.PAIR_STACKED||parallelPairAxis==axis) return false;
-        parallelPairAxis=axis;
-        return true;
-    }
     ParallelLayout.Preset parallelPreset(int tileCount) {
         return tileCount>=2&&tileCount<=4?parallelPresets[tileCount]:null;
     }
+    boolean useDefaultGrid(int count, boolean portrait, boolean enlarged, boolean adaptive) {
+        if (enlarged || adaptive || count >= ParallelSession.MAX_VISIBLE || parallelPreset(count) != null) return false;
+        if (count < 2) return true;
+        // Older versions also saved divider adjustments without an explicit preset.
+        ParallelLayout.Preset preset = ParallelLayout.defaultPreset(count, portrait, parallelPairAxis);
+        for (ParallelLayout.Axis axis : PARALLEL_AXES) {
+            if (parallelFraction(preset, axis) != ParallelLayout.defaultFraction(preset, axis)) return false;
+        }
+        return true;
+    }
+    private static final ParallelLayout.Axis[] PARALLEL_AXES = ParallelLayout.Axis.values();
+
     boolean setParallelPreset(int tileCount, ParallelLayout.Preset preset) {
         if (tileCount<2||tileCount>4) return false;
         if (preset!=null&&preset.tileCount!=tileCount) return false;
@@ -154,11 +206,17 @@ final class StagePresentation {
             row[axis.ordinal()]=ParallelLayout.defaultFraction(preset, axis);
         }
     }
-    boolean setParallelMode(boolean enabled) {
-        if(parallelMode==enabled)return false;
-        parallelMode=enabled;
+    boolean setWorkspaceMode(WorkspaceMode mode) {
+        WorkspaceMode resolved=WorkspaceModeSpec.resolveAvailable(mode);
+        if(workspaceMode==resolved)return false;
+        workspaceMode=resolved;
         parallelControlsVisible=false;
+        stageEnlarged=false;
+        clearPrimaryCanvasRequest();
         return true;
+    }
+    boolean setParallelMode(boolean enabled) {
+        return setWorkspaceMode(WorkspaceMode.fromParallelFlag(enabled));
     }
     boolean setParallelFraction(ParallelLayout.Preset preset, ParallelLayout.Axis axis, float value) {
         if (preset == null) return false;
@@ -273,18 +331,34 @@ final class StagePresentation {
     static float previewAlpha(float gestureAlpha,boolean visible,boolean iconCard,boolean activityPaused) { return visible&&!iconCard?gestureAlpha:0; }
     static boolean describesRailPause(boolean visible,boolean side,boolean iconCard,boolean activityPaused) { return visible&&side&&!iconCard&&activityPaused; }
     static int cardCornerRadiusDp(boolean parallelMode, boolean immersive, boolean primaryCard, boolean localImeVisible) {
-        if (immersive && primaryCard) return 0;
+        return cardCornerRadiusDp(WorkspaceMode.fromParallelFlag(parallelMode), immersive, primaryCard, localImeVisible);
+    }
+    static int cardCornerRadiusDp(WorkspaceMode mode, boolean immersive, boolean primaryCard, boolean localImeVisible) {
+        return cardCornerRadiusDp(mode, immersive, primaryCard, localImeVisible, false);
+    }
+    static int cardCornerRadiusDp(WorkspaceMode mode, boolean immersive, boolean primaryCard,
+                                  boolean localImeVisible, boolean stageEnlarged) {
+        WorkspaceMode resolved = mode == null ? WorkspaceMode.DEFAULT : mode;
+        if (resolved == WorkspaceMode.STAGE && (immersive || stageEnlarged) && primaryCard) return 0;
+        if (resolved == WorkspaceMode.ONE_STEP) return 0;
         // Local virtual displays have no navigation-bar bottom inset; a large 18dp corner shaves
         // the bottom-left and bottom-right keys of docked keyboards.
-        if (localImeVisible && (primaryCard || parallelMode)) return 4;
-        if (parallelMode) return 10;
-        return primaryCard ? 18 : 14;
+        if (localImeVisible && (primaryCard || resolved != WorkspaceMode.STAGE)) return 4;
+        switch (resolved) {
+            case PC_DESKTOP: return DesktopSession.CORNER_DP;
+            case PARALLEL: return 10;
+            case WORKBENCH_WINDOWS: return Math.round(HyperRibbonSession.CORNER_RADIUS_DP);
+            case OPEN_CANVAS: return 16;
+            case SPATIAL_CANVAS: return 12;
+            case STAGE:
+            default: return primaryCard ? 18 : 14;
+        }
     }
     void deferPrimaryCanvas(boolean wasPrimary) {
         deferPrimaryCanvas(wasPrimary, false);
     }
     void deferPrimaryCanvas(boolean wasPrimary, boolean hasStaleCanvas) {
-        if((workspaceFullscreen||hasStaleCanvas)&&!wasPrimary)primaryCanvasRequested=true;
+        if((workspaceFullscreen||stageEnlarged()||hasStaleCanvas)&&!wasPrimary)primaryCanvasRequested=true;
     }
     boolean takePrimaryCanvasRequest() {
         boolean requested=primaryCanvasRequested;
