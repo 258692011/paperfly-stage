@@ -18,6 +18,17 @@ public class TransferDragPoseTest {
         assertEquals(1, pose.imageWidth);
     }
 
+    @Test public void headerKeepsIconsVisibleAndUsesTheRealShelfKey() {
+        pose.topInset = 104;
+        pose.dockCenterX = 180;
+        pose.place(1024, 600, 1, 270, 21, 220, 160, 160, 40, true, 0);
+        assertTrue(pose.cardY - 80 >= 104);
+        assertTrue(pose.labelFits && pose.labelY - 20 >= 104);
+        pose.placeCard(1024, 600, 1, 180, 21, 220, 160, true, 1);
+        assertEquals(180, pose.cardX, .01f);
+        assertEquals(104, pose.cardY - 80 * .62f, .01f);
+    }
+
     @Test public void wideSceneFlipsLabelAtRightEdge() {
         pose.place(1024, 600, 1, 0, 0, 220, 160, 160, 40, true, 0);
         assertEquals(126, pose.cardX, .01f);

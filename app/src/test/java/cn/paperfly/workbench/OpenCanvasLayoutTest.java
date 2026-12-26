@@ -406,9 +406,8 @@ public final class OpenCanvasLayoutTest {
         assertEquals(OpenCanvasLayout.PeekEdge.TOP, f2.peekEdge(0));
         assertEquals(OpenCanvasLayout.PeekEdge.TOP, f2.peekEdge(1));
 
-        // Compact phone never degrades to 3 equal rows even if shrinkAll() is invoked,
-        // and dragging SEAM_EXPANDED translates windows at exact 1:1 width & height without squishing!
-        session.shrinkAll();
+        // Dragging the default panoramic seam translates panes without squishing.
+        session.focusSlot(0);
         OpenCanvasLayout guarded = session.layout(pw, ph, pd);
         assertTrue(guarded.isTrioPanoramic());
         assertTrue(session.isPanoramicTrio());
@@ -452,19 +451,18 @@ public final class OpenCanvasLayoutTest {
         assertEquals("b", session.cardAtSlot(2));
     }
 
-    @Test public void foldingTabletThreeColumnToCompactPhoneUnifiesSessionAndPreservesEmptySlots() {
+    @Test public void foldingPreservesManualGridAndDefaultPanoramaKeepsEmptySlots() {
         OpenCanvasSession session = new OpenCanvasSession();
         session.sync(java.util.Arrays.asList("a", "b", "c"));
         assertTrue(session.shrinkAll());
         assertFalse(session.isPanoramicTrio());
-        assertEquals("三列并排", session.layoutSummary());
+        assertEquals("三窗等分", session.layoutSummary());
 
-        // Fold to compact portrait phone: session immediately unifies to 3-slot panoramic pose.
+        assertFalse(session.layout(W, H, D).isTrioPanoramic());
+        assertFalse(session.layout(1080, 2400, 2.625f).isTrioPanoramic());
+        assertEquals(0, session.expandedCount());
+        assertTrue(session.enterPanoramicTrio());
         OpenCanvasLayout phoneLayout = session.layout(1080, 2400, 2.625f);
-        assertTrue(phoneLayout.isTrioPanoramic());
-        assertTrue(session.isPanoramicTrio());
-        assertEquals(3, session.expandedCount());
-        assertEquals("三大窗全景", session.layoutSummary());
         StageLayout.Bounds canvasA = phoneLayout.canvasPane(0);
         StageLayout.Bounds canvasC = phoneLayout.canvasPane(2);
 
@@ -494,9 +492,71 @@ public final class OpenCanvasLayoutTest {
         assertTrue(session.shrinkAll());
         assertTrue(session.setOverview(true));
         OpenCanvasLayout foldedOverview = session.layout(1080, 2400, 2.625f);
-        assertTrue(session.isPanoramicTrio());
+        assertFalse(session.isPanoramicTrio());
         assertTrue(session.isOverview());
         assertTrue(foldedOverview.isOverview());
+    }
+
+    @Test public void phoneGridsFitThreeInteractivePanesAndRestoreAfterZoomAndRotation() {
+        for (int preset = 0; preset < 3; preset++) {
+            for (int slot = 0; slot < 3; slot++) {
+                OpenCanvasSession s = new OpenCanvasSession();
+                s.sync(java.util.Arrays.asList("a", "b", "c"));
+                s.focusSlot(2);
+                assertTrue(s.applyExpandedCount(preset));
+                boolean[] flags = s.expandedSnapshot();
+                for (int w : new int[]{720, 1500}) {
+                    int h = 2220 - w;
+                    OpenCanvasLayout grid = s.layout(w, h, 2f);
+                    assertTrue(s.isPhoneGrid(grid.isCompactPhone()));
+                    assertFalse(grid.isTrioPanoramic());
+                    for (int i = 0; i < 3; i++) {
+                        StageLayout.Bounds r = grid.screenBounds(i);
+                        assertFalse(grid.isPeeking(i));
+                        assertFalse(grid.isThumbnail(i));
+                        assertTrue(r.left >= 0 && r.top >= 0 && r.right <= w && r.bottom <= h);
+                        assertEquals(r.width(), grid.canvasPane(i).width(), .01f);
+                        assertEquals(r.height(), grid.canvasPane(i).height(), .01f);
+                        for (int j = 0; j < i; j++) {
+                            StageLayout.Bounds other = grid.screenBounds(j);
+                            assertTrue(r.left > other.right || r.right < other.left
+                                    || r.top > other.bottom || r.bottom < other.top);
+                        }
+                    }
+                    assertEquals(preset == 0 ? 2 : 0, grid.dividerCount());
+                    // Phone grids never own the tablet's collapsing left-stack grips.
+                    float[] edges = new float[3];
+                    assertFalse(grid.trackLeftStack(edges, edges, edges, edges, new OpenCanvasLayout.StackGrips()));
+                    assertEquals(preset == 1 || (preset == 0 && w < h) ? w
+                            : preset == 0 ? (w - 32f) / 3f : (w - 16f) / 2f, grid.screenBounds(2).width(), .01f);
+                    s.setOverview(true);
+                    assertTrue(s.layout(w, h, 2f).isOverview());
+                    s.setOverview(false);
+                    assertTrue(s.zoomPhoneGrid(s.cardAtSlot(slot), "member-c"));
+                    assertEquals(slot, s.focusedSlot());
+                    assertTrue(s.layout(h, w, 2f).isTrioPanoramic());
+                    s.focusSlot((slot + 1) % 3);
+                    assertTrue(s.restoresExpansion(s.focusedCardId()));
+                    assertTrue(s.restoreExpansion());
+                    assertEquals("c", s.focusedCardId());
+                    org.junit.Assert.assertArrayEquals(flags, s.expandedSnapshot());
+                }
+            }
+        }
+    }
+
+    @Test public void phoneZoomDoesNotReplayAnObsoleteGrid() {
+        OpenCanvasSession s = new OpenCanvasSession();
+        s.sync(java.util.Arrays.asList("a", "b", "c"));
+        s.shrinkAll();
+        assertTrue(s.zoomPhoneGrid("a", null));
+        s.applyExpandedCount(2);
+        assertFalse(s.restoreExpansion());
+        assertTrue(s.zoomPhoneGrid("c", null));
+        s.sync(java.util.Arrays.asList("a", "c"));
+        assertFalse(s.restoreExpansion());
+        assertNull(s.cardAtSlot(1));
+        assertEquals("c", s.cardAtSlot(2));
     }
 
     @Test public void compactPhoneLandscapeUsesOneToOnePanoramicTrioAndLocksPairAxis() {

@@ -15,6 +15,8 @@ final class PickerSearchInput implements TextWatcher {
     private final Runnable focusPhone;
     private boolean awaitingHost;
 
+    // The host uses a framework theme. AppCompat is an indirect OCR dependency, not the UI toolkit.
+    @android.annotation.SuppressLint("AppCompatCustomView")
     PickerSearchInput(Context context, EditText target, Runnable showTouchpad, Runnable focusHost) {
         monitor = target;
         phone = new EditText(context) {

@@ -22,6 +22,7 @@ final class ParallelLayoutPicker {
                      Consumer<Dialog> show, Consumer<ParallelLayout.Preset> onSelect) {
         List<ParallelLayout.Preset> presets = ParallelLayout.Preset.forCount(tileCount);
         if (presets.isEmpty()) return;
+        if (tileCount < 4) presets.add(0, ParallelLayout.Preset.FOUR_GRID);
         int columns = presets.size() <= 2 ? 2 : 3;
         int dialogWidth = columns == 2 ? 320 : 420;
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "多窗布局",

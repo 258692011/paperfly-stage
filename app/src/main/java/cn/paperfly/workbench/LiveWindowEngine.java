@@ -1174,13 +1174,20 @@ final class LiveWindowEngine {
         } catch (Exception e) { Log.e("WorkbenchLive", "Touch failed", e); }
         return false;
     }
-    // Only the opt-in path runs this code. The original app remains the keyboard and Back target.
-    synchronized void linkedTouch(int id, int peer, int slop, MotionEvent event) {
-        linkedTouch(id, peer, slop, event, null);
+    boolean canCheckKeyboardVisibility() {
+        return LiveActivityLayout.readImeVisibility(windowManagerCached(), 0) != null;
     }
 
-    synchronized void linkedTouch(int id, int peer, int slop, MotionEvent event, LiveFocusPolicy.ImeHandoff handoff) {
+    // Only the opt-in path runs this code. The original app remains the keyboard and Back target.
+    synchronized boolean linkedTouch(int id, int peer, int slop, boolean scroll, boolean tapCandidate,
+                                  MotionEvent event, LiveFocusPolicy.ImeHandoff handoff) {
         if (scrollMirror == null) scrollMirror = new LiveScrollMirror(new LiveScrollMirror.Output() {
+            private final java.util.function.IntFunction<Boolean> keyboardVisible =
+                    display -> LiveActivityLayout.readImeVisibility(windowManagerCached(), display);
+
+            public boolean keyboardsHidden(int source, int peer) {
+                return SyncScrollPolicy.keyboardsHidden(source, peer, keyboardVisible);
+            }
             public boolean send(int display, MotionEvent mirror) throws Exception {
                 int action = mirror.getActionMasked();
                 if (action == MotionEvent.ACTION_DOWN ? touchTracker.hasActivePointers(display)
@@ -1206,27 +1213,45 @@ final class LiveWindowEngine {
             // A source injection failure can occur after the peer accepted DOWN.
             // End that stream and repair only a still-owned focus handoff.
             scrollMirror.finish(false);
-            return;
+            return false;
         }
         if (down) {
             if (!touchTracker.hasActivePointers(peer)) {
                 scrollMirror.begin(id, peer, event, from.width, from.height, to.width, to.height,
-                        slop, from.density, to.density);
+                        slop, from.density, to.density, scroll, tapCandidate);
             }
         } else if (scrollMirror.matches(id, peer)) {
             try {
-                scrollMirror.accept(event);
+                scrollMirror.accept(event, tapCandidate);
             } catch (Exception error) {
                 scrollMirror.finish(false);
                 Log.w("WorkbenchLive", "Linked scroll interrupted", error);
             }
         }
+        return scrollMirror.pendingTap();
+    }
+
+    synchronized boolean commitLinkedTap(int source, int peer) {
+        if (scrollMirror == null || !scrollMirror.matches(source, peer) || !scrollMirror.pendingTap()) return false;
+        if (focusedDisplay != source || !canPresentInput(source) || !canPresentInput(peer)
+                || !windows.get(source).active || !windows.get(peer).active
+                || windows.get(source).user != windows.get(peer).user) {
+            scrollMirror.cancel();
+            return false;
+        }
+        try {
+            return scrollMirror.commitTap(SystemClock.uptimeMillis());
+        } catch (Exception error) {
+            scrollMirror.finish(false);
+            Log.w("WorkbenchLive", "Linked tap interrupted", error);
+            return false;
+        }
     }
 
     // Android may implicitly focus the peer on its DOWN even though we never requested it.
-    // Only repair that particular handoff, once per drag. Don't reclaim focus from a dialog,
+    // Only repair that particular handoff, once per gesture. Don't reclaim focus from a dialog,
     // another app or a new selection, or start recovery of a task which has just exited.
-    private void restoreScrollFocus(int source, int peer) {
+    synchronized void restoreScrollFocus(int source, int peer) {
         if (focusedDisplay != source || !canPresentInput(source) || !canPresentInput(peer)) return;
         Window from = windows.get(source), to = windows.get(peer);
         if (!from.active || !to.active || from.user != to.user) return;
@@ -1684,6 +1709,22 @@ final class LiveWindowEngine {
             return windows.get(id) == source && canPresentInput(id) && source.active && source.surfaceAttached
                     && !source.displaySecure && secureWindowWatcher.protectionKind(id) == SecureWindowPolicy.KIND_NONE
                     ? bounds : null;
+        }
+    }
+
+    boolean canGrabContent(int id, String windowId) {
+        Window source;
+        synchronized (this) {
+            source = windows.get(id);
+            if (id <= 0 || windowId == null || source == null || !windowId.equals(source.windowId)
+                    || !canPresentInput(id) || !source.active || !source.surfaceAttached || source.displaySecure
+                    || secureWindowWatcher.protectionKind(id) != SecureWindowPolicy.KIND_NONE) return false;
+        }
+        if (LiveSecureWindowWatcher.checkDisplaySecurity(id)
+                != SecureWindowPolicy.DisplaySecurityState.VERIFIED_CLEAR) return false;
+        synchronized (this) {
+            return windows.get(id) == source && canPresentInput(id) && source.active && source.surfaceAttached
+                    && !source.displaySecure && secureWindowWatcher.protectionKind(id) == SecureWindowPolicy.KIND_NONE;
         }
     }
 
@@ -3543,8 +3584,12 @@ final class LiveWindowEngine {
         }
     }
     private long resizeWindow(Window window,int width,int height,int density)throws Exception{
-        if(window.area!=null)return window.area.resize(width,height,density);
         int id=window.displayId();
+        synchronized (this) {
+            // A pending tap uses the pre-resize mapping. Never replay it onto a new layout.
+            if (scrollMirror != null && scrollMirror.involves(id)) scrollMirror.cancel();
+        }
+        if(window.area!=null)return window.area.resize(width,height,density);
         boolean refreshHiddenLocalIme=(window.width!=width||window.height!=height)
                 &&window.imePolicy==LiveImePolicy.LOCAL;
         Object wm=refreshHiddenLocalIme?windowManagerCached():null;

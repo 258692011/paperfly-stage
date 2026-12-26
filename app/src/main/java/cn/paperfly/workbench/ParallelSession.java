@@ -35,6 +35,34 @@ final class ParallelSession {
     private List<String> visibleSnapshot;
     private int returnFocus = -1;
 
+    // Order stays dense for persistence and card operations. Holes are session-only.
+    private int occupied;
+    private static final String[] EMPTY = {"@empty-0", "@empty-1", "@empty-2", "@empty-3"};
+
+    static String emptyTarget(int slot) { return EMPTY[slot]; }
+    static int emptySlot(String target) {
+        if (target != null) for (int i = 0; i < MAX_VISIBLE; i++) if (EMPTY[i].equals(target)) return i;
+        return -1;
+    }
+
+    int occupiedSlots() { return occupied; }
+    boolean vacant(int slot) {
+        return !enlarged() && slot >= 0 && slot < MAX_VISIBLE && (occupied & (1 << slot)) == 0;
+    }
+
+    private void removeAt(int index) {
+        int bits = occupied;
+        for (int i = 0; i < index; i++) bits &= bits - 1;
+        occupied &= ~Integer.lowestOneBit(bits);
+        visible.remove(index);
+    }
+
+    private void fill(String id, int slot) {
+        int bit = vacant(slot) ? 1 << slot : Integer.lowestOneBit(~occupied);
+        visible.add(Integer.bitCount(occupied & (bit - 1)), id);
+        occupied |= bit;
+    }
+
     private List<String> restoreTargets;
 
     void beginRestore(List<String> savedVisibleCardIds) {
@@ -62,6 +90,7 @@ final class ParallelSession {
             if (visible.size() == MAX_VISIBLE) break;
             if (!visible.contains(cardId)) visible.add(cardId);
         }
+        occupied = (1 << visible.size()) - 1;
     }
 
     void sync(List<String> orderedCardIds) {
@@ -69,6 +98,10 @@ final class ParallelSession {
     }
 
     void sync(List<String> orderedCardIds, String pendingId) {
+        sync(orderedCardIds, pendingId, -1);
+    }
+
+    void sync(List<String> orderedCardIds, String pendingId, int requestedSlot) {
         if (available.equals(orderedCardIds)) return;
         visibleSnapshot = null;
         List<String> previouslyAvailable = available;
@@ -81,18 +114,21 @@ final class ParallelSession {
                     if (visible.size() == MAX_VISIBLE) break;
                 }
             }
+            occupied = (1 << visible.size()) - 1;
             return;
         }
-        visible.retainAll(available);
+        for (int i = visible.size() - 1; i >= 0; i--) {
+            if (!available.contains(visible.get(i))) removeAt(i);
+        }
         pinned.retainAll(visible);
         if (!visible.contains(lastUnpinned)) lastUnpinned = null;
         for (String cardId : available) {
             if (visible.size() == MAX_VISIBLE) break;
-            if (!cardId.equals(pendingId) && !previouslyAvailable.contains(cardId) && !visible.contains(cardId)) visible.add(cardId);
+            if (!cardId.equals(pendingId) && !previouslyAvailable.contains(cardId) && !visible.contains(cardId)) fill(cardId, requestedSlot);
         }
-        if (visible.isEmpty() && !available.isEmpty()) visible.add(available.get(0));
+        if (visible.isEmpty() && !available.isEmpty()) fill(available.get(0), requestedSlot);
         if (visible.size() < 2) pinned.clear();
-        if (enlarged() && (!visible.contains(presented.get(0)) || visible.size() < 2)) restore();
+        if (enlarged() && !visible.contains(presented.get(0))) restore();
     }
 
     boolean configureScene(List<String> all, List<String> chosen, boolean firstFixed) {
@@ -101,6 +137,7 @@ final class ParallelSession {
         clear();
         available = new ArrayList<>(all);
         visible.addAll(chosen);
+        occupied = (1 << visible.size()) - 1;
         for (int i = 0; i < chosen.size(); i++) {
             if ((i == 0) == firstFixed) pinned.add(chosen.get(i));
             else lastUnpinned = chosen.get(i);
@@ -112,6 +149,7 @@ final class ParallelSession {
         restoreTargets = null;
         available = Collections.emptyList();
         visible.clear();
+        occupied = 0;
         visibleSnapshot = null;
         pinned.clear();
         lastUnpinned = null;
@@ -150,7 +188,7 @@ final class ParallelSession {
     boolean enlarged() { return presented != visible; }
 
     boolean enlarge(String cardId, int focusedWindow) {
-        if (enlarged() || visible.size() < 2 || !visible.contains(cardId)) return false;
+        if (enlarged() || !visible.contains(cardId)) return false;
         presented = Collections.singletonList(cardId);
         returnFocus = focusedWindow;
         return true;
@@ -220,6 +258,8 @@ final class ParallelSession {
 
     boolean acceptsDrop(String source, String destination) {
         if (destination == null || enlarged() || pinned(source) || pinned(destination)) return false;
+        int empty = emptySlot(destination);
+        if (empty >= 0) return vacant(empty);
         if (isInsertionTarget(destination)) {
             int slot = insertionSlot(destination);
             return canInsertAt(slot) && CardPlacement.acceptsDrop(visible, MAX_VISIBLE, source, null);
@@ -230,14 +270,23 @@ final class ParallelSession {
 
     private boolean canInsertAt(int slot) {
         if (slot < 0 || slot > size()) return false;
-        for (int i = slot; i < size(); i++) if (pinned(visible.get(i))) return false;
+        // Insertion previews pack cards in reading order. A hole before a pin
+        // would shift it even if the insertion itself is after the pin.
+        for (int i = 0; i < size(); i++) {
+            if (!pinned(visible.get(i))) continue;
+            int prefix = (1 << (i + 1)) - 1;
+            if (i >= slot || (occupied & prefix) != prefix) return false;
+        }
         return true;
     }
 
     CardPlacement planDrop(String source, String destination) {
         if (!acceptsDrop(source, destination)) return null;
+        if (emptySlot(destination) >= 0) return new CardPlacement(CardPlacement.Action.APPEND, source, destination);
         if (isInsertionTarget(destination)) {
-            return CardPlacement.insert(visible, MAX_VISIBLE, source, insertionSlot(destination));
+            int slot = insertionSlot(destination);
+            if (slot == size()) return new CardPlacement(CardPlacement.Action.APPEND, source, destination);
+            return CardPlacement.insert(visible, MAX_VISIBLE, source, slot);
         }
         return ADD_NEW.equals(destination) ? CardPlacement.insert(visible, MAX_VISIBLE, source, size())
                 : replace(source, destination);
@@ -250,13 +299,29 @@ final class ParallelSession {
         if (enlarged() || pinned(placement.source()) || pinned(placement.target())) return false;
         if (placement.action() == CardPlacement.Action.INSERT_BEFORE
                 && !canInsertAt(visible.indexOf(placement.target()))) return false;
-        if (!placement.apply(available, visible, MAX_VISIBLE)) return false;
+        if (placement.action() == CardPlacement.Action.APPEND) {
+            int slot = emptySlot(placement.target());
+            int from = visible.indexOf(placement.source());
+            if (!available.contains(placement.source()) || visible.size() >= MAX_VISIBLE
+                    || (slot >= 0 ? !vacant(slot) : from >= 0)) return false;
+            if (isInsertionTarget(placement.target())) {
+                if (insertionSlot(placement.target()) != size() || !canInsertAt(size())) return false;
+                visible.add(placement.source());
+                occupied = (1 << visible.size()) - 1;
+            } else {
+                if (from >= 0) removeAt(from);
+                fill(placement.source(), slot);
+            }
+        } else {
+            if (!placement.apply(available, visible, MAX_VISIBLE)) return false;
+            if (placement.action() == CardPlacement.Action.INSERT_BEFORE) occupied = (1 << visible.size()) - 1;
+        }
         visibleSnapshot = null;
         if (!visible.contains(lastUnpinned)) lastUnpinned = null;
         return true;
     }
 
     boolean place(String source, String target) {
-        return !java.util.Objects.equals(source, target) && commit(replace(source, target));
+        return !java.util.Objects.equals(source, target) && commit(planDrop(source, target));
     }
 }

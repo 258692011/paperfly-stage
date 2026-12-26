@@ -15,7 +15,7 @@ import android.widget.TextView;
 /**
  * Streamlined Monochrome Silver anchored divider menu shared across Stage split,
  * Parallel (2/3/4 tiles), Hyper Ribbon, and Open Canvas.
- * - Top: symmetrical pair header with circular center swap button.
+ * - Top: symmetrical pair header with a labeled swap button.
  * - Middle: 2-column core cards (Sync Scroll with cyan highlight + Reset 50/50 or Split Layout).
  * - Bottom: compact 2-pill close bar on modes with top 3-dot handles, or symmetric 2-column
  *   pane action cards (Enlarge / Close) on Stage split where top handles stay absent.
@@ -37,7 +37,7 @@ final class DividerActionMenu {
 
     interface Callbacks {
         void swap();
-        void toggleSyncScroll();
+        void toggleSync(PairSync action);
         void secondaryAction();
         default void restoreLayout() {}
     }
@@ -63,15 +63,19 @@ final class DividerActionMenu {
         swapBtn.setEnabled(spec.canSwap);
         swapBtn.setAlpha(spec.canSwap ? 1f : 0.4f);
         swapBtn.setFocusable(spec.canSwap);
-        swapBtn.setContentDescription("互换" + first.name + "与" + second.name + "的位置");
-        swapBtn.setTooltipText("互换两窗位置");
-        swapBtn.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.SWITCH_MODE,
-                        spec.canSwap ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED),
-                new FrameLayout.LayoutParams(dp(c, 16), dp(c, 16), Gravity.CENTER));
+        swapBtn.setContentDescription(spec.swapLabel()+"，"+first.name+"与"+second.name);
+        swapBtn.setTooltipText(spec.swapLabel());
+        TextView label = WorkbenchUi.text(c, spec.swapLabel(), 13,
+                spec.canSwap ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED);
+        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        label.setPadding(dp(c, 10), 0, dp(c, 10), 0);
+        label.setGravity(Gravity.CENTER);
+        label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        swapBtn.addView(label, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         if (spec.canSwap) {
             swapBtn.setOnClickListener(v -> dialog.runAfterDismiss(callbacks::swap));
         }
-        LinearLayout.LayoutParams swapLp = new LinearLayout.LayoutParams(dp(c, 34), dp(c, 34));
+        LinearLayout.LayoutParams swapLp = new LinearLayout.LayoutParams(-2, dp(c, 40));
         swapLp.leftMargin = dp(c, 6);
         swapLp.rightMargin = dp(c, 6);
         pairHeader.addView(swapBtn, swapLp);
@@ -82,33 +86,30 @@ final class DividerActionMenu {
         headLp.bottomMargin = dp(c, 10);
         dialog.body.addView(pairHeader, headLp);
 
-        // 2. Core 2-column action cards (Sync Scroll + Reset / Layout)
-        if (spec.canSyncScroll || spec.hasSecondaryCard) {
-            LinearLayout coreRow = new LinearLayout(c);
-            coreRow.setBaselineAligned(false);
-            if (spec.canSyncScroll) {
-                LinearLayout syncCard = coreCard(c,
-                        WorkbenchIcon.Kind.SPLIT,
-                        "同步滑动",
-                        spec.syncScrollActive ? "已开启" : "同向同滚",
-                        spec.syncScrollActive,
-                        () -> dialog.runAfterDismiss(callbacks::toggleSyncScroll));
-                coreRow.addView(syncCard, new LinearLayout.LayoutParams(0, -2, 1f));
-            }
-            if (spec.hasSecondaryCard) {
-                LinearLayout secCard = coreCard(c,
-                        spec.compactRelationshipOnly ? WorkbenchIcon.Kind.SPLIT : WorkbenchIcon.Kind.LAYOUT_GRID,
-                        spec.secondaryCardTitle,
-                        spec.secondaryCardSubtitle,
-                        false,
-                        () -> dialog.runAfterDismiss(callbacks::secondaryAction));
-                LinearLayout.LayoutParams secLp = new LinearLayout.LayoutParams(0, -2, 1f);
-                if (spec.canSyncScroll) secLp.leftMargin = dp(c, 8);
-                coreRow.addView(secCard, secLp);
-            }
-            LinearLayout.LayoutParams coreLp = new LinearLayout.LayoutParams(-1, -2);
-            coreLp.bottomMargin = dp(c, 10);
-            dialog.body.addView(coreRow, coreLp);
+        // Keep both opt-ins together. The layout action gets a full row on narrow screens.
+        if (spec.canSyncScroll) {
+            LinearLayout row = new LinearLayout(c);
+            row.setBaselineAligned(false);
+            row.addView(coreCard(c, WorkbenchIcon.Kind.SPLIT, "同步滑动",
+                    spec.sync.scroll ? "已开启" : "同向同滚", spec.sync.scroll,
+                    () -> dialog.runAfterDismiss(() -> callbacks.toggleSync(PairSync.SCROLL))),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+            LinearLayout.LayoutParams tapLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            tapLp.leftMargin = dp(c, 8);
+            row.addView(coreCard(c, WorkbenchIcon.Kind.TAP, "同步点击",
+                    spec.sync.tap ? "已开启" : "点击对应位置", spec.sync.tap,
+                    () -> dialog.runAfterDismiss(() -> callbacks.toggleSync(PairSync.TAP))), tapLp);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(c, 8);
+            dialog.body.addView(row, lp);
+        }
+        if (spec.hasSecondaryCard) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(c, 10);
+            dialog.body.addView(coreCard(c,
+                    spec.compactRelationshipOnly ? WorkbenchIcon.Kind.SPLIT : WorkbenchIcon.Kind.LAYOUT_GRID,
+                    spec.secondaryCardTitle, spec.secondaryCardSubtitle, false,
+                    () -> dialog.runAfterDismiss(callbacks::secondaryAction)), lp);
         }
 
         // If currently in Stage split temporary enlarge, show prominent restore bar first.
@@ -142,12 +143,13 @@ final class DividerActionMenu {
             paneRow.addView(paneCard(dialog, second, spec.secondPositionLabel(), spec.enlarged), rightLp);
             dialog.body.addView(paneRow);
 
-            if (spec.showReturnToRailHint) {
-                TextView tip = WorkbenchUi.text(c, "拖动调比例 · 长按分隔条可拖回应用栏", 11, WorkbenchUi.MUTED);
-                tip.setGravity(Gravity.CENTER);
-                tip.setPadding(0, dp(c, 8), 0, 0);
-                dialog.body.addView(tip, new LinearLayout.LayoutParams(-1, -2));
-            }
+            String hint = DividerActionSpec.supportsDoubleTapSwap(spec.mode)
+                    ? "双击分隔条" + spec.swapLabel() + " · 拖动调比例" : "拖动调比例";
+            if (spec.showReturnToRailHint) hint += "\n长按 Dock 图标可移出分屏组";
+            TextView tip = WorkbenchUi.text(c, hint, 12, WorkbenchUi.MUTED);
+            tip.setGravity(Gravity.CENTER);
+            tip.setPadding(0, dp(c, 8), 0, 0);
+            dialog.body.addView(tip, new LinearLayout.LayoutParams(-1, -2));
         }
         return dialog;
     }

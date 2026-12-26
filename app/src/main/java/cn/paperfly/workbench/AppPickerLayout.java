@@ -69,17 +69,22 @@ final class AppPickerLayout {
 
     static final class Plan<T> {
         final List<Row<T>> rows;
-        final Map<String, Integer> sectionRowIndex;
+        final Map<String, List<Row<T>>> sections;
         final boolean showFastIndex;
 
-        Plan(List<Row<T>> rows, Map<String, Integer> sectionRowIndex, boolean showFastIndex) {
+        Plan(List<Row<T>> rows, Map<String, List<Row<T>>> sections, boolean showFastIndex) {
             this.rows = rows;
-            this.sectionRowIndex = sectionRowIndex;
+            this.sections = sections;
             this.showFastIndex = showFastIndex;
         }
 
         int restoreRow(Row<T> anchor, Function<T, String> keyOf) {
+            return restoreRow("", anchor, keyOf);
+        }
+
+        int restoreRow(String section, Row<T> anchor, Function<T, String> keyOf) {
             if (anchor == null || anchor.items.isEmpty()) return 0;
+            List<Row<T>> rows = rowsFor(section);
             // An app may appear in both the recents strip (often row zero) and the grid.
             String key = keyOf.apply(anchor.items.get(0));
             for (int i = 0; i < rows.size(); i++) {
@@ -90,6 +95,10 @@ final class AppPickerLayout {
                 }
             }
             return 0;
+        }
+
+        List<Row<T>> rowsFor(String section) {
+            return showFastIndex ? sections.getOrDefault(section, rows) : rows;
         }
     }
 
@@ -113,7 +122,7 @@ final class AppPickerLayout {
         boolean searching = !query.isEmpty();
 
         List<Row<T>> rows = new ArrayList<>();
-        Map<String, Integer> sectionIndex = new LinkedHashMap<>();
+        Map<String, List<Row<T>>> sections = new LinkedHashMap<>();
 
         if (searching) {
             if (showCustomSections && !multiSelect && !combos.isEmpty()) {
@@ -124,11 +133,12 @@ final class AppPickerLayout {
                     if (!entries.isEmpty()) rows.add(Row.header("匹配应用 · " + entries.size()));
                 }
             }
-            appendGridRows(rows, entries, safeCols, "", false, null, null);
+            appendGridRows(rows, entries, safeCols, "", false);
             return new Plan<>(rows, Collections.emptyMap(), false);
         }
 
         boolean alphaMode = showCustomSections && safePrefs.libraryLayout == AppPickerPreferences.LibraryLayout.ALPHA_SECTIONS;
+        boolean indexByName = safePrefs.effectiveSortOrder() == AppPickerPreferences.SortOrder.NAME;
         boolean emittedTopBlock = false;
 
         if (showCustomSections) {
@@ -150,13 +160,11 @@ final class AppPickerLayout {
                 } else if (section == AppPickerPreferences.Section.FAVORITES) {
                     List<T> favorites = resolveFavorites(entries, keyOf, safePrefs.favoriteApps);
                     if (!favorites.isEmpty()) {
-                        sectionIndex.put("★", rows.size());
-                        if (alphaMode) {
-                            appendGridRows(rows, favorites, safeCols, "★", true, null, null);
-                        } else {
-                            rows.add(Row.header("★ 常用收藏"));
-                            appendGridRows(rows, favorites, safeCols, "", false, null, null);
-                        }
+                        if (!alphaMode) rows.add(Row.header("★ 常用收藏"));
+                        List<Row<T>> stars = new ArrayList<>();
+                        appendGridRows(stars, favorites, safeCols, alphaMode ? "★" : "", alphaMode);
+                        rows.addAll(stars);
+                        if (indexByName) sections.put("★", stars);
                         emittedTopBlock = true;
                     }
                 }
@@ -166,7 +174,9 @@ final class AppPickerLayout {
             }
         }
 
-        if (alphaMode) {
+        if (!alphaMode) appendGridRows(rows, entries, safeCols, "", false);
+        if (indexByName) {
+            // A flat row can span multiple initials. Pack each filter once, outside touch handling.
             Map<String, List<T>> grouped = new LinkedHashMap<>();
             for (T item : entries) {
                 String letter = sectionOf.apply(item);
@@ -174,19 +184,13 @@ final class AppPickerLayout {
                 grouped.computeIfAbsent(letter, k -> new ArrayList<>()).add(item);
             }
             for (Map.Entry<String, List<T>> group : grouped.entrySet()) {
-                sectionIndex.putIfAbsent(group.getKey(), rows.size());
-                appendGridRows(rows, group.getValue(), safeCols, group.getKey(), true, null, null);
+                List<Row<T>> section = new ArrayList<>();
+                appendGridRows(section, group.getValue(), safeCols, alphaMode ? group.getKey() : "", alphaMode);
+                sections.put(group.getKey(), section);
+                if (alphaMode) rows.addAll(section);
             }
-        } else {
-            boolean trackLetters = safePrefs.effectiveSortOrder() == AppPickerPreferences.SortOrder.NAME;
-            appendGridRows(rows, entries, safeCols, "", false,
-                    trackLetters ? sectionOf : null,
-                    trackLetters ? sectionIndex : null);
         }
-
-        boolean showFastIndex = !entries.isEmpty() && sectionIndex.size() >= 2
-                && (alphaMode || safePrefs.effectiveSortOrder() == AppPickerPreferences.SortOrder.NAME);
-        return new Plan<>(rows, sectionIndex, showFastIndex);
+        return new Plan<>(rows, sections, sections.size() >= 2);
     }
 
     static AppListOrder.Mode toListOrderMode(AppPickerPreferences.SortOrder order) {
@@ -303,19 +307,10 @@ final class AppPickerLayout {
                                            List<T> items,
                                            int columns,
                                            String firstRowGutter,
-                                           boolean showGutter,
-                                           Function<T, String> sectionOf,
-                                           Map<String, Integer> sectionIndex) {
+                                           boolean showGutter) {
         for (int i = 0; i < items.size(); i += columns) {
             int end = Math.min(items.size(), i + columns);
             List<T> slice = new ArrayList<>(items.subList(i, end));
-            int rowIndex = rows.size();
-            if (sectionOf != null && sectionIndex != null) {
-                for (T item : slice) {
-                    String letter = sectionOf.apply(item);
-                    if (letter != null && !letter.isEmpty()) sectionIndex.putIfAbsent(letter, rowIndex);
-                }
-            }
             rows.add(Row.grid(i == 0 ? firstRowGutter : "", showGutter, slice));
         }
     }

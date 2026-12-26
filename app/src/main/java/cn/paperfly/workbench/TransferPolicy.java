@@ -16,6 +16,7 @@ final class TransferPolicy {
     enum State {
         IDLE,
         ARMED,
+        READING_BUBBLE,
         GRAB_READY,
         SELECTION_BOX,
         CAPTURING,
@@ -35,6 +36,7 @@ final class TransferPolicy {
         final int instance;
         final Kind kind;
         final String windowId;
+        final String launcherComponent;
         final String packageName;
         final int userId;
         final int displayId;
@@ -47,6 +49,19 @@ final class TransferPolicy {
         DropTarget(int instance, Kind kind, String windowId, String packageName,
                    int userId, int displayId, String label,
                    float left, float top, float right, float bottom) {
+            this(instance, kind, windowId, packageName, userId, displayId, label, left, top, right, bottom, null);
+        }
+
+        static DropTarget launcher(String component, String packageName, int userId, String label,
+                                   float left, float top, float right, float bottom) {
+            return new DropTarget(-1, Kind.DOCK_APP, null, packageName, userId, -1, label,
+                    left, top, right, bottom, component);
+        }
+
+        private DropTarget(int instance, Kind kind, String windowId, String packageName,
+                           int userId, int displayId, String label, float left, float top,
+                           float right, float bottom, String launcherComponent) {
+            this.launcherComponent = launcherComponent;
             this.instance = instance;
             this.kind = Objects.requireNonNull(kind, "kind");
             this.windowId = windowId;
@@ -58,6 +73,12 @@ final class TransferPolicy {
             this.top = top;
             this.right = right;
             this.bottom = bottom;
+        }
+
+        boolean acceptsWindow(DropTarget window) {
+            return kind == Kind.DOCK_APP && window != null && window.windowId != null
+                    && window.kind != Kind.DOCK_APP && userId == window.userId
+                    && packageName.equals(window.packageName);
         }
 
         boolean contains(float x, float y) {
@@ -300,7 +321,8 @@ final class TransferPolicy {
             options.add(new ActionOption(
                     ActionOption.Kind.PASTE_TEXT,
                     "直接粘贴到输入框",
-                    "写入剪贴板并向 " + target.label + " 发送粘贴",
+                    target.kind == DropTarget.Kind.DOCK_APP ? "打开 " + target.label + " 后尝试粘贴，需有输入焦点"
+                            : "写入剪贴板并向 " + target.label + " 发送粘贴",
                     target.packageName,
                     null,
                     null,
@@ -326,7 +348,8 @@ final class TransferPolicy {
                 options.add(new ActionOption(
                         ActionOption.Kind.LAUNCH_COMPONENT,
                         label,
-                        subtitleForAction(receiver.action, receiver.overrideText),
+                        target.kind == DropTarget.Kind.DOCK_APP ? "打开 " + target.label + " 并传入内容"
+                                : subtitleForAction(receiver.action, receiver.overrideText),
                         receiver.packageName,
                         receiver.activityClass,
                         receiver.action,

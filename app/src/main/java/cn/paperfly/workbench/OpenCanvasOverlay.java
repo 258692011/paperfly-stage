@@ -954,7 +954,7 @@ final class OpenCanvasOverlay extends FrameLayout {
         }
 
         void describe() {
-            setContentDescription(scrollLinked ? "同步滑动已开启，轻点管理双窗或关闭同步"
+            setContentDescription(scrollLinked ? "双窗同步已开启，轻点管理双窗或关闭同步"
                     : "拖动调节全景窗口大小或切换虚拟屏，轻点管理双窗");
         }
 

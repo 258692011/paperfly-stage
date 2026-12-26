@@ -67,5 +67,7 @@ interface IWorkbenchService {
     boolean staleWindowIme(int displayId, IBinder session) = 55;
     boolean expandSystemPanel(boolean quickSettings, IBinder session) = 56;
     boolean refreshLiveSurface(int displayId, String windowId, in Surface surface, IBinder session) = 57;
+    boolean canGrabLiveContent(int displayId, String windowId, IBinder session) = 58;
+    oneway void livePairedTouch(int displayId, int peerDisplayId, int touchSlop, boolean scroll, boolean tapCandidate, in MotionEvent event, IBinder session) = 59;
     void destroy() = 16777114;
 }

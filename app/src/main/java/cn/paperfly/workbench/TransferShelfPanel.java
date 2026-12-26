@@ -3,6 +3,8 @@ package cn.paperfly.workbench;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.graphics.Bitmap;
+import android.widget.ImageView;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -19,6 +21,7 @@ final class TransferShelfPanel extends LinearLayout {
             new int[]{TransferActionMenu.MINT, TransferActionMenu.MUTED});
 
     interface Actions {
+        Bitmap preview(String uri);
         void send(String id, View dragOrigin, boolean system);
         void remove(String id);
         void clear();
@@ -111,7 +114,7 @@ final class TransferShelfPanel extends LinearLayout {
         rows.removeAllViews();
         String gesture = handles != null ? "双指" : "长按";
         TextView tip = WorkbenchUi.text(context, empty
-                ? gesture + "将文字、图片或文件拖到工作台顶部中央，松手暂存。\n\n不支持拖出的应用，可在系统分享中选择「传到工作台窗口」，再点「暂存」。\n\n切换模式保留素材，退出工作台后清空。"
+                ? gesture + "将文字、图片或文件拖到工作台顶部中央或怀旧服顶栏的暂存键，松手暂存。\n\n不支持拖出的应用，可在系统分享中选择「传到工作台窗口」，再点「暂存」。\n\n切换模式保留素材，退出工作台后清空。"
                 : "轻点选窗口，" + gesture + "拖出。勾选多项后可一起发送，退出工作台后清空。", 13, TransferActionMenu.MUTED);
         tip.setPadding(dp(6), dp(4), dp(6), dp(12));
         rows.addView(tip);
@@ -129,12 +132,19 @@ final class TransferShelfPanel extends LinearLayout {
                 syncSelection();
             });
             row.addView(check, new LayoutParams(dp(44), dp(54)));
+            WorkbenchIcon.Kind kind = item.hasText() ? WorkbenchIcon.Kind.CLIPBOARD :
+                    item.isVisual() ? WorkbenchIcon.Kind.IMAGE : WorkbenchIcon.Kind.FOLDER;
+            ImageView type = WorkbenchUi.icon(context, kind, TransferActionMenu.MUTED);
+            Bitmap thumbnail = item.isVisual() && item.hasUri() ? actions.preview(item.contentUri) : null;
+            if (thumbnail != null && !thumbnail.isRecycled()) type.setImageBitmap(thumbnail);
+            else type.setPadding(dp(6), dp(6), dp(6), dp(6));
+            row.addView(type, new LayoutParams(dp(36), dp(36)));
             LinearLayout itemView = WorkbenchUi.column(context);
             itemView.setGravity(Gravity.CENTER_VERTICAL);
             itemView.setFocusable(true);
             itemView.setBackground(WorkbenchUi.touch(context, 0, 12));
             itemView.setMinimumHeight(dp(54));
-            itemView.setPadding(0, dp(6), 0, dp(6));
+            itemView.setPadding(dp(10), dp(6), 0, dp(6));
             TextView caption = WorkbenchUi.text(context, item.title, 14, TransferActionMenu.INK);
             caption.setSingleLine(true);
             caption.setEllipsize(TextUtils.TruncateAt.END);
@@ -144,6 +154,9 @@ final class TransferShelfPanel extends LinearLayout {
             itemView.setOnClickListener(v -> actions.send(item.id, null, false));
             itemView.setOnLongClickListener(v -> { actions.send(item.id, v, false); return true; });
             if (handles != null) handles.bind(itemView, (x, y) -> actions.send(item.id, itemView, false), null);
+            type.setOnClickListener(v -> itemView.performClick());
+            type.setOnLongClickListener(v -> itemView.performLongClick());
+            if (handles != null) handles.bind(type, (x, y) -> actions.send(item.id, type, false), null);
             row.addView(itemView, new LayoutParams(0, -2, 1));
             android.widget.ImageView remove = WorkbenchUi.iconButton(context, WorkbenchIcon.Kind.TRASH, "移除 " + item.title);
             remove.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.TRASH, TransferActionMenu.MUTED));

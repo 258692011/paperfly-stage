@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
+import static cn.paperfly.workbench.StageScrollLink.Support.*;
 
 public final class StageScrollLinkTest {
     private static final class Window implements StageScrollLink.Endpoint {
@@ -27,7 +28,7 @@ public final class StageScrollLinkTest {
             worker::add, main::add, () -> changes++, text -> notice = text);
 
     private void enable(Window left, Window right) {
-        link.toggle(left, right, () -> true, () -> eligible);
+        link.toggle(left, right, PairSync.SCROLL, () -> AVAILABLE, () -> eligible);
         worker.remove().run();
     }
 
@@ -40,7 +41,7 @@ public final class StageScrollLinkTest {
         StageScrollLink.Sender left = a.sender, right = b.sender;
         assertNotSame(StageScrollLink.DIRECT, left);
         assertNotSame(StageScrollLink.DIRECT, right);
-        link.toggle(b, a, () -> false, () -> false);
+        link.toggle(b, a, PairSync.SCROLL, () -> REACTIVATE, () -> false);
         assertSame(left, a.cancelledVia);
         assertSame(right, b.cancelledVia);
         assertSame(StageScrollLink.DIRECT, a.sender);
@@ -50,16 +51,16 @@ public final class StageScrollLinkTest {
     }
 
     @Test public void olderHelperAndInvalidDisplayNeverConsumeInput() {
-        link.toggle(a, b, () -> false, () -> true);
+        link.toggle(a, b, PairSync.SCROLL, () -> REACTIVATE, () -> true);
         worker.remove().run();
         main.remove().run();
         assertTrue(notice.contains("重新激活"));
         assertSame(StageScrollLink.DIRECT, a.sender);
         assertSame(StageScrollLink.DIRECT, b.sender);
         b.display = a.display;
-        link.toggle(a, b, () -> true, () -> true);
+        link.toggle(a, b, PairSync.SCROLL, () -> AVAILABLE, () -> true);
         b.display = 0;
-        link.toggle(a, b, () -> true, () -> true);
+        link.toggle(a, b, PairSync.SCROLL, () -> AVAILABLE, () -> true);
         assertTrue(worker.isEmpty());
         assertEquals(0, changes);
     }
@@ -91,5 +92,34 @@ public final class StageScrollLinkTest {
         assertSame(StageScrollLink.DIRECT, b.sender);
         assertNull(link.first());
         assertEquals(0, changes);
+    }
+
+    @Test public void gesturesToggleIndependentlyAndTapNeverTransfersToANewPair() {
+        link.toggle(a, b, PairSync.TAP, () -> AVAILABLE, () -> true);
+        worker.remove().run();
+        main.remove().run();
+        assertEquals(PairSync.TAP, link.mode(b, a));
+        enable(b, a);
+        main.remove().run();
+        assertEquals(PairSync.BOTH, link.mode(a, b));
+        link.toggle(a, b, PairSync.SCROLL, () -> REACTIVATE, () -> false);
+        assertEquals(PairSync.TAP, link.mode(a, b));
+        enable(b, c);
+        main.remove().run();
+        assertEquals(PairSync.OFF, link.mode(a, b));
+        assertEquals(PairSync.SCROLL, link.mode(b, c));
+        link.toggle(c, b, PairSync.TAP, () -> REACTIVATE, () -> true);
+        worker.remove().run();
+        main.remove().run();
+        assertEquals(PairSync.SCROLL, link.mode(b, c));
+        assertTrue(notice.contains("重新激活"));
+    }
+
+    @Test public void unsupportedKeyboardDetectionDoesNotArmTaps() {
+        link.toggle(a, b, PairSync.TAP, () -> IME_UNKNOWN, () -> true);
+        worker.remove().run();
+        main.remove().run();
+        assertEquals(PairSync.OFF, link.mode(a, b));
+        assertTrue(notice.contains("软键盘"));
     }
 }

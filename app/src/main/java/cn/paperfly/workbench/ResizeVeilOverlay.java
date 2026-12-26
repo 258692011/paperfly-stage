@@ -31,6 +31,7 @@ final class ResizeVeilOverlay extends View {
         String badge;
         float alpha;
         boolean opaque;
+        boolean useGridBackground;
         boolean targetVisible;
         boolean touchedThisSync;
     }
@@ -80,7 +81,7 @@ final class ResizeVeilOverlay extends View {
 
     /** Show or refresh the veil for a resizing/settling window. */
     void show(int windowId, float left, float top, float right, float bottom,
-              float cornerRadiusPx, Drawable icon, String badge, boolean opaque) {
+              float cornerRadiusPx, Drawable icon, String badge, boolean opaque, boolean useGridBackground) {
         Entry e = entries.get(windowId);
         if (e == null) {
             e = new Entry();
@@ -97,6 +98,7 @@ final class ResizeVeilOverlay extends View {
         // Paint the first preview synchronously, then fade back to ready content.
         if (opaque) e.alpha = 1f;
         e.opaque = opaque;
+        e.useGridBackground = useGridBackground;
         e.badge = badge;
         e.targetVisible = true;
         e.touchedThisSync = true;
@@ -195,7 +197,7 @@ final class ResizeVeilOverlay extends View {
             // Smooth ease-out curve for crisp frosted appearance.
             float a = e.alpha * (2f - e.alpha);
             int bgAlpha = Math.round((e.opaque ? 255 : 242) * a);
-            boolean lightCard = e.opaque && light;
+            boolean lightCard = e.opaque && light && !e.useGridBackground;
             fillPaint.setColor((bgAlpha << 24) | (lightCard ? 0xf5f6f8 : 0x1e222b));
             drawRect.set(e.left, e.top, e.right, e.bottom);
             float r = Math.min(e.cornerRadius, Math.min(w, h) * 0.5f);

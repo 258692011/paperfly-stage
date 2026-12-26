@@ -26,13 +26,21 @@ final class LiveTouchQueue {
     static final class LinkedTouch extends Item {
         final int peerDisplayId;
         final int touchSlop;
+        final boolean scroll, tapCandidate;
 
         LinkedTouch(int displayId, int peerDisplayId, int touchSlop,
+                boolean move, int pointerCount, Object event, Object token) {
+            this(displayId, peerDisplayId, touchSlop, true, false, move, pointerCount, event, token);
+        }
+
+        LinkedTouch(int displayId, int peerDisplayId, int touchSlop, boolean scroll, boolean tapCandidate,
                 boolean move, int pointerCount, Object event, Object token) {
             super(KIND_LINKED_TOUCH, displayId, move, move ? COALESCE_MOVE : COALESCE_NONE,
                     0, pointerCount, event, token);
             this.peerDisplayId = peerDisplayId;
             this.touchSlop = touchSlop;
+            this.scroll = scroll;
+            this.tapCandidate = tapCandidate;
         }
     }
 

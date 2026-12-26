@@ -184,7 +184,10 @@ final class AppPanel extends Dialog {
     private AppCatalog.Snapshot directory, pendingDirectory;
     private AppListOrder.Mode order = AppListOrder.Mode.NAME;
 
-    private LinearLayout box, index, heading, searchRow, multiBar, multiIconRow, editBody;
+    private AppLetterIndex index;
+    private String activeSection = "";
+    private List<AppPickerLayout.Row<AppCatalog.Entry>> visibleRows = plan.rows;
+    private LinearLayout box, heading, searchRow, multiBar, multiIconRow, editBody;
     private ScrollView editScroll;
     private View divider, doneAction;
     private EditText search;
@@ -415,11 +418,14 @@ final class AppPanel extends Dialog {
         });
         contents.addView(libraryList, new FrameLayout.LayoutParams(-1, -1));
 
-        index = new LinearLayout(ui);
-        index.setOrientation(LinearLayout.VERTICAL);
-        index.setGravity(Gravity.CENTER);
-        index.setOnTouchListener(this::handleIndexTouch);
-        contents.addView(index, new FrameLayout.LayoutParams(dp(bounded ? 18 : 24), -1, Gravity.END));
+        contents.setMotionEventSplittingEnabled(false);
+        index = new AppLetterIndex(contents, section -> {
+            gridUsed = true;
+            activeSection = section;
+            visibleRows = plan.rowsFor(section);
+            libraryAdapter.notifyDataSetChanged();
+            libraryList.setSelection(0);
+        });
 
         selectedList = new ListView(ui);
         selectedList.setVerticalScrollBarEnabled(!bounded);
@@ -1630,8 +1636,8 @@ final class AppPanel extends Dialog {
     private void rebuildPlan(boolean preservePosition) {
         if (libraryList == null) return;
         int prevRow = libraryList.getFirstVisiblePosition();
-        AppPickerLayout.Row<AppCatalog.Entry> anchor = preservePosition && prevRow >= 0 && prevRow < plan.rows.size()
-                ? plan.rows.get(prevRow) : null;
+        AppPickerLayout.Row<AppCatalog.Entry> anchor = preservePosition && prevRow >= 0 && prevRow < visibleRows.size()
+                ? visibleRows.get(prevRow) : null;
         AppPickerPreferences effectivePrefs = showCustomSections()
                 ? (starEditing ? pickerPrefs.withLibraryLayout(AppPickerPreferences.LibraryLayout.FLAT) : pickerPrefs)
                 : AppPickerPreferences.DEFAULT.withSortOrder(AppPickerLayout.fromListOrderMode(order));
@@ -1649,47 +1655,21 @@ final class AppPanel extends Dialog {
                 batchSelecting || choosing(),
                 showCustomSections() && !starEditing);
 
+        if (!plan.showFastIndex || starEditing || !plan.sections.containsKey(activeSection)) {
+            activeSection = "";
+        }
+        visibleRows = plan.rowsFor(activeSection);
         libraryAdapter.notifyDataSetChanged();
-        libraryList.setSelection(plan.restoreRow(anchor, entry -> entry.key));
+        libraryList.setSelection(plan.restoreRow(activeSection, anchor, entry -> entry.key));
         updateIndex();
     }
 
     private void updateIndex() {
         if (index == null) return;
-        index.removeAllViews();
-        boolean show = !managing && !editing && !starEditing && plan.showFastIndex && !plan.sectionRowIndex.isEmpty();
-        index.setVisibility(show ? View.VISIBLE : View.GONE);
+        boolean show = !managing && !editing && !starEditing && plan.showFastIndex;
+        index.bind(plan.sections.keySet(), activeSection, show);
         libraryList.setPaddingRelative(dp(bounded ? 2 : 4), dp(2),
-                dp(show ? (bounded ? 20 : 26) : (bounded ? 2 : 4)), dp(6));
-        if (!show) return;
-        for (Map.Entry<String, Integer> entry : plan.sectionRowIndex.entrySet()) {
-            TextView letter = text(entry.getKey(), bounded ? 10 : 11, bounded ? MUTED : INK);
-            letter.setGravity(Gravity.CENTER);
-            letter.setContentDescription("跳转到 " + entry.getKey());
-            letter.setTag(entry.getValue());
-            index.addView(letter, new LinearLayout.LayoutParams(-1, 0, 1));
-            letter.setOnClickListener(v -> {
-                gridUsed = true;
-                libraryList.setSelection(entry.getValue());
-            });
-        }
-    }
-
-    private boolean handleIndexTouch(View view, MotionEvent event) {
-        int count = index.getChildCount();
-        if (count == 0) return false;
-        int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
-            int height = Math.max(1, index.getHeight());
-            int childIdx = Math.max(0, Math.min(count - 1, (int) (event.getY() / height * count)));
-            Object tag = index.getChildAt(childIdx).getTag();
-            if (tag instanceof Integer) {
-                gridUsed = true;
-                libraryList.setSelection((Integer) tag);
-            }
-            return true;
-        }
-        return false;
+                dp(show ? AppLetterIndex.WIDTH_DP + 2 : (bounded ? 2 : 4)), dp(6));
     }
 
     private void updateStatus() {
@@ -1715,7 +1695,7 @@ final class AppPanel extends Dialog {
     }
 
     private void updateEmpty() {
-        boolean none = !editing && (managing ? selection.isEmpty() : plan.rows.isEmpty());
+        boolean none = !editing && (managing ? selection.isEmpty() : visibleRows.isEmpty());
         empty.setVisibility(none ? View.VISIBLE : View.GONE);
         if (!none) return;
         String message;
@@ -1839,8 +1819,8 @@ final class AppPanel extends Dialog {
     }
 
     private final class LibraryRowAdapter extends BaseAdapter {
-        @Override public int getCount() { return plan.rows.size(); }
-        @Override public AppPickerLayout.Row<AppCatalog.Entry> getItem(int position) { return plan.rows.get(position); }
+        @Override public int getCount() { return visibleRows.size(); }
+        @Override public AppPickerLayout.Row<AppCatalog.Entry> getItem(int position) { return visibleRows.get(position); }
         @Override public long getItemId(int position) { return position; }
         @Override public int getViewTypeCount() { return VIEW_TYPE_COUNT; }
 

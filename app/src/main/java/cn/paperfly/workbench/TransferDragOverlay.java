@@ -19,7 +19,6 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import java.util.Objects;
-import java.util.function.Function;
 
 /** A non-intercepting drag surface. Only the short-lived shelf receipt accepts touches. */
 @android.annotation.SuppressLint("ViewConstructor") // Scene-owned, never inflated from an XML layout.
@@ -36,7 +35,8 @@ final class TransferDragOverlay extends FrameLayout {
     private final View stripe;
     private final Drawable normalShelf, readyShelf;
     private final WorkbenchIcon tray, readyTray;
-    private final Function<TransferPolicy.DropTarget, Drawable> icons;
+    private final TransferSceneAdapter adapter;
+    private final RectF headerShelf = new RectF();
     private final Runnable expire = this::hide;
     private TransferPolicy.DropTarget hovered;
     private End end;
@@ -49,10 +49,10 @@ final class TransferDragOverlay extends FrameLayout {
     private int items, stored;
     private String itemLabel = "";
 
-    TransferDragOverlay(Context context, Function<TransferPolicy.DropTarget, Drawable> icons,
+    TransferDragOverlay(Context context, TransferSceneAdapter adapter,
                         Runnable openShelf) {
         super(context);
-        this.icons = icons;
+        this.adapter = adapter;
         density = getResources().getDisplayMetrics().density;
         setWillNotDraw(false);
         setClipChildren(false);
@@ -127,6 +127,19 @@ final class TransferDragOverlay extends FrameLayout {
     }
 
     void setOneStepTheme(boolean enabled) { oneStep = enabled; }
+
+    float headerBottom() {
+        return oneStep ? adapter.transferHeaderBottom(headerShelf) : 0f;
+    }
+
+    boolean hitsShelf(float x, float y, int width) {
+        return headerBottom() > 0 ? headerShelf.contains(x, y) : TransferShelf.atEdge(x, y, width, density);
+    }
+
+    private void configurePose(float header) {
+        pose.topInset = header > 0 ? header + dp(6) : 0;
+        pose.dockCenterX = header > 0 ? headerShelf.centerX() : -1;
+    }
 
     void showShelfTarget(int count) {
         if (end != null) hide();
@@ -238,11 +251,14 @@ final class TransferDragOverlay extends FrameLayout {
         fingerX = x;
         fingerY = y;
         lastMove = now;
-        boolean onShelf = canStore && TransferShelf.atEdge(x, y, sceneWidth(), density);
+        float header = headerBottom();
+        boolean onShelf = canStore && (header > 0 ? headerShelf.contains(x, y)
+                : TransferShelf.atEdge(x, y, sceneWidth(), density));
         if (onShelf) hit = null;
         // Once the lift and shelf settle, translation and rotation can reuse the display list.
         // A new target, changed shelf state or fresh layout still needs the full pass below.
         if (movingCardOnly && hit == null && onShelf == docking && !isLayoutRequested()) {
+            configurePose(header);
             pose.placeCard(getWidth(), getHeight(), density, x, y, card.getWidth(), card.getHeight(),
                     canStore, docking ? 1 : 0);
             moveCard(pose.cardX, pose.cardY, tilt, card.getScaleX());
@@ -260,7 +276,7 @@ final class TransferDragOverlay extends FrameLayout {
                 label.setText(getResources().getString(R.string.stage_drop_target,
                         hit.label.isEmpty() ? "此窗口" : hit.label));
                 label.setMaxWidth(Math.min(dp(224), Math.max(1, sceneWidth() - dp(28))));
-                Drawable icon = icons.apply(hit);
+                Drawable icon = adapter.iconForTarget(hit);
                 // Do not steal the original badge's callback or change its bounds.
                 Drawable copy = icon == null || icon.getConstantState() == null ? null
                         : icon.getConstantState().newDrawable(getResources()).mutate();
@@ -288,8 +304,9 @@ final class TransferDragOverlay extends FrameLayout {
         startY = card.getTranslationY() + card.getHeight() / 2f;
         startAngle = card.getRotation();
         startScale = card.getScaleX();
-        finishX = reason == End.SHELF ? getWidth() / 2f : reason == End.CANCEL ? originX : fingerX;
-        finishY = reason == End.SHELF ? dp(24) : reason == End.CANCEL ? originY : fingerY;
+        boolean headerDrop = reason == End.SHELF && headerBottom() > 0;
+        finishX = headerDrop ? headerShelf.centerX() : reason == End.SHELF ? getWidth() / 2f : reason == End.CANCEL ? originX : fingerX;
+        finishY = headerDrop ? headerShelf.centerY() : reason == End.SHELF ? dp(24) : reason == End.CANCEL ? originY : fingerY;
         if (reason == End.SHELF) {
             if (!canStore) shelfAt = endAt;
             canStore = true;
@@ -346,10 +363,14 @@ final class TransferDragOverlay extends FrameLayout {
                 excerpt.setText("");
             }
         }
-        if (canStore) {
+        float header = headerBottom();
+        if (canStore && header > 0 && end != End.SHELF) {
+            shelf.setAlpha(0);
+            drawEdge(canvas, headerShelf, dp(7), (docking ? 1 : .6f) * fade);
+        } else if (canStore) {
             float visibility = ease(enter) * (end == End.SHELF ? 1 : fade);
             shelf.setAlpha(visibility);
-            shelf.setTranslationY(dp(3) - dp(43) * (1 - visibility));
+            shelf.setTranslationY(header + dp(3) - dp(43) * (1 - visibility));
         } else shelf.setAlpha(0);
         if (!active) {
             card.setAlpha(0);
@@ -360,6 +381,7 @@ final class TransferDragOverlay extends FrameLayout {
         }
         int cw = card.getWidth(), ch = card.getHeight();
         float dock = dockAmount(now);
+        configurePose(header);
         pose.place(getWidth(), getHeight(), density, fingerX, fingerY,
                 cw, ch, label.getWidth(), label.getHeight(), canStore, dock);
         float reveal = ease(lift);

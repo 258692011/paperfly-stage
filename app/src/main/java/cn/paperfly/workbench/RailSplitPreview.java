@@ -11,6 +11,7 @@ final class RailSplitPreview {
     private final int existing,incoming;
     private final float gapX,gapY;
     private RailSplitDrop shown;
+    private SplitDrop.Slot insertion;
 
     RailSplitPreview(View scene,StageLayout.Bounds area,int existing,int incoming,
                      float gapX,float gapY,float density){
@@ -27,15 +28,16 @@ final class RailSplitPreview {
 
     RailSplitDrop at(float x,float y){return RailSplitDrop.at(area,x,y);}
 
-    void show(RailSplitDrop side){
-        if(side==shown)return;
+    void show(RailSplitDrop side,SplitDrop.Slot middle){
+        if(side==shown&&middle==insertion)return;
         if(side==null){
             scene.getOverlay().remove(highlight);
         }else{
-            StageLayout.Bounds b=side.region(area,existing,incoming,side.axis==1?gapX:gapY);
+            StageLayout.Bounds b=middle!=null?middle.bounds():side.region(area,existing,incoming,side.axis==1?gapX:gapY);
             highlight.setBounds(Math.round(b.left),Math.round(b.top),Math.round(b.right),Math.round(b.bottom));
             if(shown==null)scene.getOverlay().add(highlight);
         }
         shown=side;
+        insertion=middle;
     }
 }

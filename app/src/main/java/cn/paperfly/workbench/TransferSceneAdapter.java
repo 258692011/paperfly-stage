@@ -18,11 +18,17 @@ interface TransferSceneAdapter {
     /** Returns the screen bounds (in scene coordinates) of the source window, or null if absent. */
     RectF sourceWindowBounds(String windowId);
 
-    /** Returns the live canvas pixel size (width, height) of the source display, or null if absent. */
+    /** Returns the live canvas metrics (width, height, densityDpi) of the source display, or null if absent. */
     int[] sourceCanvasSize(int displayId);
 
     /** Collects all drop targets currently available in the active workspace mode (topmost last). */
     List<TransferPolicy.DropTarget> collectTargets(String excludeSourceWindowId);
+
+    /** Returns the bottom of an exposed transfer header and fills its shelf key, or zero. */
+    float transferHeaderBottom(RectF shelf);
+
+    /** Bind an unopened launcher icon to a real window only after an action was chosen. */
+    TransferPolicy.DropTarget openLauncherTarget(TransferPolicy.DropTarget icon);
 
     /** Hit-tests drop targets at scene coordinates (x, y). */
     TransferPolicy.DropTarget hitTest(float x, float y, String excludeSourceWindowId);

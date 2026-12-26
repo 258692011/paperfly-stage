@@ -37,6 +37,40 @@ public final class OpenCanvasSessionTest {
         assertEquals(0, s.expandedCount());
     }
 
+    @Test public void phoneGridReturnsToTheSameSlotsAfterReplacingTheEnlargedApp() {
+        for (String focus : Arrays.asList("a", "b")) {
+            OpenCanvasSession s = new OpenCanvasSession();
+            s.sync(Arrays.asList("a", "b", "c"));
+            s.applyExpandedCount(2);
+            boolean[] grid = s.expandedSnapshot();
+            s.focusCard(focus);
+            assertTrue(s.zoomPhoneGrid("a", "member-" + focus));
+            s.sync(Arrays.asList("a", "b", "c", "d"), "d");
+            assertTrue(s.replaceSlot("d", "a"));
+            s.sync(Arrays.asList("d", "b", "c"));
+            assertTrue(s.restoresExpansion("d"));
+            assertFalse(s.restoresExpansion("a"));
+            assertEquals(focus.equals("a") ? null : "member-b", s.returnMember());
+            assertTrue(s.restoreExpansion());
+            assertEquals(focus.equals("a") ? "d" : "b", s.focusedCardId());
+            assertEquals(Arrays.asList("d", "b", "c"), s.visibleCardIds());
+            assertArrayEquals(grid, s.expandedSnapshot());
+        }
+    }
+
+    @Test public void phoneGridDoesNotSurviveAnImplicitEvictionOrReorder() {
+        OpenCanvasSession s = new OpenCanvasSession();
+        s.sync(Arrays.asList("a", "b", "c", "d"));
+        s.shrinkAll();
+        assertTrue(s.zoomPhoneGrid("a", "member-a"));
+        assertTrue(s.reveal("d", "a"));
+        assertFalse(s.restoreExpansion());
+        s.shrinkAll();
+        assertTrue(s.zoomPhoneGrid("d", null));
+        assertTrue(s.swapSlots(0, 1));
+        assertFalse(s.restoreExpansion());
+    }
+
     @Test public void restoreOnlyUndoesTheMenuExpansionAndRespectsMoreRecentEdits() {
         OpenCanvasSession s = new OpenCanvasSession();
         s.sync(Arrays.asList("a", "b", "c", "d"));
@@ -77,7 +111,7 @@ public final class OpenCanvasSessionTest {
         // Switching to manual 3-column and expanding slot 1 forms 2+1 T-stack.
         assertTrue(session.shrinkAll());
         assertEquals(0, session.expandedCount());
-        assertEquals("三列并排", session.layoutSummary());
+        assertEquals("三窗等分", session.layoutSummary());
         assertTrue(session.setExpanded(1, true));
         assertTrue(session.isExpanded(1));
         assertEquals(1, session.focusedSlot());
@@ -205,7 +239,7 @@ public final class OpenCanvasSessionTest {
 
         assertTrue(session.shrinkAll());
         assertArrayEquals(new boolean[]{false, false, false}, session.expandedSnapshot());
-        assertEquals("三列并排", session.layoutSummary());
+        assertEquals("三窗等分", session.layoutSummary());
     }
 
     @Test
@@ -383,7 +417,7 @@ public final class OpenCanvasSessionTest {
         s.sync(Arrays.asList("a", "b", "c"));
         assertTrue(s.shrinkAll());
         assertFalse(s.isPanoramicTrio());
-        assertEquals("三列并排", s.layoutSummary());
+        assertEquals("三窗等分", s.layoutSummary());
         assertTrue(s.enterPanoramicTrio());
         assertTrue(s.isPanoramicTrio());
         assertEquals("三大窗全景", s.layoutSummary());

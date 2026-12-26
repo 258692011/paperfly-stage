@@ -118,6 +118,20 @@ public class RailActivityPolicyTest {
         assertFalse(gate.canReveal(wake,201L,false));
     }
 
+    @Test public void splitResizeRejectsWakeFramesAndStaleTimeoutUntilItsOwnFrameOrTimeout(){
+        var gate=new RailActivityPolicy.PreviewGate();
+        int wake=gate.await(100L);
+        assertTrue(gate.canReveal(wake,110L,true));
+        int resize=gate.await(300L);
+        assertFalse(gate.expire(wake));
+        assertFalse(gate.canReveal(wake,310L,true));
+        assertFalse(gate.canReveal(resize,299L,true));
+        assertTrue(gate.canReveal(resize,300L,true));
+        assertTrue(gate.expire(resize));
+        assertTrue(gate.canReveal(resize,110L,true));
+        assertFalse(gate.canReveal(resize,300L,false));
+    }
+
     @Test public void previewTimeoutHandlesZeroDifferentClocksAndStaticFrames(){
         for(long timestamp:new long[]{0L,99L,100L+StageReenterPolicy.MAX_CLOCK_DRIFT_NANOS}){
             var gate=new RailActivityPolicy.PreviewGate();

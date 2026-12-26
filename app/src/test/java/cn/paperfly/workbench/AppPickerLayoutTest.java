@@ -63,8 +63,13 @@ public class AppPickerLayoutTest {
         assertEquals(4, plan.rows.get(4).items.size());
         assertEquals(5, plan.rows.size());
         assertTrue(plan.showFastIndex);
-        assertEquals(Integer.valueOf(3), plan.sectionRowIndex.get("A"));
-        assertEquals(Integer.valueOf(4), plan.sectionRowIndex.get("C"));
+        assertEquals(entries.subList(0, 2), plan.rowsFor("A").get(0).items);
+        assertEquals(2, plan.rowsFor("B").size());
+        assertEquals(entries.subList(2, 6), plan.rowsFor("B").get(0).items);
+        assertEquals(entries.subList(6, 7), plan.rowsFor("B").get(1).items);
+        assertEquals(entries.subList(7, 8), plan.rowsFor("C").get(0).items);
+        assertSame(plan.rows, plan.rowsFor(""));
+        assertSame(plan.rows, plan.rowsFor("Z"));
     }
 
     @Test public void changingColumnsKeepsRecentsAtTopAndGridAnchorsInGrid() {
@@ -81,6 +86,8 @@ public class AppPickerLayoutTest {
         assertSame(before.rows.get(0).items.get(0), before.rows.get(3).items.get(0));
         assertEquals(0, after.restoreRow(before.rows.get(0), e -> e.key));
         assertEquals(4, after.restoreRow(before.rows.get(3), e -> e.key));
+        assertEquals(2, after.restoreRow("B", before.rowsFor("B").get(1), e -> e.key));
+        assertEquals(0, after.restoreRow("C", before.rowsFor("B").get(1), e -> e.key));
         assertEquals(0, after.restoreRow(null, e -> e.key));
     }
 
@@ -115,8 +122,8 @@ public class AppPickerLayoutTest {
         assertEquals("", plan.rows.get(5).label);
         assertEquals(1, plan.rows.get(5).items.size());
         assertEquals("C", plan.rows.get(6).label);
-        assertEquals(Integer.valueOf(1), plan.sectionRowIndex.get("★"));
-        assertEquals(Integer.valueOf(4), plan.sectionRowIndex.get("B"));
+        assertEquals(plan.rows.subList(1, 2), plan.rowsFor("★"));
+        assertEquals(plan.rows.subList(4, 6), plan.rowsFor("B"));
         assertTrue(plan.showFastIndex);
     }
 
@@ -136,6 +143,37 @@ public class AppPickerLayoutTest {
         assertEquals(AppPickerLayout.RowKind.SECTION_HEADER, plan.rows.get(2).kind);
         assertEquals(AppPickerLayout.RowKind.GRID_ROW, plan.rows.get(3).kind);
         assertFalse(plan.showFastIndex);
+        assertSame(plan.rows, plan.rowsFor("B"));
+    }
+
+    @Test public void hiddenIndexNeverFiltersOutRows() {
+        for (AppPickerPreferences.SortOrder order : AppPickerPreferences.SortOrder.values()) {
+            // For NAME, use only the two apps starting with A. Other orders have multiple initials.
+            List<Entry> entries = order == AppPickerPreferences.SortOrder.NAME
+                    ? sampleEntries().subList(0, 2) : sampleEntries();
+            AppPickerLayout.Plan<Entry> plan = AppPickerLayout.build(
+                    entries, e -> e.key, e -> e.pkg, e -> e.section,
+                    Collections.singletonList("com.a1/.Main"), Collections.emptyList(),
+                    AppPickerPreferences.DEFAULT.withSortOrder(order), 4, "", false, true);
+            assertFalse(order.name(), plan.showFastIndex);
+            assertSame(order.name(), plan.rows, plan.rowsFor("A"));
+            assertEquals(AppPickerLayout.RowKind.RECENT_STRIP, plan.rows.get(0).kind);
+        }
+    }
+
+    @Test public void filtersKeepCloneIdentitiesAndSeparateFavoritesFromInitials() {
+        List<Entry> entries = Arrays.asList(
+                new Entry("0:com.a/.Main", "com.a", "A"),
+                new Entry("999:com.a/.Main", "com.a", "A"),
+                new Entry("0:com.num/.Main", "com.num", "#"));
+        AppPickerPreferences prefs = AppPickerPreferences.DEFAULT.toggleFavorite("999:com.a/.Main");
+        AppPickerLayout.Plan<Entry> plan = AppPickerLayout.build(
+                entries, e -> e.key, e -> e.pkg, e -> e.section,
+                Collections.emptyList(), Collections.emptyList(), prefs, 4, "", true, true);
+        assertEquals(entries.subList(0, 2), plan.rowsFor("A").get(0).items);
+        assertEquals(entries.subList(1, 2), plan.rowsFor("★").get(0).items);
+        assertEquals(entries.subList(2, 3), plan.rowsFor("#").get(0).items);
+        assertSame(plan.rowsFor("A"), plan.rowsFor("A"));
     }
 
     @Test public void multiSelectAndEmptyCombosCollapseComboSection() {

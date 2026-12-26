@@ -136,6 +136,18 @@ final class StagePresentation {
     ParallelLayout.Preset parallelPreset(int tileCount) {
         return tileCount>=2&&tileCount<=4?parallelPresets[tileCount]:null;
     }
+    boolean useDefaultGrid(int count, boolean portrait, boolean enlarged, boolean adaptive) {
+        if (enlarged || adaptive || count >= ParallelSession.MAX_VISIBLE || parallelPreset(count) != null) return false;
+        if (count < 2) return true;
+        // Older versions also saved divider adjustments without an explicit preset.
+        ParallelLayout.Preset preset = ParallelLayout.defaultPreset(count, portrait, parallelPairAxis);
+        for (ParallelLayout.Axis axis : PARALLEL_AXES) {
+            if (parallelFraction(preset, axis) != ParallelLayout.defaultFraction(preset, axis)) return false;
+        }
+        return true;
+    }
+    private static final ParallelLayout.Axis[] PARALLEL_AXES = ParallelLayout.Axis.values();
+
     boolean setParallelPreset(int tileCount, ParallelLayout.Preset preset) {
         if (tileCount<2||tileCount>4) return false;
         if (preset!=null&&preset.tileCount!=tileCount) return false;

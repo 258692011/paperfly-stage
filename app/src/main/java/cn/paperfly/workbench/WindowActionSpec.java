@@ -43,14 +43,14 @@ final class WindowActionSpec {
     final boolean showReplaceTile;
     final boolean showSwitchLayout;
     final boolean showSyncScroll;
-    final boolean syncScrollChecked;
+    final PairSync sync;
     final boolean showReturnToStage;
 
     private WindowActionSpec(WorkspaceMode mode, String statusBadge, boolean statusHighlighted,
                              List<QuickItem> quickItems, boolean showHyperWidthTiers,
                              boolean showOpenCanvasOverview, boolean showSwapWithNeighbor,
                              boolean showReplaceTile, boolean showSwitchLayout,
-                             boolean showSyncScroll, boolean syncScrollChecked,
+                             boolean showSyncScroll, PairSync sync,
                              boolean showReturnToStage) {
         this.mode = mode;
         this.statusBadge = statusBadge;
@@ -62,7 +62,7 @@ final class WindowActionSpec {
         this.showReplaceTile = showReplaceTile;
         this.showSwitchLayout = showSwitchLayout;
         this.showSyncScroll = showSyncScroll;
-        this.syncScrollChecked = syncScrollChecked;
+        this.sync = sync;
         this.showReturnToStage = showReturnToStage;
     }
 
@@ -72,7 +72,7 @@ final class WindowActionSpec {
                                   boolean canReplace, boolean canSwitchLayout,
                                   boolean canOverview, boolean canSwapNeighbor,
                                   boolean showHyperWidths, boolean canSyncScroll,
-                                  boolean syncScrollActive) {
+                                  PairSync sync) {
         WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
         List<QuickItem> quick = new ArrayList<>(4);
         if (enlarged) {
@@ -85,8 +85,12 @@ final class WindowActionSpec {
                     cropped ? QuickCommand.RESTORE_SLICE : QuickCommand.SLICE,
                     cropped ? "还原窗" : "拼装", cropped));
         }
-        if (resolved == WorkspaceMode.PARALLEL && !enlarged && canEnlarge) {
+        if (resolved == WorkspaceMode.PARALLEL && !enlarged && canEnlarge && canSwitchLayout) {
             quick.add(new QuickItem(QuickCommand.PIN, pinned ? "已固定" : "固定", pinned));
+        }
+        boolean quickReplace = resolved == WorkspaceMode.OPEN_CANVAS && canReplace && !pinned;
+        if (quickReplace) {
+            quick.add(new QuickItem(QuickCommand.REPLACE_APP, "替换应用", false));
         }
         if (canOpenPhysical) {
             quick.add(new QuickItem(QuickCommand.OPEN_ON_PHYSICAL, "原屏", false));
@@ -111,10 +115,10 @@ final class WindowActionSpec {
                 ribbon && showHyperWidths && !enlarged,
                 resolved == WorkspaceMode.OPEN_CANVAS && canOverview,
                 resolved == WorkspaceMode.OPEN_CANVAS && canSwapNeighbor,
-                !ribbon && replace,
+                !ribbon && !quickReplace && replace,
                 canSwitchLayout,
                 canSyncScroll && !enlarged,
-                syncScrollActive,
+                sync,
                 !ribbon && resolved != WorkspaceMode.STAGE && resolved != WorkspaceMode.SPATIAL_CANVAS);
     }
 }

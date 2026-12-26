@@ -6,6 +6,7 @@ import android.view.MotionEvent;
 /** Runs under the window engine lock, on the same queue as the real touch. */
 final class LiveScrollMirror {
     interface Output {
+        boolean keyboardsHidden(int source, int peer);
         boolean send(int display, MotionEvent event) throws Exception;
         void cancel(int display, long downTime);
         void finish(int source, int peer);
@@ -17,6 +18,7 @@ final class LiveScrollMirror {
     private final MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords()};
     private int source = -1, peer = -1;
     private long peerDown = -1;
+    private boolean pendingTap;
 
     LiveScrollMirror(Output output) {
         this.output = output;
@@ -30,20 +32,24 @@ final class LiveScrollMirror {
     boolean leavingSource(int display) { return source > 0 && display != source; }
 
     void begin(int source, int peer, MotionEvent event, int width, int height, int peerWidth, int peerHeight,
-               int slop, int density, int peerDensity) {
+               int slop, int density, int peerDensity, boolean scroll, boolean tap) {
         if (!singleFinger(event)) return;
         this.source = source;
         this.peer = peer;
         // Account for a narrow pane's lower density. The receiving app must pass its own slop too.
         policy.begin(event.getDownTime(), event.getX(), event.getY(), width, height, peerWidth, peerHeight,
-                Math.max(slop, density / 20f), Math.max(1, peerDensity / 16f));
+                Math.max(slop, density / 20f), Math.max(1, peerDensity / 16f),
+                scroll, tap && output.keyboardsHidden(source, peer));
     }
 
-    void accept(MotionEvent event) throws Exception {
+    void accept(MotionEvent event, boolean tapCandidate) throws Exception {
         long time = event.getEventTime();
         SyncScrollPolicy.Step step = policy.sample(event.getActionMasked(), event.getDownTime(), time,
-                event.getX(), event.getY(), singleFinger(event));
+                event.getX(), event.getY(), singleFinger(event), tapCandidate);
         switch (step) {
+            case TAP:
+                pendingTap = true;
+                break;
             case START:
                 // Dispatch both before another queue entry can run. A dropped MOVE must never leave
                 // the peer with a standalone DOWN/UP, and a late start must not create a long press.
@@ -69,6 +75,26 @@ final class LiveScrollMirror {
         }
     }
 
+    boolean pendingTap() { return pendingTap; }
+
+    boolean commitTap(long time) throws Exception {
+        if (!pendingTap || !output.keyboardsHidden(source, peer)) {
+            cancel();
+            return false;
+        }
+        // No synthetic finger is held while waiting for the user's UP or the local IME.
+        peerDown = time;
+        if (!emit(MotionEvent.ACTION_DOWN, time, policy.startY())) {
+            peerDown = -1;
+            cancel();
+            return false;
+        }
+        boolean sent = emit(MotionEvent.ACTION_UP, time, policy.startY());
+        if (sent) peerDown = -1;
+        cancel();
+        return true;
+    }
+
     void finish(boolean upInjected) {
         int from = source, to = peer;
         boolean sent = peerDown >= 0;
@@ -78,6 +104,7 @@ final class LiveScrollMirror {
     }
 
     void cancel() {
+        pendingTap = false;
         policy.cancel();
         if (peerDown >= 0) output.cancel(peer, peerDown);
         source = peer = -1;

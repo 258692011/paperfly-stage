@@ -131,7 +131,21 @@ public class WorkbenchService extends IWorkbenchService.Stub {
             long identity = Binder.clearCallingIdentity();
             try {
                 if (linked.token != null && linked.token.equals(session)) {
-                    liveEngine.linkedTouch(linked.displayId, linked.peerDisplayId, linked.touchSlop, event, imeHandoff);
+                    boolean tap = liveEngine.linkedTouch(linked.displayId, linked.peerDisplayId, linked.touchSlop,
+                            linked.scroll, linked.tapCandidate, event, imeHandoff);
+                    if (tap) {
+                        // A tapped editor requests its keyboard asynchronously after UP. No engine
+                        // lock is held here and queued input wakes the worker immediately.
+                        inputQueue.yieldIfIdle(80);
+                        if (linked.token.equals(session)
+                                && liveEngine.commitLinkedTap(linked.displayId, linked.peerDisplayId)) {
+                            // InputDispatcher reports an implicit focus change after injection.
+                            inputQueue.yieldIfIdle(32);
+                            if (linked.token.equals(session)) {
+                                liveEngine.restoreScrollFocus(linked.displayId, linked.peerDisplayId);
+                            }
+                        }
+                    }
                 }
             } finally {
                 event.recycle();
@@ -406,10 +420,16 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     @Override public void liveLinkedTouch(int displayId, int peer, int slop, android.view.MotionEvent event, IBinder token) {
+        livePairedTouch(displayId, peer, slop, true, false, event, token);
+    }
+
+    @Override public void livePairedTouch(int displayId, int peer, int slop, boolean scroll,
+            boolean tapCandidate, android.view.MotionEvent event, IBinder token) {
         checkCaller();
         if (event == null) return;
         if (token == null || !token.equals(session)) { event.recycle(); return; }
         LiveTouchQueue.Item dropped = inputQueue.enqueue(new LiveTouchQueue.LinkedTouch(displayId, peer, slop,
+                scroll, tapCandidate,
                 event.getActionMasked() == android.view.MotionEvent.ACTION_MOVE, event.getPointerCount(), event, token));
         if (dropped != null && dropped.payload instanceof android.view.MotionEvent old) old.recycle();
     }
@@ -490,6 +510,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         }
         long identity = Binder.clearCallingIdentity();
         try {
+            result.putBoolean("linkedTap", liveEngine.canCheckKeyboardVisibility());
             result.putAll(liveEngine.liveWindowsSnapshot());
             return result;
         } finally {
@@ -509,12 +530,24 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         }
     }
 
+    @Override public boolean canGrabLiveContent(int displayId, String windowId, IBinder token) {
+        checkCaller();
+        if (token == null || !token.equals(session)) return false;
+        long identity = Binder.clearCallingIdentity();
+        try {
+            return liveEngine.canGrabContent(displayId, windowId) && token.equals(session);
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
     @Override public Bundle inspectLiveContent(int displayId, String windowId, int x, int y, IBinder token) {
         checkCaller();
         if (token == null || !token.equals(session)) return new Bundle();
         long identity = Binder.clearCallingIdentity();
         try {
             Bundle inspected = liveEngine.inspectContent(displayId, windowId, x, y);
+            inspected.putBoolean(LiveContentInspector.KEY_GRAB_CHECK, true);
             return token.equals(session) ? inspected : new Bundle();
         } finally {
             Binder.restoreCallingIdentity(identity);

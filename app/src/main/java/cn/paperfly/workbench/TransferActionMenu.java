@@ -242,7 +242,7 @@ final class TransferActionMenu {
             Bitmap thumb = imagePreview.thumbnail();
             previewImage.setImageBitmap(thumb);
             if (imageMode[0]) {
-                kindTag.setText("图片");
+                kindTag.setText(grab.bubbleCapture ? "消息截图" : "图片");
                 previewText.setVisibility(thumb == null ? View.VISIBLE : View.GONE);
                 previewText.setText(unavailable ? "图片未保存\n请关闭后重新长按原图"
                         : imagePreview.pending() ? "正在准备图片…" : "图片已准备好");
@@ -252,7 +252,7 @@ final class TransferActionMenu {
                 String txt = currentText[0] == null ? "" : currentText[0];
                 String url = ContentGrabPolicy.extractFirstUrl(txt);
                 String addr = ContentGrabPolicy.detectAddress(txt);
-                kindTag.setText(url != null ? "文字 · 含链接" : addr != null ? "文字 · 含地点" : "已选文字 · " + txt.length() + " 字");
+                kindTag.setText(grab.bubbleCapture ? "识别文字 · " + txt.length() + " 字" : url != null ? "文字 · 含链接" : addr != null ? "文字 · 含地点" : "已选文字 · " + txt.length() + " 字");
                 previewText.setVisibility(View.VISIBLE);
                 previewText.setText(txt);
                 previewImage.setVisibility(View.GONE);
@@ -272,7 +272,7 @@ final class TransferActionMenu {
 
             for (ContentGrabPolicy.TextSegment seg : grab.segments) {
                 TextView chip = new TextView(ctx);
-                chip.setText(seg.label);
+                chip.setText(grab.bubbleCapture && seg.kind == ContentGrabPolicy.SegmentKind.FULL_TEXT ? "识别文字" : seg.label);
                 chip.setTextSize(12f);
                 chip.setPadding(dp(11), dp(6), dp(11), dp(6));
                 chip.setSingleLine(true);
@@ -292,7 +292,7 @@ final class TransferActionMenu {
             }
             if (grab.hasImage()) {
                 TextView imgChip = new TextView(ctx);
-                imgChip.setText("图片");
+                imgChip.setText(grab.bubbleCapture ? "消息截图" : "图片");
                 imgChip.setTextSize(12f);
                 imgChip.setPadding(dp(11), dp(6), dp(11), dp(6));
                 imgChip.setSingleLine(true);

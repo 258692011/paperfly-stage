@@ -9,6 +9,14 @@ import org.junit.Test;
 public final class SyncScrollPolicyTest {
     private final SyncScrollPolicy policy = new SyncScrollPolicy();
 
+    @Test public void pairedTapRequiresClearPhoneAndBothPanesEvenWhileSwitchingRoutes() {
+        assertTrue(SyncScrollPolicy.keyboardsHidden(7, 9, display -> false));
+        for (int keyboard : new int[]{0, 7, 9}) {
+            assertFalse(SyncScrollPolicy.keyboardsHidden(7, 9, display -> display == keyboard));
+            assertFalse(SyncScrollPolicy.keyboardsHidden(7, 9, display -> display == keyboard ? null : Boolean.FALSE));
+        }
+    }
+
     private void begin() {
         policy.begin(100, 350, 400, 700, 800, 300, 1200, 14, 12);
     }
@@ -130,5 +138,47 @@ public final class SyncScrollPolicyTest {
         assertEquals(99, policy.startX(), 0);
         assertEquals(NONE, sample(ACTION_MOVE, 130, 498, 900));
         assertEquals(NONE, sample(ACTION_UP, 150, 498, 940));
+    }
+
+    private void withTap(boolean scroll) {
+        policy.begin(100, 350, 400, 700, 800, 300, 1200, 14, 12, scroll, true);
+    }
+
+    @Test public void tapIsOptInMappedAndCommittedOnlyOnceOnUp() {
+        withTap(false);
+        assertEquals(NONE, sample(ACTION_MOVE, 120, 352, 403));
+        assertEquals(TAP, sample(ACTION_UP, 180, 355, 402));
+        assertEquals(150, policy.startX(), .01f);
+        assertEquals(600, policy.startY(), .01f);
+        assertEquals(NONE, sample(ACTION_UP, 181, 355, 402));
+        withTap(true);
+        assertEquals(TAP, sample(ACTION_UP, 100, 350, 400));
+    }
+
+    @Test public void returningToOriginOrLosingAnExcursionFromTheQueueNeverTaps() {
+        withTap(false);
+        assertEquals(NONE, sample(ACTION_MOVE, 110, 350, 290));
+        assertEquals(NONE, sample(ACTION_UP, 150, 350, 400));
+        withTap(true);
+        assertEquals(NONE, sample(ACTION_MOVE, 110, 360, 411));
+        assertEquals(NONE, sample(ACTION_UP, 150, 350, 400));
+        withTap(true);
+        assertEquals(NONE, policy.sample(ACTION_UP, 100, 150, 350, 400, true, false));
+        withTap(true);
+        assertEquals(NONE, sample(ACTION_UP, 150, 380, 400));
+        withTap(true);
+        assertEquals(START, sample(ACTION_MOVE, 110, 350, 290));
+        assertEquals(CANCEL, sample(ACTION_UP, 150, 350, 400));
+    }
+
+    @Test public void heldCanceledOrMultiTouchGesturesCannotTap() {
+        withTap(true);
+        assertEquals(NONE, sample(ACTION_UP, 500, 350, 400));
+        withTap(false);
+        assertEquals(NONE, sample(ACTION_CANCEL, 130, 350, 400));
+        assertEquals(NONE, sample(ACTION_UP, 150, 350, 400));
+        withTap(true);
+        assertEquals(NONE, policy.sample(ACTION_MOVE, 100, 140, 350, 400, false));
+        assertEquals(NONE, sample(ACTION_UP, 150, 350, 400));
     }
 }

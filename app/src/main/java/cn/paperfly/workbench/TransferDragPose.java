@@ -3,6 +3,7 @@ package cn.paperfly.workbench;
 /** Scene pixels only. The pointer owns the drop, even when the preview must avoid an edge. */
 final class TransferDragPose {
     float cardX, cardY, labelX, labelY;
+    float topInset, dockCenterX = -1;
     int imageWidth, imageHeight;
     boolean labelFits;
     private boolean preferLeft;
@@ -21,11 +22,12 @@ final class TransferDragPose {
     void placeCard(float width, float height, float density, float x, float y,
                    float cardWidth, float cardHeight, boolean shelf, float docking) {
         float gutter = 16 * density;
-        float top = (shelf ? 60 : 16) * density;
+        float top = topInset > 0 ? topInset : (shelf ? 60 : 16) * density;
         float halfW = cardWidth / 2, halfH = cardHeight / 2;
         cardX = clamp(x, halfW + gutter, width - halfW - gutter);
         cardY = clamp(y - halfH - 24 * density, top + halfH, height - halfH - gutter);
-        cardX += (width / 2 - cardX) * docking;
+        float dockX = dockCenterX < 0 ? width / 2 : clamp(dockCenterX, halfW + gutter, width - halfW - gutter);
+        cardX += (dockX - cardX) * docking;
         cardY += (top + halfH * .62f - cardY) * docking;
     }
 
@@ -34,7 +36,7 @@ final class TransferDragPose {
                boolean shelf, float docking) {
         placeCard(width, height, density, x, y, cardWidth, cardHeight, shelf, docking);
         float gutter = 16 * density;
-        float top = (shelf ? 60 : 16) * density;
+        float top = topInset > 0 ? topInset : (shelf ? 60 : 16) * density;
         float halfW = cardWidth / 2, halfH = cardHeight / 2;
         float dx = halfW + labelWidth / 2 + gutter;
         float dy = halfH + labelHeight / 2 + gutter;
