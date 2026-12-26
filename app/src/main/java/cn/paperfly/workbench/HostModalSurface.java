@@ -13,6 +13,8 @@ import java.util.List;
 
 /** A modal surface in the existing window; never changes wallpaper or live Surface ownership. */
 final class HostModalSurface {
+    /** A drawn control may occupy just a small part of the anchor view. */
+    interface MenuAnchor { void menuBounds(Rect local); }
     private final FrameLayout host;
     private final boolean customHost;
     private final FrameLayout overlay;
@@ -101,19 +103,25 @@ final class HostModalSurface {
             x=safe.left+(safe.width()-width)/2;y=safe.top+(safe.height()-height)/2;
             if(anchor!=null&&anchor.isAttachedToWindow()&&anchor.isShown()&&anchor.getWidth()>0&&anchor.getHeight()>0){
                 int[] a=new int[2],o=new int[2];anchor.getLocationOnScreen(a);host.getLocationOnScreen(o);
+                int aw=anchor.getWidth(),ah=anchor.getHeight();
+                if(anchor instanceof MenuAnchor){
+                    Rect local=new Rect();
+                    ((MenuAnchor)anchor).menuBounds(local);
+                    a[0]+=local.left;a[1]+=local.top;aw=local.width();ah=local.height();
+                }
                 if(centerAnchor){
-                    int cx=a[0]+anchor.getWidth()/2-o[0];
-                    int cy=a[1]+anchor.getHeight()/2-o[1];
+                    int cx=a[0]+aw/2-o[0];
+                    int cy=a[1]+ah/2-o[1];
                     x=Math.max(safe.left+gap,Math.min(cx-width/2,safe.right-width-gap));
                     y=Math.max(safe.top+gap,Math.min(cy-height/2,safe.bottom-height-gap));
                 }else{
-                    int belowY=a[1]+anchor.getHeight()-o[1]+gap/2;
+                    int belowY=a[1]+ah-o[1]+gap/2;
                     int aboveY=a[1]-o[1]-height-gap/2;
                     if(belowY+height>safe.bottom-gap&&aboveY>=safe.top+gap){
-                        x=Math.max(safe.left+gap,Math.min(a[0]-o[0]+(anchor.getWidth()-width)/2,safe.right-width-gap));
+                        x=Math.max(safe.left+gap,Math.min(a[0]-o[0]+(aw-width)/2,safe.right-width-gap));
                         y=aboveY;
                     }else{
-                        int rawX=centerBelowAnchor?a[0]-o[0]+(anchor.getWidth()-width)/2:a[0]-o[0];
+                        int rawX=centerBelowAnchor?a[0]-o[0]+(aw-width)/2:a[0]-o[0];
                         x=Math.max(safe.left+gap,Math.min(rawX,safe.right-width-gap));
                         y=Math.max(safe.top+gap,Math.min(belowY,safe.bottom-height-gap));
                     }

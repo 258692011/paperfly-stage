@@ -256,7 +256,7 @@ public final class StageActivity extends Activity {
     private final OpenCanvasLayout.DividerDragResult openCanvasDragOutcome=new OpenCanvasLayout.DividerDragResult();
     private final int[] controlLocation=new int[2];
     private AppPanel appPanel;
-    private android.app.Dialog activeDialog,memoryDialog,stageMenuDialog,spatialWindowMenu;
+    private android.app.Dialog activeDialog,memoryDialog,stageMenuDialog,spatialWindowMenu,desktopWindowMenu;
     private int dialogNavGeneration;
     private Runnable backgroundPickReturn;
     private LinearLayout memoryRows,powerRows;
@@ -984,6 +984,17 @@ public final class StageActivity extends Activity {
                 if(w!=null)actions.add(new DockPopover.Action(WorkbenchIcon.Kind.CLOSE,"关闭此窗口",true,
                         ()->withDockWindow(w.id,StageActivity.this::remove)));
                 presentDockMenu(anchor,w==null?shortcut.name:w.name,w==null?shortcut.icon:w.badge.icon.getDrawable(),actions);
+            }
+            public void desktopMenu(DesktopSession.Window target,View anchor){
+                AppWindow w=byWindowId(target.id);
+                if(!desktopMode()||ending||paused||switchingDefinition||activeDialog!=null
+                        ||w==null||w.removed||w.closing||target.minimized||desktop.get(target.id)!=target)return;
+                if(desktop.front()!=target)StageActivity.this.select(w);
+                desktopWindowMenu=DesktopWindowMenu.create(StageActivity.this,anchor,w.name,desktop,target,
+                        ()->desktopMode()&&!ending&&!paused&&!switchingDefinition&&!w.removed&&!w.closing
+                                &&!target.minimized&&desktop.get(target.id)==target&&byWindowId(target.id)==w,
+                        changed->{if(changed)commitDesktopChange(target.id,true);else drawDesktopWindows();});
+                showWorkbenchDialog(desktopWindowMenu);
             }
             public void taskbarSelect(String id){
                 if(!desktopMode()||ending||paused||switchingDefinition)return;
@@ -3368,7 +3379,10 @@ public final class StageActivity extends Activity {
             for(AppWindow w:windows)if(w.hyperDots!=null)w.hyperDots.setVisibility(View.GONE);
             if(hyperDividers!=null)hyperDividers.update(null);
         }
-        if(previous==WorkspaceMode.PC_DESKTOP)externalDesktopFullscreen=false;
+        if(previous==WorkspaceMode.PC_DESKTOP){
+            if(desktopWindowMenu!=null)desktopWindowMenu.dismiss();
+            externalDesktopFullscreen=false;
+        }
         if(previous==WorkspaceMode.OPEN_CANVAS)
             for(AppWindow w:windows){
                 w.syncPairPreview(false);
@@ -9762,7 +9776,8 @@ public final class StageActivity extends Activity {
             scheduleRotatedImeRefresh(inputTarget());
         if(board!=null)board.cancel();
         if(desktopController!=null)desktopController.cancel();
-        if(activeDialog!=null&&(activeDialog instanceof SliceEditor||activeDialog==spatialWindowMenu))activeDialog.dismiss();
+        if(activeDialog!=null&&(activeDialog instanceof SliceEditor||activeDialog==spatialWindowMenu
+                ||activeDialog==desktopWindowMenu))activeDialog.dismiss();
         if(transferController!=null)transferController.cancel();
         if(toolbar!=null)toolbar.cancelDrag();
         if(floatingHub!=null)floatingHub.cancelDrag();
@@ -10308,7 +10323,7 @@ public final class StageActivity extends Activity {
         StageLayout.Bounds cardCanvas;
         if(desktopMode()){
             desktop.viewport(scene.getWidth(),scene.getHeight()-desktopBottomInset,stageDensity(),externalDesktopFullscreen&&externalStageActive());
-            cardCanvas=desktop.add(w.windowId).content();
+            cardCanvas=desktop.add(w.windowId).canvasBounds();
         }else if(hyper){
             syncHyperSession();
             StageLayout.Bounds b=ribbon.layout(false).boundsOf(w.windowId);
@@ -11462,6 +11477,7 @@ public final class StageActivity extends Activity {
         dialog.setOnDismissListener(d->{
             if(activeDialog==dialog)activeDialog=null;
             if(spatialWindowMenu==dialog)spatialWindowMenu=null;
+            if(desktopWindowMenu==dialog)desktopWindowMenu=null;
             if(notificationSettings!=null&&notificationSettings.dialog==dialog)notificationSettings=null;
             if(stageMenuDialog==dialog){
                 stageMenuDialog=null;

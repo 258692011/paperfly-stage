@@ -13,7 +13,7 @@ final class WorkbenchIcon extends Drawable {
         REMOVE, EXIT, PLUS, CHECK, NEXT, SAVE, RENAME, SHORTCUT, TRASH, IMAGE, MENU, SWITCH_MODE, MULTITASK, LAYOUT_GRID,
         FREEFORM_WINDOWS, OPEN_CANVAS, ONE_STEP, SPATIAL_CANVAS, PC_DESKTOP, CLIPBOARD, CROP_CAPTURE, SHARE, PIN, PASTE, SWAP_SIDE, COLLAPSE,
         FOLDER, SEARCH, SORT, CHEVRON_DOWN, LIVE, DOCK, KEYBOARD, RESIZE, SCREEN_ON, SIDEBAR, PHYSICAL_SCREEN,
-        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND, ENLARGE, STAR, STAR_FILLED, LOCK, RESET, LOCATION, CHEVRON_UP, BELL, REFRESH }
+        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND, ENLARGE, STAR, STAR_FILLED, LOCK, UNLOCK, RESET, LOCATION, CHEVRON_UP, BELL, REFRESH }
     private static final float[] EXPAND_ARROWS = {
         13.5f,10.5f,17,7,  13.5f,7,17,7,  17,7,17,10.5f,
         10.5f,13.5f,7,17,  7,13.5f,7,17,  7,17,10.5f,17
@@ -26,6 +26,12 @@ final class WorkbenchIcon extends Drawable {
         int save=canvas.save();float size=Math.min(getBounds().width(),getBounds().height());
         canvas.translate(getBounds().exactCenterX()-size/2,getBounds().exactCenterY()-size/2);canvas.scale(size/24,size/24);paint.setStyle(Paint.Style.STROKE);
         switch(kind){
+            case UNLOCK:
+                canvas.drawArc(7,3,17,13,180,155,false,paint);
+                canvas.drawLine(7,8,7,10,paint);
+                canvas.drawRoundRect(4,10,20,21,3,3,paint);
+                canvas.drawLine(12,14,12,17,paint);
+                break;
             case LOCK:
                 canvas.drawRoundRect(7,3,17,16,5,5,paint);
                 paint.setStyle(Paint.Style.FILL);

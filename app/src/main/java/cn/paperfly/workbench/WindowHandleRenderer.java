@@ -5,7 +5,7 @@ import android.graphics.Paint;
 
 /**
  * Shared iPadOS / HyperOS-inspired pure bare three-dot renderer for top window handles across
- * Stage (horizontal rail), Parallel, Open Canvas, Hyper Ribbon, and Spatial Canvas modes.
+ * Stage (horizontal rail), Parallel, Open Canvas, Hyper Ribbon, Spatial Canvas and PC modes.
  * Draws only three clean neutral-gray solid dots (no capsule box, no dark rings) with zero
  * per-frame allocations.
  */
@@ -32,6 +32,11 @@ final class WindowHandleRenderer {
 
     void draw(Canvas canvas, float cx, float cy, float density,
               boolean focused, boolean pressed, boolean pinned) {
+        draw(canvas, cx, cy, density, focused, pressed, pinned, 0);
+    }
+
+    void draw(Canvas canvas, float cx, float cy, float density,
+              boolean focused, boolean pressed, boolean pinned, int dotTint) {
         if (density <= 0f) return;
         if (pinned) {
             int half = Math.round((pressed ? PRESSED_PIN_HALF_SIZE_DP : PIN_HALF_SIZE_DP) * density);
@@ -44,7 +49,7 @@ final class WindowHandleRenderer {
         float dotR = (pressed ? DOT_RADIUS_PRESSED_DP
                 : focused ? DOT_RADIUS_FOCUSED_DP : DOT_RADIUS_UNFOCUSED_DP) * density;
         float spacing = (pressed ? DOT_SPACING_PRESSED_DP : DOT_SPACING_DP) * density;
-        dotCore.setColor(pressed ? COLOR_PRESSED : focused ? COLOR_FOCUSED : COLOR_UNFOCUSED);
+        dotCore.setColor(pressed ? COLOR_PRESSED : dotTint != 0 ? dotTint : focused ? COLOR_FOCUSED : COLOR_UNFOCUSED);
         for (int i = -1; i <= 1; i++) {
             canvas.drawCircle(cx + i * spacing, cy, dotR, dotCore);
         }

@@ -8,6 +8,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -66,6 +67,7 @@ final class DesktopModeController implements StageModeController {
         void arrange();
         default void activityMenu(String id) {}
         void add();
+        default void desktopMenu(Window window, View anchor) {}
         default void startMenu() {}
         default void taskbarSelect(String id) { select(id); }
         default void taskMenu(String id, StageDock.Item shortcut, View anchor) {}
@@ -419,10 +421,21 @@ final class DesktopModeController implements StageModeController {
         return Math.min(width * .5f, width - 3 * buttonWidth - 26 * dp);
     }
 
-    private enum Hit { NONE, MOVE, ACTIVITY, RESIZE, MINIMIZE, MAXIMIZE, CLOSE }
+    static final float HANDLE_HALF_DP = 24f;
+
+    // Use the same center for rendering, hit testing and the popup, even when partly offscreen.
+    static float handleCenter(float left, float width, float buttonWidth, float sceneWidth, float dp) {
+        float start = Math.max(0, left + 6 * dp);
+        float end = Math.min(sceneWidth, left + width - 3 * buttonWidth);
+        float half = Math.min(HANDLE_HALF_DP * dp, (end - start) * .5f);
+        return Math.max(start + half, Math.min(left + activityHandleCenter(width, buttonWidth, dp), end - half));
+    }
+
+    private enum Hit { NONE, MOVE, MENU, ACTIVITY, RESIZE, MINIMIZE, MAXIMIZE, CLOSE }
 
     @SuppressLint("ViewConstructor")
-    private final class Frame extends View implements ExternalPointerTarget {
+    private final class Frame extends View implements ExternalPointerTarget, HostModalSurface.MenuAnchor {
+        private final WindowHandleRenderer handle = new WindowHandleRenderer();
         private final Window window;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -435,7 +448,7 @@ final class DesktopModeController implements StageModeController {
         private Drawable icon, source;
         private String label = "";
         private CharSequence ellipsizedLabel = "";
-        private float ellipsizedWidth = -1f, ellipsizedTextSize = -1f, fullTitleWidth = -1f, titleWidth;
+        private float ellipsizedWidth = -1f, ellipsizedTextSize = -1f, fullTitleWidth = -1f;
         private float bottomRadiusPx = -1f;
         private boolean focused;
         private final boolean canPause = PlatformCapabilities.supportsRailPause(android.os.Build.VERSION.SDK_INT);
@@ -497,9 +510,7 @@ final class DesktopModeController implements StageModeController {
             if (x >= right - unit) return Hit.CLOSE;
             if (x >= right - unit * 2) return Hit.MAXIMIZE;
             if (x >= right - unit * 3) return Hit.MINIMIZE;
-            if (canPause && desktop.titleHeight() >= 24 * dp && handleCenter() >= 48 * dp
-                    && Math.abs(x - window.left - handleCenter()) <= 24 * dp) return Hit.ACTIVITY;
-            return Hit.MOVE;
+            return Math.abs(x - handleX()) <= HANDLE_HALF_DP * dp ? Hit.MENU : Hit.MOVE;
         }
 
         private int resizeMaskAt(float x, float y) {
@@ -507,9 +518,16 @@ final class DesktopModeController implements StageModeController {
                     desktop.titleHeight(), buttonWidth(), dp, window.maximized(), x, y);
         }
 
-        private float handleCenter() { return activityHandleCenter(window.width, buttonWidth(), dp); }
+        private float buttonWidth() { return Math.min(40 * dp, window.width / 5); }
 
-        private float buttonWidth() { return Math.min(40 * dp, window.width / 4); }
+        private float handleX() {
+            return handleCenter(window.left, window.width, buttonWidth(), getWidth(), dp);
+        }
+
+        @Override public void menuBounds(Rect local) {
+            int cx = Math.round(handleX());
+            local.set(cx - 1, Math.round(window.top - desktop.titleHeight()), cx + 1, Math.round(window.top));
+        }
 
         void clear() {
             hit = Hit.NONE;
@@ -585,7 +603,7 @@ final class DesktopModeController implements StageModeController {
                 startX = x;
                 startY = y;
                 slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
-                if (!focused && (hit == Hit.MOVE || hit == Hit.ACTIVITY || hit == Hit.RESIZE)) host.select(window.id);
+                if (!focused && (hit == Hit.MOVE || hit == Hit.MENU || hit == Hit.RESIZE)) host.select(window.id);
                 invalidate();
                 return true;
             }
@@ -598,9 +616,10 @@ final class DesktopModeController implements StageModeController {
             boolean dragged = dx * dx + dy * dy > slop * slop;
             if (dragged && !desktop.moving()) {
                 lastTap = 0;
-                if (hit == Hit.MOVE || hit == Hit.ACTIVITY)
+                if (hit == Hit.MOVE || hit == Hit.MENU) {
+                    hit = Hit.MOVE;
                     desktop.begin(window, DesktopSession.EDGE_NONE, startX, startY);
-                else if (hit == Hit.RESIZE)
+                } else if (hit == Hit.RESIZE)
                     desktop.begin(window, resizeEdges, startX, startY);
                 else hit = Hit.NONE;
             }
@@ -628,6 +647,9 @@ final class DesktopModeController implements StageModeController {
                             tapX = x;
                             tapY = y;
                         }
+                    } else if (target == Hit.MENU && canPause
+                            && event.getEventTime() - event.getDownTime() >= ViewConfiguration.getLongPressTimeout()) {
+                        activate(Hit.ACTIVITY);
                     } else activate(target);
                 }
             }
@@ -659,6 +681,10 @@ final class DesktopModeController implements StageModeController {
                     lastTap = 0;
                     if (canPause) host.activityMenu(window.id);
                     break;
+                case MENU:
+                    lastTap = 0;
+                    host.desktopMenu(window, this);
+                    break;
                 case CLOSE: host.close(window.id); break;
                 case MOVE: host.select(window.id); break;
                 default: break;
@@ -670,6 +696,8 @@ final class DesktopModeController implements StageModeController {
             info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
             if (canPause) info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
                     android.R.id.toggle, "设置此窗口后台活跃"));
+            info.addAction(new AccessibilityNodeInfo.AccessibilityAction(R.id.desktop_window_menu,
+                    desktop.pinned(window) ? "窗口菜单，已置顶" : "窗口菜单"));
             info.addAction(new AccessibilityNodeInfo.AccessibilityAction(android.R.id.button1, "最小化"));
             info.addAction(new AccessibilityNodeInfo.AccessibilityAction(android.R.id.button2,
                     window.maximized() ? "还原" : "最大化"));
@@ -678,6 +706,7 @@ final class DesktopModeController implements StageModeController {
 
         @Override public boolean performAccessibilityAction(int action, Bundle args) {
             if (canPause && action == android.R.id.toggle) activate(Hit.ACTIVITY);
+            else if (action == R.id.desktop_window_menu) activate(Hit.MENU);
             else if (action == android.R.id.button1) activate(Hit.MINIMIZE);
             else if (action == android.R.id.button2) activate(Hit.MAXIMIZE);
             else if (action == android.R.id.button3) activate(Hit.CLOSE);
@@ -732,9 +761,10 @@ final class DesktopModeController implements StageModeController {
             c.drawLine(l + dp, window.top + hair * .5f, r - dp, window.top + hair * .5f, paint);
 
             float unit = buttonWidth();
-            float controlsLeft = r - 3 * unit;
+            float centerX = handleX();
+            float textEnd = centerX - HANDLE_HALF_DP * dp;
             float textStart = l + 12 * dp;
-            if (icon != null && controlsLeft - textStart > 44 * dp) {
+            if (icon != null && textEnd - textStart >= 18 * dp) {
                 int side = Math.round(Math.min(18 * dp, titleH * .54f));
                 int save = c.save();
                 c.translate(textStart, mid - side * .5f);
@@ -747,9 +777,6 @@ final class DesktopModeController implements StageModeController {
             float textSize = Math.min(13 * dp, titleH * .5f);
             textPaint.setTextSize(textSize);
             textPaint.setColor(ink);
-            float handle = handleCenter();
-            boolean showControl = canPause && titleH >= 24 * dp && handle >= 48 * dp;
-            float textEnd = showControl ? l + handle - 26 * dp : controlsLeft - 8 * dp;
             float availTextW = Math.max(0f, textEnd - textStart);
             if (availTextW > 4 * dp && !label.isEmpty()) {
                 boolean sizeChanged = Math.abs(textSize - ellipsizedTextSize) > .25f;
@@ -760,33 +787,19 @@ final class DesktopModeController implements StageModeController {
                 }
                 if (fullTitleWidth <= availTextW) {
                     ellipsizedLabel = label;
-                    titleWidth = fullTitleWidth;
                     ellipsizedWidth = availTextW;
                 } else if (Math.abs(availTextW - ellipsizedWidth) > .5f) {
                     ellipsizedLabel = TextUtils.ellipsize(label, textPaint, availTextW, TextUtils.TruncateAt.END);
                     ellipsizedWidth = availTextW;
-                    titleWidth = textPaint.measureText(ellipsizedLabel, 0, ellipsizedLabel.length());
                 }
                 c.drawText(ellipsizedLabel, 0, ellipsizedLabel.length(),
                         textStart, mid - (textPaint.ascent() + textPaint.descent()) * .5f, textPaint);
-            } else {
-                titleWidth = 0f;
             }
 
-            // The handle remains draggable. Its color identifies explicit background overrides.
-            float pillW = 32 * dp, pillH = 3.5f * dp;
-            float centerX = showControl ? l + handle : (l + r) * .5f;
-            float pillLeft = centerX - pillW * .5f, pillRight = centerX + pillW * .5f;
-            if (showControl || (!canPause && titleH >= 24 * dp && pillLeft >= textStart + titleWidth + 12 * dp
-                    && pillRight <= controlsLeft - 12 * dp)) {
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(hit == Hit.ACTIVITY ? WorkbenchUi.ACCENT
-                        : activity == RailActivityPolicy.CardOverride.KEEP_ACTIVE ? WorkbenchUi.SUCCESS
-                        : activity == RailActivityPolicy.CardOverride.PAUSE ? 0xffffc579
-                        : focused ? 0x80ffffff : 0x50ffffff);
-                c.drawRoundRect(pillLeft, mid - pillH * .5f, pillRight, mid + pillH * .5f,
-                        pillH * .5f, pillH * .5f, paint);
-            }
+            int dotTint = !canPause ? 0
+                    : activity == RailActivityPolicy.CardOverride.KEEP_ACTIVE ? WorkbenchUi.SUCCESS
+                    : activity == RailActivityPolicy.CardOverride.PAUSE ? 0xffffc579 : 0;
+            handle.draw(c, centerX, mid, dp, focused, hit == Hit.MENU, desktop.pinned(window), dotTint);
 
             float close = r - .5f * unit, max = close - unit, min = max - unit;
             float s = Math.min(4.6f * dp, unit * .16f);
@@ -830,10 +843,11 @@ final class DesktopModeController implements StageModeController {
             if (!flushEdge) {
                 paint.setStrokeWidth(2.6f * dp);
                 paint.setColor(0x44000000);
-                grip(c, r, b);
+                boolean compactGrip = window.width < DesktopSession.MIN_WIDTH_DP * dp;
+                grip(c, r, b, compactGrip);
                 paint.setStrokeWidth(1.3f * dp);
                 paint.setColor(focused ? 0xc8ffffff : 0x80ffffff);
-                grip(c, r, b);
+                grip(c, r, b, compactGrip);
             }
             if (pressed == this && desktop.preview() != DesktopSession.Snap.NONE) {
                 float pr = desktop.preview() == DesktopSession.Snap.FULL ? 0f : DesktopSession.CORNER_DP * dp;
@@ -890,7 +904,12 @@ final class DesktopModeController implements StageModeController {
             c.drawPath(framePath, paint);
         }
 
-        private void grip(Canvas c, float right, float bottom) {
+        private void grip(Canvas c, float right, float bottom, boolean compact) {
+            if (compact) {
+                // Keep the visual inside the corner and retain the full resize target.
+                c.drawLine(right - 7.5f * dp, bottom - 2 * dp, right - 2 * dp, bottom - 7.5f * dp, paint);
+                return;
+            }
             c.drawLine(right - 13.5f * dp, bottom - 5 * dp, right - 5 * dp, bottom - 13.5f * dp, paint);
             c.drawLine(right - 9 * dp, bottom - 5 * dp, right - 5 * dp, bottom - 9 * dp, paint);
         }

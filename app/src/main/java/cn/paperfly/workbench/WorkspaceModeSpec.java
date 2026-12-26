@@ -91,7 +91,7 @@ public final class WorkspaceModeSpec {
                 WorkspaceMode.PC_DESKTOP,
                 "PC 多窗口",
                 "PC 多窗口",
-                "拖动标题栏移动窗口，拖右下角缩放，点任务栏切换窗口",
+                "轻点三点调比例或置顶，拖动移窗",
                 "自由叠放",
                 "沉浸全屏",
                 false, false, false, true, false, 0, true));

@@ -684,7 +684,7 @@ final class StageMenuPresentation {
         boolean enabled = PlatformCapabilities.supportsRailPause(sdkInt);
         String detail = active ? "最小化后继续运行 · 耗电增加" : "最小化后自动暂停";
         return new Row(Command.RAIL_ACTIVITY, "后台保持活跃", !enabled ? "常开" : active ? "已开" : "关",
-                enabled ? detail + " · 点窗口顶栏横条可单独设置" : "当前系统保持实时运行",
+                enabled ? detail + " · 长按窗口三点松开可单独设置" : "当前系统保持实时运行",
                 true, !enabled || active, enabled, false);
     }
 
