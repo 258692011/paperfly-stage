@@ -47,6 +47,8 @@ final class DesktopModeController implements StageModeController {
         void add();
         default void startMenu() {}
         default void taskbarSelect(String id) { select(id); }
+        default void taskMenu(String id, StageDock.Item shortcut, View anchor) {}
+        default void openShortcut(StageDock.Item shortcut) {}
         default void showDesktop() {}
         default void tray() { startMenu(); }
     }
@@ -102,6 +104,10 @@ final class DesktopModeController implements StageModeController {
                 @Override public void onAdd() { host.add(); }
                 @Override public void onArrange() { host.arrange(); }
                 @Override public void onSelectTask(String id) { host.taskbarSelect(id); }
+                @Override public void onTaskMenu(String id, StageDock.Item shortcut, View anchor) {
+                    host.taskMenu(id, shortcut, anchor);
+                }
+                @Override public void onShortcut(StageDock.Item shortcut) { host.openShortcut(shortcut); }
                 @Override public void onShowDesktop() { host.showDesktop(); }
                 @Override public void onTray() { host.tray(); }
             });
@@ -140,6 +146,10 @@ final class DesktopModeController implements StageModeController {
             bar.setLayoutParams(params);
         }
     }
+    void shortcuts(java.util.List<StageDock.Item> items, java.util.function.IntFunction<String> windowId) {
+        if (bar != null) bar.shortcuts(items, windowId);
+    }
+
     void showTaskbar(boolean show) {
         if (bar != null) bar.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
     }

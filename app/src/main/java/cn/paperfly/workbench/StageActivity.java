@@ -962,6 +962,26 @@ public final class StageActivity extends Activity {
                 AppWindow w=byWindowId(id);
                 if(desktopMode()&&w!=null&&!paused)StageActivity.this.select(w);
             }
+            public void openShortcut(StageDock.Item item){
+                if(!desktopMode()||ending||paused||switchingDefinition||!pinnedInDock(item.component))return;
+                if(item.available)addApp(item.component);
+                else notice("应用暂不可用");
+            }
+            public void taskMenu(String id,StageDock.Item shortcut,View anchor){
+                if(!desktopMode()||ending||paused||switchingDefinition||draft==null||activeDialog!=null)return;
+                AppWindow w=shortcut==null?byWindowId(id):null;
+                if(shortcut==null&&dockCard(w)==null)return;
+                String component=w==null?shortcut.component:w.component;
+                List<DockPopover.Action> actions=new ArrayList<>();
+                if(w==null||w.userId==0){
+                    DockEntry location=draft.snapshot().options.dockLocation(component);
+                    String label=location==null?"固定到 Dock":location.isFolder()?"移回 Dock 固定区":"取消固定";
+                    actions.add(new DockPopover.Action(WorkbenchIcon.Kind.CHECK,label,false,()->editDockPin(component)));
+                }
+                if(w!=null)actions.add(new DockPopover.Action(WorkbenchIcon.Kind.CLOSE,"关闭此窗口",true,
+                        ()->withDockWindow(w.id,StageActivity.this::remove)));
+                presentDockMenu(anchor,w==null?shortcut.name:w.name,w==null?shortcut.icon:w.badge.icon.getDrawable(),actions);
+            }
             public void taskbarSelect(String id){
                 if(!desktopMode()||ending||paused||switchingDefinition)return;
                 AppWindow w=byWindowId(id);
@@ -11682,8 +11702,10 @@ public final class StageActivity extends Activity {
         }
         boolean dockAvailable=floating?presentation.floatingControlsVisible():presentation.showsDock();
         boolean showDock=dockAvailable&&(floating||dockShown);
-        if(desktopMode())desktopController.showTaskbar(!showDock&&!(externalDesktopFullscreen&&externalStageActive()));
-        if(!showDock)dismissDockInteraction();
+        boolean taskbarVisible=desktopMode()&&!showDock&&!(externalDesktopFullscreen&&externalStageActive());
+        if(desktopMode())desktopController.showTaskbar(taskbarVisible);
+        boolean taskMenu=DesktopTaskbar.isTaskAnchor(dockPopover.anchor());
+        if(taskMenu?!taskbarVisible:!showDock)dismissDockInteraction();
         updateDockHold();
         boolean showLayoutBtn=desktopMode()||spatialMode()||(parallel?parallelTiles.size()>=2:(hyperMode()?!windows.isEmpty():openCanvasMode()&&openCanvas.canOverview()));
         dock.showParallelActions(floating,showLayoutBtn,!useTileButtons());
@@ -11694,7 +11716,7 @@ public final class StageActivity extends Activity {
         }else renderFullscreenChrome();
         updateStageControls();
         List<StageDock.Item> items=new ArrayList<>();
-        if(!floating||options.dockVisible){
+        if(!floating||options.dockVisible||desktopMode()){
             List<DockModel.Window> running=new ArrayList<>();for(AppWindow w:windows)running.add(new DockModel.Window(w.id,w.component,w.userId));
             List<String> recent=recentAppsForPicker();
             recent.removeIf(component->dockCatalog.get(component,this::refreshDock).unavailable);
@@ -11710,6 +11732,10 @@ public final class StageActivity extends Activity {
                 return a.slot>0&&b.slot>0?Integer.compare(a.slot,b.slot):0;
             });
         }
+        if(desktopMode())desktopController.shortcuts(items,id->{
+            AppWindow w=byId(id);
+            return w==null?null:w.windowId;
+        });
         dock.render(items,(item,anchor)->{
             AppWindow w=byId(item.id);
             if(parallelMode()&&!item.isFolder()&&!parallelTiles.allPinned()
@@ -11838,6 +11864,9 @@ public final class StageActivity extends Activity {
     }
     private void showDockMenu(View anchor,String name,Drawable icon,List<DockPopover.Action> actions){
         if(!canShowDockPopover(anchor))return;
+        presentDockMenu(anchor,name,icon,actions);
+    }
+    private void presentDockMenu(View anchor,String name,Drawable icon,List<DockPopover.Action> actions){
         if(railRadialMenu!=null)railRadialMenu.dismissImmediate();
         portraitHint.hide();
         secureWindowBanner.hide();

@@ -239,6 +239,12 @@ final class DesktopSession {
         if (window.snap == Snap.NONE) {
             position(window, margin + areaW * window.x, margin + areaH * window.y,
                     areaW * window.w, areaH * window.h);
+            // A smaller viewport can grow a normal window to its minimum size.
+            // Only preserve overflow on axes where the user actually placed it outside.
+            if (window.x + window.w <= 1.0001f)
+                window.left = Math.min(window.left, margin + areaW - window.width);
+            if (window.y + window.h <= 1.0001f)
+                window.top = Math.min(window.top, margin + areaH - window.height);
         } else if (window.snap == Snap.FULL) {
             // Maximized PC windows flush directly against screen top/left/right and the taskbar.
             window.left = 0;
@@ -263,8 +269,11 @@ final class DesktopSession {
     private void position(Window window, float left, float top, float width, float height) {
         width = limit(Math.round(width), minWidth(), areaW);
         height = limit(Math.round(height), minHeight(), areaH);
-        window.left = limit(Math.round(left), margin, margin + areaW - width);
-        window.top = limit(Math.round(top), margin, margin + areaH - height) + title;
+        // Leave a draggable title segment beyond the three 40dp caption buttons on the right.
+        float leftLimit = margin + Math.min(width, 168 * dp) - width;
+        float rightLimit = margin + areaW - Math.min(width, 56 * dp);
+        window.left = limit(Math.round(left), leftLimit, rightLimit);
+        window.top = limit(Math.round(top), margin, margin + areaH - title) + title;
         window.width = width;
         window.height = height - title;
     }
@@ -365,17 +374,17 @@ final class DesktopSession {
             float newHeight = initialH;
             if ((resizeEdges & EDGE_LEFT) != 0) {
                 float rightEdge = initialX + initialW;
-                newLeft = limit(initialX + dx, margin, rightEdge - minWidth());
+                newLeft = limit(initialX + dx, Math.max(Math.min(margin, initialX), rightEdge - areaW), rightEdge - minWidth());
                 newWidth = rightEdge - newLeft;
             } else if ((resizeEdges & EDGE_RIGHT) != 0) {
-                newWidth = Math.min(initialW + dx, margin + areaW - initialX);
+                newWidth = Math.min(initialW + dx, Math.max(initialW, margin + areaW - initialX));
             }
             if ((resizeEdges & EDGE_TOP) != 0) {
                 float bottomEdge = initialY + initialH;
-                newTop = limit(initialY + dy, margin, bottomEdge - minHeight());
+                newTop = limit(initialY + dy, Math.max(margin, bottomEdge - areaH), bottomEdge - minHeight());
                 newHeight = bottomEdge - newTop;
             } else if ((resizeEdges & EDGE_BOTTOM) != 0) {
-                newHeight = Math.min(initialH + dy, margin + areaH - initialY);
+                newHeight = Math.min(initialH + dy, Math.max(initialH, margin + areaH - initialY));
             }
             position(held, newLeft, newTop, newWidth, newHeight);
         } else {
