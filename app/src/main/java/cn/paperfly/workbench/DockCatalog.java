@@ -13,6 +13,13 @@ final class DockCatalog implements AutoCloseable {
     private final Context context;private final ExecutorService reader=Executors.newSingleThreadExecutor();private final Handler main=new Handler(Looper.getMainLooper());
     private final Map<String,Asset> cache=new HashMap<>();private final Set<String> pending=new HashSet<>();private boolean closed;private int generation;
     DockCatalog(Context context){this.context=context.getApplicationContext();}
+    // A reopened PC pin already has an icon. Don't fetch packages or share a View's drawable.
+    Drawable cachedIcon(String component) {
+        Asset asset = cache.get(component);
+        Drawable.ConstantState state = asset == null || asset.icon == null ? null : asset.icon.getConstantState();
+        return state == null ? null : state.newDrawable(context.getResources()).mutate();
+    }
+
     Asset get(String component, Runnable changed) {
         Asset cached = cache.get(component);
         if (cached != null) return cached;

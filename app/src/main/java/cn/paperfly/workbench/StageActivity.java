@@ -1719,6 +1719,14 @@ public final class StageActivity extends Activity {
         scene.addView(w.badge,new FrameLayout.LayoutParams(dp(30),dp(30)));
         scene.addView(w.chrome,new FrameLayout.LayoutParams(1,1));
         if(info!=null){
+            if(desktopMode()&&w.userId==0&&dockCatalog!=null){
+                Drawable cached=dockCatalog.cachedIcon(w.component);
+                if(cached!=null){
+                    w.badge.icon.setImageDrawable(cached);
+                    w.cover.icon(cached);
+                    return;
+                }
+            }
             int generation=w.metadataGeneration;
             icons.execute(()->{
                 Drawable icon=loadAppIcon(info);

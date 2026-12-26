@@ -80,6 +80,7 @@ final class DesktopSession {
         boolean sameScreen = width == sceneW && height == sceneH && dp == density;
         if (sameScreen && taskbarHidden == hideTaskbar) return;
         cancel();
+        float previousWorkH = workH;
         taskbarHidden = hideTaskbar;
         sceneW = width;
         sceneH = height;
@@ -92,7 +93,10 @@ final class DesktopSession {
         for (Window window : stack) {
             // A taskbar toggle should never resize a free window that still fits.
             if (sameScreen && window.snap == Snap.NONE) {
+                boolean fitBefore = window.top + window.height <= previousWorkH;
                 position(window, window.left, window.top - title, window.width, window.height + title);
+                if (!hideTaskbar && fitBefore)
+                    window.top = Math.min(window.top, margin + areaH - window.height);
                 remember(window);
             } else project(window);
         }

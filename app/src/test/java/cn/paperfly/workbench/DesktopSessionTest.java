@@ -336,6 +336,26 @@ public final class DesktopSessionTest {
         assertEquals(originalLeft + 40, b.left, 1f);
     }
 
+    @Test public void restoringTaskbarOnlyLiftsWindowsPreviouslyInsideTheScreen() {
+        desk.viewport(1280, 844, 1, true);
+        desk.begin(a, false, a.left + 60, a.top - 16);
+        desk.commit(300, 838 - a.height - 16);
+        assertEquals(838, a.top + a.height, 1);
+        float height = a.height;
+        desk.begin(b, false, b.left + 60, b.top - 16);
+        desk.commit(350, 650);
+        assertTrue(b.top + b.height > 844);
+        StageLayout.Bounds overflow = b.content();
+
+        desk.viewport(1280, 844, 1, false);
+        assertEquals(844 - DesktopSession.TASKBAR_DP - 6, a.top + a.height, 1);
+        assertEquals(height, a.height, 0);
+        same(overflow, b);
+        desk.toggleMax(a);
+        desk.toggleMax(a);
+        assertEquals(844 - DesktopSession.TASKBAR_DP - 6, a.top + a.height, 1);
+    }
+
     @Test public void externalTaskbarTogglePreservesFreeWindowsAndReprojectsMaximizedWindows() {
         desk.toggleMax(a);
         StageLayout.Bounds maximized = a.content(), free = b.content();
