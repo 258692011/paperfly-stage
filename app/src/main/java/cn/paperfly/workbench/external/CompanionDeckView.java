@@ -14,6 +14,7 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.InputDevice;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
@@ -47,7 +48,7 @@ public final class CompanionDeckView extends FrameLayout {
     public interface Actions {
         void onCursorMove(float x, float y, boolean dragging);
         void onPrimaryClick(float x, float y);
-        void onPrimaryDragStart(float x, float y, boolean mouse);
+        void onPrimaryDragStart(float x, float y, boolean mouse, int deviceId);
         void onPrimaryDragMove(float x, float y);
         void onPrimaryDragEnd(float x, float y, boolean cancel);
         void onSecondaryClick(float x, float y);
@@ -56,6 +57,7 @@ public final class CompanionDeckView extends FrameLayout {
         void onPureChanged(boolean pure);
         void onTutorialSeen();
         void onCancelSyntheticInput();
+        void onMouseWheel(float x, float y, float horizontal, float vertical);
         void onDragInterrupted();
         void onTrackpadSettings();
         void onTouchpadVisibilityChanged();
@@ -168,7 +170,7 @@ public final class CompanionDeckView extends FrameLayout {
                 updateDragLockVisual();
                 dragFeedback(true);
                 // The explicit hold button remains a touchscreen long press for drag-and-drop.
-                actions.onPrimaryDragStart(x, y, !trackpad.isDragLocked());
+                actions.onPrimaryDragStart(x, y, !trackpad.isDragLocked(), 0);
             }
             @Override public void onPrimaryDragMove(float x, float y) { actions.onPrimaryDragMove(x, y); }
             @Override public void onPrimaryDragEnd(float x, float y, boolean cancel) {
@@ -317,7 +319,62 @@ public final class CompanionDeckView extends FrameLayout {
         actions.onTouchpadVisibilityChanged();
     }
 
+    private boolean mousePressed;
+
+    private boolean localMouse(MotionEvent event) {
+        return event.isFromSource(InputDevice.SOURCE_MOUSE)
+                && event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE && touchpadVisible();
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (!localMouse(event)) return super.dispatchGenericMotionEvent(event);
+        int action = event.getActionMasked();
+        if (privacyCurtainActive || mousePressed || (action != MotionEvent.ACTION_HOVER_MOVE
+                && action != MotionEvent.ACTION_HOVER_ENTER && action != MotionEvent.ACTION_SCROLL)) return true;
+        if (!trackpad.positionMouse(event.getX(), event.getY(), getWidth(), getHeight())) return true;
+        stopScroll();
+        float x = trackpad.cursorX(), y = trackpad.cursorY();
+        if (action == MotionEvent.ACTION_SCROLL) {
+            actions.onMouseWheel(x, y, event.getAxisValue(MotionEvent.AXIS_HSCROLL),
+                    event.getAxisValue(MotionEvent.AXIS_VSCROLL));
+        } else actions.onCursorMove(x, y, false);
+        return true;
+    }
+
+    private void mouseTouch(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_CANCEL || privacyCurtainActive
+                || (action == MotionEvent.ACTION_UP && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0)) {
+            if (mousePressed) cancelInput();
+            return;
+        }
+        if (action == MotionEvent.ACTION_DOWN) cancelInput();
+        else if (!mousePressed) return;
+        if (!trackpad.positionMouse(event.getX(), event.getY(), getWidth(), getHeight())) {
+            if (mousePressed) cancelInput();
+            return;
+        }
+        float x = trackpad.cursorX(), y = trackpad.cursorY();
+        if (action == MotionEvent.ACTION_DOWN) {
+            if (event.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) actions.onSecondaryClick(x, y);
+            else if (event.isButtonPressed(MotionEvent.BUTTON_PRIMARY) || event.getButtonState() == 0) {
+                mousePressed = true;
+                // Device zero is reserved for a pad drag that already crossed slop.
+                actions.onPrimaryDragStart(x, y, true, event.getDeviceId() == 0 ? -1 : event.getDeviceId());
+            }
+        } else if (action == MotionEvent.ACTION_MOVE) actions.onPrimaryDragMove(x, y);
+        else if (action == MotionEvent.ACTION_UP) {
+            mousePressed = false;
+            actions.onPrimaryDragEnd(x, y, false);
+        }
+    }
+
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if (localMouse(event)) {
+            mouseTouch(event);
+            return true;
+        }
+        if (mousePressed) cancelInput();
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             removeCallbacks(dim);
@@ -353,6 +410,7 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     public void cancelInput() {
+        mousePressed = false;
         trackpad.cancelAll();
         actions.onCancelSyntheticInput();
         if (frameRequested) removeCallbacks(frame);

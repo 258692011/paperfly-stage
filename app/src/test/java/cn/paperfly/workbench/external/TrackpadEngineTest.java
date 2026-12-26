@@ -9,6 +9,23 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class TrackpadEngineTest {
+    @Test public void physicalMouseSharesStageCoordinatesWithTouchpad() {
+        RecordingListener listener = new RecordingListener();
+        TrackpadEngine pad = new TrackpadEngine(8, 1, listener);
+        pad.setDisplaySize(3408, 2272);
+        assertFalse(pad.positionMouse(0, 0, 0, 10));
+        assertTrue(pad.positionMouse(2435, 1119, 2436, 1120));
+        assertEquals(3407, pad.cursorX(), 0);
+        assertEquals(2271, pad.cursorY(), 0);
+        assertTrue(pad.positionMouse(-1, 501, 501, 1003));
+        pad.onDown(10, 10, 1, 100);
+        assertFalse(pad.positionMouse(400, 0, 501, 1003));
+        pad.onUp(140);
+        assertEquals(0, listener.lastX, 0);
+        assertEquals(1135.5f, listener.lastY, 0);
+        assertTrue(listener.events.contains("CLICK"));
+    }
+
     private static final class RecordingListener implements TrackpadEngine.Listener {
         final List<String> events = new ArrayList<>();
         float lastX, lastY, secondaryX;
@@ -29,7 +46,7 @@ public final class TrackpadEngineTest {
         @Override public void onSmartZoom(float x, float y) { events.add("ZOOM"); }
 
         @Override public void onCursorMoved(float x, float y, boolean dragging) { lastX = x; lastY = y; }
-        @Override public void onPrimaryClick(float x, float y) { events.add("CLICK"); }
+        @Override public void onPrimaryClick(float x, float y) { lastX = x; lastY = y; events.add("CLICK"); }
         @Override public void onPrimaryDragStart(float x, float y) { events.add("DRAG_START"); }
         @Override public void onPrimaryDragMove(float x, float y) { events.add("DRAG_MOVE"); }
         @Override public void onPrimaryDragEnd(float x, float y, boolean cancel) { events.add(cancel ? "DRAG_CANCEL" : "DRAG_END"); }
