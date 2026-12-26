@@ -56,7 +56,13 @@ final class LiveFocusPolicy {
         }
 
         void start(int previous, int target, int localDensityDpi, long now) {
-            if (previous == target || target <= 0 || localDensityDpi <= 0) {
+            start(previous, target, localDensityDpi, now, false);
+        }
+
+        void start(int previous, int target, int localDensityDpi, long now, boolean externalStage) {
+            // Touching a Presentation can take *window* focus without changing the focused
+            // root task. The app may be the same but its InputConnection still needs to bind.
+            if ((!externalStage && previous == target) || target <= 0 || localDensityDpi <= 0) {
                 clear();
                 return;
             }

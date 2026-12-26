@@ -2,6 +2,7 @@ package cn.paperfly.workbench.external;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import cn.paperfly.workbench.data.ExternalKeyboardPreferences;
 import cn.paperfly.workbench.data.TouchScrollPreferences;
 import cn.paperfly.workbench.data.OutputPreferences;
 import cn.paperfly.workbench.data.TrackpadPreferences;
@@ -28,6 +29,12 @@ public final class ExternalDisplayPreferences {
     private static final String KEY_TRACKPAD = "trackpad";
     private final SharedPreferences prefs;
     private final OutputPreferences outputs;
+    private ExternalKeyboardPreferences keyboard;
+
+    public ExternalKeyboardPreferences keyboard() {
+        if (keyboard == null) keyboard = new ExternalKeyboardPreferences(prefs);
+        return keyboard;
+    }
     private ExternalDisplayPolicy.DisplayInfo keyedInfo;
     private UUID cachedOutputKey;
     private boolean protectedTrackpad;

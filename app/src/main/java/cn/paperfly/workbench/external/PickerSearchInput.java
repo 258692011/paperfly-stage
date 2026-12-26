@@ -13,10 +13,19 @@ final class PickerSearchInput implements TextWatcher {
     final EditText phone;
     final EditText monitor;
     private final Runnable focusPhone;
+    private boolean awaitingHost;
 
-    PickerSearchInput(Context context, EditText target, Runnable showTouchpad) {
+    PickerSearchInput(Context context, EditText target, Runnable showTouchpad, Runnable focusHost) {
         monitor = target;
-        phone = new EditText(context);
+        phone = new EditText(context) {
+            @Override public void onWindowFocusChanged(boolean focused) {
+                super.onWindowFocusChanged(focused);
+                if (focused && awaitingHost) {
+                    awaitingHost = false;
+                    if (hasFocus() && isShown()) showKeyboard(this);
+                }
+            }
+        };
         phone.setSingleLine();
         phone.setHint("搜索应用、拼音");
         phone.setTextSize(15);
@@ -29,8 +38,13 @@ final class PickerSearchInput implements TextWatcher {
         focusPhone = () -> {
             if (!monitor.isShown() || !phone.isAttachedToWindow()) return;
             showTouchpad.run();
-            if (phone.hasFocus()) showKeyboard(phone);
-            else phone.requestFocus();
+            // A real pointer can give the Presentation window focus. View.requestFocus()
+            // alone only moves the cursor inside the phone's inactive view hierarchy.
+            boolean alreadyFocused = phone.hasFocus();
+            if (!alreadyFocused && !phone.requestFocus()) return;
+            awaitingHost = !phone.hasWindowFocus();
+            focusHost.run();
+            if (!awaitingHost && alreadyFocused) showKeyboard(phone);
             int start = monitor.getSelectionStart(), end = monitor.getSelectionEnd();
             if (start >= 0 && end >= 0 && Math.max(start, end) <= phone.length()) phone.setSelection(start, end);
         };
@@ -49,7 +63,11 @@ final class PickerSearchInput implements TextWatcher {
     private static void requestKeyboard(EditText field, boolean allowRetry) {
         if (!field.hasFocus() || !field.isShown() || !field.isAttachedToWindow()) return;
         InputMethodManager imm = field.getContext().getSystemService(InputMethodManager.class);
-        if (imm == null || (field.hasWindowFocus() && imm.showSoftInput(field, 0))) return;
+        if (imm == null) return;
+        if (field.hasWindowFocus()) {
+            if (!allowRetry && !imm.isActive(field)) imm.restartInput(field);
+            if (imm.showSoftInput(field, 0)) return;
+        }
         // The external app can still own input during the first relayout. Retry once,
         // and only while this editor is still the user's visible input target.
         if (allowRetry) field.postDelayed(() -> requestKeyboard(field, false), 100L);
@@ -67,6 +85,7 @@ final class PickerSearchInput implements TextWatcher {
     }
 
     void detach() {
+        awaitingHost = false;
         monitor.removeCallbacks(focusPhone);
         monitor.setOnClickListener(null);
         monitor.removeTextChangedListener(this);

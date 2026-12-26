@@ -103,4 +103,16 @@ public class OutputPreferencesTest {
         assertEquals(manual, prefs.get(first));
         assertEquals(manual, open().get(first));
     }
+
+    @Test public void followingSystemAfterAnIgnoredModeStopsReplayOnTheNextConnection() {
+        OutputChoice ignored = OutputChoice.manual(2560, 1440, 60f);
+        assertTrue(open().set(first, ignored));
+        assertTrue(open().set(second, OutputChoice.HIGH_REFRESH));
+        OutputPreferences restored = open();
+        assertEquals(ignored, restored.get(first));
+        assertTrue(restored.set(first, OutputChoice.SYSTEM));
+        OutputPreferences reconnected = open();
+        assertSame(OutputChoice.SYSTEM, reconnected.get(first));
+        assertSame(OutputChoice.HIGH_REFRESH, reconnected.get(second));
+    }
 }

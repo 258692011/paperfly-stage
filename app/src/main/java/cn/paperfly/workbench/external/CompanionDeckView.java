@@ -79,6 +79,7 @@ public final class CompanionDeckView extends FrameLayout {
         void onTogglePrivacyCurtain();
         void onSwitchToMirror();
         void onLocalImeEditingChanged(boolean editing);
+        void onFocusPhoneSearch();
         void onBlackoutChanged(boolean blackout);
     }
 
@@ -572,7 +573,7 @@ public final class CompanionDeckView extends FrameLayout {
         if (target == null) return;
         pickerSearch = new PickerSearchInput(getContext(), target, () -> {
             if (activeTab != ExternalDisplayPolicy.DeckTab.TOUCHPAD) selectTab(ExternalDisplayPolicy.DeckTab.TOUCHPAD);
-        });
+        }, actions::onFocusPhoneSearch);
         EditText phone = pickerSearch.phone;
         phone.setOnFocusChangeListener(this::onEditorFocusChanged);
         phone.setOnEditorActionListener((v, actionId, event) -> {

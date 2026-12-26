@@ -1151,7 +1151,7 @@ public final class StageActivity extends Activity {
         if(draft==null)return;
         if(!started&&!backdropHost.isSceneReady()){scene.post(this::connect);return;}
         if(!started){started=true;restoring=true;
-            if(externalStageActive())setExternalImeOnPhone(true);
+            if(externalStageActive())setExternalImeOnPhone(phoneKeyboardRequested(),false,false);
             lastSceneWidth=scene.getWidth();lastSceneHeight=scene.getHeight();
             if(gestureApp!=null&&workspaceMode()==WorkspaceMode.STAGE){
                 slots.preparePrimary(gestureApp);
@@ -2609,7 +2609,7 @@ public final class StageActivity extends Activity {
                         w.emptyReleaseOnly=false;
                         if(screenOffPaused)reconcileScreenOffDisplays();
                         w.bufferEdge=result.getInt("bufferEdge");w.sizeRenderTarget();
-                        if(result.getBoolean("phoneImeFailed")&&externalStageActive())noticePhoneImeFailure();
+                        if(result.getBoolean("phoneImeFailed")&&phoneKeyboardRequested())noticePhoneImeFailure();
                         if(rebind&&w.frames==0&&railActivity.inactive(openedDisplay)&&!w.returnAfterOpen){
                             w.pauseFrameGate.resizeResumed(0,0);
                             resumeRailCard(w,StageActivity.this::syncRailActivity,null);
@@ -9049,7 +9049,7 @@ public final class StageActivity extends Activity {
     }
     private void resumeStageUi(boolean deferFocusAndRail){
         if(paused||ending||switchingDefinition)return;
-        if(retryLocalImeOnResume&&!externalStageActive())setExternalImeOnPhone(false,true);
+        if(retryLocalImeOnResume&&!externalStageActive())setExternalImeOnPhone(false,true,false);
         activityProbe.markActive(SystemClock.uptimeMillis());
         main.removeCallbacks(portraitTick);
         main.postDelayed(portraitTick,PORTRAIT_PROBE_INTERVAL_MS);
@@ -9861,7 +9861,7 @@ public final class StageActivity extends Activity {
                     railActivity.forget(w.display);railActivity.forget(updatedDisplay);
                     w.setLiveDisplay(updatedDisplay);
                     update.effectiveDisplay=updatedDisplay;
-                    if(resized.getBoolean("phoneImeFailed")&&externalStageActive())noticePhoneImeFailure();
+                    if(resized.getBoolean("phoneImeFailed")&&phoneKeyboardRequested())noticePhoneImeFailure();
                     w.activityPaused=false;w.pauseEscapeGuard.onResumedOrReset();railActivityFailed=false;
                     w.portraitLayout.reset();w.portraitSourceValid=false;w.portraitImeKnown=false;
                     w.portraitImeVisible=false;w.portraitProbedAt=0;
@@ -13722,10 +13722,10 @@ public final class StageActivity extends Activity {
         imeRouteGeneration++;
         if(imeLayer!=null)imeLayer.cancelRebind();
     }
-    private void setExternalImeOnPhone(boolean enabled){
-        setExternalImeOnPhone(enabled,false);
+    private boolean phoneKeyboardRequested(){
+        return externalPresenter!=null&&externalPresenter.usesPhoneKeyboard();
     }
-    private void setExternalImeOnPhone(boolean enabled,boolean retry){
+    private void setExternalImeOnPhone(boolean enabled,boolean retry,boolean user){
         retryLocalImeOnResume=false;
         cancelImeRebind();
         int generation=imeRouteGeneration;
@@ -13740,27 +13740,72 @@ public final class StageActivity extends Activity {
             w.imeInsetTop=1f;
         }
         boolean refresh=!paused&&!stopped;
+        boolean extended=externalStageActive();
+        Runnable check=user&&extended&&refresh?keyboardMoveCheck(remote,generation,enabled):null;
         worker.execute(()->{
             int result=LiveImePolicy.FAILED;
             try{
-                result=remote.setLiveImeOnPhone(enabled,session);
+                if(extended&&!enabled){
+                    try{result=remote.setLiveImeRoute(true,false,session);}
+                    catch(RemoteException|UnsupportedOperationException|LinkageError unsupported){
+                        // Legacy helpers expose only phone vs. in-app routing.
+                    }
+                }
+                if((result&LiveImePolicy.ROUTE_SUPPORTED)==0)result=remote.setLiveImeOnPhone(enabled,session);
             }catch(RemoteException|RuntimeException|LinkageError error){
                 android.util.Log.w("WorkbenchScene","Unable to switch keyboard display",error);
             }
-            if(refresh&&LiveImePolicy.needsRebind(result,enabled))main.post(()->rebindLiveIme(generation));
-            if((result&LiveImePolicy.FAILED)==0)return;
+            boolean failed=(result&LiveImePolicy.FAILED)!=0;
+            boolean limited=(result&LiveImePolicy.SYSTEM_MANAGED)!=0;
+            // Explicitly reselecting a location also clears a stale binding on the same display.
+            if(refresh&&(user||LiveImePolicy.needsRebind(result,enabled)))main.post(()->rebindLiveIme(generation));
+            if(check!=null&&!failed&&!limited)main.postDelayed(check,500L);
+            if(!failed&&!user)return;
             main.post(()->{
-                if(ending||service!=remote||imeRouteGeneration!=generation||externalStageActive()!=enabled)return;
-                retryLocalImeOnResume=!enabled&&!retry;
+                if(ending||service!=remote||imeRouteGeneration!=generation||phoneKeyboardRequested()!=enabled)return;
+                boolean external=externalStageActive();
+                retryLocalImeOnResume=failed&&!external&&!retry;
                 if(paused||stopped)return;
-                if(enabled)noticePhoneImeFailure();
-                else notice(retry?"未能恢复窗口内键盘，请重新打开工作台"
-                        :"未能恢复窗口内键盘，返回工作台时会重试");
+                if(!external){
+                    if(failed)notice(retry?"未能恢复窗口内键盘，请重新打开工作台"
+                            :"未能恢复窗口内键盘，返回工作台时会重试");
+                }else if(failed||limited){
+                    if(enabled)noticePhoneImeFailure();
+                    else notice("部分窗口无法在外屏显示键盘，可使用本机输入法");
+                }else if(user)notice(enabled?"请点外屏输入框，在本机输入":"请点外屏输入框，在应用窗口内输入");
             });
         });
     }
+    // A policy readback alone does not tell us whether Android detached the old IME window.
+    // Only an explicit settings change gets this check. A new touch owns its own focus.
+    private Runnable keyboardMoveCheck(IWorkbenchService remote,int generation,boolean phone){
+        AppWindow target=inputTarget();
+        if(target==null||target.display<=0)return null;
+        int display=target.display,input=target.portraitInputGeneration,dialogs=dialogNavGeneration;
+        java.util.function.BooleanSupplier current=()->canRebindIme(generation)&&service==remote
+                &&externalStageActive()&&phoneKeyboardRequested()==phone&&dialogNavGeneration==dialogs
+                &&target==inputTarget()&&!target.removed&&!target.closing&&target.display==display
+                &&target.portraitInputGeneration==input;
+        return ()->{
+            if(!current.getAsBoolean())return;
+            if(!phone){
+                if(WindowCompat.isImeVisible(localRoot.getRootWindowInsets(),localRoot))rebindLiveIme(generation);
+                return;
+            }
+            worker.execute(()->{
+                try{
+                    if(remote.staleWindowIme(display,session))main.post(()->{
+                        if(current.getAsBoolean())rebindLiveIme(generation);
+                    });
+                }catch(RemoteException|RuntimeException|LinkageError unsupported){
+                    // Older services retain the initial focus handoff.
+                }
+            });
+        };
+    }
+
     private void noticePhoneImeFailure(){
-        notice("系统未能切换键盘，可用手机上的「键盘输入」");
+        notice("未能启用本机输入法，请重新激活工作台或用「键盘输入」手动发送");
     }
     private boolean rebindLiveIme(int generation){
         if(!canRebindIme(generation)||imeLayer==null)return false;
@@ -13854,7 +13899,7 @@ public final class StageActivity extends Activity {
             @Override public void switchWorkspaceMode(WorkspaceMode targetMode){
                 StageActivity.this.switchWorkspaceMode(targetMode);
             }
-            @Override public void setImeOnPhone(boolean enabled){setExternalImeOnPhone(enabled);}
+            @Override public void setImeOnPhone(boolean enabled,boolean user){setExternalImeOnPhone(enabled,false,user);}
             @Override public void onStageMetricsChanged(boolean externalActive){
                 if(!externalActive&&!externalStageActive())externalDesktopFullscreen=false;
                 syncPlayerBrightness();

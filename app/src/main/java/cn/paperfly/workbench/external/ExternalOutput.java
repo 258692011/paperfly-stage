@@ -54,8 +54,13 @@ public final class ExternalOutput {
     }
 
     public boolean matches(ExternalDisplayPolicy.DisplayInfo info) {
-        return target != null && target.width == info.signalWidth && target.height == info.signalHeight
-                && Math.abs(target.refreshRate - info.refreshRate) < 0.01f;
+        return matches(info, target);
+    }
+
+    public static boolean matches(ExternalDisplayPolicy.DisplayInfo info, ExternalDisplayPolicy.DisplayModeInfo mode) {
+        return info != null && info.activeModeId > 0 && mode != null
+                && mode.width == info.signalWidth && mode.height == info.signalHeight
+                && Math.abs(mode.refreshRate - info.refreshRate) < 0.01f;
     }
 
     /** Re-resolve after hotplug renegotiation, even when the active mode has not changed. */
@@ -90,13 +95,21 @@ public final class ExternalOutput {
             }
             if (next == null) return false;
         } else if (choice != Preset.SYSTEM) {
-            for (ExternalDisplayPolicy.DisplayModeInfo mode : modes) {
-                if (next == null || better(choice, mode, next)) next = mode;
-            }
+            next = suggestion(choice);
         }
         preset = choice;
         target = next;
         return true;
+    }
+
+    /** Preview a policy without changing the active vote. */
+    public ExternalDisplayPolicy.DisplayModeInfo suggestion(Preset choice) {
+        if (choice == Preset.FAST && !highRefreshAvailable()) return null;
+        ExternalDisplayPolicy.DisplayModeInfo best = null;
+        for (ExternalDisplayPolicy.DisplayModeInfo mode : modes) {
+            if (best == null || better(choice, mode, best)) best = mode;
+        }
+        return best;
     }
 
     private boolean better(Preset choice, ExternalDisplayPolicy.DisplayModeInfo candidate, ExternalDisplayPolicy.DisplayModeInfo other) {
@@ -135,8 +148,8 @@ public final class ExternalOutput {
         return Math.max(width, height) / (double) Math.max(1, Math.min(width, height));
     }
 
-    private static boolean sameSignal(ExternalDisplayPolicy.DisplayModeInfo a, ExternalDisplayPolicy.DisplayModeInfo b) {
-        return b != null && a.width == b.width && a.height == b.height
+    public static boolean sameSignal(ExternalDisplayPolicy.DisplayModeInfo a, ExternalDisplayPolicy.DisplayModeInfo b) {
+        return a != null && b != null && a.width == b.width && a.height == b.height
                 && Math.abs(a.refreshRate - b.refreshRate) < 0.01f;
     }
 

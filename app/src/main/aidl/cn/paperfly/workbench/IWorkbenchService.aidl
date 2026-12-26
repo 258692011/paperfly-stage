@@ -59,5 +59,11 @@ interface IWorkbenchService {
     // -1 inspects, 0 releases, a positive ID requests a temporary pause for an external touchpad.
     int trackpadGestures(int displayId, IBinder session) = 50;
     Bundle openLiveInstanceForOutput(String windowId, String component, int userId, in Surface surface, int width, int height, int density, int hostTask, int bufferEdge, boolean ignoreSizeRestrictions, float outputHz, IBinder session) = 52;
+    // Timings must exactly match this wired display's live table. Zero releases our temporary vote.
+    boolean temporaryExternalMode(int displayId, int modeId, int width, int height, float hz, IBinder session) = 53;
+    // An extended stage can also use the application window's own keyboard.
+    int setLiveImeRoute(boolean extended, boolean onPhone, IBinder session) = 54;
+    // Verify the former keyboard location once after an explicit switch back to the phone.
+    boolean staleWindowIme(int displayId, IBinder session) = 55;
     void destroy() = 16777114;
 }

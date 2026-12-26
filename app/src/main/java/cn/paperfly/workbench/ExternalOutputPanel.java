@@ -12,11 +12,14 @@ import java.util.function.Consumer;
 final class ExternalOutputPanel {
     private ExternalOutputPanel() {}
 
-    static WorkbenchDialog create(Activity activity, DisplayInfo info, ExternalOutput output, boolean capFourK,
+    static WorkbenchDialog create(Activity activity, DisplayInfo info, ExternalOutput output,
+                                  ExternalOutputOptions.Choices choices, ExternalOutputOptions.SystemAction system,
+                                  int stageEdge, boolean capFourK,
                                   Runnable calibrate, Consumer<OutputChoice> onSelect,
                                   Consumer<Boolean> onQuality, Runnable back) {
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "分辨率与刷新率",
-                "切档可能短暂黑屏。请在手机上确认，超时自动恢复。", 460).panelSurface();
+                choices.hasAlternatives() ? "点选一档试用，15 秒内未保留将自动恢复。"
+                        : "当前连接没有其他可切换的档位。", 460).panelSurface();
         dialog.backAction("外接显示器", back);
         ExternalOutputControls controls = new ExternalOutputControls(dialog.getContext(),
                 new ExternalOutputControls.Actions() {
@@ -29,9 +32,8 @@ final class ExternalOutputPanel {
                     @Override public void onToggleCapFourK(boolean enabled) {
                         onQuality.accept(enabled);
                     }
-                });
+                }, info, output, choices, system, stageEdge, capFourK);
         controls.setTag(ExternalOutputControls.class);
-        controls.bind(info, output, capFourK);
         dialog.body.addView(controls);
         LinearLayout group = dialog.settingsGroup("画面校准", null);
         dialog.settingsRow(group, WorkbenchIcon.Kind.DISPLAY, "外屏黑边校准",

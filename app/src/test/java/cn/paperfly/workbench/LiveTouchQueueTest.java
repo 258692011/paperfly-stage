@@ -302,4 +302,26 @@ public final class LiveTouchQueueTest {
             consumer.interrupt();
         }
     }
+
+    @Test(timeout = 3000) public void anotherDownOrFocusWakesTapWaitAndStaysQueued() throws Exception {
+        LiveTouchQueue queue = new LiveTouchQueue();
+        Object session = new Object();
+        for (LiveTouchQueue.Item next : new LiveTouchQueue.Item[]{
+                LiveTouchQueue.Item.touch(4, false, 1, "down", session),
+                LiveTouchQueue.Item.focus(5, session)}) {
+            Thread consumer = new Thread(() -> queue.yieldIfIdle(10000));
+            consumer.start();
+            try {
+                while (consumer.getState() != Thread.State.TIMED_WAITING) {
+                    assertTrue(consumer.isAlive());
+                    Thread.sleep(1);
+                }
+                queue.enqueue(next);
+                consumer.join();
+                assertSame(next, queue.take());
+            } finally {
+                consumer.interrupt();
+            }
+        }
+    }
 }

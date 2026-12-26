@@ -45,7 +45,7 @@ final class LiveWindowEngine {
     private int focusGeneration;
     private long focusRequestGeneration;
     private volatile boolean stagePresented = true;
-    private volatile boolean imeOnPhone;
+    private volatile boolean imeOnPhone, externalStage;
     private final RecentTaskAccess recentTasks;
     private final CloneApplications cloneApps;
     private final LivePower power;
@@ -719,20 +719,53 @@ final class LiveWindowEngine {
 
     // WorkbenchService serializes these transitions with opens, resizes and display release.
     void resetImePreference() {
-        imeOnPhone = false;
+        imeOnPhone = externalStage = false;
     }
 
-    int setImeOnPhone(boolean enabled) {
+    boolean canRequestExternalMode() { return stagePresented && externalStage; }
+
+    boolean staleWindowIme(int id) {
+        synchronized (this) {
+            Window window = windows.get(id);
+            if (!externalStage || !imeOnPhone || window == null || !canPresentInput(id) || !window.active
+                    || window.imePolicy != LiveImePolicy.PHONE) return false;
+        }
+        return Boolean.TRUE.equals(LiveActivityLayout.readImeVisibility(windowManagerCached(), id));
+    }
+
+    int setImeRoute(boolean extended, boolean enabled) {
+        externalStage = extended;
         imeOnPhone = enabled;
         int result = 0;
         for (Window window : windows.values()) {
-            result |= window.imePolicy.change(window.area != null, enabled, next -> {
-                if (!setDisplayImePolicy(windowManagerCached(), window.displayId(), next.value)) return false;
+            Object wm = windowManagerCached();
+            int id = window.displayId();
+            LiveImePolicy route = window.imePolicy;
+            // A ROM can accept the setter and silently retain its own policy, or reset it
+            // after a display reconfiguration. Re-read only on a route request, never per tap.
+            int actual = route == LiveImePolicy.SYSTEM || window.area != null ? -1 : readDisplayImePolicy(wm, id);
+            route = route.observed(actual);
+            if (route != window.imePolicy) {
+                window.imePolicy = route;
+                result |= LiveImePolicy.CHANGED;
+            }
+            result |= route.change(window.area != null, enabled, actual, next -> {
+                if (!setDisplayImePolicy(wm, id, next.value)) return false;
                 window.imePolicy = next;
                 return true;
             });
+            if (window.imePolicy.systemManaged(enabled)) result |= LiveImePolicy.SYSTEM_MANAGED;
         }
         return result;
+    }
+
+    private static int readDisplayImePolicy(Object wm, int displayId) {
+        if (wm == null || PlatformCapabilities.usesLegacyImeBooleanPolicy(Build.VERSION.SDK_INT)) return -1;
+        try {
+            return (int) wm.getClass().getMethod("getDisplayImePolicy", int.class).invoke(wm, displayId);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return -1;
+        }
     }
 
     private static boolean setDisplayImePolicy(Object wm, int displayId, int policy) {
@@ -743,6 +776,8 @@ final class LiveWindowEngine {
                         .invoke(wm, displayId, policy == LiveImePolicy.LOCAL.value);
             } else {
                 wm.getClass().getMethod("setDisplayImePolicy", int.class, int.class).invoke(wm, displayId, policy);
+                int applied = readDisplayImePolicy(wm, displayId);
+                if (applied >= 0 && applied != policy) return false;
             }
             return true;
         } catch (ReflectiveOperationException | SecurityException | LinkageError unavailable) {
@@ -766,7 +801,7 @@ final class LiveWindowEngine {
             width = window.width;
             height = window.height;
             density = window.density;
-            imeDisplayId = window.imePolicy.layoutDisplay(id, imeOnPhone);
+            imeDisplayId = window.imePolicy.layoutDisplay(id, externalStage);
             windowCount = windows.size();
             displaySecure = window.displaySecure;
             focusedAtProbeStart = focusedDisplay == id;
@@ -1464,7 +1499,7 @@ final class LiveWindowEngine {
                     if (handoff != null) handoff.clear();
                     boolean hostVisible = false;
                     for (LiveTaskCompat.Root task : tasks.roots())
-                        if (task.id == host && task.displayId == 0 && task.userId == ownerUser && task.visible) {
+                        if (task.displayId == 0 && isVisibleHost(task, host)) {
                             hostVisible = true;
                         } else if (task.displayId > 0 && isVisibleHost(task, host)) {
                             // Zero is the protocol's host sentinel. Never focus an arbitrary task
@@ -1483,13 +1518,18 @@ final class LiveWindowEngine {
                 focusedDisplay = -1;
                 focusGeneration++;
                 int expectedUser=window==null?ownerUser:window.user;
+                LiveTaskCompat.Root resumed = null;
                 if (handoff != null && id != 0 && previous == id) {
                     LiveTaskCompat.Root before = tasks.focusedRoot();
                     if (before == null || before.displayId != id || before.userId != expectedUser) {
                         previous = before == null ? -1 : before.displayId;
+                    } else if (externalStage) {
+                        resumed = before;
                     }
                 }
-                if (id != 0 && window != null && stagePresented && !hasVisibleTaskOnDisplay(tasks, id)
+                LiveTaskCompat.Root visible = id != 0 && window != null && stagePresented
+                        ? visibleTaskOnDisplay(tasks, id) : null;
+                if (id != 0 && window != null && stagePresented && visible == null
                         && isHostVisible(tasks)
                         && window.recovery.tryBeginFocusRecovery(SystemClock.uptimeMillis())) {
                     String expectedWindowId = window.windowId;
@@ -1498,7 +1538,9 @@ final class LiveWindowEngine {
                             id, window, expectedWindowId, id, "FOCUS_EMPTY_RESTORE", null, expectedFocusGen));
                     return;
                 }
-                tasks.focusDisplay(id, host, expectedUser);
+                if (resumed == null || !tasks.refocusResumedWindow(id, expectedUser, resumed, visible)) {
+                    tasks.focusDisplay(id, host, expectedUser);
+                }
                 LiveTaskCompat.Root focused = tasks.focusedRoot();
                 if (focused == null || focused.displayId != id || focused.userId != expectedUser) return;
                 focusedDisplay = id;
@@ -1506,7 +1548,7 @@ final class LiveWindowEngine {
                 if (window != null) window.recordSelfMutation(SystemClock.uptimeMillis());
                 // Retain confirmed input ownership after a host menu takes focus.
                 if (window != null && focused.token != null) window.inputTokens.add(focused.token);
-                if (window != null && window.imePolicy.settleFocus(imeOnPhone)) localDensity = window.density;
+                if (window != null && window.imePolicy.settleFocus(externalStage)) localDensity = window.density;
                 syncVirtualFocus = id != 0;
             }
             catch(Exception e){System.err.println("Unable to focus live display "+id);e.printStackTrace();return;}
@@ -1524,7 +1566,7 @@ final class LiveWindowEngine {
                     stillCurrent = focusedDisplay == id && focusGeneration == confirmedGeneration;
                 }
                 if (stillCurrent) {
-                    handoff.start(previous, id, localDensity, SystemClock.uptimeMillis());
+                    handoff.start(previous, id, localDensity, SystemClock.uptimeMillis(), externalStage);
                 }
             }
         }
@@ -3317,10 +3359,13 @@ final class LiveWindowEngine {
         return result;
     }
     private boolean hasVisibleTaskOnDisplay(LiveTaskCompat tasks, int displayId) throws Exception {
+        return visibleTaskOnDisplay(tasks, displayId) != null;
+    }
+    private LiveTaskCompat.Root visibleTaskOnDisplay(LiveTaskCompat tasks, int displayId) throws Exception {
         for (LiveTaskCompat.Root task : tasks.rootsOnDisplay(displayId)) {
-            if (task.displayId == displayId && task.visible && task.topActivity != null) return true;
+            if (task.displayId == displayId && task.visible && task.topActivity != null) return task;
         }
-        return false;
+        return null;
     }
     private void cancelPostResizeRecovery(Window window) {
         if (window == null || window.recoveryChecks == null) return;
