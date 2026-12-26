@@ -5920,11 +5920,35 @@ public final class StageActivity extends Activity {
         boolean horizontal=first.height()==reference.height();float scale=horizontal?area.width()/reference.width():area.height()/reference.height();
         splitDivider.configure(card,area,horizontal,dp(4)*scale);splitDivider.setVisibility(View.VISIBLE);
     }
+    private RailSplitPreview railSplitPreview;
+    private void clearRailSplitPreview(){
+        if(railSplitPreview!=null)railSplitPreview.show(null);
+        railSplitPreview=null;
+    }
+    private boolean insideRailDrop(StageLayout geometry,float x,float y){
+        if(geometry==null)return false;
+        return geometry.horizontalRail()?geometry.insideMainFromRail(y)
+                :style.railRight?x<geometry.railLeft():x>geometry.railRight();
+    }
+    private void prepareRailSplitPreview(){
+        clearRailSplitPreview();
+        if(workspaceMode()!=WorkspaceMode.STAGE)return;
+        WorkspaceCard current=slots.card(slots.primary()),incoming=slots.card(touchedSide.id);
+        if(current==null||incoming==null||current.effectiveFreeform())return;
+        boolean fill=presentation.workspaceFullscreen();
+        StageLayout.Bounds reference=canvasLayout(fill,false).canvasTarget(0,0),target=target(0);
+        StageLayout.Bounds area=fill?StageLayout.mapMemberFill(target,reference,reference)
+                :StageLayout.mapMember(target,reference,reference);
+        railSplitPreview=new RailSplitPreview(scene,area,current.apps.size(),incoming.apps.size(),
+                dp(4)*area.width()/reference.width(),dp(4)*area.height()/reference.height(),stageDensity());
+        scene.getLocationOnScreen(railOrigin);
+    }
     private void beginRailDrag(boolean direct){
         beginRailDrag(direct,true);
     }
     private void beginRailDrag(boolean direct,boolean longPressHaptic){
         if(!trackingRail||touchedSide==null||railDragArmed)return;
+        prepareRailSplitPreview();
         railDragArmed=true;railDragDirect=direct;main.removeCallbacks(armRailDrag);
         railReorderSlot=!direct&&railReorderEnabled()?slots.slotOf(touchedSide.id):-1;
         for(AppWindow member:cardMembers(touchedSide))member.railDragging=true;
@@ -6141,6 +6165,7 @@ public final class StageActivity extends Activity {
     private void reorderRailCard(AppWindow window,float delta,boolean horizontalRailMode){
         float unit=layout().railItem();
         if(unit<=0f||railReorderSlot<=0){applyFrame();return;}
+        clearRailSplitPreview();
         railReordering=true;
         int last=Math.max(1,slots.size()-1);
         int target=Math.max(1,Math.min(last,Math.round(railReorderSlot+delta/unit)));
@@ -6225,7 +6250,8 @@ public final class StageActivity extends Activity {
         }
         if(!trackingRail)return true;
         if(action==MotionEvent.ACTION_POINTER_DOWN)action=MotionEvent.ACTION_CANCEL;
-        boolean canScroll=!oneStep&&layout().railScrollable();
+        StageLayout railLayout=oneStep?null:layout();
+        boolean canScroll=railLayout!=null&&railLayout.railScrollable();
         if(action==MotionEvent.ACTION_MOVE){
             if(railMenuHolding){
                 float moved=(float)Math.hypot(event.getRawX()-railMenuHoldX,event.getRawY()-railMenuHoldY);
@@ -6284,6 +6310,10 @@ public final class StageActivity extends Activity {
                     float tilt=flatGroup?0:sideTilt();
                     member.tilt.snap(tilt*(1-progress));
                 }
+                if(railSplitPreview!=null){
+                    float x=event.getRawX()-railOrigin[0],y=event.getRawY()-railOrigin[1];
+                    railSplitPreview.show(insideRailDrop(railLayout,x,y)?railSplitPreview.at(x,y):null);
+                }
                 updateRailDismissFeedback(horizontalRailMode);
                 applyFrame();return true;
             }
@@ -6319,6 +6349,8 @@ public final class StageActivity extends Activity {
             }
             float flingVelocity=dp(260);
             if(railDragArmed){
+                RailSplitPreview preview=railSplitPreview;
+                clearRailSplitPreview();
                 AppWindow dragged=touchedSide;boolean direct=railDragDirect;boolean reordered=railReordering;boolean reorderChanged=railReorderChanged;
                 railDragArmed=false;railDragDirect=false;railReordering=false;railReorderChanged=false;railReorderSlot=-1;trackingRail=false;touchedSide=null;touchedAddCard=false;
                 if(reordered){
@@ -6330,16 +6362,17 @@ public final class StageActivity extends Activity {
                 if(dragged!=null){
                     List<AppWindow> members=cardMembers(dragged);scene.getLocationOnScreen(railOrigin);
                     float x=event.getRawX()-railOrigin[0],y=event.getRawY()-railOrigin[1];
-                    boolean drop=action==MotionEvent.ACTION_UP&&(horizontalRailMode?layout().insideMainFromRail(y):(railRightSide?x<scene.getWidth()-railWidth():x>railWidth()));
+                    boolean drop=action==MotionEvent.ACTION_UP&&insideRailDrop(railLayout,x,y);
                     boolean outward=horizontalRailMode?railGesture.outwardVertical():railGesture.outward(railRightSide);
                     boolean dismiss=action==MotionEvent.ACTION_UP&&(direct||outward)&&(horizontalRailMode
                             ?railGesture.dismissVertical(gestureHeight,dp(32),gestureWindowEdgeY,flingVelocity)
                             :direct&&!outward?railGesture.dismissMissedMerge(gestureWidth,dp(44),gestureWindowLeft,gestureWindowRight,flingVelocity)
                             :railGesture.dismiss(gestureWidth,dp(32),gestureWindowLeft,gestureWindowRight,flingVelocity));
                     if(drop){
+                        RailSplitDrop side=preview==null?null:preview.at(x,y);
                         resumeRailCard(dragged,()->{
                             for(AppWindow member:members){member.sweep.target(0);member.sweepY.target(0);}
-                            liveReflow=true;slots.mergeIntoPrimary(dragged.id);groupChanged();
+                            liveReflow=true;slots.mergeIntoPrimary(dragged.id,side);groupChanged();
                         },()->{for(AppWindow member:members){member.sweep.target(0);member.sweepY.target(0);}arrange(true);});
                     }else if(dismiss){
                         launchRailDismiss(members,horizontalRailMode,true,alreadyConfirmed);
@@ -7665,7 +7698,7 @@ public final class StageActivity extends Activity {
         cancelOpenCanvasPeek();
         cancelParallelResize();
         parallelEdgeGesture.cancel();
-        if(backGesture!=null)backGesture.cancel();trackingRail=false;touchedSide=null;touchedAddCard=false;railDismissReady=false;railDragArmed=false;railDragDirect=false;railReordering=false;railReorderChanged=false;railReorderSlot=-1;railMenuHolding=false;main.removeCallbacks(armRailDrag);
+        if(backGesture!=null)backGesture.cancel();clearRailSplitPreview();trackingRail=false;touchedSide=null;touchedAddCard=false;railDismissReady=false;railDragArmed=false;railDragDirect=false;railReordering=false;railReorderChanged=false;railReorderSlot=-1;railMenuHolding=false;main.removeCallbacks(armRailDrag);
         for(AppWindow w:new ArrayList<>(windows)){
             w.cancelTouch();w.railDragging=false;
             if(w.closing){remove(w);continue;}
@@ -8032,7 +8065,7 @@ public final class StageActivity extends Activity {
         scene.removeView(w);scene.removeView(w.badge);scene.removeView(w.chrome);
         if(w.hyperDots!=null)scene.removeView(w.hyperDots);
         selection.cancel(w.id);
-        if(touchedSide==w){touchedSide=null;trackingRail=false;railMenuHolding=false;}
+        if(touchedSide==w){clearRailSplitPreview();touchedSide=null;trackingRail=false;railMenuHolding=false;}
         int displayToClose=w.display>=0?w.display:w.pendingCloseDisplay;
         w.pendingCloseDisplay=-1;
         IWorkbenchService remote=service;if(!returned&&remote!=null&&displayToClose>=0)worker.execute(()->{try{remote.closeLiveWindow(displayToClose,session);}catch(Exception ignored){}finally{main.post(this::focusCurrent);}});
@@ -9778,7 +9811,7 @@ public final class StageActivity extends Activity {
         if(externalPresenter!=null)externalPresenter.onStop(!ending&&!switchingDefinition&&!externalPicker&&!isChangingConfigurations());
         if(!ending&&!switchingDefinition&&!externalPicker&&!isChangingConfigurations()){
             if(desktopController!=null)desktopController.clearVeilsImmediate();
-            trackingRail=false;touchedSide=null;railDismissReady=false;railDragArmed=false;railDragDirect=false;railReordering=false;railReorderChanged=false;railReorderSlot=-1;railMenuHolding=false;main.removeCallbacks(armRailDrag);
+            clearRailSplitPreview();trackingRail=false;touchedSide=null;railDismissReady=false;railDragArmed=false;railDragDirect=false;railReordering=false;railReorderChanged=false;railReorderSlot=-1;railMenuHolding=false;main.removeCallbacks(armRailDrag);
             cancelOpenCanvasPeek();
             for(AppWindow w:new ArrayList<>(windows)){w.cancelTouch();w.sweep.snap(0);w.sweepY.snap(0);w.railDragging=false;if(w.closing)remove(w);}arrange(false);stopAnimation();liveReflow=false;
             main.removeCallbacks(loadTick);saveState();
@@ -10024,7 +10057,7 @@ public final class StageActivity extends Activity {
                 &&(sceneChanged||size.width!=oldWidth||size.height!=oldHeight);
         logicalWidth=size.width;logicalHeight=size.height;density=size.density;
         if(wholeScene&&oneStepMode()&&oneStepController!=null)oneStepController.showVideoDrop(false);
-        if(wholeScene){trackingRail=false;touchedSide=null;if(!liveReflow&&!animate)stopAnimation();}
+        if(wholeScene){clearRailSplitPreview();trackingRail=false;touchedSide=null;if(!liveReflow&&!animate)stopAnimation();}
         boolean deferSideWindows=!nonStageTiled&&wholeScene;
         boolean fitVideoPanes=oneStepMode()&&(changingVideoLayout||oneStepVideo.active());
         int deferredSideCount=0;
@@ -11703,7 +11736,7 @@ public final class StageActivity extends Activity {
         syncKeepScreenOn();
         for(AppWindow w:windows)w.cancelTouch();
         syncTouchLayer();
-        railActivity.invalidate();railActivityFailed=false;stopAnimation();loads.clear(android.os.SystemClock.uptimeMillis());main.removeCallbacks(loadTick);trackingRail=false;railMenuHolding=false;railOffset=0;
+        railActivity.invalidate();railActivityFailed=false;stopAnimation();loads.clear(android.os.SystemClock.uptimeMillis());main.removeCallbacks(loadTick);clearRailSplitPreview();trackingRail=false;railMenuHolding=false;railOffset=0;
         dismissDockInteraction();
         parallelSelection=null;parallelInsertPreviewSlot=-1;
         keyboard.release(service,session);
