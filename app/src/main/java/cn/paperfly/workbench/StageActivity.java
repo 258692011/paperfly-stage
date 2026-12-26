@@ -13979,7 +13979,7 @@ public final class StageActivity extends Activity {
             @Override public int[] sourceCanvasSize(int displayId){
                 for(AppWindow w:windows){
                     if(!w.removed&&!w.closing&&w.display==displayId){
-                        return new int[]{Math.max(1,w.canvasWidth),Math.max(1,w.canvasHeight),w.canvasDensity};
+                        return new int[]{Math.max(1,w.canvasWidth),Math.max(1,w.canvasHeight)};
                     }
                 }
                 return null;
@@ -14342,8 +14342,7 @@ public final class StageActivity extends Activity {
                     try{res=remote.inspectLiveContent(displayId,windowId,canvasX,canvasY,session);}
                     catch(Throwable ignored){}
                     if(res!=null&&res.getBoolean(LiveContentInspector.KEY_OK)){
-                        legacyGrabService=res.getBoolean(LiveContentInspector.KEY_GRAB_CHECK)
-                                ||res.getBoolean(LiveContentInspector.KEY_EMPTY_CHAT)?null:remote;
+                        legacyGrabService=res.getBoolean(LiveContentInspector.KEY_GRAB_CHECK)?null:remote;
                     }
                     final Bundle delivered=res;
                     main.post(()->onResult.accept(delivered));

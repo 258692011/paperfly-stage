@@ -39,7 +39,6 @@ final class LiveContentInspector {
     private static final int MAX_TOTAL_PAYLOAD_CHARS = 32768;
 
     static final String KEY_GRAB_CHECK = "grabCheck";
-    static final String KEY_EMPTY_CHAT = "emptyChat";
     static final String KEY_OK = "ok";
     static final String KEY_BLOCKED = "blocked";
     static final String KEY_REASON = "reason";
@@ -115,7 +114,7 @@ final class LiveContentInspector {
                     int hitCount = inspectWindows(result, windows, expectedPackage, clampedX, clampedY, displayWidth, displayHeight);
                     // Right after UiAutomation.connect(), AMS may publish window shells before the target
                     // app finishes binding IAccessibilityInteractionConnection. Retry once after 45ms.
-                    if (hitCount == 0 && !result.getBoolean(KEY_EMPTY_CHAT)) {
+                    if (hitCount == 0) {
                         android.os.SystemClock.sleep(45L);
                         List<AccessibilityWindowInfo> refreshed = collectDisplayWindows(automation, displayId);
                         if (!refreshed.isEmpty()) {
@@ -126,7 +125,7 @@ final class LiveContentInspector {
                         }
                         hitCount = inspectWindows(result, windows, expectedPackage, clampedX, clampedY, displayWidth, displayHeight);
                     }
-                    if (hitCount == 0 && !result.getBoolean(KEY_EMPTY_CHAT)) {
+                    if (hitCount == 0) {
                         AccessibilityNodeInfo activeRoot = automation.getRootInActiveWindow();
                         if (activeRoot != null) {
                             try {
@@ -305,7 +304,6 @@ final class LiveContentInspector {
         ArrayList<Bundle> hitBundles = new ArrayList<>();
         ArrayList<Bundle> containerBundles = new ArrayList<>();
 
-        boolean firstAtPoint = true;
         for (int wi = 0; wi < appWindows.size(); wi++) {
             AccessibilityWindowInfo w = appWindows.get(wi);
             Rect winRect = new Rect();
@@ -322,8 +320,6 @@ final class LiveContentInspector {
                 }
                 continue;
             }
-            boolean front = firstAtPoint;
-            firstAtPoint = false;
             AccessibilityNodeInfo root = w.getRoot();
             if (root == null) {
                 if (BuildConfig.DEBUG) {
@@ -343,14 +339,6 @@ final class LiveContentInspector {
                             + " rootKids=" + root.getChildCount());
                 }
                 if (!pkgOk) continue;
-                // Some WeChat builds expose a matching but completely empty application root.
-                // Report this specific case early, before the long-press menu obscures the bubble.
-                if (front && !popup && "com.tencent.mm".equals(expectedPackage) && !root.isPassword()
-                        && !root.isVisibleToUser() && root.getChildCount() == 0 && winRect.contains(x, y)) {
-                    Rect bounds = new Rect();
-                    root.getBoundsInScreen(bounds);
-                    if (bounds.isEmpty()) out.putBoolean(KEY_EMPTY_CHAT, true);
-                }
                 collectFromTree(root, x, y, popup, displayArea, hitBundles, containerBundles);
             } finally {
                 root.recycle();

@@ -16,7 +16,6 @@ final class TransferPolicy {
     enum State {
         IDLE,
         ARMED,
-        READING_BUBBLE,
         GRAB_READY,
         SELECTION_BOX,
         CAPTURING,

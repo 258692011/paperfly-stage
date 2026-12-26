@@ -72,8 +72,6 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     private int holdCanvasRevision = -1;
     private long holdTargetUptimeMs;
     private Bitmap preGrabBitmap;
-    private boolean bubbleReleased;
-    private float bubbleX, bubbleY;
     private int preGrabToken;
     private boolean preGrabInFlight;
     private int adoptedPreGrabToken = -1;
@@ -138,8 +136,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
 
     /** Returns true while dragging or showing transfer UI (pauses side-card auto-sleep). */
     boolean isActiveOverlay() {
-        return state == TransferPolicy.State.READING_BUBBLE
-                || state == TransferPolicy.State.GRAB_READY
+        return state == TransferPolicy.State.GRAB_READY
                 || state == TransferPolicy.State.SELECTION_BOX
                 || state == TransferPolicy.State.CAPTURING
                 || state == TransferPolicy.State.DRAGGING
@@ -208,11 +205,11 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         // long-press popup menus/bottom-sheets (e.g. Weibo "分享", Bilibili "关闭工作表") cover the finger!
         // Haptic feedback and touch takeover still strictly wait until holdTargetUptimeMs.
         long probeDelayMs = Math.min(PRE_POPUP_PROBE_DELAY_MS, Math.max(220L, deepPressConfig.holdDurationMs - 260L));
-        main.postDelayed(deepPressProbe, "com.tencent.mm".equals(holdPackageName) ? 225L : probeDelayMs);
+        main.postDelayed(deepPressProbe, probeDelayMs);
     }
 
     void onWindowTouchMove(float sceneX, float sceneY) {
-        if (!holdTracking || state != TransferPolicy.State.IDLE) return;
+        if (!holdTracking) return;
         float dx = sceneX - holdStartSceneX;
         float dy = sceneY - holdStartSceneY;
         if (dx * dx + dy * dy > holdSlopPxSq) {
@@ -221,7 +218,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     }
 
     void onWindowTouchEnd() {
-        if (holdTracking && state == TransferPolicy.State.IDLE) cancelHoldTracking();
+        if (holdTracking) cancelHoldTracking();
     }
 
     /**
@@ -338,6 +335,8 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         final int displayId = holdDisplayId;
         final String windowId = holdWindowId;
         final String pkg = holdPackageName;
+        final float startX = holdStartSceneX;
+        final float startY = holdStartSceneY;
         final int cx = holdCanvasX;
         final int cy = holdCanvasY;
         final int myHoldGen = holdGeneration;
@@ -393,15 +392,6 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                 cancelHoldTracking();
                 return;
             }
-            if (!grab.hasContent() && !isRetry && bundle.getBoolean(LiveContentInspector.KEY_EMPTY_CHAT)) {
-                float scale = canvasSize.length >= 3 && canvasSize[2] > 0 ? canvasSize[2] / 160f : density;
-                if (ChatBubblePolicy.eligible(pkg, cx, cy, cw, ch, scale)) {
-                    readChatBubble(myHoldGen, windowId, displayId, expectedCanvasRev, cx, cy, cw, ch, scale);
-                } else {
-                    cancelHoldTracking();
-                }
-                return;
-            }
             if (!grab.hasContent()) {
                 // If the pre-popup probe saw nothing (e.g. WebView selection only appears after 450ms),
                 // allow one retry probe closer to the hold threshold before giving up.
@@ -453,102 +443,39 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                     if (bmp != null && !bmp.isRecycled()) bmp.recycle();
                 });
             }
-            scheduleGrab(myHoldGen, windowId, displayId, expectedCanvasRev, grab);
-        });
-    }
-
-    private boolean holding(int token, int displayId) {
-        return !destroyed && holdTracking && holdGeneration == token && state == TransferPolicy.State.IDLE
-                && adapter.activeTouchDisplayId() == displayId;
-    }
-
-    private void readChatBubble(int token, String windowId, int displayId, int revision,
-                                int x, int y, int width, int height, float scale) {
-        if (adapter.windowCanvasRevision(windowId) != revision) {
-            cancelHoldTracking();
-            return;
-        }
-        // Keep the reader's sample bounded even on tall phones. The adapter also caps the
-        // longest bitmap edge. A partial message is deliberately rejected by the detector.
-        int half = Math.round(288 * scale);
-        int top = Math.max(0, y - half);
-        int bottom = Math.min(height, y + half);
-        adapter.captureWindowImageRect(windowId, 0, top, width, bottom, sample -> {
-            if (!holding(token, displayId)) {
-                if (sample != null) sample.recycle();
-                if (holdGeneration == token) cancelHoldTracking();
-                return;
-            }
-            if (sample == null) {
-                cancelHoldTracking();
-                return;
-            }
-            ChatBubbleReader.read(sample, width, top, x, y, scale, () -> {
-                if (!holding(token, displayId)) return;
-                // Cold OCR may finish after lift. Only take over a confirmed bubble after the
-                // configured threshold. Keep the last intended drop until the result is verified.
-                pendingGrabReadyTask = () -> {
-                    if (!holding(token, displayId)) return;
-                    fingers.claim();
-                    touchSource.clearDeferred();
-                    state = TransferPolicy.State.READING_BUBBLE;
-                    bubbleX = holdStartSceneX;
-                    bubbleY = holdStartSceneY;
-                    bubbleReleased = false;
-                    scene.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                    adapter.cancelSourceTouch(windowId, displayId);
-                    overlay.showShelfTarget(shelf.size());
-                    overlay.show(bubbleX, bubbleY, "正在识别消息", 0, null);
-                    main.postDelayed(() -> {
-                        if (token == holdGeneration && state == TransferPolicy.State.READING_BUBBLE) {
-                            cancel();
-                            adapter.showNotice("识别超时，请重新长按");
-                        }
-                    }, CAPTURE_TIMEOUT_MS);
-                };
-                main.postAtTime(pendingGrabReadyTask, holdTargetUptimeMs);
-            }, (result, crop) -> {
-                if (!ownsGrab(token, displayId) || result == null || crop == null || !result.hasImage()) {
-                    if (crop != null) crop.recycle();
-                    if (holdGeneration == token) {
-                        if (state == TransferPolicy.State.READING_BUBBLE) cancel();
-                        else cancelHoldTracking();
+            Runnable commitGrab = () -> {
+                if (destroyed || !holdTracking || holdGeneration != myHoldGen
+                        || state != TransferPolicy.State.IDLE
+                        || adapter.activeTouchDisplayId() != displayId) {
+                    return;
+                }
+                // Re-verify window liveness, canvas revision, and non-secure status right before takeover
+                // so a pre-captured frame can never be surfaced after navigating into a FLAG_SECURE screen.
+                adapter.verifyWindowClearForGrab(windowId, displayId, expectedCanvasRev, clear -> {
+                    if (destroyed || !holdTracking || holdGeneration != myHoldGen
+                            || state != TransferPolicy.State.IDLE
+                            || adapter.activeTouchDisplayId() != displayId) {
+                        return;
                     }
-                    return;
-                }
-                if (pendingGrabReadyTask != null) main.removeCallbacks(pendingGrabReadyTask);
-                preGrabBitmap = crop;
-                if (BuildConfig.DEBUG) android.util.Log.i("WorkbenchTransfer", "Bubble " + result.primaryKind);
-                scheduleGrab(token, windowId, displayId, revision, result);
-            });
+                    if (!clear) {
+                        cancelHoldTracking();
+                        return;
+                    }
+                    enterGrabReady(displayId, windowId, pkg, startX, startY, grab);
+                });
+            };
+            long remainingMs = targetUptime - SystemClock.uptimeMillis();
+            if (remainingMs <= 0L) {
+                commitGrab.run();
+            } else {
+                // Enforce the full user-configured hold duration before vibrating and taking over touch.
+                pendingGrabReadyTask = () -> {
+                    pendingGrabReadyTask = null;
+                    commitGrab.run();
+                };
+                main.postDelayed(pendingGrabReadyTask, remainingMs);
+            }
         });
-    }
-
-    private boolean ownsGrab(int token, int displayId) {
-        return holding(token, displayId) || (!destroyed && token == holdGeneration
-                && state == TransferPolicy.State.READING_BUBBLE);
-    }
-
-    private void scheduleGrab(int token, String windowId, int displayId, int revision,
-                              ContentGrabPolicy.GrabResult grab) {
-        pendingGrabReadyTask = () -> {
-            pendingGrabReadyTask = null;
-            if (!ownsGrab(token, displayId)) return;
-            adapter.verifyWindowClearForGrab(windowId, displayId, revision, clear -> {
-                if (!ownsGrab(token, displayId)) return;
-                if (!clear) {
-                    cancel();
-                    return;
-                }
-                boolean pending = state == TransferPolicy.State.READING_BUBBLE;
-                enterGrabReady(displayId, windowId, holdPackageName, holdStartSceneX, holdStartSceneY, grab);
-                if (pending) {
-                    dispatchDrag(MotionEvent.ACTION_MOVE, bubbleX, bubbleY);
-                    if (bubbleReleased) dispatchDrag(MotionEvent.ACTION_UP, bubbleX, bubbleY);
-                }
-            });
-        };
-        main.postAtTime(pendingGrabReadyTask, holdTargetUptimeMs);
     }
 
     @SuppressWarnings("deprecation")
@@ -583,7 +510,6 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         generation++;
         adoptedPreGrabToken = adoptToken;
         adoptedPreGrabGen = adoptInFlight ? generation : -1;
-        boolean readingBubble = state == TransferPolicy.State.READING_BUBBLE;
         state = TransferPolicy.State.GRAB_READY;
         armedDisplayId = displayId;
         armedWindowId = windowId;
@@ -598,10 +524,8 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         if (grab.hasImage()) imagePreview.begin(generation);
         grabbedImageRetained = false;
 
-        if (!readingBubble) {
-            scene.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-            adapter.cancelSourceTouch(windowId, displayId);
-        }
+        scene.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        adapter.cancelSourceTouch(windowId, displayId);
 
         RectF highlight = grab.primaryBounds == null ? null : adapter.mapCanvasRectToScene(
                 windowId, grab.primaryBounds.left, grab.primaryBounds.top,
@@ -623,8 +547,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         } else if (preCaptured != null && !preCaptured.isRecycled()) {
             encodeCapturedBitmapLocked(preCaptured, generation, grabSourceWindowId, grabSourcePackage);
         } else if (!adoptInFlight) {
-            if (grab.bubbleCapture) failImageCapture(generation, "图片暂不可用，请重新长按");
-            else captureGrabbedImage();
+            captureGrabbedImage();
         }
     }
 
@@ -770,16 +693,6 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
             cancel();
             return action != MotionEvent.ACTION_DOWN;
-        }
-        if (state == TransferPolicy.State.READING_BUBBLE) {
-            if (action == MotionEvent.ACTION_CANCEL) cancel();
-            else if (!bubbleReleased) {
-                bubbleX = x;
-                bubbleY = y;
-                bubbleReleased = action == MotionEvent.ACTION_UP;
-                overlay.update(x, y, null);
-            }
-            return true;
         }
         boolean toShelf = !fromShelf && overlay.hitsShelf(x, y, scene.getWidth());
 
@@ -1306,8 +1219,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     }
 
     void onWindowRemoved(int instance, String windowId) {
-        if (touchSource.owns(windowId) || (state == TransferPolicy.State.READING_BUBBLE
-                && windowId != null && windowId.equals(holdWindowId))) {
+        if (touchSource.owns(windowId)) {
             cancel();
             return;
         }

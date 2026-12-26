@@ -48,7 +48,6 @@ android {
         }
     }
     buildFeatures { aidl true; buildConfig true }
-    packaging { jniLibs { useLegacyPackaging true } }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -87,7 +86,6 @@ tasks.named('preBuild').configure {
 dependencies {
     compileOnly project(':hidden-api-stubs')
     implementation project(':wireless-adb')
-    implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
     implementation 'org.bouncycastle:bcpkix-jdk15to18:1.84'
     implementation 'dev.rikka.shizuku:api:13.1.5'
     implementation 'dev.rikka.shizuku:provider:13.1.5'
