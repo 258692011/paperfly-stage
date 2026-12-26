@@ -43,6 +43,7 @@ final class OpenCanvasLayout {
     enum DividerRole {
         SPLIT_2,
         HALF_NEXT_TO_FULL,
+        THUMBNAIL_ROW,
         SEAM_EXPANDED,
         TRI_COLUMN,
         TSTACK_TOP_PAIR,
@@ -138,6 +139,13 @@ final class OpenCanvasLayout {
             bottom[slot] = b;
         }
 
+        private void moveToward(int slot, float l, float t, float r, float b, float progress) {
+            left[slot] += (l - left[slot]) * progress;
+            top[slot] += (t - top[slot]) * progress;
+            right[slot] += (r - right[slot]) * progress;
+            bottom[slot] += (b - bottom[slot]) * progress;
+        }
+
         void finish(float coord, String hint, DragAction nextAction, int target, float pairPos) {
             dividerCoord = coord;
             hintText = hint;
@@ -169,6 +177,7 @@ final class OpenCanvasLayout {
     private final boolean stacked;
     private final boolean panoramicTrio;
     private final boolean useTrioPanoramic;
+    private final boolean leftStack;
     private final float gap;
     private final float edgeMargin;
     private final int slotCount;
@@ -221,6 +230,7 @@ final class OpenCanvasLayout {
         // Keep expanded[] unmodified so layout caching in matches() stays an exact O(1) hit.
         this.useTrioPanoramic = slotCount == OpenCanvasSession.MAX_VISIBLE
                 && (this.panoramicTrio || expCount == OpenCanvasSession.MAX_VISIBLE || compactPhone);
+        this.leftStack = !this.overview && slotCount == 3 && !useTrioPanoramic && expCount == 2;
         int effectiveExpCount = this.useTrioPanoramic ? OpenCanvasSession.MAX_VISIBLE : expCount;
 
         float minSide = Math.max(0f, Math.min(width, height));
@@ -343,7 +353,9 @@ final class OpenCanvasLayout {
                             padX + leftColW + gap + rightColW, padY + availH);
                     builtDividers = new DividerSpec[]{
                             new DividerSpec(new StageLayout.Bounds(padX + leftColW, padY,
-                                    padX + leftColW + gap, padY + availH), leftTop, rightHalf, true, DividerRole.HALF_NEXT_TO_FULL)
+                                    padX + leftColW + gap, padY + availH), leftTop, rightHalf, true, DividerRole.HALF_NEXT_TO_FULL),
+                            new DividerSpec(new StageLayout.Bounds(leftX, screenRects[leftTop].bottom,
+                                    leftX + thumbW, screenRects[leftBot].top), leftTop, leftBot, false, DividerRole.THUMBNAIL_ROW)
                     };
                 } else if (this.focusedSlot == leftTop) {
                     float halfW = canvasPanes[rightHalf].width();
@@ -351,7 +363,7 @@ final class OpenCanvasLayout {
                     screenRects[leftBot] = new StageLayout.Bounds(0f, hExp + gap, wExp, hExp * 2f + gap);
                     screenRects[rightHalf] = new StageLayout.Bounds(wExp + gap, 0f, wExp + gap + halfW, H);
                     builtDividers = new DividerSpec[]{
-                            new DividerSpec(new StageLayout.Bounds(wExp, 0f, wExp + gap, hExp),
+                            new DividerSpec(new StageLayout.Bounds(wExp, 0f, wExp + gap, H),
                                     leftTop, rightHalf, true, DividerRole.SEAM_EXPANDED),
                             new DividerSpec(new StageLayout.Bounds(0f, hExp, wExp, hExp + gap),
                                     leftTop, leftBot, false, DividerRole.TSTACK_ROW)
@@ -363,7 +375,7 @@ final class OpenCanvasLayout {
                     screenRects[leftTop] = new StageLayout.Bounds(0f, botTop - gap - hExp, wExp, botTop - gap);
                     screenRects[rightHalf] = new StageLayout.Bounds(wExp + gap, 0f, wExp + gap + halfW, H);
                     builtDividers = new DividerSpec[]{
-                            new DividerSpec(new StageLayout.Bounds(wExp, botTop, wExp + gap, H),
+                            new DividerSpec(new StageLayout.Bounds(wExp, 0f, wExp + gap, H),
                                     leftBot, rightHalf, true, DividerRole.SEAM_EXPANDED),
                             new DividerSpec(new StageLayout.Bounds(0f, botTop - gap, wExp, botTop),
                                     leftTop, leftBot, false, DividerRole.TSTACK_ROW)
@@ -697,6 +709,28 @@ final class OpenCanvasLayout {
                 }
                 return;
             }
+            case THUMBNAIL_ROW: {
+                // Neither thumbnail has focus. Follow the seam toward the same geometry as
+                // tapping the growing window, leaving a neutral zone around the folded pose.
+                float center = (div.bounds.top + div.bounds.bottom) * .5f;
+                boolean down = clampedCoord > center;
+                float w = sceneWidth * TRIO_2D_SCALE, h = sceneHeight * TRIO_2D_SCALE;
+                float end = down ? h + halfGap : sceneHeight - h - halfGap;
+                float progress = Math.min(1f, Math.abs(clampedCoord - center) / Math.max(1f, Math.abs(end - center)));
+                float y = end - halfGap;
+                out.moveToward(div.firstSlot, 0f, y - h, w, y, progress);
+                out.moveToward(div.secondSlot, 0f, y + gap, w, y + gap + h, progress);
+                out.moveToward(focusedSlot, w + gap, 0f, w + gap + canvasPanes[focusedSlot].width(), sceneHeight, progress);
+                float seam = center + (end - center) * progress;
+                if (rawFrac >= TSTACK_EXPAND_THRESHOLD) {
+                    out.finish(seam, "松手切换上方窗口", DragAction.FOCUS_SLOT, div.firstSlot, Float.NaN);
+                } else if (rawFrac <= 1f - TSTACK_EXPAND_THRESHOLD) {
+                    out.finish(seam, "松手切换下方窗口", DragAction.FOCUS_SLOT, div.secondSlot, Float.NaN);
+                } else {
+                    out.finish(seam, null, DragAction.NONE, -1, Float.NaN);
+                }
+                return;
+            }
             case SEAM_EXPANDED: {
                 int first = div.firstSlot;
                 int second = div.secondSlot;
@@ -939,6 +973,24 @@ final class OpenCanvasLayout {
     boolean isPanoramicTrio() { return panoramicTrio; }
 
     boolean isTrioPanoramic() { return useTrioPanoramic; }
+
+    // The two equally sized left slots keep their centers even when an app is
+    // letterboxed. Compare centers and check for overlap, not equal content edges.
+    static final class StackGrips {
+        float rowX, rowY, columnX;
+    }
+
+    boolean trackLeftStack(float[] left, float[] top, float[] right, float[] bottom, StackGrips out) {
+        if (!leftStack) return false;
+        int a = dividers[1].firstSlot, b = dividers[1].secondSlot, side = dividers[0].secondSlot;
+        float ax = (left[a] + right[a]) * .5f, bx = (left[b] + right[b]) * .5f;
+        if (Math.abs(ax - bx) > 1f || top[b] - bottom[a] < gap - 1f
+                || left[side] - Math.max(right[a], right[b]) < gap - 1f) return false;
+        out.rowX = (ax + bx) * .5f;
+        out.rowY = (top[a] + bottom[a] + top[b] + bottom[b]) * .25f;
+        out.columnX = left[side] - gap * .5f;
+        return true;
+    }
 
     boolean isSlotOccupied(int slot) {
         return slot >= 0 && slot < slotCount && occupied[slot];

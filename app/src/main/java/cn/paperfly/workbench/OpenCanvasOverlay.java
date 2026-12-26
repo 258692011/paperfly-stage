@@ -71,6 +71,7 @@ final class OpenCanvasOverlay extends FrameLayout {
     private final FrameLayout[] pickTargets = new FrameLayout[OpenCanvasSession.MAX_VISIBLE];
     private final TextView[] pickBadges = new TextView[OpenCanvasSession.MAX_VISIBLE];
     private final DividerHandle[] dividerHandles = new DividerHandle[MAX_DIVIDERS];
+    private final OpenCanvasLayout.StackGrips stackGrips = new OpenCanvasLayout.StackGrips();
     private final TextView actionHint;
 
     private final LinearLayout overviewHeader;
@@ -592,10 +593,12 @@ final class OpenCanvasOverlay extends FrameLayout {
 
         int divCount = (!overview && !picking && !isGrabberDragging() && latestLayout != null)
                 ? Math.min(MAX_DIVIDERS, latestLayout.dividerCount()) : 0;
+        boolean followStack = !settled && divCount == 2
+                && latestLayout.trackLeftStack(liveLeft, liveTop, liveRight, liveBottom, stackGrips);
         for (int i = 0; i < MAX_DIVIDERS; i++) {
             DividerHandle h = dividerHandles[i];
             boolean isThisDragging = activeDividerIndex == i;
-            boolean show = i < divCount && (isThisDragging || (settled && activeDividerIndex < 0));
+            boolean show = i < divCount && (isThisDragging || followStack || (settled && activeDividerIndex < 0));
             int vis = show ? VISIBLE : GONE;
             if (h.getVisibility() != vis) h.setVisibility(vis);
             if (show) {
@@ -609,7 +612,13 @@ final class OpenCanvasOverlay extends FrameLayout {
                     dlp.height = dh;
                     h.setLayoutParams(dlp);
                 }
-                if (!isThisDragging) {
+                if (followStack && !spec.verticalBar) {
+                    h.setTranslationX(stackGrips.rowX - dw * .5f);
+                    h.setTranslationY(stackGrips.rowY - dh * .5f);
+                } else if (followStack && !isThisDragging) {
+                    h.setTranslationX(stackGrips.columnX - dw * .5f);
+                    h.setTranslationY((sh - dh) * .5f);
+                } else if (!isThisDragging) {
                     float cx = (spec.bounds.left + spec.bounds.right) / 2f;
                     float cy = (spec.bounds.top + spec.bounds.bottom) / 2f;
                     h.setTranslationX(cx - dw / 2f);
@@ -987,6 +996,7 @@ final class OpenCanvasOverlay extends FrameLayout {
             if (overview || picking || latestLayout == null || dividerIndex >= latestLayout.dividerCount()) return false;
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
+                if (!settled) return true;
                 discardMove();
                 pressed = true;
                 dragging = false;

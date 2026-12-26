@@ -215,6 +215,113 @@ public final class OpenCanvasLayoutTest {
         assertFalse(focusRightHalf.isThumbnail(2));
     }
 
+    @Test public void foldedLeftPairKeepsBothDividersAndTargetsTheActualNeighbors() {
+        for (int right = 0; right < 3; right++) {
+            boolean[] expanded = {true, true, true};
+            expanded[right] = false;
+            int top = right == 0 ? 1 : 0;
+            int bottom = right == 2 ? 1 : 2;
+            for (int width : new int[]{W, H}) {
+                int height = width == W ? H : W;
+                OpenCanvasLayout folded = new OpenCanvasLayout(width, height, D, 3, right, false,
+                        expanded, OpenCanvasPair.DEFAULT);
+                assertEquals(2, folded.dividerCount());
+                assertTrue(folded.divider(0).verticalBar);
+                assertEquals(right, folded.divider(0).secondSlot);
+                OpenCanvasLayout.DividerSpec row = folded.divider(1);
+                assertFalse(row.verticalBar);
+                assertEquals(top, row.firstSlot);
+                assertEquals(bottom, row.secondSlot);
+                StageLayout.Bounds a = folded.screenBounds(top), b = folded.screenBounds(bottom);
+                assertEquals(a.left, row.bounds.left, .01f);
+                assertEquals(a.right, row.bounds.right, .01f);
+                assertEquals(a.bottom, row.bounds.top, .01f);
+                assertEquals(b.top, row.bounds.bottom, .01f);
+                assertTrue(row.bounds.right < folded.divider(0).bounds.left + .01f);
+                for (int focus : new int[]{top, bottom}) {
+                    OpenCanvasLayout zoom = folded.focusedOn(focus);
+                    assertEquals(top, zoom.divider(1).firstSlot);
+                    assertEquals(bottom, zoom.divider(1).secondSlot);
+                    assertEquals(height / 2f, (zoom.divider(0).bounds.top + zoom.divider(0).bounds.bottom) / 2f, .01f);
+                }
+                assertEquals(0, new OpenCanvasLayout(width, height, D, 3, right, true,
+                        expanded, OpenCanvasPair.DEFAULT).dividerCount());
+            }
+        }
+    }
+
+    @Test public void foldedLeftDividerZoomsEitherWayAndCanReturnToCenter() {
+        for (int side = 0; side < 3; side++) {
+            boolean[] expanded = {true, true, true};
+            expanded[side] = false;
+            OpenCanvasLayout folded = new OpenCanvasLayout(W, H, D, 3, side, false, expanded, OpenCanvasPair.DEFAULT);
+            checkFoldedDrag(folded, side == 0 ? 1 : 0, side == 2 ? 1 : 2);
+        }
+    }
+
+    private static void checkFoldedDrag(OpenCanvasLayout folded, int top, int bottom) {
+        OpenCanvasLayout.DividerDragResult drag = new OpenCanvasLayout.DividerDragResult();
+        for (int target : new int[]{top, bottom}) {
+            float direction = target == top ? 1f : -1f;
+            folded.resolveDividerDragInto(1, H * (.5f + direction * .08f), drag);
+            assertEquals(OpenCanvasLayout.DragAction.NONE, drag.action);
+            assertEquals(H * (.5f + direction * .08f), drag.dividerCoord, .01f);
+            assertEquals(drag.dividerCoord, (drag.bottom[top] + drag.top[bottom]) / 2f, .01f);
+            assertEquals(W / (float) H, (drag.right[top] - drag.left[top]) / (drag.bottom[top] - drag.top[top]), .001f);
+
+            float threshold = H * (target == top ? .7f : .3f);
+            folded.resolveDividerDragInto(1, threshold - direction, drag);
+            assertEquals(OpenCanvasLayout.DragAction.NONE, drag.action);
+            folded.resolveDividerDragInto(1, threshold, drag);
+            assertEquals(OpenCanvasLayout.DragAction.FOCUS_SLOT, drag.action);
+            assertEquals(target, drag.targetSlot);
+
+            folded.resolveDividerDragInto(1, H * (.5f + direction * .5f), drag);
+            assertEquals(OpenCanvasLayout.DragAction.FOCUS_SLOT, drag.action);
+            assertEquals(target, drag.targetSlot);
+            OpenCanvasLayout zoom = folded.focusedOn(target);
+            for (int i = 0; i < 3; i++) {
+                StageLayout.Bounds end = zoom.screenBounds(i);
+                assertEquals(end.left, drag.left[i], .01f);
+                assertEquals(end.right, drag.right[i], .01f);
+                assertEquals(end.top, drag.top[i], .01f);
+                assertEquals(end.bottom, drag.bottom[i], .01f);
+                assertEquals(folded.canvasPane(i).width(), zoom.canvasPane(i).width(), .01f);
+                assertEquals(folded.canvasPane(i).height(), zoom.canvasPane(i).height(), .01f);
+            }
+            folded.resolveDividerDragInto(1, H * .5f, drag);
+            assertEquals(OpenCanvasLayout.DragAction.NONE, drag.action);
+            assertEquals(-1, drag.targetSlot);
+            assertNull(drag.hintText);
+            assertEquals(folded.screenBounds(top).bottom, drag.bottom[top], .01f);
+        }
+    }
+
+    @Test public void movingStackGripsUseSlotCentersEvenWithDifferentCanvasRatios() {
+        OpenCanvasLayout folded = new OpenCanvasLayout(W, H, D, 3, 2, false,
+                new boolean[]{true, true, false}, OpenCanvasPair.DEFAULT);
+        OpenCanvasLayout.StackGrips grips = new OpenCanvasLayout.StackGrips();
+        OpenCanvasLayout.DividerDragResult drag = new OpenCanvasLayout.DividerDragResult();
+        for (float fraction : new float[]{.2f, .5f, .8f}) {
+            folded.resolveDividerDragInto(1, fraction * H, drag);
+            float cx = (drag.left[0] + drag.right[0]) * .5f;
+            float columnX = drag.left[2] - folded.divider(0).bounds.width() * .5f;
+            // A portrait app above a letterboxed landscape app.
+            for (int i = 0; i < 2; i++) {
+                StageLayout.Bounds slot = new StageLayout.Bounds(drag.left[i], drag.top[i], drag.right[i], drag.bottom[i]);
+                StageLayout.Bounds content = i == 0 ? StageLayout.fitPortraitCanvas(slot, 900, 1600, true)
+                        : StageLayout.fitCanvas(slot, 1920, 900);
+                drag.setRect(i, content.left, content.top, content.right, content.bottom);
+            }
+            assertTrue(folded.trackLeftStack(drag.left, drag.top, drag.right, drag.bottom, grips));
+            assertEquals(cx, grips.rowX, .5f);
+            assertEquals(drag.dividerCoord, grips.rowY, .5f);
+            assertEquals(columnX, grips.columnX, .01f);
+            drag.top[1] = drag.bottom[0] - 2f;
+            assertFalse(folded.trackLeftStack(drag.left, drag.top, drag.right, drag.bottom, grips));
+        }
+    }
+
     @Test
     public void threeAppAllExpandedAlwaysPeeksBothOtherAppsSimultaneously() {
         boolean[] allExp = new boolean[]{true, true, true};
