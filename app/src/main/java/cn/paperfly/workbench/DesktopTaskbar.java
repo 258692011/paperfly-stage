@@ -66,9 +66,11 @@ final class DesktopTaskbar extends FrameLayout {
     }
 
     private final Actions actions;
-    private final LinearLayout leftZone, centerZone, rightZone, row, notifications, clockBox;
+    private final LinearLayout leftZone, centerZone, rightZone, row, trayPill, notifications, clockBox;
     private final HorizontalScrollView scroll;
-    private final View startButton, separator, showDesktopSliver;
+    private final View startButton, addButton, arrangeButton, separator, showDesktopSliver;
+    private boolean compactControls;
+    private int timeWidth;
     private final TextView statusSub, batteryText, clockTime, clockDate;
     private final StatusGlyphs statusGlyphs;
     private final Map<String, TaskSlot> tasks = new HashMap<>();
@@ -141,9 +143,11 @@ final class DesktopTaskbar extends FrameLayout {
         startButton.setOnClickListener(v -> actions.onStart());
         centerZone.addView(startButton, marginParams(dp(40), dp(SLOT_H_DP), dp(1)));
 
-        centerZone.addView(actionButton(WorkbenchIcon.Kind.PLUS, "添加应用", actions::onAdd),
+        addButton = actionButton(WorkbenchIcon.Kind.PLUS, "添加应用", actions::onAdd);
+        centerZone.addView(addButton,
                 marginParams(dp(ACTION_W_DP), dp(SLOT_H_DP), dp(1)));
-        centerZone.addView(actionButton(WorkbenchIcon.Kind.LAYOUT_GRID, "排列窗口", actions::onArrange),
+        arrangeButton = actionButton(WorkbenchIcon.Kind.LAYOUT_GRID, "排列窗口", actions::onArrange);
+        centerZone.addView(arrangeButton,
                 marginParams(dp(ACTION_W_DP), dp(SLOT_H_DP), dp(1)));
 
         separator = new View(context);
@@ -151,7 +155,6 @@ final class DesktopTaskbar extends FrameLayout {
         LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(Math.max(1, dp(1)), dp(18));
         sepLp.leftMargin = dp(4);
         sepLp.rightMargin = dp(4);
-        separator.setVisibility(GONE);
         centerZone.addView(separator, sepLp);
 
         scroll = new HorizontalScrollView(context);
@@ -169,7 +172,7 @@ final class DesktopTaskbar extends FrameLayout {
         rightZone.setGravity(Gravity.CENTER_VERTICAL);
         rightZone.setOrientation(LinearLayout.HORIZONTAL);
 
-        LinearLayout trayPill = panelButton(SystemPanel.QUICK_SETTINGS);
+        trayPill = panelButton(SystemPanel.QUICK_SETTINGS);
 
         statusGlyphs = new StatusGlyphs(context);
         trayPill.addView(statusGlyphs, new LinearLayout.LayoutParams(dp(38), dp(20)));
@@ -247,7 +250,7 @@ final class DesktopTaskbar extends FrameLayout {
         lastStatusPower = safePower;
         String countText = totalWindows <= 0 ? "桌面就绪"
                 : visibleWindows == 0 ? totalWindows + " 窗已最小化"
-                : visibleWindows + " 窗运行";
+                : visibleWindows + " 窗可见";
         String text = !safePower.isEmpty() ? safePower + " · " + countText : countText;
         if (!text.contentEquals(statusSub.getText())) {
             statusSub.setText(text);
@@ -259,8 +262,7 @@ final class DesktopTaskbar extends FrameLayout {
         if (task == null) {
             task = new TaskSlot(id);
             tasks.put(id, task);
-            row.addView(task, Math.min(row.getChildCount(), pinnedPositions.getOrDefault(id, Integer.MAX_VALUE)), marginParams(dp(SLOT_W_DP), dp(SLOT_H_DP), dp(2)));
-            separator.setVisibility(VISIBLE);
+            row.addView(task, Math.min(row.getChildCount(), pinnedPositions.getOrDefault(id, Integer.MAX_VALUE)), taskParams());
         }
         task.bind(title, icon, focused, minimized);
         if (focused && active != task) {
@@ -300,7 +302,7 @@ final class DesktopTaskbar extends FrameLayout {
             if (slot != null && row.indexOfChild(slot) != index) {
                 row.removeView(slot);
                 row.addView(slot, Math.min(index, row.getChildCount()),
-                        marginParams(dp(SLOT_W_DP), dp(SLOT_H_DP), dp(2)));
+                        taskParams());
             }
             index++;
         }
@@ -309,7 +311,6 @@ final class DesktopTaskbar extends FrameLayout {
             row.removeView(entry.getValue());
             return true;
         });
-        separator.setVisibility(row.getChildCount() == 0 ? GONE : VISIBLE);
     }
 
     static boolean isTaskAnchor(View anchor) { return anchor instanceof TaskSlot; }
@@ -319,7 +320,6 @@ final class DesktopTaskbar extends FrameLayout {
         if (task == null) return;
         if (task == active) active = null;
         row.removeView(task);
-        if (row.getChildCount() == 0) separator.setVisibility(GONE);
     }
 
     void reset() {
@@ -329,7 +329,6 @@ final class DesktopTaskbar extends FrameLayout {
         shortcuts.clear();
         pinnedPositions.clear();
         row.removeAllViews();
-        separator.setVisibility(GONE);
         scroll.scrollTo(0, 0);
     }
 
@@ -351,45 +350,91 @@ final class DesktopTaskbar extends FrameLayout {
         canvas.drawRect(0, 0, getWidth(), hair, paint);
     }
 
+    private LinearLayout.LayoutParams taskParams() {
+        return marginParams(dp(compactControls ? DesktopTaskbarLayout.COMPACT_TASK_DP : SLOT_W_DP),
+                dp(SLOT_H_DP), dp(2));
+    }
+
+    private void setCompactControls(boolean compact) {
+        if (compactControls == compact) return;
+        compactControls = compact;
+        int taskWidth = dp(compact ? DesktopTaskbarLayout.COMPACT_TASK_DP : SLOT_W_DP);
+        for (int i = 0; i < row.getChildCount(); i++) row.getChildAt(i).getLayoutParams().width = taskWidth;
+        row.requestLayout();
+        revealPending = true;
+        int width = dp(compact ? DesktopTaskbarLayout.COMPACT_BUTTON_DP : ACTION_W_DP);
+        startButton.getLayoutParams().width = compact ? width : dp(40);
+        addButton.getLayoutParams().width = arrangeButton.getLayoutParams().width = width;
+        int pad = dp(compact ? 5 : 9);
+        addButton.setPadding(pad, dp(9), pad, dp(9));
+        arrangeButton.setPadding(pad, dp(9), pad, dp(9));
+        int trayPad = compact ? 0 : dp(7);
+        trayPill.setPadding(trayPad, 0, trayPad, 0);
+    }
+
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         int totalW = MeasureSpec.getSize(widthSpec);
         int totalH = MeasureSpec.getSize(heightSpec);
         int padX = dp(6);
+        int slotH = Math.min(totalH, dp(SLOT_H_DP));
+        int slotHSpec = MeasureSpec.makeMeasureSpec(slotH, MeasureSpec.EXACTLY);
+        int iconCount = row.getChildCount();
+        int fixedControlsW = dp(40) + 2 * dp(ACTION_W_DP) + 6 * dp(1)
+                + (iconCount == 0 ? 0 : Math.max(1, dp(1)) + 2 * dp(4));
+        int taskSlotW = dp(SLOT_W_DP) + 2 * dp(2);
+        int margins = 2 * (padX + dp(4));
+        int firstTask = iconCount == 0 ? 0 : taskSlotW;
+        // Reserve both system buttons and the desktop sliver before measuring optional text.
+        int trayMinimum = dp(38) + dp(3) + dp(ACTION_W_DP) + dp(2) + dp(12);
+        int trayBudget = DesktopTaskbarLayout.trayBudget(totalW, margins, fixedControlsW, firstTask);
+        setCompactControls(trayBudget < trayMinimum + 2 * dp(7));
+        if (compactControls) {
+            taskSlotW = dp(DesktopTaskbarLayout.COMPACT_TASK_DP) + 2 * dp(2);
+            firstTask = iconCount == 0 ? 0 : taskSlotW;
+            padX = dp(2);
+            margins = 2 * padX + dp(4);
+            fixedControlsW = 3 * dp(DesktopTaskbarLayout.COMPACT_BUTTON_DP) + 6 * dp(1);
+            trayBudget = Math.max(trayMinimum,
+                    DesktopTaskbarLayout.trayBudget(totalW, margins, fixedControlsW, firstTask));
+        } else {
+            trayMinimum += 2 * dp(7);
+        }
+        separator.setVisibility(!compactControls && iconCount > 0 ? VISIBLE : GONE);
+        boolean wideClock = totalW >= dp(400);
+        int clockLines = DesktopTaskbarLayout.clockLines(wideClock, slotH, clockTime.getLineHeight(),
+                clockDate.getLineHeight(), dp(18));
         boolean showLeft = totalW >= dp(580);
-        boolean showDate = totalW >= dp(400);
-        boolean showBatteryPct = totalW >= dp(460);
         leftZone.setVisibility(showLeft ? VISIBLE : GONE);
         // Reuse the date line for the bell on narrow screens, keeping room for running apps.
-        int direction = showDate ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
+        int direction = wideClock ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
         if (notifications.getOrientation() != direction) {
             notifications.setOrientation(direction);
-            int pad = dp(showDate ? 7 : 4);
+            int pad = dp(wideClock ? 7 : 4);
             notifications.setPadding(pad, 0, pad, 0);
-            clockBox.setPaddingRelative(0, 0, showDate ? dp(6) : 0, 0);
+            clockBox.setPaddingRelative(0, 0, wideClock ? dp(6) : 0, 0);
         }
-        clockBox.setVisibility(!showDate && clockTime.getTextSize() > dp(15) ? GONE : VISIBLE);
-        clockDate.setVisibility(showDate ? VISIBLE : GONE);
-        batteryText.setVisibility(showBatteryPct && batteryText.length() > 0 ? VISIBLE : GONE);
-
+        int clockExtras = wideClock ? 2 * dp(7) + dp(6) + dp(18) : 2 * dp(4);
+        boolean fitsTime = timeWidth + clockExtras <= trayBudget - trayMinimum + dp(ACTION_W_DP);
+        clockBox.setVisibility(clockLines > 0 && fitsTime ? VISIBLE : GONE);
+        clockDate.setVisibility(clockLines == 2 ? VISIBLE : GONE);
+        batteryText.setVisibility(totalW >= dp(460) && batteryText.length() > 0 ? VISIBLE : GONE);
+        rightZone.measure(MeasureSpec.makeMeasureSpec(trayBudget, MeasureSpec.AT_MOST), slotHSpec);
+        int rightW = rightZone.getMeasuredWidth();
         int atMostW = MeasureSpec.makeMeasureSpec(Math.max(0, totalW - 2 * padX), MeasureSpec.AT_MOST);
-        int slotHSpec = MeasureSpec.makeMeasureSpec(dp(SLOT_H_DP), MeasureSpec.EXACTLY);
 
         int leftW = 0;
         if (showLeft) {
             leftZone.measure(atMostW, slotHSpec);
             leftW = leftZone.getMeasuredWidth();
         }
-        rightZone.measure(atMostW, slotHSpec);
-        int rightW = rightZone.getMeasuredWidth();
 
         int maxSide = Math.max(leftW, rightW);
         int centeredBudget = totalW - 2 * (maxSide + padX + dp(4));
-        int fullBudget = totalW - leftW - rightW - 2 * padX - dp(8);
+        int fullBudget = totalW - leftW - rightW - margins;
         int centerMax = Math.max(0, fullBudget);
 
         // Keep centerZone truly centered when space permits; yield cleanly if many apps are open.
-        int fixedControlsW = dp(40 + 2 * ACTION_W_DP + 6) + (row.getChildCount() == 0 ? 0 : dp(9));
-        int desiredIconsW = row.getChildCount() * dp(SLOT_W_DP + 4);
+        int desiredIconsW = iconCount * taskSlotW;
         int desiredCenterW = fixedControlsW + desiredIconsW;
         int centerBudget = desiredCenterW <= centeredBudget ? Math.max(0, centeredBudget) : centerMax;
 
@@ -402,8 +447,8 @@ final class DesktopTaskbar extends FrameLayout {
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         int w = right - left;
         int h = bottom - top;
-        int padX = dp(6);
-        int slotH = dp(SLOT_H_DP);
+        int padX = dp(compactControls ? 2 : 6);
+        int slotH = Math.min(h, dp(SLOT_H_DP));
         int childTop = (h - slotH) / 2;
 
         int leftEnd = padX;
@@ -501,7 +546,10 @@ final class DesktopTaskbar extends FrameLayout {
         clockSample.setTime(System.currentTimeMillis());
         CharSequence time = DateFormat.format("HH:mm", clockSample);
         CharSequence date = DateFormat.format("M/d", clockSample);
-        if (!time.equals(clockTime.getText())) clockTime.setText(time);
+        if (!time.equals(clockTime.getText())) {
+            clockTime.setText(time);
+            timeWidth = (int) Math.ceil(clockTime.getPaint().measureText(time, 0, time.length()));
+        }
         if (!date.equals(clockDate.getText())) clockDate.setText(date);
     }
 
