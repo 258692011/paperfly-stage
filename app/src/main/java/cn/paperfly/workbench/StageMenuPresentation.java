@@ -263,6 +263,7 @@ final class StageMenuPresentation {
     private final RailTiltOption railTilt;
     private final AspectOption aspectOption;
     private final Row modeRow;
+    final Row desktopActivity;
     private final List<Row> heroRows;
     private final List<Row> modeActionRows;
     private final List<Row> windowActionRows;
@@ -321,6 +322,8 @@ final class StageMenuPresentation {
 
         this.modeRow = new Row(Command.WORKSPACE_MODE, spec.label, "切换模式", spec.description,
                 false, nonStage, true, false);
+
+        desktopActivity = this.mode == WorkspaceMode.PC_DESKTOP ? desktopActivityRow(railActive, sdkInt) : null;
 
         Set<MenuSlotAction> heroActions = EnumSet.noneOf(MenuSlotAction.class);
         List<Row> heroes = new ArrayList<>();
@@ -675,6 +678,14 @@ final class StageMenuPresentation {
     static Row parallelMenusRow(boolean pinned) {
         return new Row(Command.PIN_PARALLEL_MENUS, "三点常驻", pinned ? "已开" : "关",
                 pinned ? "窗口顶部始终显示" : "随 Dock 展开显示", true, pinned, true, false);
+    }
+
+    static Row desktopActivityRow(boolean active, int sdkInt) {
+        boolean enabled = PlatformCapabilities.supportsRailPause(sdkInt);
+        String detail = active ? "最小化后继续运行 · 耗电增加" : "最小化后自动暂停";
+        return new Row(Command.RAIL_ACTIVITY, "后台保持活跃", !enabled ? "常开" : active ? "已开" : "关",
+                enabled ? detail + " · 点窗口顶栏横条可单独设置" : "当前系统保持实时运行",
+                true, !enabled || active, enabled, false);
     }
 
     static Row railActivityRow(boolean railActive, boolean parallelMode, int sdkInt) {
