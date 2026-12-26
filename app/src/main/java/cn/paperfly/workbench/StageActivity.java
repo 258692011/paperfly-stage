@@ -1162,7 +1162,7 @@ public final class StageActivity extends Activity {
         }
         if(service!=connected){
             if(service==null||service.asBinder()!=connected.asBinder())externalPresenter.setServiceCanvasEdge(0);
-            focusGate.invalidate();inputStatusVerified=false;
+            focusGate.invalidate();inputStatusVerified=false;liveSurfaceRefresh=false;
             mirrorDisplaySupported=android.os.Build.VERSION.SDK_INT>=LiveMirrorPolicy.MIN_SDK;
             mirrorFailureCount=0;
             releaseAllDisplayMirrors();
@@ -1745,6 +1745,7 @@ public final class StageActivity extends Activity {
         final int id,userId;final String component,windowId,packageName;String name;final boolean additionalInstance;TextureView texture;LiveDisplayMirror mirror;final StageLoadingView cover;final RailAppBadge badge;final WindowChrome chrome;HyperFloatingDots hyperDots;
         OpenCanvasPeekGesture.Path peekPath;
         SurfaceTexture activeSurface;
+        boolean desktopRebinding;
         int canvasWidth=logicalWidth,canvasHeight=logicalHeight,canvasDensity=density;
         int bufferEdge,plannedBufferEdge,canvasRevision;
         boolean qualityChosen,nativePixels;
@@ -2913,7 +2914,7 @@ public final class StageActivity extends Activity {
             return true;
         }
         // Keep the rest of the stage interactive while another window changes its canvas.
-        if(w.inputResize!=null||w.fullscreenPreview!=null||w.resizeVeilUpdate!=null
+        if(w.inputResize!=null||w.desktopRebinding||w.fullscreenPreview!=null||w.resizeVeilUpdate!=null
                 ||hyper&&resizeVeil.covering(w.id)){
             if(w.touching)w.cancelTouch();
             return true;
@@ -4073,10 +4074,70 @@ public final class StageActivity extends Activity {
     private void showDesktopSettings(){
         if(!desktopMode()||ending||paused||switchingDefinition||activeDialog!=null)return;
         setFloatingControlsVisible(false);
-        WorkbenchDialog menu=new WorkbenchDialog(this,"排列窗口","只整理桌面上可见的窗口",300);
+        WorkbenchDialog menu=new WorkbenchDialog(this,"排列窗口","仅作用于未最小化的窗口",300);
         menu.row(WorkbenchIcon.Kind.LAYOUT_GRID,"平铺窗口","并排显示，互不遮挡",false,false,()->arrangeDesktop(true));
         menu.row(WorkbenchIcon.Kind.PC_DESKTOP,"层叠窗口","恢复默认尺寸，依次错开",false,false,()->arrangeDesktop(false));
+        menu.row(WorkbenchIcon.Kind.REFRESH,"重载画面","按当前窗口大小重新适配，保留布局",false,false,this::reloadDesktop);
         showWorkbenchDialog(menu);
+    }
+    private void reloadDesktop(){
+        if(!desktopMode()||ending||paused||stopped||switchingDefinition)return;
+        if(desktop.front()==null){notice("请先从任务栏打开窗口");return;}
+        IWorkbenchService remote=service;
+        if(remote==null||desktop.moving()||resizing||!stageChromeReady()){
+            notice("窗口尚未就绪，请稍后重试");return;
+        }
+        List<AppWindow> targets=new ArrayList<>();
+        for(AppWindow w:windows){
+            if(!desktop.visible(w.windowId)||w.removed||w.closing||w.returningToSystem||w.returnAfterOpen
+                    ||!w.ready||w.display<=0||w.activeSurface==null||w.activityPaused||stageSurfaceBlocksInput(w)
+                    ||w.load!=null||w.inputResize!=null||w.desktopRebinding)continue;
+            w.cancelTouch();
+            targets.add(w);
+        }
+        if(targets.isEmpty()){notice("窗口尚未就绪，请稍后重试");return;}
+        // Preserve the density chosen when the user last resized each window.
+        liveReflow=true;
+        resizeCanvas(CanvasSize.nativeDisplay(logicalWidth,logicalHeight,density),true,
+                presentation.workspaceFullscreen(),false,targets);
+        // Changed canvases already have a producer update and a matching-frame fence.
+        // Even when dimensions match, reconnect the existing queue to refresh stale output.
+        for(AppWindow w:targets)if(w.inputResize==null)refreshDesktopSurface(w,remote);
+        arrange(false);
+        notice("正在重载画面");
+    }
+    private void refreshDesktopSurface(AppWindow w,IWorkbenchService remote){
+        SurfaceTexture texture=w.activeSurface;
+        int display=w.display,revision=w.canvasRevision;
+        String id=w.windowId;
+        // A static app may still be waiting for the frame of a previous resize.
+        CanvasSize pending=w.requestedCanvas;
+        if(pending==null||w.bufferEdge>0)w.sizeRenderTarget();
+        else texture.setDefaultBufferSize(pending.width,pending.height);
+        // Older helpers cancel active pointers on rebind. Keep new drags out of
+        // that path until it returns. Direct replacements leave input connected.
+        boolean direct=liveSurfaceRefresh;
+        w.desktopRebinding=!direct;
+        worker.execute(()->{
+            boolean success=false;
+            try{
+                Surface surface=new Surface(texture);
+                try{
+                    if(direct)success=remote.refreshLiveSurface(display,id,surface,session);
+                    else{
+                        Bundle result=remote.rebindInstanceSurface(id,surface,session);
+                        success=result!=null&&result.getBoolean("success")&&result.getInt("displayId")==display;
+                    }
+                }finally{surface.release();}
+            }catch(Exception error){android.util.Log.w("WorkbenchScene","Desktop surface refresh failed",error);}
+            boolean rebound=success;
+            main.post(()->{
+                w.desktopRebinding=false;
+                if(!rebound&&!ending&&!paused&&!stopped&&!switchingDefinition&&desktopMode()&&service==remote
+                        &&byWindowId(id)==w&&desktop.visible(id)&&w.display==display
+                        &&w.activeSurface==texture&&w.canvasRevision==revision)notice("画面未能重载，请重试");
+            });
+        });
     }
     private void arrangeDesktop(boolean tile){
         if(!desktopMode()||ending||paused||switchingDefinition)return;
@@ -6345,7 +6406,7 @@ public final class StageActivity extends Activity {
         applyFrame();
         startAnimation();
     }
-    private boolean inputGuideShown,inputStatusRunning,inputStatusVerified;
+    private boolean inputGuideShown,inputStatusRunning,inputStatusVerified,liveSurfaceRefresh;
     private void checkInputStatus(){
         IWorkbenchService remote=service;
         if(remote==null||ending||inputGuideShown||inputStatusRunning||inputStatusVerified)return;
@@ -6356,6 +6417,7 @@ public final class StageActivity extends Activity {
                 main.post(()->{
                     inputStatusRunning=false;
                     if(ending||service==null||service.asBinder()!=remote.asBinder())return;
+                    liveSurfaceRefresh=status!=null&&status.getBoolean(WorkbenchService.LIVE_SURFACE_REFRESH);
                     if(status!=null)externalPresenter.setServiceCanvasEdge(status.getInt(CanvasSize.SERVICE_MAX_EDGE));
                     if(status!=null&&status.getBoolean(LiveInputCompatibility.SECURE_INPUT_NOT_NEEDED))inputStatusVerified=true;
                     if(status!=null&&status.getBoolean(LiveInputCompatibility.SECURE_INPUT_BLOCKED))showSecureInputGuide();
@@ -11104,7 +11166,7 @@ public final class StageActivity extends Activity {
         return !ending&&!switchingDefinition&&!paused&&!stopped&&service!=null&&w.display>0
                 &&w.ready&&w.frames>0&&!w.removed&&!w.closing&&!w.activityPaused&&!railNeedsResume(w)
                 &&w.activeSurface!=null&&!stageSurfaceBlocksInput(w)&&w.requestedCanvas==null
-                &&w.inputResize==null&&w.fullscreenPreview==null&&w.resizeVeilUpdate==null
+                &&w.inputResize==null&&!w.desktopRebinding&&w.fullscreenPreview==null&&w.resizeVeilUpdate==null
                 &&w.secureWindow.kind()==SecureWindowPolicy.KIND_NONE;
     }
     private void editSlice(AppWindow w){
@@ -11636,7 +11698,7 @@ public final class StageActivity extends Activity {
 
     private boolean scrollReady(AppWindow w){
         return w.display>0&&w.ready&&w.available&&!stageSurfaceBlocksInput(w)&&!railNeedsResume(w)
-                &&w.inputResize==null&&w.fullscreenPreview==null&&w.resizeVeilUpdate==null;
+                &&w.inputResize==null&&!w.desktopRebinding&&w.fullscreenPreview==null&&w.resizeVeilUpdate==null;
     }
 
     private boolean scrollNeighbors(AppWindow a,AppWindow b){
@@ -12894,7 +12956,7 @@ public final class StageActivity extends Activity {
         return dispatchHostKey(e);
     }
     private boolean acceptsGenericMotion(AppWindow w){
-        if(ending||switchingDefinition||!w.ready||w.removed||w.closing||w.inputResize!=null||w.fullscreenPreview!=null||w.resizeVeilUpdate!=null||stageSurfaceBlocksInput(w)||railNeedsResume(w)||service==null)return false;
+        if(ending||switchingDefinition||!w.ready||w.removed||w.closing||w.inputResize!=null||w.desktopRebinding||w.fullscreenPreview!=null||w.resizeVeilUpdate!=null||stageSurfaceBlocksInput(w)||railNeedsResume(w)||service==null)return false;
         if(desktopMode()){
             if(!desktop.visible(w.windowId))return false;
         }else if(spatialMode()){

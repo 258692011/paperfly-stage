@@ -3090,6 +3090,19 @@ final class LiveWindowEngine {
         return MemorySampler.sample(context, packages);
     }
 
+    // A manual refresh supplies a fresh handle for the same queue. Detaching first
+    // can power the display off and stop the app even if both calls run back to back.
+    synchronized boolean refreshSurface(int id,String windowId,Surface surface){
+        Window w=windows.get(id);
+        if(w==null||!w.windowId.equals(windowId)||!canPresentInput(id)||!w.active
+                ||!w.hasUsableSurface()||surface==null||!surface.isValid())return false;
+        w.display.setSurface(surface);
+        Surface old=w.surface;
+        w.surface=surface;
+        old.release();
+        return true;
+    }
+
     synchronized Bundle rebind(String component,Surface surface){
         Bundle result=new Bundle();boolean adopted=false;
         try{

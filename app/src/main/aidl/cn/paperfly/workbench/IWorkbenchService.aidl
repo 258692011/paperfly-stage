@@ -59,5 +59,6 @@ interface IWorkbenchService {
     // -1 inspects, 0 releases, a positive ID requests a temporary pause for an external touchpad.
     int trackpadGestures(int displayId, IBinder session) = 50;
     Bundle openLiveInstanceForOutput(String windowId, String component, int userId, in Surface surface, int width, int height, int density, int hostTask, int bufferEdge, boolean ignoreSizeRestrictions, float outputHz, IBinder session) = 52;
+    boolean refreshLiveSurface(int displayId, String windowId, in Surface surface, IBinder session) = 57;
     void destroy() = 16777114;
 }
