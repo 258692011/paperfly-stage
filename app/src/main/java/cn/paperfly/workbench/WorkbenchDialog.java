@@ -97,13 +97,15 @@ final class WorkbenchDialog extends Dialog {
     }
     WorkbenchDialog panelSurface(){panel.setBackground(WorkbenchUi.panel(getContext(),22));return this;}
     WorkbenchDialog customSurface(android.graphics.drawable.Drawable background){panel.setBackground(background);return this;}
-    WorkbenchDialog menuSurface(){
-        Context c=getContext();
-        panel.setBackground(WorkbenchUi.menuPanel(c,26));
-        panel.setPadding(dp(14),dp(13),dp(14),dp(13));
+    WorkbenchDialog menuSurface(){return menuSurface(WorkbenchUi.menuPanel(getContext(),26),false);}
+    WorkbenchDialog stageMenuSurface(boolean compact){return menuSurface(WorkbenchUi.panel(getContext(),26),compact);}
+    private WorkbenchDialog menuSurface(android.graphics.drawable.Drawable background,boolean compact){
+        panel.setBackground(background);
+        int vertical=dp(compact?8:13);
+        panel.setPadding(dp(14),vertical,dp(14),vertical);
         heading.setVisibility(View.GONE);
         scrollView.setVerticalScrollBarEnabled(false);
-        footer.setPadding(0,dp(10),0,0);
+        footer.setPadding(0,dp(compact?7:10),0,0);
         return this;
     }
     void setStickyHeader(View view){

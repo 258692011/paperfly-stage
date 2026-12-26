@@ -38,4 +38,5 @@
     <string name="stage_custom_rail_summary">自定义 · %1$s</string>
     <item name="stage_direct_style" type="id" />
     <item type="id" name="desktop_window_menu" />
+    <item name="stage_floating_dock" type="id" />
 </resources>

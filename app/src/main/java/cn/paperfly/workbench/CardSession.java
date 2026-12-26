@@ -156,11 +156,17 @@ final class CardSession {
         draft.replace(draft.snapshot().withCards(ordered));
         return true;
     }
-    void mergeIntoPrimary(int id){
+    void mergeIntoPrimary(int id){mergeIntoPrimary(id,null);}
+    void mergeIntoPrimary(int id,RailSplitDrop side){
         WorkspaceCard other=card(id),main=card(primary());if(other==null||main==null||other.id.equals(main.id))return;
-        List<AppTarget> apps=new ArrayList<>(main.apps);apps.addAll(other.apps);
+        if(main.effectiveFreeform())side=null;
+        boolean before=side!=null&&side.before;
+        List<AppTarget> apps=new ArrayList<>(before?other.apps:main.apps);
+        apps.addAll(before?main.apps:other.apps);
         List<WorkspaceCard> cards=new ArrayList<>(draft.snapshot().cards);cards.remove(other);
-        cards.set(cards.indexOf(main),main.withApps(apps,main.focusedWindowId,SplitWeights.join(main.paneWeights,other.paneWeights)));
+        WorkspaceCard merged=main.withApps(apps,main.focusedWindowId,SplitWeights.join(main.paneWeights,other.paneWeights));
+        if(side!=null)merged=merged.withSplit(merged.weights,side.axis);
+        cards.set(cards.indexOf(main),merged);
         draft.replace(draft.snapshot().withCards(cards));
     }
     void splitPrimary(){

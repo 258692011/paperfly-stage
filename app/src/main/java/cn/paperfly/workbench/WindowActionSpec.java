@@ -16,7 +16,9 @@ final class WindowActionSpec {
         SLICE,
         RESTORE_SLICE,
         PIN,
-        OPEN_ON_PHYSICAL
+        OPEN_ON_PHYSICAL,
+        REPLACE_APP,
+        ADD_APP
     }
 
     static final class QuickItem {
@@ -36,7 +38,6 @@ final class WindowActionSpec {
     final boolean statusHighlighted;
     final List<QuickItem> quickItems;
     final boolean showHyperWidthTiers;
-    final boolean showAddAppRight;
     final boolean showOpenCanvasOverview;
     final boolean showSwapWithNeighbor;
     final boolean showReplaceTile;
@@ -47,7 +48,6 @@ final class WindowActionSpec {
 
     private WindowActionSpec(WorkspaceMode mode, String statusBadge, boolean statusHighlighted,
                              List<QuickItem> quickItems, boolean showHyperWidthTiers,
-                             boolean showAddAppRight,
                              boolean showOpenCanvasOverview, boolean showSwapWithNeighbor,
                              boolean showReplaceTile, boolean showSwitchLayout,
                              boolean showSyncScroll, boolean syncScrollChecked,
@@ -57,7 +57,6 @@ final class WindowActionSpec {
         this.statusHighlighted = statusHighlighted;
         this.quickItems = Collections.unmodifiableList(quickItems);
         this.showHyperWidthTiers = showHyperWidthTiers;
-        this.showAddAppRight = showAddAppRight;
         this.showOpenCanvasOverview = showOpenCanvasOverview;
         this.showSwapWithNeighbor = showSwapWithNeighbor;
         this.showReplaceTile = showReplaceTile;
@@ -93,6 +92,13 @@ final class WindowActionSpec {
             quick.add(new QuickItem(QuickCommand.OPEN_ON_PHYSICAL, "原屏", false));
         }
 
+        boolean ribbon = resolved == WorkspaceMode.WORKBENCH_WINDOWS;
+        boolean replace = canReplace && !pinned && !enlarged;
+        if (ribbon && !enlarged) {
+            if (replace) quick.add(new QuickItem(QuickCommand.REPLACE_APP, "替换", false));
+            quick.add(new QuickItem(QuickCommand.ADD_APP, "添加", false));
+        }
+
         String badge = enlarged ? "临时放大"
                 : pinned ? "已固定"
                 : (focused && resolved != WorkspaceMode.WORKBENCH_WINDOWS) ? "聚焦中" : null;
@@ -102,14 +108,13 @@ final class WindowActionSpec {
                 badge,
                 highlight,
                 quick,
-                resolved == WorkspaceMode.WORKBENCH_WINDOWS && showHyperWidths && !enlarged,
-                resolved == WorkspaceMode.WORKBENCH_WINDOWS && !enlarged,
+                ribbon && showHyperWidths && !enlarged,
                 resolved == WorkspaceMode.OPEN_CANVAS && canOverview,
                 resolved == WorkspaceMode.OPEN_CANVAS && canSwapNeighbor,
-                canReplace && !pinned && !enlarged,
+                !ribbon && replace,
                 canSwitchLayout,
                 canSyncScroll && !enlarged,
                 syncScrollActive,
-                resolved != WorkspaceMode.STAGE && resolved != WorkspaceMode.SPATIAL_CANVAS);
+                !ribbon && resolved != WorkspaceMode.STAGE && resolved != WorkspaceMode.SPATIAL_CANVAS);
     }
 }

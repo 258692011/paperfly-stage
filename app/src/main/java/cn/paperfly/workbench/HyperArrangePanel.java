@@ -21,7 +21,6 @@ final class HyperArrangePanel {
         void setWidthPreset(float widthFraction);
         void moveLeft();
         void moveRight();
-        void focusWorkbench();
         void close();
     }
 
@@ -64,8 +63,6 @@ final class HyperArrangePanel {
                         actions::moveRight);
             }
         }
-        dialog.row(WorkbenchIcon.Kind.SIDEBAR, "切回台前调度", "保留所有应用，切回侧栏单窗模式", false, false,
-                actions::focusWorkbench);
         dialog.row(WorkbenchIcon.Kind.CLOSE, "关闭此应用", "移除该分屏并释放后台任务", false, false,
                 actions::close);
         return dialog;
