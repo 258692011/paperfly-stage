@@ -65,5 +65,6 @@ interface IWorkbenchService {
     int setLiveImeRoute(boolean extended, boolean onPhone, IBinder session) = 54;
     // Verify the former keyboard location once after an explicit switch back to the phone.
     boolean staleWindowIme(int displayId, IBinder session) = 55;
+    boolean expandSystemPanel(boolean quickSettings, IBinder session) = 56;
     void destroy() = 16777114;
 }

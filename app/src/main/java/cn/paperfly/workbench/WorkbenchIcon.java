@@ -13,7 +13,7 @@ final class WorkbenchIcon extends Drawable {
         REMOVE, EXIT, PLUS, CHECK, NEXT, SAVE, RENAME, SHORTCUT, TRASH, IMAGE, MENU, SWITCH_MODE, MULTITASK, LAYOUT_GRID,
         FREEFORM_WINDOWS, OPEN_CANVAS, ONE_STEP, SPATIAL_CANVAS, PC_DESKTOP, CLIPBOARD, CROP_CAPTURE, SHARE, PIN, PASTE, SWAP_SIDE, COLLAPSE,
         FOLDER, SEARCH, SORT, CHEVRON_DOWN, LIVE, DOCK, KEYBOARD, RESIZE, SCREEN_ON, SIDEBAR, PHYSICAL_SCREEN,
-        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND, ENLARGE, STAR, STAR_FILLED, LOCK, RESET, LOCATION, CHEVRON_UP }
+        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND, ENLARGE, STAR, STAR_FILLED, LOCK, RESET, LOCATION, CHEVRON_UP, BELL }
     private static final float[] EXPAND_ARROWS = {
         13.5f,10.5f,17,7,  13.5f,7,17,7,  17,7,17,10.5f,
         10.5f,13.5f,7,17,  7,13.5f,7,17,  7,17,10.5f,17
@@ -48,6 +48,17 @@ final class WorkbenchIcon extends Drawable {
             case NEXT: line(canvas,9.5f,6.5f,15,12,9.5f,17.5f);break;
             case MORE: paint.setStyle(Paint.Style.FILL);for(int x=6;x<=18;x+=6)canvas.drawCircle(x,12,1.6f,paint);break;
             case MENU: canvas.drawLine(4,7,20,7,paint);canvas.drawLine(4,12,16.5f,12,paint);canvas.drawLine(4,17,20,17,paint);break;
+            case BELL:
+                path.rewind();
+                path.moveTo(4,17);
+                path.cubicTo(5.5f,15,6,14,6,10);
+                path.cubicTo(6,1.5f,18,1.5f,18,10);
+                path.cubicTo(18,14,18.5f,15,20,17);
+                path.close();
+                canvas.drawPath(path,paint);
+                canvas.drawLine(12,2.5f,12,3.5f,paint);
+                canvas.drawArc(9.5f,16,14.5f,21,35,110,false,paint);
+                break;
             case SWITCH_MODE: line(canvas,4.5f,8.5f,19.5f,8.5f,15.5f,4.5f);line(canvas,19.5f,15.5f,4.5f,15.5f,8.5f,19.5f);break;
             case MULTITASK:
                 canvas.drawRoundRect(3.5f,4.5f,11.2f,19.5f,2.2f,2.2f,paint);

@@ -2,6 +2,12 @@
 
 运行 `python3 scripts/check-architecture.py` 可刷新本地架构健康图。打开 `.runtime/architecture-health.html` 查看职责分布、边界检查结果和近期频繁改动的大文件。
 
+## PC 多窗口任务栏与系统面板
+
+`DesktopTaskbar` 右侧有两个独立的点击区。网络和电池打开系统快捷设置，时间和铃铛打开系统通知栏。窄屏将时间和铃铛上下排列。左侧状态区和开始键仍打开工作台菜单。系统决定面板所在的屏幕、分栏方式和返回行为。
+
+`DesktopModeController` 在收到新请求、用户重新操作桌面、取消操作或退出模式时使排队的旧请求失效。面板打开期间，应用加载、恢复和旋转重排不主动取回键盘焦点。`StageActivity` 在已有工作线程上调用 `expandSystemPanel`（AIDL 56）。`WorkbenchService` 核验调用 UID 和会话后，通过现有焦点路径把键盘焦点交给宿主，再由 `SystemBarPanels` 请求 SystemUI 展开对应面板。成员任务和画布保持原位。旧助手或系统拒绝调用时提示手动下拉或重新激活。两个入口均无需通知读取权限，不采集通知内容，不新增常驻监听或轮询。
+
 ## 工作台模式顺序
 
 `WorkspaceModeSpec` 按注册顺序生成模式选择列表、胶囊快捷切换候选项和默认轮换顺序。全景屏之后依次为 PC 多窗口、无限屏、怀旧服。怀旧服继续使用 `WorkspaceMode.ONE_STEP` 和 `onestep` 链接参数。用户配置的快捷切换仍按所选顺序执行。

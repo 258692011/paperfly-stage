@@ -184,6 +184,19 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         return trackpadGuard == null ? ThreeFingerLease.UNAVAILABLE : trackpadGuard.request(displayId, token);
     }
 
+    @Override public synchronized boolean expandSystemPanel(boolean quickSettings, IBinder token) {
+        if (!ownsSession(token)) return false;
+        long identity = Binder.clearCallingIdentity();
+        try {
+            // A taskbar tap can arrive through the touch layer without moving keyboard focus
+            // off a virtual display. Give SystemUI the host focus before expanding the shade.
+            liveEngine.focus(0, imeHandoff);
+            return SystemBarPanels.expand(quickSettings);
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
     synchronized void recoverLocal() {
         if (trackpadGuard != null) trackpadGuard.recover();
         if (stageEngine != null) stageEngine.recover();

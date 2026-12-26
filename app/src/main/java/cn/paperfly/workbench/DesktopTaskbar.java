@@ -38,6 +38,8 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
+import cn.paperfly.workbench.DesktopModeController.SystemPanel;
+
 /**
  * Full-width Windows 11 style PC taskbar with centered icon slots, integrated Start entry,
  * live status widget, and right-side system tray (Wi-Fi, battery, clock, Show Desktop sliver).
@@ -60,11 +62,11 @@ final class DesktopTaskbar extends FrameLayout {
         void onTaskMenu(String id, StageDock.Item shortcut, View anchor);
         void onShortcut(StageDock.Item shortcut);
         void onShowDesktop();
-        void onTray();
+        void onSystemPanel(SystemPanel panel);
     }
 
     private final Actions actions;
-    private final LinearLayout leftZone, centerZone, rightZone, row;
+    private final LinearLayout leftZone, centerZone, rightZone, row, notifications, clockBox;
     private final HorizontalScrollView scroll;
     private final View startButton, separator, showDesktopSliver;
     private final TextView statusSub, batteryText, clockTime, clockDate;
@@ -112,7 +114,7 @@ final class DesktopTaskbar extends FrameLayout {
         leftZone.setBackground(WorkbenchUi.touch(context, 0, 7));
         leftZone.setFocusable(true);
         leftZone.setContentDescription("PC 模式状态，点击打开菜单");
-        leftZone.setOnClickListener(v -> actions.onTray());
+        leftZone.setOnClickListener(v -> actions.onStart());
 
         View statusDot = new View(context);
         statusDot.setBackground(WorkbenchUi.shape(context, WorkbenchUi.SUCCESS, 4));
@@ -167,14 +169,7 @@ final class DesktopTaskbar extends FrameLayout {
         rightZone.setGravity(Gravity.CENTER_VERTICAL);
         rightZone.setOrientation(LinearLayout.HORIZONTAL);
 
-        LinearLayout trayPill = new LinearLayout(context);
-        trayPill.setGravity(Gravity.CENTER_VERTICAL);
-        trayPill.setOrientation(LinearLayout.HORIZONTAL);
-        trayPill.setPadding(dp(7), 0, dp(7), 0);
-        trayPill.setBackground(WorkbenchUi.touch(context, 0, 7));
-        trayPill.setFocusable(true);
-        trayPill.setContentDescription("系统状态与快捷控制");
-        trayPill.setOnClickListener(v -> actions.onTray());
+        LinearLayout trayPill = panelButton(SystemPanel.QUICK_SETTINGS);
 
         statusGlyphs = new StatusGlyphs(context);
         trayPill.addView(statusGlyphs, new LinearLayout.LayoutParams(dp(38), dp(20)));
@@ -184,16 +179,15 @@ final class DesktopTaskbar extends FrameLayout {
         LinearLayout.LayoutParams batLp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         batLp.leftMargin = dp(4);
         trayPill.addView(batteryText, batLp);
-        rightZone.addView(trayPill, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(SLOT_H_DP)));
+        LinearLayout.LayoutParams trayLp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(SLOT_H_DP));
+        trayLp.setMarginEnd(dp(3));
+        rightZone.addView(trayPill, trayLp);
 
-        LinearLayout clockBox = new LinearLayout(context);
+        notifications = panelButton(SystemPanel.NOTIFICATIONS);
+        clockBox = new LinearLayout(context);
         clockBox.setOrientation(LinearLayout.VERTICAL);
         clockBox.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        clockBox.setPadding(dp(7), 0, dp(7), 0);
-        clockBox.setBackground(WorkbenchUi.touch(context, 0, 7));
-        clockBox.setFocusable(true);
-        clockBox.setContentDescription("时间与日期，点击打开工作台菜单");
-        clockBox.setOnClickListener(v -> actions.onTray());
+        clockBox.setPaddingRelative(0, 0, dp(6), 0);
 
         clockTime = WorkbenchUi.text(context, "", 11, WorkbenchUi.INK);
         clockTime.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -202,7 +196,10 @@ final class DesktopTaskbar extends FrameLayout {
         clockDate.setGravity(Gravity.END);
         clockBox.addView(clockTime);
         clockBox.addView(clockDate);
-        rightZone.addView(clockBox, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(SLOT_H_DP)));
+        notifications.addView(clockBox);
+        notifications.addView(WorkbenchUi.icon(context, WorkbenchIcon.Kind.BELL, WorkbenchUi.INK),
+                new LinearLayout.LayoutParams(dp(18), dp(18)));
+        rightZone.addView(notifications, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(SLOT_H_DP)));
 
         showDesktopSliver = new ShowDesktopSliver(context);
         showDesktopSliver.setOnClickListener(v -> actions.onShowDesktop());
@@ -219,6 +216,19 @@ final class DesktopTaskbar extends FrameLayout {
 
     View startAnchor() {
         return startButton;
+    }
+
+    private LinearLayout panelButton(SystemPanel panel) {
+        LinearLayout button = new LinearLayout(getContext());
+        button.setGravity(Gravity.CENTER);
+        button.setMinimumWidth(dp(ACTION_W_DP));
+        button.setPadding(dp(7), 0, dp(7), 0);
+        button.setBackground(WorkbenchUi.touch(getContext(), 0x0fffffff, 7));
+        button.setFocusable(true);
+        button.setContentDescription("打开" + panel.label);
+        button.setTooltipText(panel.label);
+        button.setOnClickListener(v -> actions.onSystemPanel(panel));
+        return button;
     }
 
     void setTrayActive(boolean active) {
@@ -349,6 +359,15 @@ final class DesktopTaskbar extends FrameLayout {
         boolean showDate = totalW >= dp(400);
         boolean showBatteryPct = totalW >= dp(460);
         leftZone.setVisibility(showLeft ? VISIBLE : GONE);
+        // Reuse the date line for the bell on narrow screens, keeping room for running apps.
+        int direction = showDate ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
+        if (notifications.getOrientation() != direction) {
+            notifications.setOrientation(direction);
+            int pad = dp(showDate ? 7 : 4);
+            notifications.setPadding(pad, 0, pad, 0);
+            clockBox.setPaddingRelative(0, 0, showDate ? dp(6) : 0, 0);
+        }
+        clockBox.setVisibility(!showDate && clockTime.getTextSize() > dp(15) ? GONE : VISIBLE);
         clockDate.setVisibility(showDate ? VISIBLE : GONE);
         batteryText.setVisibility(showBatteryPct && batteryText.length() > 0 ? VISIBLE : GONE);
 
