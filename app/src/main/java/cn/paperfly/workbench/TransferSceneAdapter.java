@@ -39,8 +39,8 @@ interface TransferSceneAdapter {
     /** Unsubscribe only the selection and callbacks belonging to this request. */
     void cancelPreparation(TransferDelivery delivery);
 
-    /** Injects synthetic MOVE + UP on the source display so the expanded catcher receives DROP. */
-    void completeSyntheticDropOnSource(String windowId, int displayId, int canvasWidth, int canvasHeight);
+    /** Injects synthetic MOVE + UP on the source display so the catcher receives DROP. */
+    void completeSyntheticDropOnSource(String windowId, int displayId, float x, float y);
 
     /** Terminate only the original pointer when a capture is interrupted before its synthetic UP. */
     void cancelSourceTouch(String windowId, int displayId);

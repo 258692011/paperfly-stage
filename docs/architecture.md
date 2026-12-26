@@ -18,6 +18,14 @@
 
 `DesktopTaskbar` 按 Dock 固定顺序排列主用户的独立应用入口。关闭窗口后保留启动入口，不显示运行标记。运行项按窗口身份管理，额外实例和分身独立显示。长按与右键复用 `DockPopover`，操作前检查当前模式和窗口归属。固定项仍通过草稿的 `dockEntries` 持久化，不改写已保存组合。
 
+## 本机触屏的双指跨窗拖放
+
+配置版本 44 在 `menuPreferences.deepPressDrag` 中增加布尔值 `twoFingerDrag`。新建与旧版迁移默认单指。此选项独立于二段长按抓取开关和时长，不改变已保存组合、系统导航、外接触控板和鼠标操作。
+
+开启后，`TransferDragController` 仍把第一指交给源应用，以保留应用内长按和 Android 原生文件拖放。第二指在同一窗口按下时，只暂存这一次按下事件，并从此时开始计算二段长按。识别前任一指滑出容差、抬起或加入第三指，会先补发第二指按下，再继续原有手势分发。系统取消时终止原触摸。同步滑动窗口仍可双指单独滚动，`TransferTouchSource` 对这些窗口禁用二段长按探测，保留原生文件拖放的指法设置。识别后由 `TransferFingers` 按指针 ID 跟踪第一指，任一指抬起只放下一次，其余触点等到抬起再释放。中途取消或增加手指不会投放。
+
+双指确认原生文件拖放后，使用源虚拟显示器上已挂载接收窗口的实际位置处理原件，避免扩窗尚未生效时误投到源应用。单指仍按原来的离窗判定处理。图片和文字继续经过原有内容检查、保护窗口校验和异步截取。`TransferMenuDrag` 仅绑定暂存架可拖项和选取框预览，保留轻点选窗口及按钮操作。
+
 ## 无限屏与窗口拼装
 
 `WorkspaceMode.SPATIAL_CANVAS` 在本机和外接屏统一显示为「无限屏」。`StageMenuPresentation` 和 `WindowActionSpec` 只在该模式列出拼装操作。Dock 和窗口操作按当前模式构建，分隔条不提供拼装。执行编辑、确认和还原时再次核对模式。旋转后按当前方向刷新选区与主菜单。
@@ -348,11 +356,15 @@ flowchart TD
 
 ## 配置与保存
 
+配置版本 45 同时保存根级 `desktopShortcuts` 和 `menuPreferences.deepPressDrag.twoFingerDrag`。前者按用户和应用记录图标所在的行列，独立于草稿、已保存组合和 Dock。后者默认关闭。版本 43 及更早的配置迁移时使用空桌面和单指拖移。
+
+两份开发版使用过版本 44。仅含双指字段的配置保留手势并补空桌面，仅含桌面字段的配置保留位置并补单指默认值。两字段同时存在或同时缺失的 44、字段损坏的配置以及未知未来版本均拒绝读取并保留原文件。所有升级经过同一套类型、应用身份和位置校验，原子写入成功后才发布缓存。
+
 `model/` 为纯 Java、不可变配置快照。`WorkspaceLibrary.current` 是自动保存的草稿，`saved` 为用户显式保存的配方。每个工作台和卡片使用稳定 ID；一个卡片包含多个 `AppTarget`、焦点成员、按稳定窗口 ID 保存的各成员比例和排列方向。0.17 测试版中默认实例按包去重，额外实例用独立 UUID；同一窗口 ID 只有一个所属卡片。是否支持多个真实任务仍受应用行为限制。
 
 `WorkspaceRepository` 提供保存新组合、打开、重命名、显式覆盖和删除命令。打开组合复制为 `current`；主次交换、组内焦点改变及样式编辑只改草稿。旧快照不会随着草稿修改而变化。快捷方式只携带保存组合 ID，删除组合后禁用对应快捷方式；入口检查激活状态、解析已保存 ID 后启动，不从外部 Intent 接受任意应用启动列表或 shell 命令。
 
-唯一配置文件为私有 `files/workspaces.json`；0.16 使用 schema 4，当前源码使用 schema 13。schema 10 将旧固定应用按原顺序迁移为有序 Dock 入口，schema 11 补全应用级竖窗偏好，schema 12 补全全局开关 `autoImportRecentApps`，默认关闭，独立于当前草稿及保存组合。schema 13 为非主用户应用目标补全 `userId`，主用户目标保持原字段与稳定 ID，原版和分身可在草稿、保存组合及同卡中分别保留。旧 `SharedPreferences.components` 只做一次迁移源，原值保留。schema 1 迁移补全布局/背景配置，schema 2 迁移补全宽高比，schema 3 迁移补全 `wallpaperBackground=false`，schema 8 的 `compactCards` 在 schema 9 迁移为三档 `cardMode`；新配置默认使用系统壁纸。壁纸与自选图片互斥，稳定卡片 ID 不变；版本化迁移通过原子写入后才发布缓存。损坏、未来版本和写入失败保留原文件。`live_scene`、`visible_components`、`rail_add`、内存等 SharedPreferences 字段仅用于诊断，不恢复运行状态。
+唯一配置文件为私有 `files/workspaces.json`。0.16 使用 schema 4。schema 10 将旧固定应用按原顺序迁移为有序 Dock 入口，schema 11 补全应用级竖窗偏好，schema 12 补全全局开关 `autoImportRecentApps`，默认关闭，独立于当前草稿及保存组合。schema 13 为非主用户应用目标补全 `userId`，主用户目标保持原字段与稳定 ID，原版和分身可在草稿、保存组合及同卡中分别保留。旧 `SharedPreferences.components` 只做一次迁移源，原值保留。schema 1 迁移补全布局/背景配置，schema 2 迁移补全宽高比，schema 3 迁移补全 `wallpaperBackground=false`，schema 8 的 `compactCards` 在 schema 9 迁移为三档 `cardMode`；新配置默认使用系统壁纸。壁纸与自选图片互斥，稳定卡片 ID 不变；版本化迁移通过原子写入后才发布缓存。损坏、未来版本和写入失败保留原文件。`live_scene`、`visible_components`、`rail_add`、内存等 SharedPreferences 字段仅用于诊断，不恢复运行状态。
 
 持久化只在 `data/` 的单线程队列进行，不占用动画、触控或 PSS 采样队列。实时窗口与配置层继续使用原生 Java；无线配对模块内置固定版本 LibADB Android BC 和 Bouncy Castle，许可保留在 third_party 与 APK 内。JUnit/JSON-java 仅用于 JVM 测试。[AtomicFile](https://developer.android.com/reference/android/util/AtomicFile) 的互斥由单入口保证，shell 服务不读写配置。尚未完成的异步写入遇到进程强杀仍可能丢失最后一次操作，原子替换保证的是文件完整性。
 

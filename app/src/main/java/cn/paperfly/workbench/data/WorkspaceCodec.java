@@ -16,6 +16,7 @@ import cn.paperfly.workbench.model.MenuSlots;
 import cn.paperfly.workbench.model.NotificationTargets;
 import cn.paperfly.workbench.model.ParallelLayoutPreferences;
 import cn.paperfly.workbench.model.DesktopGestures;
+import cn.paperfly.workbench.model.DesktopShortcuts;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import cn.paperfly.workbench.model.WorkspaceOptions;
@@ -55,7 +56,9 @@ public final class WorkspaceCodec {
     private static final int HYPER_LANDSCAPE_VERTICAL = 41;
     private static final int FLOATING_HUB_PLACEMENT = 42;
     private static final int FLOATING_HUB_ENLARGE_ACTION = 43;
-    public static final int SCHEMA_VERSION = FLOATING_HUB_ENLARGE_ACTION;
+    private static final int TWO_FINGER_DRAG = 44;
+    private static final int DESKTOP_SHORTCUTS = 45;
+    public static final int SCHEMA_VERSION = DESKTOP_SHORTCUTS;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -93,6 +96,17 @@ public final class WorkspaceCodec {
                 }
                 requireTopRail = hasTopRail;
             }
+            // Two development builds wrote 44. The desktop preview had pins but no drag option.
+            // Accept exactly one of the two shapes, then use the normal strict readers for both.
+            if (version == TWO_FINGER_DRAG && root.has("desktopShortcuts")) {
+                JSONObject drag = root.getJSONObject("menuPreferences").getJSONObject("deepPressDrag");
+                if (drag.has("twoFingerDrag"))
+                    throw new IllegalArgumentException("Ambiguous schema 44");
+                drag.put("twoFingerDrag", false);
+                version = DESKTOP_SHORTCUTS;
+            }
+            if ((version >= DESKTOP_SHORTCUTS) != root.has("desktopShortcuts"))
+                throw new IllegalArgumentException("Unexpected desktop shortcuts");
             SchemaFormat format = SchemaFormat.resolve(root, version);
             if (format.hasScenes != root.has("scenes"))
                 throw new IllegalArgumentException("Unexpected scenes format");
@@ -127,7 +141,9 @@ public final class WorkspaceCodec {
                 return new WorkspaceLibrary(current, saved, choices,
                         (Boolean) autoImport, menuPreferences, profiles, reloadAppPolicy, imeWidthCompat,
                         readGestures(root, version, format),
-                        format.hasScenes ? readScenes(root.getJSONObject("scenes"), current) : SceneLibrary.EMPTY, parallelLayouts);
+                        format.hasScenes ? readScenes(root.getJSONObject("scenes"), current) : SceneLibrary.EMPTY, parallelLayouts,
+                        version >= DESKTOP_SHORTCUTS ? readDesktopShortcuts(root.getJSONArray("desktopShortcuts"))
+                                : DesktopShortcuts.EMPTY);
             }
             return new WorkspaceLibrary(readDefinition(currentJson, version, requireTopRail, format), saved, choices,
                     (Boolean) autoImport, menuPreferences).withParallelLayouts(parallelLayouts);
@@ -297,6 +313,7 @@ public final class WorkspaceCodec {
             }
             return new JSONObject().put("schemaVersion", SCHEMA_VERSION)
                     .put("scenes", writeScenes(library.scenes))
+                    .put("desktopShortcuts", writeDesktopShortcuts(library.desktopShortcuts))
                     .put("current", writeDefinition(library.current)).put("saved", saved)
                     .put("portraitChoices", choices)
                     .put("displayProfiles", profiles)
@@ -307,6 +324,25 @@ public final class WorkspaceCodec {
                     .put("menuPreferences", writeMenuPreferences(library.menuPreferences))
                     .put("parallelLayouts", writeParallelLayouts(library.parallelLayouts)).toString();
         } catch (JSONException error) { throw new IOException("工作台配置无法保存", error); }
+    }
+
+    private DesktopShortcuts readDesktopShortcuts(JSONArray entries) throws JSONException {
+        List<DesktopShortcuts.Pin> pins = new ArrayList<>();
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.getJSONObject(i);
+            AppTarget app = new AppTarget(requiredString(entry, "component"), requiredInt(entry, "userId"));
+            pins.add(new DesktopShortcuts.Pin(app, requiredInt(entry, "column"), requiredInt(entry, "row")));
+        }
+        return new DesktopShortcuts(pins);
+    }
+
+    private JSONArray writeDesktopShortcuts(DesktopShortcuts shortcuts) throws JSONException {
+        JSONArray entries = new JSONArray();
+        for (DesktopShortcuts.Pin pin : shortcuts.pins) {
+            entries.put(new JSONObject().put("component", pin.app.component).put("userId", pin.app.userId)
+                    .put("column", pin.column).put("row", pin.row));
+        }
+        return entries;
     }
 
     private ParallelLayoutPreferences readParallelLayouts(JSONObject value) throws JSONException {
@@ -405,7 +441,7 @@ public final class WorkspaceCodec {
                 ? readOptionalWorkspaceMode(value, "defaultWorkspaceMode")
                 : null;
         DeepPressDragConfig deepPressDrag = version >= DEEP_PRESS_DRAG
-                ? readDeepPressDrag(value.getJSONObject("deepPressDrag"))
+                ? readDeepPressDrag(value.getJSONObject("deepPressDrag"), version)
                 : DeepPressDragConfig.DEFAULT;
         boolean hyperLandscapeVertical = version >= HYPER_LANDSCAPE_VERTICAL
                 && requiredBoolean(value, "hyperLandscapeVertical");
@@ -428,10 +464,13 @@ public final class WorkspaceCodec {
                 hyperLandscapeVertical);
     }
 
-    private DeepPressDragConfig readDeepPressDrag(JSONObject obj) throws JSONException {
+    private DeepPressDragConfig readDeepPressDrag(JSONObject obj, int version) throws JSONException {
+        if ((version >= TWO_FINGER_DRAG) != obj.has("twoFingerDrag"))
+            throw new IllegalArgumentException("Unexpected twoFingerDrag format");
         return new DeepPressDragConfig(
                 requiredBoolean(obj, "enabled"),
-                requiredInt(obj, "holdDurationMs"));
+                requiredInt(obj, "holdDurationMs"),
+                version >= TWO_FINGER_DRAG && requiredBoolean(obj, "twoFingerDrag"));
     }
 
     private WorkspaceMode readOptionalWorkspaceMode(JSONObject value, String key) throws JSONException {
@@ -612,7 +651,8 @@ public final class WorkspaceCodec {
                         ? JSONObject.NULL : preferences.defaultWorkspaceMode.name())
                 .put("deepPressDrag", new JSONObject()
                         .put("enabled", preferences.deepPressDrag.enabled)
-                        .put("holdDurationMs", preferences.deepPressDrag.holdDurationMs))
+                        .put("holdDurationMs", preferences.deepPressDrag.holdDurationMs)
+                        .put("twoFingerDrag", preferences.deepPressDrag.twoFingerDrag))
                 .put("hyperLandscapeVertical", preferences.hyperLandscapeVertical);
     }
 

@@ -2540,11 +2540,176 @@ public class WorkspaceRepositoryTest {
         }
 
         // Schema 42 must reject the v43 ENLARGE action cleanly without overwriting disk.
-        JSONObject badV42 = new JSONObject(disk.document);
+        JSONObject badV42 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(disk.document), 43);
         badV42.put("schemaVersion", 42);
         rejectWithoutWriting(badV42);
 
         JSONObject future = new JSONObject(disk.document).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
         rejectWithoutWriting(future);
+    }
+
+    @Test public void twoFingerDragMigratesWithoutChangingSavedCardsAndRejectsMalformedData() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("saved-drag", "文件");
+        JSONObject v43 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(seed.withSaved(Collections.singletonList(saved)))), 43);
+        JSONObject old = v43.getJSONObject("menuPreferences").getJSONObject("deepPressDrag");
+        old.put("enabled", false).put("holdDurationMs", 1200);
+        assertFalse(old.has("twoFingerDrag"));
+        Disk disk = new Disk();
+        disk.document = v43.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(v43.toString(), disk.document);
+        disk.fail = false;
+        WorkspaceLibrary migrated = repo.load();
+        assertFalse(migrated.menuPreferences.deepPressDrag.twoFingerDrag);
+        assertFalse(migrated.menuPreferences.deepPressDrag.enabled);
+        assertEquals(1200, migrated.menuPreferences.deepPressDrag.holdDurationMs);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        var both = migrated.menuPreferences.deepPressDrag.withTwoFingerDrag(true);
+        assertNotEquals(migrated.menuPreferences.deepPressDrag, both);
+        var custom = migrated.menuPreferences.withDeepPressDrag(both.withEnabled(true).withHoldDurationMs(700));
+        String before = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(custom));
+        assertEquals(before, disk.document);
+        disk.fail = false;
+        repo.setMenuPreferences(custom);
+        WorkspaceLibrary after = new WorkspaceRepository(disk).load();
+        assertTrue(after.menuPreferences.deepPressDrag.twoFingerDrag);
+        assertEquals(700, after.menuPreferences.deepPressDrag.holdDurationMs);
+        assertEquals(seed.current.cards.get(0).id, after.current.cards.get(0).id);
+        assertEquals(saved.id, after.saved.get(0).id);
+        assertEquals(saved.cards.get(1).id, after.saved.get(0).cards.get(1).id);
+
+        for (Object bad : new Object[]{null, JSONObject.NULL, "true", 1}) {
+            JSONObject malformed = new JSONObject(disk.document);
+            malformed.getJSONObject("menuPreferences").getJSONObject("deepPressDrag").put("twoFingerDrag", bad);
+            rejectWithoutWriting(malformed);
+        }
+        for (int version = 38; version <= 43; version++) {
+            JSONObject legacy = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(disk.document), version);
+            legacy.getJSONObject("menuPreferences").getJSONObject("deepPressDrag").put("twoFingerDrag", true);
+            rejectWithoutWriting(legacy);
+        }
+        rejectWithoutWriting(new JSONObject(disk.document).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1));
+    }
+    @Test public void desktopShortcutsMigrateAndSurviveDraftRecipeAndWriteFailure() throws Exception {
+        Disk disk = new Disk();
+        disk.document = developmentFixture(43).toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        WorkspaceLibrary seed = repo.load();
+        assertTrue(seed.desktopShortcuts.pins.isEmpty());
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        DesktopShortcuts added = seed.desktopShortcuts.new Grid(4, 5).add(Arrays.asList(
+                new AppTarget("gone/.Main"), new AppTarget("gone/.Alias"), new AppTarget("gone/.Main", 10)));
+        DesktopShortcuts moved = added.new Grid(4, 5).move(1, 12);
+        String previous = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setDesktopShortcuts(moved));
+        assertSame(seed, repo.load());
+        assertEquals(previous, disk.document);
+        disk.fail = false;
+        repo.setDesktopShortcuts(moved);
+        repo.saveCurrent(codec.migrateLegacy("[]").current);
+        repo.setAutoImportRecentApps(true);
+        repo.activate("preset");
+        WorkspaceLibrary restored = new WorkspaceRepository(disk).load();
+        assertEquals(2, restored.desktopShortcuts.pins.size());
+        assertEquals("gone/gone.Main", restored.desktopShortcuts.pins.get(0).app.component);
+        assertEquals(10, restored.desktopShortcuts.new Grid(4, 5).at(12).app.userId);
+        assertEquals("split", restored.saved.get(0).cards.get(0).id);
+        assertEquals(2, restored.saved.get(0).cards.get(0).apps.size());
+        assertEquals("split", restored.current.cards.get(0).id);
+        assertEquals(2, restored.current.cards.get(0).apps.size());
+    }
+
+    @Test public void damagedOrMismatchedDesktopShortcutsCannotOverwriteStorage() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[]");
+        DesktopShortcuts shortcuts = DesktopShortcuts.EMPTY.new Grid(2, 3).add(Arrays.asList(
+                new AppTarget("a/.Main"), new AppTarget("b/.Main")));
+        String encoded = codec.encode(seed.withDesktopShortcuts(shortcuts));
+        JSONObject missing = new JSONObject(encoded);
+        missing.remove("desktopShortcuts");
+        rejectWithoutWriting(missing);
+        rejectWithoutWriting(new JSONObject(encoded).put("schemaVersion", 43));
+        rejectWithoutWriting(new JSONObject(encoded).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1));
+        for (String key : Arrays.asList("row", "column", "userId", "component")) {
+            JSONObject malformed = new JSONObject(encoded);
+            malformed.getJSONArray("desktopShortcuts").getJSONObject(0).put(key, -1);
+            rejectWithoutWriting(malformed);
+        }
+        JSONObject duplicate = new JSONObject(encoded);
+        duplicate.getJSONArray("desktopShortcuts").getJSONObject(1).put("component", "a/.Alias");
+        rejectWithoutWriting(duplicate);
+        JSONObject occupied = new JSONObject(encoded);
+        occupied.getJSONArray("desktopShortcuts").getJSONObject(1).put("row", 0);
+        rejectWithoutWriting(occupied);
+    }
+
+    @Test public void bothSchema44VariantsUpgradeWithoutLosingPinsGesturesOrSavedGroups() throws Exception {
+        for (boolean desktopPreview : new boolean[]{false, true}) {
+            JSONObject v44 = developmentFixture(44);
+            JSONObject drag = v44.getJSONObject("menuPreferences").getJSONObject("deepPressDrag");
+            drag.put("holdDurationMs", 900);
+            if (desktopPreview) {
+                drag.remove("twoFingerDrag");
+                v44.put("desktopShortcuts", new org.json.JSONArray().put(new JSONObject()
+                        .put("component", "missing/.Main").put("userId", 10)
+                        .put("column", 1).put("row", 2)));
+            } else {
+                drag.put("twoFingerDrag", true);
+            }
+            Disk disk = new Disk();
+            String original = disk.document = v44.toString();
+            WorkspaceRepository repo = new WorkspaceRepository(disk);
+            disk.fail = true;
+            assertThrows(IOException.class, repo::load);
+            assertEquals(original, disk.document);
+            disk.fail = false;
+            WorkspaceLibrary migrated = repo.load();
+            assertEquals(1, disk.writes);
+            assertEquals(45, new JSONObject(disk.document).getInt("schemaVersion"));
+            assertEquals(!desktopPreview, migrated.menuPreferences.deepPressDrag.twoFingerDrag);
+            assertEquals(900, migrated.menuPreferences.deepPressDrag.holdDurationMs);
+            assertEquals(desktopPreview ? 1 : 0, migrated.desktopShortcuts.pins.size());
+            if (desktopPreview) {
+                repo.setMenuPreferences(migrated.menuPreferences.withDeepPressDrag(
+                        migrated.menuPreferences.deepPressDrag.withTwoFingerDrag(true)));
+            } else {
+                repo.setDesktopShortcuts(DesktopShortcuts.EMPTY.new Grid(3, 3).add(
+                        Collections.singletonList(new AppTarget("missing/.Main", 10))));
+            }
+            repo.saveCurrent(codec.migrateLegacy("[]").current);
+            WorkspaceLibrary restored = new WorkspaceRepository(disk).load();
+            assertTrue(restored.menuPreferences.deepPressDrag.twoFingerDrag);
+            assertEquals(1, restored.desktopShortcuts.pins.size());
+            DesktopShortcuts.Pin pin = restored.desktopShortcuts.pins.get(0);
+            assertEquals("missing/missing.Main", pin.app.component);
+            assertEquals(10, pin.app.userId);
+            if (desktopPreview) {
+                assertEquals(1, pin.column);
+                assertEquals(2, pin.row);
+            }
+            assertTrue(restored.current.cards.isEmpty());
+            assertEquals("preset", restored.saved.get(0).id);
+            assertEquals("split", restored.saved.get(0).cards.get(0).id);
+            assertEquals(2, restored.saved.get(0).cards.get(0).apps.size());
+        }
+    }
+
+    @Test public void ambiguousOrDamagedSchema44NeverRewritesTheFile() throws Exception {
+        JSONObject v44 = developmentFixture(44);
+        v44.put("desktopShortcuts", new org.json.JSONArray());
+        rejectWithoutWriting(v44);
+        v44.remove("desktopShortcuts");
+        v44.getJSONObject("menuPreferences").getJSONObject("deepPressDrag").remove("twoFingerDrag");
+        rejectWithoutWriting(v44);
+        v44.put("desktopShortcuts", new org.json.JSONArray().put(new JSONObject().put("userId", -1)));
+        rejectWithoutWriting(v44);
+        v44.put("desktopShortcuts", JSONObject.NULL);
+        rejectWithoutWriting(v44);
     }
 }

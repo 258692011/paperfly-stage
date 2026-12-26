@@ -5,6 +5,7 @@ import cn.paperfly.workbench.model.DraftReloadFilter;
 import cn.paperfly.workbench.model.ImeWidthCompatChoice;
 import cn.paperfly.workbench.model.MenuPreferences;
 import cn.paperfly.workbench.model.DesktopGestures;
+import cn.paperfly.workbench.model.DesktopShortcuts;
 import cn.paperfly.workbench.model.ParallelLayoutPreferences;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceDefinition;
@@ -113,6 +114,11 @@ public final class WorkspaceRepository {
     public synchronized WorkspaceLibrary setMenuPreferences(MenuPreferences preferences) throws IOException {
         if (preferences == null) throw new IOException("菜单设置无效");
         commit(load().withMenuPreferences(preferences));
+        return library;
+    }
+    public synchronized WorkspaceLibrary setDesktopShortcuts(DesktopShortcuts shortcuts) throws IOException {
+        if (shortcuts == null) throw new IOException("桌面快捷方式无效");
+        commit(load().withDesktopShortcuts(shortcuts));
         return library;
     }
     public synchronized WorkspaceLibrary setParallelLayouts(ParallelLayoutPreferences layouts) throws IOException {
