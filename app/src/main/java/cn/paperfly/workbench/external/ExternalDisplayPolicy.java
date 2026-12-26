@@ -25,6 +25,18 @@ public final class ExternalDisplayPolicy {
     public static final int FOUR_K_CANVAS_MAX_EDGE = 2560;
     public static final int UNLIMITED_CANVAS_MAX_EDGE = 3200;
 
+    public record ScreenshotSize(int width, int height) {}
+
+    /** Keep the corrected stage aspect, independently of the per-app canvas budget. */
+    public static ScreenshotSize screenshotSize(int stageWidth, int stageHeight) {
+        if (stageWidth <= 0 || stageHeight <= 0) throw new IllegalArgumentException("Invalid stage size");
+        // At most one 4K UHD bitmap (~32 MiB), also bound extreme panoramic displays.
+        double scale = Math.min(1d, Math.min(8192d / Math.max(stageWidth, stageHeight),
+                Math.sqrt((3840d * 2160d) / ((long) stageWidth * stageHeight))));
+        return new ScreenshotSize(Math.max(1, (int) (stageWidth * scale)),
+                Math.max(1, (int) (stageHeight * scale)));
+    }
+
     public enum Mode {
         MIRROR("mirror", "系统镜像"),
         EXTENDED("extended", "扩展大屏");

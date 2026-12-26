@@ -4,6 +4,14 @@
 
 0.18.0-test.26 起，`StageDock.heightPx()` 以按钮的实际像素高度加上下内边距计算 Dock 高度；`StageActivity` 用 `StageLayout.DOCK_INSET_DP` 的剩余像素分配 Dock 外侧底边距。主卡布局和普通应用画布共用原 62 dp 占位。荣耀 420 dpi 实测见 Dock 边距复验。
 
+## 扩展大屏截图（2026-12-26）
+
+伴侣控制台「外屏截图」和扩展模式下的 `Ctrl + Alt + S` 共用 `StageExternalPresenter.takeScreenshot()`。每次只处理一张，`ExternalScreenshot` 只读取当前 `ExternalStagePresentation` 的窗口。遮屏、已知受保护的可见窗口或宿主不在前台时拒绝取帧。退出扩展、停止、开启遮屏或外屏尺寸变化时取消在途请求。
+
+`PixelCopy` 读取窗口缓冲，无法直接取得独立合成的镜像图层。取帧期间 `LiveDisplayMirror` 暂停在宿主缓冲上挖空，让常驻的 `TextureView` 正常绘制。等待该帧提交后在后台发起复制，复制结束即恢复镜像绘制。保留原 Surface 与任务，不改变应用画布。输出按校正后的工作台比例等比限制在 3840 × 2160 的总像素预算内，长边最多 8192 像素。
+
+后台编码 PNG，使用本机 `MediaStore` 的待发布记录写入 `Pictures/Screenshots`。写入完成才发布。`ScreenshotRequest` 在系统发布成功返回后原子确认保存。确认前取消或写入失败时由后台删除该记录，包括取消时正在发布的图片。确认后退出扩展不再删除已保存的图片。不增加相册读取权限、录屏授权、常驻采集或服务端接口。
+
 ## 原生像素画布与清晰度预算（2026-12-04）
 
 `CanvasSize.nativePaneWithin` 按窗口目标像素分配应用画布，最长边沿用服务 3200 px 上限，density 同比变化，避免先低分辨率栅格化再放大。普通和稳定路径都由 `CanvasBudget` 在开窗时按会话预算选择原生或 1920 档；首窗可原生，超预算新窗降级，决定随窗口保留并在移除后释放。预算使用单缓冲像素，不等同实际显存。

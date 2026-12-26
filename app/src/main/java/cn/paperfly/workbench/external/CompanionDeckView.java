@@ -23,6 +23,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import cn.paperfly.workbench.R;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.EnumMap;
 import java.util.Map;
@@ -50,6 +51,7 @@ public final class CompanionDeckView extends FrameLayout {
         void onBackApp();
         void onCycleWindow(boolean reverse);
         void onToggleFullscreen();
+        void onScreenshot();
         void onSelectWorkspaceMode(WorkspaceMode mode);
         void onOpenMenu();
         void onPickApp();
@@ -79,6 +81,7 @@ public final class CompanionDeckView extends FrameLayout {
     private final LinearLayout mainColumn;
     private final TextView displayBadge;
     private final TextView activeAppLabel;
+    private final TextView screenshotButton;
     private final Map<ExternalDisplayPolicy.DeckTab, TextView> tabButtons = new EnumMap<>(ExternalDisplayPolicy.DeckTab.class);
     private final Map<WorkspaceMode, TextView> modeButtons = new EnumMap<>(WorkspaceMode.class);
     private final Map<ExternalDisplayPolicy.DisplayScale, TextView> scaleButtons =
@@ -174,11 +177,22 @@ public final class CompanionDeckView extends FrameLayout {
         for (ExternalDisplayPolicy.DeckTab tab : ExternalDisplayPolicy.DeckTab.values()) {
             TextView tabView = pillButton(tab.label, BG_SURFACE, MUTED, () -> selectTab(tab));
             tabView.setGravity(Gravity.CENTER);
+            tabView.setPadding(dp(4), 0, dp(4), 0);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
             if (tabRow.getChildCount() > 0) lp.leftMargin = dp(8);
             tabRow.addView(tabView, lp);
             tabButtons.put(tab, tabView);
         }
+        // Keep the action visible on all three tabs, even when the quick ribbon is scrolled.
+        screenshotButton = pillButton("外屏截图", BG_TILE, INK, actions::onScreenshot);
+        screenshotButton.setPadding(dp(10), 0, dp(10), 0);
+        screenshotButton.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_external_screenshot, 0, 0, 0);
+        screenshotButton.setCompoundDrawablePadding(dp(5));
+        screenshotButton.setTooltipText("外屏截图 · Ctrl + Alt + S");
+        screenshotButton.setContentDescription("外屏截图，保存到本机相册");
+        LinearLayout.LayoutParams captureLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        captureLp.leftMargin = dp(8);
+        tabRow.addView(screenshotButton, captureLp);
         mainColumn.addView(tabRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         contentHost = new FrameLayout(context);
@@ -270,6 +284,12 @@ public final class CompanionDeckView extends FrameLayout {
             entry.getValue().setBackground(rounded(selected ? ACCENT : BG_TILE, selected ? 0x66FFFFFF : STROKE_SUBTLE, 14));
             entry.getValue().setTextColor(selected ? ON_ACCENT : INK);
         }
+    }
+
+    public void setScreenshotBusy(boolean busy) {
+        screenshotButton.setEnabled(!busy);
+        screenshotButton.setAlpha(busy ? 0.55f : 1f);
+        screenshotButton.setText(busy ? "保存中…" : "外屏截图");
     }
 
     public void updatePrivacyCurtain(boolean enabled) {

@@ -168,6 +168,7 @@ public final class StageActivity extends Activity {
     private FrameLayout scene;
     private InsetBackdropHost backdropHost;
     private StageExternalPresenter externalPresenter;
+    private boolean externalScreenshotFrame;
     private FrameLayout addCard,addBadge;
     private GradientDrawable addCardBackground,addBadgeBackground;
     private View addBadgeIcon;
@@ -8418,7 +8419,10 @@ public final class StageActivity extends Activity {
             }
             return;
         }
-        if(w.mirror==null)w.mirror=new LiveDisplayMirror(this,w);
+        if(w.mirror==null){
+            w.mirror=new LiveDisplayMirror(this,w);
+            w.mirror.setScreenshotFrame(externalScreenshotFrame);
+        }
         float localRadius=LiveMirrorPolicy.localCornerRadiusPx(
                 w.effectiveCornerRadiusPx(),w.getScaleX(),w.getScaleY());
         w.mirror.sync(true,w.display,w.canvasWidth,w.canvasHeight,localRadius,
@@ -12628,6 +12632,13 @@ public final class StageActivity extends Activity {
             if(e.getAction()==KeyEvent.ACTION_DOWN){keyboard.commandDown(e);keyboard.release(service,session);}
             return true;
         }
+        if(key==KeyEvent.KEYCODE_S&&externalStageActive()&&e.hasModifiers(KeyEvent.META_CTRL_ON|KeyEvent.META_ALT_ON)){
+            if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0){
+                keyboard.commandDown(e);
+                externalPresenter.takeScreenshot();
+            }
+            return true;
+        }
         if(desktopMode()&&handleDesktopShortcut(e))return true;
         boolean command=e.isAltPressed()&&(e.getKeyCode()==KeyEvent.KEYCODE_TAB||e.isCtrlPressed()&&(e.getKeyCode()==KeyEvent.KEYCODE_D||e.getKeyCode()==KeyEvent.KEYCODE_R||e.getKeyCode()==KeyEvent.KEYCODE_N));
         if(command){if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0){keyboard.commandDown(e);keyboard.release(service,session);switch(e.getKeyCode()){
@@ -13552,6 +13563,17 @@ public final class StageActivity extends Activity {
         return new StageExternalPresenter(this,localRoot,backdropHost,new StageExternalPresenter.Host(){
             @Override public boolean isAlive(){return !ending&&!isDestroyed();}
             @Override public boolean isForeground(){return !ending&&!isDestroyed()&&!paused&&!stopped;}
+            @Override public boolean hasProtectedContent(){
+                for(AppWindow w:windows){
+                    if(SecureWindowPolicy.isProtected(w.secureWindow.kind())&&w.getAlpha()>0f
+                            &&w.isShown()&&w.getGlobalVisibleRect(new android.graphics.Rect()))return true;
+                }
+                return false;
+            }
+            @Override public void setScreenshotFrame(boolean enabled){
+                externalScreenshotFrame=enabled;
+                for(AppWindow w:windows)if(w.mirror!=null)w.mirror.setScreenshotFrame(enabled);
+            }
             @Override public Set<Integer> ownedLiveDisplayIds(){
                 Set<Integer> ids=new HashSet<>();
                 for(AppWindow w:windows)if(w.display>0)ids.add(w.display);

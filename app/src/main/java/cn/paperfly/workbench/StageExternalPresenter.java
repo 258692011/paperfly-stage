@@ -37,6 +37,8 @@ final class StageExternalPresenter {
     interface Host {
         boolean isAlive();
         boolean isForeground();
+        boolean hasProtectedContent();
+        void setScreenshotFrame(boolean enabled);
         Set<Integer> ownedLiveDisplayIds();
         WorkspaceMode currentWorkspaceMode();
         String activeAppName();
@@ -73,6 +75,7 @@ final class StageExternalPresenter {
     private ExternalDisplayMonitor monitor;
     private ExternalInputRelay inputRelay;
     private ExternalStagePresentation presentation;
+    private ExternalScreenshot screenshot;
     private CompanionDeckView companionDeck;
     private View promptBanner;
     private WorkbenchDialog settingsDialog;
@@ -146,6 +149,7 @@ final class StageExternalPresenter {
     }
 
     void onStop(boolean preserveForResume) {
+        cancelScreenshot();
         if (preserveForResume && isActive()) {
             resumeOnStart = true;
             exitExtendedMode(false, false);
@@ -262,6 +266,29 @@ final class StageExternalPresenter {
         }
     }
 
+    void takeScreenshot() {
+        if (!isActive() || !host.isForeground()) return;
+        if (privacyCurtainEnabled) {
+            host.notice("请先解除隐私遮屏，再截取外屏画面");
+            return;
+        }
+        if (screenshot != null) {
+            host.notice("正在保存外屏截图");
+            return;
+        }
+        if (companionDeck != null) companionDeck.setScreenshotBusy(true);
+        screenshot = new ExternalScreenshot(presentation, host, main,
+                ExternalDisplayPolicy.screenshotSize(stageWidth, stageHeight), () -> {
+                    screenshot = null;
+                    if (companionDeck != null) companionDeck.setScreenshotBusy(false);
+                });
+        screenshot.start();
+    }
+
+    private void cancelScreenshot() {
+        if (screenshot != null) screenshot.cancel();
+    }
+
     void togglePrivacyCurtain() {
         setPrivacyCurtain(!privacyCurtainEnabled);
     }
@@ -270,6 +297,7 @@ final class StageExternalPresenter {
         if (presentation == null) return;
         if (privacyCurtainEnabled == enabled && presentation.isPrivacyCurtainEnabled() == enabled) return;
         privacyCurtainEnabled = enabled;
+        if (enabled) cancelScreenshot();
         presentation.setPrivacyCurtain(privacyCurtainEnabled);
         if (companionDeck != null) companionDeck.updatePrivacyCurtain(privacyCurtainEnabled);
         if (settingsDialog != null && settingsDialog.isShowing()) {
@@ -572,8 +600,6 @@ final class StageExternalPresenter {
                     @Override public void onPresentationSizeChanged(int width, int height) {
                         if (presentation == null || !host.isAlive()) return;
                         if (width != windowWidth || height != windowHeight) {
-                            windowWidth = width;
-                            windowHeight = height;
                             if (connectedDisplay != null) {
                                 ExternalDisplayPolicy.DisplayInfo updated = new ExternalDisplayPolicy.DisplayInfo(
                                         connectedDisplay.displayId, connectedDisplay.name,
@@ -584,6 +610,9 @@ final class StageExternalPresenter {
                                 applyMetrics(updated);
                                 return;
                             }
+                            cancelScreenshot();
+                            windowWidth = width;
+                            windowHeight = height;
                         }
                         main.post(() -> host.onStageMetricsChanged(true));
                     }
@@ -623,6 +652,7 @@ final class StageExternalPresenter {
         deck.updateDisplayScale(prefs.displayScale());
         deck.updateActiveApp(host.activeAppName(), prefs.appScalePreset(host.activeAppPackage()));
         deck.updatePrivacyCurtain(privacyCurtainEnabled);
+        if (screenshot != null) deck.setScreenshotBusy(true);
         companionDeck = deck;
         localRoot.addView(deck, new FrameLayout.LayoutParams(-1, -1));
 
@@ -639,6 +669,12 @@ final class StageExternalPresenter {
 
     private void applyMetrics(ExternalDisplayPolicy.DisplayInfo info) {
         if (!isActive() || info == null) return;
+        ExternalDisplayPolicy.ViewportSpec viewport = ExternalDisplayPolicy.computeViewport(
+                info.width, info.height, info.signalWidth, info.signalHeight, prefs.aspectMode());
+        if (windowWidth != info.width || windowHeight != info.height
+                || stageWidth != viewport.stageWidth || stageHeight != viewport.stageHeight) {
+            cancelScreenshot();
+        }
         windowWidth = info.width;
         windowHeight = info.height;
         lastSignalWidth = info.signalWidth;
@@ -646,8 +682,6 @@ final class StageExternalPresenter {
         lastNativeDensityDpi = info.nativeDensityDpi;
         lastRecommendedModeId = info.recommendedModeId;
         lastRefreshRate = info.refreshRate;
-        ExternalDisplayPolicy.ViewportSpec viewport = ExternalDisplayPolicy.computeViewport(
-                info.width, info.height, info.signalWidth, info.signalHeight, prefs.aspectMode());
         stageWidth = viewport.stageWidth;
         stageHeight = viewport.stageHeight;
         densityDpi = ExternalDisplayPolicy.effectiveDensityDpi(
@@ -668,6 +702,7 @@ final class StageExternalPresenter {
     }
 
     void exitExtendedMode(boolean persistMirror, boolean relayoutNow) {
+        cancelScreenshot();
         if (persistMirror) {
             mode = ExternalDisplayPolicy.Mode.MIRROR;
             privacyCurtainEnabled = false;
@@ -771,6 +806,7 @@ final class StageExternalPresenter {
             @Override public void onBackApp() { host.onBackApp(); }
             @Override public void onCycleWindow(boolean reverse) { host.onCycleWindow(reverse); }
             @Override public void onToggleFullscreen() { host.onToggleFullscreen(); }
+            @Override public void onScreenshot() { takeScreenshot(); }
             @Override public void onSelectWorkspaceMode(WorkspaceMode targetMode) {
                 host.switchWorkspaceMode(targetMode);
                 if (companionDeck != null) companionDeck.updateWorkspaceMode(host.currentWorkspaceMode());

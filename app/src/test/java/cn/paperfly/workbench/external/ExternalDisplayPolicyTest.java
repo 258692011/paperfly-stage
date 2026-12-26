@@ -9,6 +9,29 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ExternalDisplayPolicyTest {
+    @Test public void screenshotUsesCorrectedAspectAndIsIndependentOfAppResolutionCap() {
+        ExternalDisplayPolicy.ViewportSpec viewport = ExternalDisplayPolicy.computeViewport(
+                3408, 2272, 3840, 2160, ExternalDisplayPolicy.AspectMode.AUTO);
+        assertEquals(new ExternalDisplayPolicy.ScreenshotSize(3840, 2160),
+                ExternalDisplayPolicy.screenshotSize(viewport.stageWidth, viewport.stageHeight));
+        assertEquals(new ExternalDisplayPolicy.ScreenshotSize(1080, 1920),
+                ExternalDisplayPolicy.screenshotSize(1080, 1920));
+    }
+
+    @Test public void oversizedScreenshotsScaleOnceWithoutOverflow() {
+        assertEquals(new ExternalDisplayPolicy.ScreenshotSize(3840, 2160),
+                ExternalDisplayPolicy.screenshotSize(7680, 4320));
+        assertEquals(new ExternalDisplayPolicy.ScreenshotSize(2160, 3840),
+                ExternalDisplayPolicy.screenshotSize(4320, 7680));
+        assertEquals(new ExternalDisplayPolicy.ScreenshotSize(8192, 1),
+                ExternalDisplayPolicy.screenshotSize(Integer.MAX_VALUE, 240));
+        ExternalDisplayPolicy.ScreenshotSize square =
+                ExternalDisplayPolicy.screenshotSize(Integer.MAX_VALUE, Integer.MAX_VALUE);
+        assertEquals(2880, square.width());
+        assertEquals(square.width(), square.height());
+        assertThrows(IllegalArgumentException.class, () -> ExternalDisplayPolicy.screenshotSize(0, 1080));
+    }
+
     @Test public void rejectsDefaultPrivateAndOwnedVirtualDisplays() {
         Set<Integer> owned = new HashSet<>(Collections.singletonList(42));
         int flags = ExternalDisplayPolicy.FLAG_PRESENTATION;
