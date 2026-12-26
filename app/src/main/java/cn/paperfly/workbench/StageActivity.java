@@ -5579,7 +5579,7 @@ public final class StageActivity extends Activity {
             else w.pose.applyWindow(w,x,y,width,height,w.canvasWidth,w.canvasHeight,(float)w.tilt.value,presentedPerspectiveHorizon());
             boolean coverCropEligible=!w.portraitCanvas&&!card.effectiveFreeform();
             boolean allowCoverCrop=!previewing(w)&&!iconCard&&!railHiddenSide
-                    &&((side&&(w.canvasStale||coverCropEligible))
+                    &&((side&&(oneStep||horizontalRailMode)&&(w.canvasStale||coverCropEligible))
                        ||(!side&&(w.canvasStale||(coverCropEligible&&(card.apps.size()==1||w.cropApplied)))&&!presentation.workspaceFullscreen()));
             if(w.railPreview!=null)w.railPreview.fillOneStepPane(oneStep&&!oneStepVideo.owns(w.id)
                     &&(oneStepVideo.active()||side&&coverCropEligible));
@@ -10799,7 +10799,8 @@ public final class StageActivity extends Activity {
                 :memberBounds(w,slotTarget);
         if(previewingMember(w))return w.portraitCanvas
                 ?StageLayout.fitPortraitCanvas(pane,w.canvasWidth,w.canvasHeight,nativePixelCanvas(w)):pane;
-        boolean sideCoverCrop=!slots.primaryCard(w.id)&&!w.portraitCanvas
+        // cardTarget has already resolved geometry for the current stage.
+        boolean sideCoverCrop=(oneStep||geometry.horizontalRail())&&!slots.primaryCard(w.id)&&!w.portraitCanvas
                 &&!card.effectiveFreeform()&&card.apps.size()==1
                 &&(w.canvasStale||StageLayout.needsCoverCrop(pane.width(),pane.height(),w.canvasWidth,w.canvasHeight));
         boolean oneStepFill=oneStep&&!card.effectiveFreeform()

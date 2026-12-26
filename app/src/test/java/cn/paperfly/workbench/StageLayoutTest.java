@@ -433,16 +433,33 @@ public class StageLayoutTest {
         }
     }
 
-    @Test public void fourPreviewsFitAndFifthAddCardRemainsReachable(){
+    @Test public void scrollingPreservesPreviewHeightAndKeepsFifthAddCardReachable(){
         for(boolean portrait:new boolean[]{false,true})for(boolean full:new boolean[]{false,true}){
             StageLayout layout=scene(portrait,full,5);float bottom=layout.railTop();
+            float natural=scene(portrait,full,2).target(1,0).height();
             for(int slot=1;slot<=4;slot++){
                 StageLayout.Bounds card=layout.target(slot,0);
-                assertTrue(card.top>=bottom);assertTrue(card.bottom<=layout.railBottom());
+                assertTrue(card.top>=bottom);assertEquals(natural,card.height(),.01f);
+                StageLayout.Bounds visible=layout.target(slot,layout.clampOffset((slot-1)*layout.railItem()));
+                assertTrue(visible.top>=layout.railTop()-.01f&&visible.bottom<=layout.railBottom()+.01f);
                 assertTrue(card.width()>60);assertTrue(card.height()>60);bottom=card.bottom;
             }
             StageLayout.Bounds add=layout.target(5,layout.clampOffset(Float.MAX_VALUE));
             assertTrue(add.top>=layout.railTop());assertTrue(add.bottom<=layout.railBottom());
+        }
+    }
+
+    @Test public void mismatchedCanvasesFitEitherSideWithoutLosingEdges(){
+        for(boolean right:new boolean[]{false,true}){
+            StageLayout layout=new StageLayout(2560,1600,2,false,6,
+                    WorkspaceStyle.DEFAULT.withRailPosition(false,true,right));
+            StageLayout.Bounds side=layout.target(1,0);
+            for(int[] size:new int[][]{{1080,2200},{2400,900}}){
+                StageLayout.Bounds fit=StageLayout.fitCanvas(side,size[0],size[1]);
+                assertEquals((float)size[0]/size[1],fit.width()/fit.height(),.001f);
+                assertTrue(fit.left>=side.left-.01f&&fit.right<=side.right+.01f);
+                assertTrue(fit.top>=side.top-.01f&&fit.bottom<=side.bottom+.01f);
+            }
         }
     }
 
@@ -895,7 +912,7 @@ public class StageLayoutTest {
                 layout.railReferenceHeight=layout.railHeight();
 
                 StageLayout.Bounds side=layout.target(1,0);
-                assertEquals(primaryRatio,(side.width()*StageLayout.SIDE_PROJECTED_SCALE)/side.height(),.001f);
+                assertEquals(primaryRatio,side.width()/side.height(),.001f);
                 assertEquals(Math.round(30f*density),StageLayout.railPreviewBadgeSize(layout.railBadgeSize(),density,false));
                 assertEquals(Math.round(38f*density),StageLayout.addCardBadgeSizePx(Math.round(side.width()),Math.round(side.height()),density));
                 assertEquals(Math.round(18f*density),StageLayout.addCardCornerRadiusPx(Math.round(side.width()),Math.round(side.height()),density),.01f);
