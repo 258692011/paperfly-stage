@@ -611,6 +611,7 @@ public final class StageActivity extends Activity {
                 if(wasBottomAvoid!=isBottomCornerCapsuleActive(globalControl())){
                     syncFloatingHubAndDockBounds();
                 }
+                positionPowerOverlay();
                 saveMenuPreferences();
                 syncSystemGestureExclusion();
             }
@@ -6875,7 +6876,7 @@ public final class StageActivity extends Activity {
     }
     private String liveCapsuleLocationLabel(){
         return StageChromePolicy.livePlacementSummary(workspaceMode(),isHorizontalRailFast(),railHidden(),
-                style.railRight,floatingHubConfig);
+                style.railRight,floatingHub!=null?floatingHub.config():floatingHubConfig);
     }
     private void applyFloatingHubConfig(FloatingHubConfig next,boolean animateHubSnap){
         if(ending||next==null||next.equals(floatingHubConfig))return;
@@ -6889,7 +6890,10 @@ public final class StageActivity extends Activity {
         boolean deferHubSnap=animateHubSnap&&floatingHub!=null&&nextCtrl==StageChromePolicy.GlobalControl.FLOATING_HUB;
         if(floatingHub!=null){
             if(deferHubSnap)floatingHub.applyConfigDeferred(next);
-            else floatingHub.applyConfig(next);
+            else if(!placementChanged&&next.placement==FloatingHubConfig.Placement.AUTO){
+                FloatingHubConfig visible=floatingHub.config();
+                floatingHub.applyConfig(next.withPosition(visible.dockedRight,visible.verticalFraction));
+            }else floatingHub.applyConfig(next);
         }
         if(toolbar!=null)toolbar.applyConfig(next);
         updateStageControls();
@@ -8332,7 +8336,8 @@ public final class StageActivity extends Activity {
         float spatialMapW=spatialMode()&&board!=null?board.mapVisibleWidthDp():0f;
         StageChromePolicy.GlobalControl ctrl=globalControl();
         boolean rightStageBarTop=ctrl==StageChromePolicy.GlobalControl.STAGE_BAR&&style.railRight&&!isStageBarBottom();
-        boolean rightTopHub=StageChromePolicy.floatingHubAtTopRight(ctrl,floatingHubConfig);
+        boolean rightTopHub=StageChromePolicy.floatingHubAtTopRight(ctrl,
+                floatingHub!=null?floatingHub.config():floatingHubConfig);
         float rightOccupiedDp=rightStageBarTop?railWidth()/Math.max(1f,uiDensity)
                 :rightTopHub&&(floatingHub!=null)?floatingHub.cornerDockReserveWidthPx()/Math.max(1f,uiDensity):0f;
         float rightInset=dp(StageChromePolicy.powerOverlayRightInsetDp(
@@ -11575,6 +11580,7 @@ public final class StageActivity extends Activity {
         if((previous==WorkspaceMode.OPEN_CANVAS||previous==WorkspaceMode.PARALLEL)&&mode!=previous)
             deactivateAllDisplayMirrors();
         if(previous!=mode)returningFromTiles=previous==WorkspaceMode.PARALLEL&&mode==WorkspaceMode.STAGE;
+        StageChromePolicy.GlobalControl previousControl=globalControl();
         boolean modeChanged=presentation.setWorkspaceMode(mode);
         if(modeChanged){
             layoutDirty=true;
@@ -11592,6 +11598,14 @@ public final class StageActivity extends Activity {
         }
         if(value!=style)applyStyle(value);
         else if(modeChanged)relayout(true);
+        if(modeChanged&&floatingHub!=null
+                &&StageChromePolicy.handOffAutoCapsule(previousControl,globalControl(),floatingHubConfig)){
+            // The embedded bar was open. Carry its pose only in the view, preserving saved free-edge coordinates.
+            floatingHub.applyConfig(floatingHubConfig.withPosition(style.railRight,
+                    FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION));
+            floatingHub.showExpandedFromStageBar();
+            positionPowerOverlay();
+        }
         if(!openCanvasMode())presentedOpenCanvas=null;
     }
     private void setRailHidden(boolean hidden){

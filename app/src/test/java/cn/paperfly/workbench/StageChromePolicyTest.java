@@ -18,6 +18,27 @@ import org.junit.Test;
 
 public final class StageChromePolicyTest {
     @Test
+    public void onlyAutomaticEmbeddedCapsuleHandsOffToFloatingHub() {
+        FloatingHubConfig saved = FloatingHubConfig.DEFAULT.withPosition(true, 0.85f);
+        for (FloatingHubConfig.Placement placement : FloatingHubConfig.Placement.values()) {
+            for (StageChromePolicy.GlobalControl from : StageChromePolicy.GlobalControl.values()) {
+                for (StageChromePolicy.GlobalControl to : StageChromePolicy.GlobalControl.values()) {
+                    assertEquals(placement == FloatingHubConfig.Placement.AUTO
+                                    && from == StageChromePolicy.GlobalControl.STAGE_BAR
+                                    && to == StageChromePolicy.GlobalControl.FLOATING_HUB,
+                            StageChromePolicy.handOffAutoCapsule(from, to, saved.withPlacement(placement)));
+                }
+            }
+        }
+        StageChromePolicy.GlobalControl hub = StageChromePolicy.GlobalControl.FLOATING_HUB;
+        assertFalse(StageChromePolicy.floatingHubAtTopRight(hub, saved));
+        assertTrue(StageChromePolicy.floatingHubAtTopRight(hub,
+                saved.withPosition(true, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION)));
+        assertFalse(StageChromePolicy.floatingHubAtTopRight(hub,
+                saved.withPosition(false, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION)));
+    }
+
+    @Test
     public void globalControlSelectsSingleOwnerAcrossAllModesAndStates() {
         assertEquals(StageChromePolicy.GlobalControl.NONE,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, false));

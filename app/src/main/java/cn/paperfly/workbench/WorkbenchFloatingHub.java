@@ -400,6 +400,18 @@ final class WorkbenchFloatingHub extends FrameLayout {
         if (!dragging) snapToConfig(false);
     }
 
+    // The previous capsule was already visible. Do not replay the edge reveal on the first tiled frame.
+    void showExpandedFromStageBar() {
+        if (restoreOnly) return;
+        capsule.animate().cancel();
+        endSlideTracking();
+        collapsing = false;
+        expanded = true;
+        resetCapsuleTransforms();
+        syncVisibility();
+        listener.onExpandedChanged(true);
+    }
+
     void setExpanded(boolean value) {
         if (restoreOnly) value = false;
         if (expanded == value && !peeking && !pullingClose) return;
