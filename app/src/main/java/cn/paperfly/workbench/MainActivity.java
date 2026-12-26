@@ -48,7 +48,7 @@ public final class MainActivity extends Activity {
     private WorkspaceLibrary library;
     private WorkspaceLibrary renderedHomeLibrary;
     private Dialog activeDialog;
-    private boolean active,launching,routingStage,autoEntryFallback;
+    private boolean active,launching,routingStage;
     private boolean waitingForShizukuAtFallback;
     private int loadGeneration;
     private int dialogNavGeneration;
@@ -64,14 +64,14 @@ public final class MainActivity extends Activity {
     };
     private final Runnable autoEntryTimeout=()->{
         tryAutoShizuku.run();
-        autoEntryFallback=true;
+        route.allowHomeFallback();
         waitingForShizukuAtFallback=shizukuActivation.isActivating();
         if(active&&route.pending()&&!waitingForShizukuAtFallback&&rootActivation.activateAutomatically())return;
         if(!authorized&&!waitingForShizukuAtFallback&&!rootActivation.snapshot().busy)cancelPendingUriToken();
         if(home!=null)renderEntry();
     };
     private void armAutoEntryFallback(){
-        autoEntryFallback=false;waitingForShizukuAtFallback=false;cancelAutoEntryFallback();
+        waitingForShizukuAtFallback=false;cancelAutoEntryFallback();
         main.postDelayed(tryAutoShizuku,1050);
         main.postDelayed(autoEntryTimeout,1500);
     }
@@ -87,7 +87,8 @@ public final class MainActivity extends Activity {
             if(prepareGestureEntry(getIntent()))routingStage=true;
             else if(resumeRetained()){resumingRetained=true;finish();return;}
         }
-        route=new EntryRoute(saved==null?!showHome:saved.getBoolean("auto_entry"));
+        route=new EntryRoute(saved==null?!showHome:saved.getBoolean("auto_entry"),
+                saved!=null&&saved.getBoolean("home_fallback_ready"));
         if(gestureAwaitingFocus)route.stayHome();
         rootActivation=RootActivation.get(this);
         shizukuActivation=ShizukuActivation.get(this);
@@ -185,7 +186,7 @@ public final class MainActivity extends Activity {
         RootActivation.Snapshot root=rootActivation.snapshot();
         boolean waitingRoot=route.pending()&&root.busy;
         boolean waitingShizuku=route.pending()&&shizukuActivation.isActivating();
-        boolean routing=EntryPresentation.hideHome(route.pending(),autoEntryFallback,routingStage,
+        boolean routing=EntryPresentation.hideHome(route.pending(),route.fallbackReady(),routingStage,
                 BridgeState.service()!=null,waitingRoot||waitingShizuku);
         // Once a connection fallback exposes Home, a later manual launch owns its app list.
         if(!routing)gestureComponent=null;
@@ -203,7 +204,7 @@ public final class MainActivity extends Activity {
     private void onRootChanged(RootActivation.Snapshot state){
         if(!active||isFinishing()||isDestroyed())return;
         if(route.pending()&&state.automatic&&!state.busy){
-            autoEntryFallback=true;
+            route.allowHomeFallback();
             if(!ActivationHost.ready())Toast.makeText(this,state.message,Toast.LENGTH_LONG).show();
         }
         updateEnter();
@@ -436,7 +437,11 @@ public final class MainActivity extends Activity {
         if(entryReady&&workspaceLoaded&&!launching)tryShortcut();
         if(route.take(active,entryReady,workspaceLoaded,launching,shortcutId!=null)){routingStage=true;enterWorkspace();}
     }
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean("auto_entry",route.pending());}
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);
+        out.putBoolean("auto_entry",route.pending());
+        out.putBoolean("home_fallback_ready",route.fallbackReady());
+    }
     private void fitEntryTagline(){
         boolean show=EntryPresentation.showTagline(cancelRoot.getVisibility()==View.VISIBLE,
                 getResources().getConfiguration().screenHeightDp);
@@ -489,7 +494,9 @@ public final class MainActivity extends Activity {
 
         LinearLayout serviceGroup=dialog.settingsGroup("激活与版本","服务连接");
         dialog.settingsRow(serviceGroup,WorkbenchIcon.Kind.CHECK,authorized?"连接状态":"激活工作台",
-                authorized?"服务已连接，可查看激活方式与权限状态":"在这台平板上通过无线调试完成激活，无需电脑",
+                authorized?"服务已连接，可查看激活方式与权限状态":
+                        PlatformCapabilities.supportsWirelessPairing(Build.VERSION.SDK_INT)
+                                ?"在本机通过无线调试激活，无需电脑":"使用 USB 或 Shizuku 激活",
                 authorized?"已连接":"待激活",authorized,true,true,true,this::openActivation);
         dialog.settingsRow(serviceGroup,WorkbenchIcon.Kind.SHORTCUT,"USB 激活说明",
                 "使用电脑连接数据线执行激活命令的步骤指南",null,false,true,true,true,this::activation);
@@ -576,7 +583,7 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("知道了",null).show();
     }
     private void activation(){new AlertDialog.Builder(this).setTitle("USB 激活一次")
-        .setMessage("1. 平板开启 USB 调试，连接电脑并允许调试。\n2. 在电脑运行随安装包提供的激活脚本，或运行：\n\n"+Activation.COMMAND+"\n\n显示已激活后即可拔线使用。设备重启、更新 APK 或服务被系统终止后，需要再次激活。")
+        .setMessage("1. 在本机开启 USB 调试，连接电脑并允许调试。\n2. 在电脑运行随安装包提供的激活脚本，或运行：\n\n"+Activation.COMMAND+"\n\n显示已激活后即可拔线使用。设备重启、更新 APK 或服务被系统终止后，需要再次激活。")
         .setPositiveButton("检查激活",(d,w)->controller.refresh()).setNeutralButton("复制命令",(d,w)->getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("USB 激活",Activation.COMMAND))).show();}
     private void report(){String details=getSharedPreferences("workspace",MODE_PRIVATE).getString("last_stage_report","尚无窗口记录。");new AlertDialog.Builder(this).setTitle("最近的窗口记录").setMessage(details)
         .setPositiveButton("完成",null).setNeutralButton("设备诊断",(d,w)->controller.diagnose()).show();}

@@ -76,7 +76,7 @@ public final class WirelessActivationActivity extends Activity implements Wirele
         else{content.addView(intro,new LinearLayout.LayoutParams(-1,-2));content.addView(actions,new LinearLayout.LayoutParams(-1,-2));}
 
         ImageView mark=new ImageView(this);mark.setImageResource(cn.paperfly.workbench.R.drawable.ic_workbench);intro.addView(mark,new LinearLayout.LayoutParams(dp(64),dp(64)));
-        add(intro,text("开启工作台",32,INK,true),20);add(intro,text("在这台平板上完成一次安全连接，即可把多个应用放在一起使用。",16,MUTED,false),12);
+        add(intro,text("开启工作台",32,INK,true),20);add(intro,text("在本机完成一次安全连接，即可同时使用多个应用。",16,MUTED,false),12);
         LinearLayout stateCard=card(ICE);stateCard.setPadding(dp(18),dp(16),dp(18),dp(16));
         LinearLayout stateRow=row();statusDot=new View(this);GradientDrawable dot=round(STEEL);dot.setShape(GradientDrawable.OVAL);statusDot.setBackground(dot);stateRow.addView(statusDot,new LinearLayout.LayoutParams(dp(10),dp(10)));
         statusHeadline=text("正在检查连接…",17,INK,true);LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(0,-2,1);hp.leftMargin=dp(12);stateRow.addView(statusHeadline,hp);

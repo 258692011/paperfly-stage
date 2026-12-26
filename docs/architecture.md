@@ -308,6 +308,8 @@ Android 启动页、管理首页与应用描述共用 `home_tagline`。启动页
 
 `EntryPresentation` 独立控制自动入口的主页可见性。自动恢复等待期间不先展示未连接主页；`MainActivity` 提供 1500 ms helper 重连回退窗口，已连接时直接恢复，只有回退后才向未连接用户显示连接主页。显式首页不受等待影响，Stage 路由期间继续隐藏主页，销毁时取消回调。未连接变已连接时，`HomeScreen` 按派生主动作重绘，不保留旧的“先连接”标题。
 
+`EntryRoute` 按启动意图记录是否已允许回退到管理首页。未连接时从软件更新页返回，沿用本次回退状态，重建 Activity 时也从实例状态恢复。服务稍后连接时仍可自动进入工作台。新启动意图重新开启等待。
+
 从普通版 `0.18.0-test.44` 起，首页隐藏期间由 `MainActivity` 的不透明容器显示「正在进入工作台」，承接系统启动动画和 Stage 第一次绘制。Stage 创建卡片后继续由各应用的加载占位接续。Home 暂离时优先恢复原 Stage。 荣耀 WIN 入口复验
 
 桌面图标与快捷设置磁贴统一直接进入 `MainActivity`。`StageActivity` 使用独立 `.stage` 的 `singleTask` 任务；`MainActivity.onStart()` 不关闭保留 Stage，恢复暂留 Stage 时只跳过旧会话关闭逻辑并恢复 Main active 状态。`StageActivity.resumeRetained` 只要求现有实例未结束，不因服务瞬时未附着或尚未 started 而放弃；普通 `TRIM_MEMORY_BACKGROUND` 不结束暂离会话，只有 `TRIM_MEMORY_COMPLETE` 才按低内存释放。显式首页和保存组合快捷方式仍优先，显式切换组合仍走 `closeForLaunch()`。荣耀 YLP-W00 已验证 Home 后真实桌面图标恢复同一 Stage/显示器，见 荣耀 YLP-W00 test.37 验证。
