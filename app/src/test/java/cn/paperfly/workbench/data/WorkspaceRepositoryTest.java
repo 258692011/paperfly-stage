@@ -2540,11 +2540,60 @@ public class WorkspaceRepositoryTest {
         }
 
         // Schema 42 must reject the v43 ENLARGE action cleanly without overwriting disk.
-        JSONObject badV42 = new JSONObject(disk.document);
+        JSONObject badV42 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(disk.document), 43);
         badV42.put("schemaVersion", 42);
         rejectWithoutWriting(badV42);
 
         JSONObject future = new JSONObject(disk.document).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
         rejectWithoutWriting(future);
+    }
+
+    @Test public void twoFingerDragMigratesWithoutChangingSavedCardsAndRejectsMalformedData() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition saved = seed.current.named("saved-drag", "文件");
+        JSONObject v43 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(seed.withSaved(Collections.singletonList(saved)))), 43);
+        JSONObject old = v43.getJSONObject("menuPreferences").getJSONObject("deepPressDrag");
+        old.put("enabled", false).put("holdDurationMs", 1200);
+        assertFalse(old.has("twoFingerDrag"));
+        Disk disk = new Disk();
+        disk.document = v43.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(v43.toString(), disk.document);
+        disk.fail = false;
+        WorkspaceLibrary migrated = repo.load();
+        assertFalse(migrated.menuPreferences.deepPressDrag.twoFingerDrag);
+        assertFalse(migrated.menuPreferences.deepPressDrag.enabled);
+        assertEquals(1200, migrated.menuPreferences.deepPressDrag.holdDurationMs);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        var both = migrated.menuPreferences.deepPressDrag.withTwoFingerDrag(true);
+        assertNotEquals(migrated.menuPreferences.deepPressDrag, both);
+        var custom = migrated.menuPreferences.withDeepPressDrag(both.withEnabled(true).withHoldDurationMs(700));
+        String before = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(custom));
+        assertEquals(before, disk.document);
+        disk.fail = false;
+        repo.setMenuPreferences(custom);
+        WorkspaceLibrary after = new WorkspaceRepository(disk).load();
+        assertTrue(after.menuPreferences.deepPressDrag.twoFingerDrag);
+        assertEquals(700, after.menuPreferences.deepPressDrag.holdDurationMs);
+        assertEquals(seed.current.cards.get(0).id, after.current.cards.get(0).id);
+        assertEquals(saved.id, after.saved.get(0).id);
+        assertEquals(saved.cards.get(1).id, after.saved.get(0).cards.get(1).id);
+
+        for (Object bad : new Object[]{null, JSONObject.NULL, "true", 1}) {
+            JSONObject malformed = new JSONObject(disk.document);
+            malformed.getJSONObject("menuPreferences").getJSONObject("deepPressDrag").put("twoFingerDrag", bad);
+            rejectWithoutWriting(malformed);
+        }
+        for (int version = 38; version <= 43; version++) {
+            JSONObject legacy = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(disk.document), version);
+            legacy.getJSONObject("menuPreferences").getJSONObject("deepPressDrag").put("twoFingerDrag", true);
+            rejectWithoutWriting(legacy);
+        }
+        rejectWithoutWriting(new JSONObject(disk.document).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1));
     }
 }

@@ -55,7 +55,8 @@ public final class WorkspaceCodec {
     private static final int HYPER_LANDSCAPE_VERTICAL = 41;
     private static final int FLOATING_HUB_PLACEMENT = 42;
     private static final int FLOATING_HUB_ENLARGE_ACTION = 43;
-    public static final int SCHEMA_VERSION = FLOATING_HUB_ENLARGE_ACTION;
+    private static final int TWO_FINGER_DRAG = 44;
+    public static final int SCHEMA_VERSION = TWO_FINGER_DRAG;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -405,7 +406,7 @@ public final class WorkspaceCodec {
                 ? readOptionalWorkspaceMode(value, "defaultWorkspaceMode")
                 : null;
         DeepPressDragConfig deepPressDrag = version >= DEEP_PRESS_DRAG
-                ? readDeepPressDrag(value.getJSONObject("deepPressDrag"))
+                ? readDeepPressDrag(value.getJSONObject("deepPressDrag"), version)
                 : DeepPressDragConfig.DEFAULT;
         boolean hyperLandscapeVertical = version >= HYPER_LANDSCAPE_VERTICAL
                 && requiredBoolean(value, "hyperLandscapeVertical");
@@ -428,10 +429,13 @@ public final class WorkspaceCodec {
                 hyperLandscapeVertical);
     }
 
-    private DeepPressDragConfig readDeepPressDrag(JSONObject obj) throws JSONException {
+    private DeepPressDragConfig readDeepPressDrag(JSONObject obj, int version) throws JSONException {
+        if ((version >= TWO_FINGER_DRAG) != obj.has("twoFingerDrag"))
+            throw new IllegalArgumentException("Unexpected twoFingerDrag format");
         return new DeepPressDragConfig(
                 requiredBoolean(obj, "enabled"),
-                requiredInt(obj, "holdDurationMs"));
+                requiredInt(obj, "holdDurationMs"),
+                version >= TWO_FINGER_DRAG && requiredBoolean(obj, "twoFingerDrag"));
     }
 
     private WorkspaceMode readOptionalWorkspaceMode(JSONObject value, String key) throws JSONException {
@@ -612,7 +616,8 @@ public final class WorkspaceCodec {
                         ? JSONObject.NULL : preferences.defaultWorkspaceMode.name())
                 .put("deepPressDrag", new JSONObject()
                         .put("enabled", preferences.deepPressDrag.enabled)
-                        .put("holdDurationMs", preferences.deepPressDrag.holdDurationMs))
+                        .put("holdDurationMs", preferences.deepPressDrag.holdDurationMs)
+                        .put("twoFingerDrag", preferences.deepPressDrag.twoFingerDrag))
                 .put("hyperLandscapeVertical", preferences.hyperLandscapeVertical);
     }
 

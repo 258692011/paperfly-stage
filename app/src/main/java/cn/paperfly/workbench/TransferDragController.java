@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Coordinates cross-window drag-and-drop across all workspace modes:
@@ -47,6 +48,11 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     private final float holdSlopPxSq;
     private final float grabDragSlopPxSq;
 
+    private final TransferFingers fingers = new TransferFingers();
+    private final int[] sceneOrigin = new int[2];
+    private final TransferTouchSource<MotionEvent> touchSource = new TransferTouchSource<>(MotionEvent::recycle);
+    private long sourceDownTime;
+    private int sourcePointer, sourceDevice;
     private DeepPressDragConfig deepPressConfig = DeepPressDragConfig.DEFAULT;
 
     // Allocation-free deep-press probe state (lives on UI thread).
@@ -137,8 +143,11 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     }
 
     void setDeepPressConfig(DeepPressDragConfig config) {
-        this.deepPressConfig = config == null ? DeepPressDragConfig.DEFAULT : config;
-        if (!this.deepPressConfig.enabled) cancelHoldTracking();
+        DeepPressDragConfig next = config == null ? DeepPressDragConfig.DEFAULT : config;
+        if (next.equals(deepPressConfig)) return;
+        cancel();
+        deepPressConfig = next;
+        actionMenu.setTwoFingerDrag(next.twoFingerDrag);
     }
 
     void setOneStepTheme(boolean enabled) {
@@ -160,8 +169,11 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     // ---- Deep Long-Press Universal Grab Tracking (Zero-allocation hot path) ----
 
     void onWindowTouchDown(int displayId, String windowId, String packageName,
-                           float sceneX, float sceneY, int canvasX, int canvasY) {
-        if (destroyed || !deepPressConfig.enabled || state != TransferPolicy.State.IDLE
+                           float sceneX, float sceneY, int canvasX, int canvasY, MotionEvent event,
+                           boolean local, boolean scrollLinked) {
+        touchSource.begin(deepPressConfig, local && deepPressConfig.twoFingerDrag
+                && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER, scrollLinked);
+        if (destroyed || (!touchSource.probeEnabled() && !touchSource.pairRequired()) || state != TransferPolicy.State.IDLE
                 || displayId <= 0 || windowId == null) {
             return;
         }
@@ -176,6 +188,16 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         holdCanvasX = canvasX;
         holdCanvasY = canvasY;
         holdCanvasRevision = adapter.windowCanvasRevision(windowId);
+        if (touchSource.pairRequired()) {
+            sourceDownTime = event.getDownTime();
+            sourcePointer = event.getPointerId(0);
+            sourceDevice = event.getDeviceId();
+            return; // No inspection or timer for an ordinary one-finger long press.
+        }
+        scheduleProbe();
+    }
+
+    private void scheduleProbe() {
         holdTargetUptimeMs = SystemClock.uptimeMillis() + deepPressConfig.holdDurationMs;
         // Probe silently at ~280ms — after normal taps/scroll starts, yet strictly BEFORE apps' 400-500ms
         // long-press popup menus/bottom-sheets (e.g. Weibo "分享", Bilibili "关闭工作表") cover the finger!
@@ -195,6 +217,87 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
 
     void onWindowTouchEnd() {
         if (holdTracking) cancelHoldTracking();
+    }
+
+    /**
+     * The app keeps its real first DOWN so it can start an Android file drag. Defer just the
+     * second DOWN until the pair commits, or replay it before the first ordinary pinch/scroll.
+     */
+    boolean dispatchFingers(MotionEvent ev, Predicate<MotionEvent> downstream) {
+        int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            if (fingers.waiting() || fingers.dragging()) cancel();
+            fingers.reset();
+            touchSource.reset();
+            onWindowTouchEnd();
+            return false;
+        }
+        if (!fingers.active()) return action == MotionEvent.ACTION_POINTER_DOWN && joinFingers(ev);
+        int first = ev.findPointerIndex(fingers.primaryId()), helper = ev.findPointerIndex(fingers.helperId());
+        boolean pair = ev.getPointerCount() == 2 && first >= 0 && helper >= 0;
+        boolean end = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+        boolean lifting = action == MotionEvent.ACTION_POINTER_UP;
+        boolean canceled = action == MotionEvent.ACTION_CANCEL || (lifting && android.os.Build.VERSION.SDK_INT >= 33
+                && (ev.getFlags() & MotionEvent.FLAG_CANCELED) != 0);
+        float x = pair ? ev.getRawX(first) : 0f, y = pair ? ev.getRawY(first) : 0f;
+        TransferFingers.Route route = fingers.route(end, canceled, pair, lifting, x, y,
+                pair ? ev.getRawX(helper) : 0f, pair ? ev.getRawY(helper) : 0f, holdSlopPxSq);
+        switch (route) {
+            case REPLAY:
+                onWindowTouchEnd();
+                if (touchSource.replay(adapter.activeTouchDisplayId(), downstream)) return false;
+                fingers.finish();
+                cancel();
+                break;
+            case CANCEL:
+                cancel();
+                break;
+            case MOVE:
+            case DROP:
+                dispatchDrag(route == TransferFingers.Route.DROP ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE,
+                        x - sceneOrigin[0], y - sceneOrigin[1]);
+                break;
+            default:
+                break;
+        }
+        return true;
+    }
+
+    private boolean joinFingers(MotionEvent ev) {
+        if (ev.getPointerCount() != 2
+                || ev.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER
+                || ev.getToolType(1) != MotionEvent.TOOL_TYPE_FINGER) return false;
+        int helper = ev.getActionIndex(), first = 1 - helper;
+        boolean menu = actionMenu.canDrag(ev, first);
+        boolean nativeDrag = state == TransferPolicy.State.ARMED;
+        if (!menu) {
+            if (!touchSource.pairRequired() || sourceDevice != ev.getDeviceId() || sourceDownTime != ev.getDownTime()
+                    || ev.getPointerId(first) != sourcePointer
+                    || !(nativeDrag || (state == TransferPolicy.State.IDLE && holdTracking))) return false;
+            int display = nativeDrag ? armedDisplayId : holdDisplayId;
+            if (adapter.activeTouchDisplayId() != display) return false;
+            RectF bounds = adapter.sourceWindowBounds(nativeDrag ? armedWindowId : holdWindowId);
+            scene.getLocationOnScreen(sceneOrigin);
+            if (bounds == null || !bounds.contains(ev.getRawX(helper) - sceneOrigin[0],
+                    ev.getRawY(helper) - sceneOrigin[1])) return false;
+        } else {
+            scene.getLocationOnScreen(sceneOrigin);
+        }
+        fingers.join(ev.getPointerId(first), ev.getPointerId(helper), ev.getRawX(first), ev.getRawY(first),
+                ev.getRawX(helper), ev.getRawY(helper));
+        if (menu || nativeDrag) {
+            fingers.claim();
+            float x = ev.getRawX(first) - sceneOrigin[0], y = ev.getRawY(first) - sceneOrigin[1];
+            if (menu) {
+                actionMenu.startDrag(x, y);
+                if (state != TransferPolicy.State.DRAGGING && state != TransferPolicy.State.CAPTURING) fingers.finish();
+                else if (fromShelf) overlay.update(x, y, null);
+            } else engageCrossWindowCapture(x, y);
+        } else {
+            touchSource.defer(holdWindowId, holdDisplayId, MotionEvent.obtainNoHistory(ev));
+            if (touchSource.probeEnabled()) scheduleProbe();
+        }
+        return true;
     }
 
     private void cancelHoldTracking() {
@@ -223,7 +326,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     }
 
     private void triggerDeepPressProbe(boolean isRetry) {
-        if (destroyed || !holdTracking || !deepPressConfig.enabled || state != TransferPolicy.State.IDLE) {
+        if (destroyed || !holdTracking || !touchSource.probeEnabled() || state != TransferPolicy.State.IDLE) {
             cancelHoldTracking();
             return;
         }
@@ -386,6 +489,8 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
 
     private void enterGrabReady(int displayId, String windowId, String pkg,
                                 float startX, float startY, ContentGrabPolicy.GrabResult grab) {
+        fingers.claim();
+        touchSource.clearDeferred();
         Bitmap preCaptured = preGrabBitmap;
         preGrabBitmap = null; // Ownership transfers into this grab session.
         boolean adoptInFlight = preCaptured == null && preGrabInFlight && grab.hasImage();
@@ -616,9 +721,15 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
             // While TargetResolver runs asynchronously (~15ms before menu is visible), absorb stray taps.
             return !actionMenu.isShowing();
         }
-        int action = ev.getActionMasked();
-        float x = sceneX;
-        float y = sceneY;
+        return dispatchDrag(ev.getActionMasked(), sceneX, sceneY);
+    }
+
+    private boolean dispatchDrag(int action, float x, float y) {
+        if (state == TransferPolicy.State.ARMED && touchSource.pairRequired()) {
+            // With no second finger, the app retains its own native drag, including the UP.
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) resetToIdle();
+            return false;
+        }
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
             cancel();
             return action != MotionEvent.ACTION_DOWN;
@@ -871,7 +982,10 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
             resetToIdle();
             return;
         }
-        if (!catcher.expandForCapture(displayId)) {
+        // A pair confirms the transfer while still inside the source. Target the mounted
+        // catcher directly so a slow window resize cannot drop back into the app.
+        boolean paired = fingers.dragging();
+        if (!paired && !catcher.expandForCapture(displayId)) {
             resetToIdle();
             return;
         }
@@ -883,12 +997,18 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         overlay.showShelfTarget(true);
         overlay.update(x, y, adapter.hitTest(x, y, armedWindowId));
 
-        // Give SurfaceFlinger/WMS one frame to commit the expanded catcher bounds, then drop on source.
-        final int cw = canvas[0];
-        final int ch = canvas[1];
         main.postDelayed(() -> {
             if (destroyed || generation != myGen || state != TransferPolicy.State.CAPTURING) return;
-            adapter.completeSyntheticDropOnSource(armedWindowId, displayId, cw, ch);
+            if (paired) {
+                if (!catcher.capturePoint(displayId, armedWindowId, canvas)) {
+                    resetToIdle();
+                    return;
+                }
+                adapter.completeSyntheticDropOnSource(armedWindowId, displayId, canvas[0], canvas[1]);
+            } else {
+                adapter.completeSyntheticDropOnSource(armedWindowId, displayId,
+                        Math.max(1f, canvas[0] * 0.5f), Math.max(1f, canvas[1] * 0.5f));
+            }
         }, SYNTHETIC_DROP_DELAY_MS);
 
         main.postDelayed(() -> {
@@ -907,12 +1027,19 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         int activeTouchDisplay = adapter.activeTouchDisplayId();
         if (displayId != activeTouchDisplay || displayId <= 0) return false;
         // Native drag takes precedence over deep-press probe for this touch sequence.
+        TransferTouchSource.NativeDrag route = touchSource.nativeDrag(windowId, displayId);
+        if (route == TransferTouchSource.NativeDrag.IGNORE) return false;
+        float x = holdStartSceneX, y = holdStartSceneY;
         cancelHoldTracking();
         state = TransferPolicy.State.ARMED;
         armedDisplayId = displayId;
         armedWindowId = windowId;
         armedMime = primaryMime;
-        overlay.showShelfTarget(true);
+        if (route == TransferTouchSource.NativeDrag.CAPTURE) {
+            fingers.claim();
+            touchSource.clearDeferred();
+            engageCrossWindowCapture(x, y);
+        } else if (route == TransferTouchSource.NativeDrag.SINGLE) overlay.showShelfTarget(true);
         return true;
     }
 
@@ -1107,6 +1234,10 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     }
 
     void onWindowRemoved(int instance, String windowId) {
+        if (touchSource.owns(windowId)) {
+            cancel();
+            return;
+        }
         if (windowId != null && windowId.equals(holdWindowId)) cancelHoldTracking();
         if (state == TransferPolicy.State.ACTION_MENU || state == TransferPolicy.State.SELECTION_BOX
                 || (windowId != null && (windowId.equals(armedWindowId) || windowId.equals(grabSourceWindowId)))
@@ -1119,12 +1250,14 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     }
 
     boolean handleBack() {
-        if (state == TransferPolicy.State.IDLE) return false;
+        if (state == TransferPolicy.State.IDLE && !fingers.waiting()) return false;
         cancel();
         return true;
     }
 
     void cancel() {
+        touchSource.cancel(adapter);
+        if (state == TransferPolicy.State.ARMED && touchSource.pairRequired()) adapter.cancelSourceTouch(armedWindowId, armedDisplayId);
         cancelHoldTracking();
         if (delivery != null) {
             delivery.close();
@@ -1146,11 +1279,16 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     }
 
     private void resetToIdle() {
+        if (fingers.active()) fingers.finish();
+        touchSource.clearDeferred();
         cancelHoldTracking();
         // Always bump generation so any in-flight image crop, resolveAsync, or timeout callback expires cleanly.
         generation++;
         adoptedPreGrabToken = -1;
         adoptedPreGrabGen = -1;
+        if (state == TransferPolicy.State.ARMED && fingers.active()) {
+            adapter.cancelSourceTouch(armedWindowId, armedDisplayId);
+        }
         if (state == TransferPolicy.State.CAPTURING && activeGrab == null) {
             catcher.shrink(armedDisplayId);
             adapter.cancelSourceTouch(armedWindowId, armedDisplayId);

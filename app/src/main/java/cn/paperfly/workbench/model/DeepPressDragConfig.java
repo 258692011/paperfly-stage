@@ -15,21 +15,31 @@ public final class DeepPressDragConfig {
 
     public final boolean enabled;
     public final int holdDurationMs;
+    public final boolean twoFingerDrag;
 
     public DeepPressDragConfig(boolean enabled, int holdDurationMs) {
+        this(enabled, holdDurationMs, false);
+    }
+
+    public DeepPressDragConfig(boolean enabled, int holdDurationMs, boolean twoFingerDrag) {
         if (holdDurationMs < MIN_HOLD_MS || holdDurationMs > MAX_HOLD_MS) {
             throw new IllegalArgumentException("Invalid deep-press hold duration: " + holdDurationMs);
         }
         this.enabled = enabled;
         this.holdDurationMs = holdDurationMs;
+        this.twoFingerDrag = twoFingerDrag;
     }
 
     public DeepPressDragConfig withEnabled(boolean value) {
-        return enabled == value ? this : new DeepPressDragConfig(value, holdDurationMs);
+        return enabled == value ? this : new DeepPressDragConfig(value, holdDurationMs, twoFingerDrag);
     }
 
     public DeepPressDragConfig withHoldDurationMs(int value) {
-        return holdDurationMs == value ? this : new DeepPressDragConfig(enabled, value);
+        return holdDurationMs == value ? this : new DeepPressDragConfig(enabled, value, twoFingerDrag);
+    }
+
+    public DeepPressDragConfig withTwoFingerDrag(boolean value) {
+        return twoFingerDrag == value ? this : new DeepPressDragConfig(enabled, holdDurationMs, value);
     }
 
     public String durationLabel() {
@@ -43,11 +53,12 @@ public final class DeepPressDragConfig {
         if (this == other) return true;
         if (!(other instanceof DeepPressDragConfig)) return false;
         DeepPressDragConfig that = (DeepPressDragConfig) other;
-        return enabled == that.enabled && holdDurationMs == that.holdDurationMs;
+        return enabled == that.enabled && holdDurationMs == that.holdDurationMs
+                && twoFingerDrag == that.twoFingerDrag;
     }
 
     @Override
     public int hashCode() {
-        return 31 * (enabled ? 1 : 0) + holdDurationMs;
+        return 31 * (31 * (enabled ? 1 : 0) + holdDurationMs) + (twoFingerDrag ? 1 : 0);
     }
 }

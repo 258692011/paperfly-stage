@@ -4,6 +4,10 @@ import org.json.*;
 public final class LegacyWorkspaceFixture {
  public static JSONObject downgrade(JSONObject root,int version)throws Exception{
   root.put("schemaVersion",version);
+  if(version<44&&root.has("menuPreferences")){
+   JSONObject menu=root.getJSONObject("menuPreferences");
+   if(menu.has("deepPressDrag"))menu.getJSONObject("deepPressDrag").remove("twoFingerDrag");
+  }
   if(version<43&&root.has("menuPreferences")){
    JSONObject menu=root.getJSONObject("menuPreferences");
    if(menu.has("floatingHub")){

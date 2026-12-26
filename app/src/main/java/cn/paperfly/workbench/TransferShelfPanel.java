@@ -27,16 +27,18 @@ final class TransferShelfPanel extends LinearLayout {
 
     private final TransferShelf shelf;
     private final Actions actions;
+    private final TransferMenuDrag handles;
     private final TextView title;
     private final TextView clear;
     private final Button choose;
     private final Button share;
     private final LinearLayout rows;
 
-    TransferShelfPanel(Context context, TransferShelf shelf, Actions actions) {
+    TransferShelfPanel(Context context, TransferShelf shelf, Actions actions, TransferMenuDrag handles) {
         super(context);
         this.shelf = shelf;
         this.actions = actions;
+        this.handles = handles;
         setOrientation(VERTICAL);
         setBackground(WorkbenchUi.panel(context, 20));
         setElevation(dp(12));
@@ -75,6 +77,7 @@ final class TransferShelfPanel extends LinearLayout {
         choose = WorkbenchUi.button(context, "", true);
         choose.setOnClickListener(v -> actions.send(null, null, false));
         choose.setOnLongClickListener(v -> { actions.send(null, v, false); return true; });
+        if (handles != null) handles.bind(choose, (x, y) -> actions.send(null, choose, false), null);
         LayoutParams lp = new LayoutParams(0, -2, 1.35f);
         lp.setMarginStart(dp(8));
         footer.addView(choose, lp);
@@ -101,9 +104,10 @@ final class TransferShelfPanel extends LinearLayout {
         clear.setVisibility(empty ? GONE : VISIBLE);
         ((View) choose.getParent()).setVisibility(empty ? GONE : VISIBLE);
         rows.removeAllViews();
+        String gesture = handles != null ? "双指" : "长按";
         TextView tip = WorkbenchUi.text(context, empty
-                ? "将文字、图片或文件拖到工作台顶部中央，松手暂存。\n\n不支持拖出的应用，可在系统分享中选择「传到工作台窗口」，再点「暂存」。\n\n切换模式保留素材，退出工作台后清空。"
-                : "轻点选窗口，长按拖出。勾选多项后可一起发送，退出工作台后清空。", 13, WorkbenchUi.MUTED);
+                ? gesture + "将文字、图片或文件拖到工作台顶部中央，松手暂存。\n\n不支持拖出的应用，可在系统分享中选择「传到工作台窗口」，再点「暂存」。\n\n切换模式保留素材，退出工作台后清空。"
+                : "轻点选窗口，" + gesture + "拖出。勾选多项后可一起发送，退出工作台后清空。", 13, WorkbenchUi.MUTED);
         tip.setPadding(dp(6), dp(4), dp(6), dp(12));
         rows.addView(tip);
         for (OneStepTrayState.TrayItem item : shelf.items()) {
@@ -133,6 +137,7 @@ final class TransferShelfPanel extends LinearLayout {
             itemView.addView(WorkbenchUi.text(context, detail, 12, WorkbenchUi.MUTED));
             itemView.setOnClickListener(v -> actions.send(item.id, null, false));
             itemView.setOnLongClickListener(v -> { actions.send(item.id, v, false); return true; });
+            if (handles != null) handles.bind(itemView, (x, y) -> actions.send(item.id, itemView, false), null);
             row.addView(itemView, new LayoutParams(0, -2, 1));
             View remove = WorkbenchUi.iconButton(context, WorkbenchIcon.Kind.TRASH, "移除 " + item.title);
             remove.setOnClickListener(v -> { actions.remove(item.id); refresh(); });
