@@ -16,6 +16,7 @@ final class WindowActionSpec {
         SLICE,
         RESTORE_SLICE,
         PIN,
+        REPLACE_TILE,
         OPEN_ON_PHYSICAL
     }
 
@@ -89,6 +90,10 @@ final class WindowActionSpec {
         if (resolved == WorkspaceMode.PARALLEL && !enlarged && canEnlarge) {
             quick.add(new QuickItem(QuickCommand.PIN, pinned ? "已固定" : "固定", pinned));
         }
+        boolean quickReplace = resolved == WorkspaceMode.OPEN_CANVAS && canReplace && !pinned;
+        if (quickReplace) {
+            quick.add(new QuickItem(QuickCommand.REPLACE_TILE, "替换应用", false));
+        }
         if (canOpenPhysical) {
             quick.add(new QuickItem(QuickCommand.OPEN_ON_PHYSICAL, "原屏", false));
         }
@@ -106,7 +111,7 @@ final class WindowActionSpec {
                 resolved == WorkspaceMode.WORKBENCH_WINDOWS && !enlarged,
                 resolved == WorkspaceMode.OPEN_CANVAS && canOverview,
                 resolved == WorkspaceMode.OPEN_CANVAS && canSwapNeighbor,
-                canReplace && !pinned && !enlarged,
+                canReplace && !pinned && !enlarged && !quickReplace,
                 canSwitchLayout,
                 canSyncScroll && !enlarged,
                 syncScrollActive,

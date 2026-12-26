@@ -329,6 +329,21 @@ public final class StageChromePolicyTest {
     }
 
     @Test
+    public void openCanvasKeepsReplacementAvailableWhileEnlarged() {
+        for (boolean enlarged : new boolean[]{false, true}) {
+            WindowActionSpec menu = WindowActionSpec.build(
+                    WorkspaceMode.OPEN_CANVAS, true, false, enlarged, !enlarged,
+                    false, false, false, true, false, false, false, false, false, false);
+            assertFalse(menu.showReplaceTile);
+            assertEquals(2, menu.quickItems.size());
+            assertEquals(WindowActionSpec.QuickCommand.REPLACE_TILE, menu.quickItems.get(1).command);
+            assertEquals("替换应用", menu.quickItems.get(1).label);
+            assertEquals(enlarged ? WindowActionSpec.QuickCommand.RESTORE_LAYOUT
+                    : WindowActionSpec.QuickCommand.ENLARGE, menu.quickItems.get(0).command);
+        }
+    }
+
+    @Test
     public void windowAndDividerActionSpecsMatchModeCapabilities() {
         WindowActionSpec parallelPinned = WindowActionSpec.build(
                 WorkspaceMode.PARALLEL, true, true, false, true,

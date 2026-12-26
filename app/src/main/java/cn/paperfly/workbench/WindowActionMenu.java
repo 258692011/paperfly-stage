@@ -446,6 +446,7 @@ final class WindowActionMenu {
             case RESTORE_LAYOUT: return WorkbenchIcon.Kind.COLLAPSE;
             case SLICE: return WorkbenchIcon.Kind.CROP_CAPTURE;
             case RESTORE_SLICE: return WorkbenchIcon.Kind.COLLAPSE;
+            case REPLACE_TILE: return WorkbenchIcon.Kind.APPS;
             case PIN: return WorkbenchIcon.Kind.PIN;
             case OPEN_ON_PHYSICAL:
             default: return WorkbenchIcon.Kind.PHYSICAL_SCREEN;
@@ -461,6 +462,9 @@ final class WindowActionMenu {
             case SLICE:
             case RESTORE_SLICE:
                 callbacks.toggleSlice();
+                break;
+            case REPLACE_TILE:
+                callbacks.replaceTile();
                 break;
             case PIN:
                 callbacks.togglePin();
