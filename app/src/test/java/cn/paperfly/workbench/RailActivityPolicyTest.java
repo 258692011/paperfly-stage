@@ -7,6 +7,111 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class RailActivityPolicyTest {
+    @Test public void desktopGlobalAndIndividualPoliciesOnlyAffectMinimizedWindows(){
+        RailActivityPolicy p=new RailActivityPolicy();
+        p.setWorkspaceMode(WorkspaceMode.PC_DESKTOP);
+        var ordinary=card("first",false,true,10);
+        var pinned=card("second",false,true,20);
+        var paused=card("third",false,true,30);
+        var visible=card("third",true,true,30);
+        p.setCardOverride(pinned.id,RailActivityPolicy.CardOverride.KEEP_ACTIVE);
+        p.setCardOverride(paused.id,RailActivityPolicy.CardOverride.PAUSE);
+        var first=p.sync(cards(ordinary,pinned,visible),true);
+        assertArrayEquals(new int[]{10},first.displays());
+        complete(p,first);
+        assertNull(p.sync(cards(ordinary,pinned,visible),true));
+        p.setKeepActive(true);
+        var wake=p.sync(cards(ordinary,pinned,paused),true);
+        assertTrue(wake.active());
+        assertArrayEquals(new int[]{10},wake.displays());
+        complete(p,wake);
+        var pause=p.sync(cards(ordinary,pinned,paused),true);
+        assertFalse(pause.active());
+        assertArrayEquals(new int[]{30},pause.displays());
+        complete(p,pause);
+        assertNull(p.sync(cards(ordinary,pinned,paused),true));
+        var restore=p.sync(cards(ordinary,pinned,visible),false);
+        assertTrue(restore.active());
+        assertArrayEquals(new int[]{30},restore.displays());
+        complete(p,restore);
+        p.setCardOverride(paused.id,RailActivityPolicy.CardOverride.DEFAULT);
+        assertNull(p.sync(cards(ordinary,pinned,paused),true));
+    }
+
+    @Test public void desktopOverridesHaveSeparateIdentitiesAndExpireWithTheirWindowOrWorkspace(){
+        RailActivityPolicy p=new RailActivityPolicy();
+        p.setCardOverride("same",RailActivityPolicy.CardOverride.KEEP_ACTIVE);
+        p.setWorkspaceMode(WorkspaceMode.PC_DESKTOP);
+        assertFalse(p.isCardKeptActive("same"));
+        p.setCardOverride("same",RailActivityPolicy.CardOverride.PAUSE);
+        p.setKeepActive(true);
+        assertFalse(p.isCardKeptActive("same"));
+        p.setWorkspaceMode(WorkspaceMode.STAGE);
+        assertEquals(RailActivityPolicy.CardOverride.KEEP_ACTIVE,p.cardOverride("same"));
+        p.setWorkspaceMode(WorkspaceMode.SPATIAL_CANVAS);
+        assertFalse(p.isCardKeptActive("same"));
+        p.setWorkspaceMode(WorkspaceMode.PARALLEL);
+        assertTrue(p.isCardKeptActive("same"));
+        p.setWorkspaceMode(WorkspaceMode.PC_DESKTOP);
+        assertFalse(p.isCardKeptActive("same"));
+        p.forgetDesktopWindow("same");
+        assertTrue(p.isCardKeptActive("same"));
+        p.setCardOverride("second",RailActivityPolicy.CardOverride.PAUSE);
+        p.setWorkspaceMode(WorkspaceMode.STAGE);
+        p.finishDefinitionSwitch(true);
+        assertEquals(RailActivityPolicy.CardOverride.DEFAULT,p.cardOverride("same"));
+        p.setWorkspaceMode(WorkspaceMode.PC_DESKTOP);
+        assertTrue(p.isCardKeptActive("second"));
+    }
+
+    @Test public void failedDefinitionSwitchPreservesWindowOverridesUntilSuccessfulRetry(){
+        RailActivityPolicy p=new RailActivityPolicy();
+        p.setCardOverride("a",RailActivityPolicy.CardOverride.PAUSE);
+        p.setWorkspaceMode(WorkspaceMode.PC_DESKTOP);
+        p.setCardOverride("a",RailActivityPolicy.CardOverride.KEEP_ACTIVE);
+        p.setCardOverride("b",RailActivityPolicy.CardOverride.PAUSE);
+        var pending=p.sync(cards(card("a",false,true,10),card("b",false,true,20)),true);
+        assertArrayEquals(new int[]{20},pending.displays());
+
+        p.invalidate();
+        p.finishDefinitionSwitch(false);
+        assertFalse(p.finish(pending,true).current());
+        p.forget(10);
+        var recovered=cards(card("a",false,true,30),card("b",false,true,20));
+        assertNull("A stays live on its replacement display",p.sync(recovered,true));
+        p.setKeepActive(true);
+        assertNull("B stays paused even with global activity on",p.sync(recovered,true));
+        assertEquals(RailActivityPolicy.CardOverride.KEEP_ACTIVE,p.cardOverride("a"));
+        assertEquals(RailActivityPolicy.CardOverride.PAUSE,p.cardOverride("b"));
+        p.setWorkspaceMode(WorkspaceMode.STAGE);
+        assertEquals(RailActivityPolicy.CardOverride.PAUSE,p.cardOverride("a"));
+
+        p.invalidate();
+        p.finishDefinitionSwitch(true);
+        assertEquals(RailActivityPolicy.CardOverride.DEFAULT,p.cardOverride("a"));
+        p.setWorkspaceMode(WorkspaceMode.PC_DESKTOP);
+        assertEquals(RailActivityPolicy.CardOverride.DEFAULT,p.cardOverride("a"));
+        assertEquals(RailActivityPolicy.CardOverride.DEFAULT,p.cardOverride("b"));
+        assertTrue(p.keepActive());
+    }
+
+    @Test public void desktopCorrectsALatePauseWhenTheGlobalSwitchChangesAndHonorsLegacySupport(){
+        RailActivityPolicy p=new RailActivityPolicy();
+        p.setWorkspaceMode(WorkspaceMode.PC_DESKTOP);
+        var windows=cards(card("minimized",false,true,10));
+        var pause=p.sync(windows,true);
+        assertFalse(pause.active());
+        p.setKeepActive(true);
+        assertFalse(p.finish(pause,true).current());
+        var wake=p.sync(windows,true);
+        assertTrue(wake.active());
+        complete(p,wake);
+        p.setSupported(false);
+        p.setKeepActive(false);
+        p.setCardOverride("minimized",RailActivityPolicy.CardOverride.PAUSE);
+        assertNull(p.sync(windows,true));
+    }
+
     @Test public void rolledBackPauseMustSleepButAlreadyPausedOrFailedWakeMustNot(){
         RailActivityPolicy policy=new RailActivityPolicy();
         RailActivityPolicy.Card side=card("side",false,true,20);
@@ -526,7 +631,7 @@ public class RailActivityPolicyTest {
         assertFalse(policy.isPaused(20));
     }
 
-    @Test public void forgetCardAndClearOverridesRemoveStaleCardPolicies(){
+    @Test public void forgetCardAndSuccessfulSwitchRemoveStaleCardPolicies(){
         RailActivityPolicy policy=new RailActivityPolicy();
         policy.setKeepActive(false);
         policy.toggleCardActive("c1");
@@ -538,7 +643,7 @@ public class RailActivityPolicyTest {
         assertEquals(RailActivityPolicy.CardOverride.DEFAULT,policy.cardOverride("c1"));
         assertTrue(policy.hasCardPinnedActive("c2"));
 
-        policy.clearCardOverrides();
+        policy.finishDefinitionSwitch(true);
         assertEquals(RailActivityPolicy.CardOverride.DEFAULT,policy.cardOverride("c2"));
         assertFalse(policy.hasCardPinnedActive("c2"));
     }

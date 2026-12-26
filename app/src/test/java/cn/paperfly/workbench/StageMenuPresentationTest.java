@@ -128,6 +128,25 @@ public final class StageMenuPresentationTest {
                 false, false, false, false, PlatformCapabilities.ANDROID_11, false, WorkspaceMode.PC_DESKTOP, false,
                 ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
         assertTrue(emptyDesktop.heroRows().isEmpty());
+        assertTrue(emptyDesktop.desktopActivity.enabled);
+        assertFalse(emptyDesktop.desktopActivity.checked);
+        assertEquals("后台保持活跃", desktop.desktopActivity.label);
+        assertTrue(desktop.desktopActivity.toggle);
+        assertTrue(desktop.desktopActivity.enabled);
+        assertFalse(desktop.desktopActivity.checked);
+    }
+
+    @Test public void desktopActivitySwitchIsScopedToPcAndReadOnlyOnAndroid10() {
+        for (WorkspaceMode mode : WorkspaceMode.values()) {
+            var menu = new StageMenuPresentation(true, false, true, true, 36, false, mode, false,
+                    ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
+            if (mode == WorkspaceMode.PC_DESKTOP) assertTrue(menu.desktopActivity.checked);
+            else assertNull(menu.desktopActivity);
+        }
+        var legacy = new StageMenuPresentation(true, false, false, false, 29, false,
+                WorkspaceMode.PC_DESKTOP, false, ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
+        assertTrue(legacy.desktopActivity.checked);
+        assertFalse(legacy.desktopActivity.enabled);
     }
 
     @Test public void tileMenuToggleReflectsItsPreferenceEvenInFullscreen() {

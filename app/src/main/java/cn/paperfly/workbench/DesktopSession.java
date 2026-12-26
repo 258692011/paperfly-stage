@@ -57,6 +57,10 @@ final class DesktopSession {
         Window window = get(id);
         return window != null && !window.minimized;
     }
+    boolean hasMinimizedWindows() {
+        for (Window window : stack) if (window.minimized) return true;
+        return false;
+    }
     int size() { return stack.size(); }
     float titleHeight() { return title; }
     boolean moving() { return held != null; }

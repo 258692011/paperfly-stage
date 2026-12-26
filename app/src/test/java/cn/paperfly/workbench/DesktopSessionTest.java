@@ -25,6 +25,21 @@ public final class DesktopSessionTest {
         assertEquals(before.height(), after.height, 1);
     }
 
+    @Test public void minimizedWindowHandoffIncludesHiddenSetsAndEndsOnRestoreOrRemoval() {
+        assertFalse(desk.hasMinimizedWindows());
+        desk.minimize(a);
+        assertTrue(desk.hasMinimizedWindows());
+        desk.toggleShowDesktop();
+        assertTrue(desk.hasMinimizedWindows());
+        desk.toggleShowDesktop();
+        assertTrue(desk.hasMinimizedWindows());
+        desk.raise(a);
+        assertFalse(desk.hasMinimizedWindows());
+        desk.minimize(b);
+        desk.remove(b.id);
+        assertFalse(desk.hasMinimizedWindows());
+    }
+
     @Test public void focusAndMinimizeOnlyReorderTheStack() {
         assertSame(a, desk.front());
         assertSame(c, desk.add("c"));

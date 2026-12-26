@@ -85,6 +85,17 @@ public final class DesktopModeControllerTest {
         assertFalse(controller.preservePanelFocus());
     }
 
+    @Test public void activityHandleKeepsItsTouchAreaClearOfCaptionButtonsEvenOnNarrowWindows() {
+        for (float dp : new float[]{1, 1.5f, 2.75f}) {
+            for (float width : new float[]{238, 280, 320, 672}) {
+                float center = DesktopModeController.activityHandleCenter(width * dp, 40 * dp, dp);
+                assertTrue(center - 24 * dp >= 48 * dp);
+                assertTrue(center + 24 * dp < (width - 120) * dp);
+                if (width >= 320) assertEquals(width * dp / 2, center, .01f);
+            }
+        }
+    }
+
     @Test public void pauseRestoresOnlyTheDraggedSurfaceOnceBeforeAnyLateCancel() {
         DesktopSession desk = new DesktopSession();
         desk.viewport(1280, 844, 1);

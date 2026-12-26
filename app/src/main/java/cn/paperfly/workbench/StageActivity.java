@@ -1009,6 +1009,18 @@ public final class StageActivity extends Activity {
                 AppWindow w=byWindowId(id);
                 if(desktopMode()&&w!=null&&!ending&&!paused&&!switchingDefinition)remove(w);
             }
+            public void activityMenu(String id){
+                AppWindow w=byWindowId(id);
+                if(!canConfigureDesktopActivity(w))return;
+                showWorkbenchDialog(DesktopActivityMenu.create(StageActivity.this,w,w.name,
+                        railActivity.keepActive(),railActivity.cardOverride(id),choice->{
+                    if(!canConfigureDesktopActivity(w)||byWindowId(id)!=w)return;
+                    railActivity.setCardOverride(id,choice);
+                    railActivityFailed=false;
+                    drawDesktopWindows();
+                    syncRailActivity();
+                }));
+            }
             public void arrange(){showDesktopSettings();}
             public void add(){pickApp();}
             public void startMenu(){
@@ -2760,6 +2772,7 @@ public final class StageActivity extends Activity {
                 :remote.openLiveInstanceForUser(w.windowId,w.component,w.userId,surface,width,height,dpi,getTaskId(),bufferEdge,session);
     }
     private boolean isWindowKeptActive(AppWindow w){
+        if(desktopMode()&&w!=null)return railActivity.isCardKeptActive(w.windowId);
         WorkspaceCard card=w==null||slots==null?null:slots.card(w.id);
         return card!=null?railActivity.isCardKeptActive(card.id):railActivity.effectiveKeepActive();
     }
@@ -2769,7 +2782,7 @@ public final class StageActivity extends Activity {
         boolean alreadyOpened=w.requested||w.display>=0;
         boolean pendingSelected=selection.awaitingOpen(w.id)||(parallelSelection!=null&&parallelSelection.window()==w);
         if(desktopMode())return RailLazyLoadPolicy.shouldAutoLoad(false,alreadyOpened,false,
-                pendingSelected,true,desktop.visible(w.windowId),false);
+                pendingSelected,true,desktop.visible(w.windowId)||isWindowKeptActive(w),false);
         if(spatialMode())return RailLazyLoadPolicy.shouldAutoLoad(false,alreadyOpened,false,
                 pendingSelected,true,spatial.active(w.windowId),false);
         boolean parallel=parallelMode();
@@ -3233,7 +3246,8 @@ public final class StageActivity extends Activity {
                 &&(transferController==null||!transferController.isActiveOverlay())
                 &&(splitPreview==null||splitCommitting&&!splitDivider.dragging())
                 &&(railRadialMenu==null||!railRadialMenu.isShowing())
-                &&(activeDialog==null||!activeDialog.isShowing());
+                // PC changes only minimized tasks here. Keep the in-place menu focused during the RPC.
+                &&(activeDialog==null||!activeDialog.isShowing()||(desktopMode()&&activeDialog==stageMenuDialog));
     }
     private boolean railPresentationBlocked(){
         return paused||stopped||screenOffPaused||ending||switchingDefinition
@@ -3391,8 +3405,7 @@ public final class StageActivity extends Activity {
         uriCommandGeneration++;uriRecents.cancel();
         cancelPresentationTouches();
         railActivityFailed=false;
-        railActivity.setViewportOnly(current==WorkspaceMode.SPATIAL_CANVAS||current==WorkspaceMode.PC_DESKTOP);
-        railActivity.setInteractive(WorkspaceModeSpec.of(current).requiresAllDisplaysActive());
+        railActivity.setWorkspaceMode(current);
         enqueueDeferredWindows();
         focusCurrent();
         syncRailActivity();
@@ -3461,7 +3474,7 @@ public final class StageActivity extends Activity {
     }
     private boolean isWindowActivelyWanted(AppWindow w){
         if(w==null||w.removed||w.closing)return false;
-        if(railPrimary(w))return true;
+        if(railPrimary(w)||desktopMode()&&isWindowKeptActive(w))return true;
         if(parallelMode()){
             if(parallelTile(w)>=0)return true;
             return parallelSelection!=null&&sameCardWindow(parallelSelection.window(),w);
@@ -3513,13 +3526,17 @@ public final class StageActivity extends Activity {
         syncDisplayMirror(w);
         return true;
     }
+    private void showActivityFailure(boolean resume,boolean primaryCard){
+        if(resume)notice(primaryCard||desktopMode()?"恢复窗口失败，请重试":"恢复侧栏失败，请重试");
+        else notice(desktopMode()?"暂停窗口失败，已保留当前画面":"暂停侧栏失败，已保留当前画面");
+    }
     private void enqueueRailActivity(RailActivityPolicy.Request request,Runnable resumed,Runnable cancelled){
         enqueueRailActivity(request,resumed,cancelled,null,null,false);
     }
     private void enqueueRailActivity(RailActivityPolicy.Request request,Runnable resumed,Runnable cancelled,
             String recoverWindow,AppWindow requestedTarget,boolean selectOnMissing){
         IWorkbenchService remote=service;
-        if(remote==null){boolean current=railActivity.complete(request,false);if(current){railActivityFailed=true;notice("恢复侧栏失败，请重试");if(cancelled!=null)cancelled.run();}return;}
+        if(remote==null){boolean current=railActivity.complete(request,false);if(current){railActivityFailed=true;notice(desktopMode()?"调整后台活跃失败，请重试":"恢复侧栏失败，请重试");if(cancelled!=null)cancelled.run();}return;}
         int[] displays=request.displays();
         List<AppWindow> members=new ArrayList<>();
         int[] preWakeFrames=new int[displays.length];
@@ -3597,7 +3614,7 @@ public final class StageActivity extends Activity {
                                 +" detail="+response.getString("detail"));
                         railActivityFailed=true;
                         boolean primaryCard=!members.isEmpty()&&railPrimary(members.get(0));
-                        notice(request.active()?(primaryCard?"恢复窗口失败，请重试":"恢复侧栏失败，请重试"):"暂停侧栏失败，已保留当前画面");
+                        showActivityFailure(request.active(),primaryCard);
                         if(cancelled!=null)cancelled.run();
                     }
                 }else if(hasMissing){
@@ -3627,7 +3644,7 @@ public final class StageActivity extends Activity {
             if(current){
                 railActivityFailed=true;
                 boolean primaryCard=!members.isEmpty()&&railPrimary(members.get(0));
-                notice(request.active()?(primaryCard?"恢复窗口失败，请重试":"恢复侧栏失败，请重试"):"暂停侧栏失败，已保留当前画面");
+                showActivityFailure(request.active(),primaryCard);
                 if(cancelled!=null)cancelled.run();
             }else if(cancelled!=null)cancelled.run();
             return;
@@ -4099,6 +4116,11 @@ public final class StageActivity extends Activity {
         saveState();
         refreshDock();
     }
+    private boolean canConfigureDesktopActivity(AppWindow w){
+        return desktopMode()&&!ending&&!paused&&!switchingDefinition&&activeDialog==null
+                &&w!=null&&!w.removed&&!w.closing&&desktop.visible(w.windowId)
+                &&PlatformCapabilities.supportsRailPause(Build.VERSION.SDK_INT);
+    }
     private void showDesktopSettings(){
         if(!desktopMode()||ending||paused||switchingDefinition||activeDialog!=null)return;
         setFloatingControlsVisible(false);
@@ -4146,7 +4168,8 @@ public final class StageActivity extends Activity {
             w.setTranslationZ(z);
             w.setAlpha(window.minimized?0:1);
             positionDesktopWindow(w,window);
-            desktopController.update(window,w.name,w.badge.icon.getDrawable(),window==front,z+step,w.effectiveCornerRadiusPx());
+            desktopController.update(window,w.name,w.badge.icon.getDrawable(),window==front,z+step,
+                    w.effectiveCornerRadiusPx(),railActivity.cardOverride(w.windowId));
         }
         desktopController.updateStatus(total,visibleCount,desktopPowerSummary);
     }
@@ -7804,6 +7827,7 @@ public final class StageActivity extends Activity {
         if(openCanvasFocus==w){keyboard.release(service,session);openCanvasFocus=null;}
         spatial.remove(w.windowId);
         desktopController.remove(w.windowId);
+        railActivity.forgetDesktopWindow(w.windowId);
         stageSurfaceFailures.remove(w.display);
         railActivity.invalidate();railActivity.forget(w.display);railActivityFailed=false;
         w.resetWakeState();
@@ -8153,6 +8177,16 @@ public final class StageActivity extends Activity {
         Intent home=new Intent(this,MainActivity.class).putExtra(MainActivity.EXTRA_SHOW_HOME,true)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if(PlatformCapabilities.supportsWindowTransactions(android.os.Build.VERSION.SDK_INT)){
+            // Do not let a minimized live task join the system's home transition while it is
+            // being reparented. Keep Stage in front until the service has returned it behind.
+            if(desktopMode()&&desktop.hasMinimizedWindows()){
+                leave(()->main.post(()->{
+                    if(isDestroyed()||isFinishing())return;
+                    if(!paused&&!stopped)startActivity(home);
+                    finish();
+                }));
+                return;
+            }
             startActivity(home);
             leave();
             return;
@@ -8656,6 +8690,13 @@ public final class StageActivity extends Activity {
             });
         });
     }
+    // Translucent shortcut routing also fires a leave hint. Avoid moving minimized live
+    // tasks into that system transition. A real stop still hands off immediately in onStop.
+    private static final long DESKTOP_LEAVE_GRACE_MS=100L;
+    private final Runnable deferredDesktopHandoff=()->{
+        if(paused&&!stopped&&!switchingDefinition&&!isDestroyed()&&queuedUriToken==null)
+            prepareBackgroundHandoff();
+    };
     @Override protected void onUserLeaveHint(){
         super.onUserLeaveHint();
         if(switchingDefinition)return;
@@ -8664,6 +8705,13 @@ public final class StageActivity extends Activity {
             suppressUserLeaveUntilUptimeMs=0L;
             if(SystemClock.uptimeMillis()<=deadline)return;
         }
+        if(desktopMode()&&desktop.hasMinimizedWindows()){
+            main.postDelayed(deferredDesktopHandoff,DESKTOP_LEAVE_GRACE_MS);
+            return;
+        }
+        prepareBackgroundHandoff();
+    }
+    private void prepareBackgroundHandoff(){
         boolean parkSurfaces=StagePresentation.parkBackgroundSurfaces(android.os.Build.MANUFACTURER,
                 android.os.Build.DEVICE,android.os.Build.VERSION.SDK_INT);
         if(StagePresentation.shouldPrepareBackgroundHandoff(ending,started,isChangingConfigurations(),
@@ -8893,6 +8941,7 @@ public final class StageActivity extends Activity {
         if(active.get()==this)WorkbenchNotificationListener.clear();
     }
     @Override protected void onResume(){
+        main.removeCallbacks(deferredDesktopHandoff);
         boolean returningFromStop=stopped;
         super.onResume();paused=false;stopped=false;stageBackgroundPrepared=false;
         if(notificationSettings!=null)notificationSettings.refresh();
@@ -9481,6 +9530,7 @@ public final class StageActivity extends Activity {
         }
     }
     @Override protected void onStop(){
+        main.removeCallbacks(deferredDesktopHandoff);
         super.onStop();stopped=true;suppressUserLeaveUntilUptimeMs=0L;if(pendingNotification!=null)finishNotification(null);releaseAllDisplayMirrors();syncKeepScreenOn();syncTouchLayer();main.removeCallbacks(memoryTick);main.removeCallbacks(powerTick);
         StageReclaimPolicy.InterruptedResume interrupted=StageReclaimPolicy.interruptedOnStop(
                 stageReclaimRunning,stageSurfaceResumePending);
@@ -11385,7 +11435,7 @@ public final class StageActivity extends Activity {
         syncKeepScreenOn();
         for(AppWindow w:windows)w.cancelTouch();
         syncTouchLayer();
-        railActivity.invalidate();railActivity.clearCardOverrides();railActivityFailed=false;stopAnimation();loads.clear(android.os.SystemClock.uptimeMillis());main.removeCallbacks(loadTick);trackingRail=false;railMenuHolding=false;railOffset=0;
+        railActivity.invalidate();railActivityFailed=false;stopAnimation();loads.clear(android.os.SystemClock.uptimeMillis());main.removeCallbacks(loadTick);trackingRail=false;railMenuHolding=false;railOffset=0;
         dismissDockInteraction();
         parallelSelection=null;parallelInsertPreviewSlot=-1;
         keyboard.release(service,session);
@@ -11411,6 +11461,7 @@ public final class StageActivity extends Activity {
             LiveStageCleanup.SessionOwnership ownership=completed?null:verifySessionOwnership(remote);
             main.post(()->{
                 if(ending||isDestroyed()){switchingDefinition=false;return;}
+                railActivity.finishDefinitionSwitch(completed);
                 if(!completed){
                     switchingDefinition=false;
                     LiveStageCleanup.SessionOwnership effective=remote!=service
@@ -12974,8 +13025,7 @@ public final class StageActivity extends Activity {
                 :preferences.effectiveInitialWorkspaceMode();
         restoredSessionWorkspaceMode=null;
         WorkspaceMode resolved=WorkspaceModeSpec.resolveAvailable(initialRequested);
-        railActivity.setViewportOnly(resolved==WorkspaceMode.SPATIAL_CANVAS||resolved==WorkspaceMode.PC_DESKTOP);
-        railActivity.setInteractive(WorkspaceModeSpec.of(resolved).requiresAllDisplaysActive());
+        railActivity.setWorkspaceMode(resolved);
         presentation.setWorkspaceMode(resolved);
         if(transferController!=null)transferController.setOneStepTheme(resolved==WorkspaceMode.ONE_STEP);
         if(resolved==WorkspaceMode.OPEN_CANVAS)syncOpenCanvas();

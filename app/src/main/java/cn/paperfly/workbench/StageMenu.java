@@ -592,8 +592,12 @@ final class StageMenu {
         };
 
         heroSyncHolder[0] = heroCards(d, primaryCol, presentation.heroRows(),
-                parallelMode, hasApp, modeSpec.fullscreenLabel, actions, onFullscreenToggled);
+                resolved, hasApp, modeSpec.fullscreenLabel, actions, onFullscreenToggled);
 
+        if (presentation.desktopActivity != null) {
+            heroCards(d, primaryCol, java.util.Collections.singletonList(presentation.desktopActivity),
+                    resolved, hasApp, modeSpec.fullscreenLabel, actions, null);
+        }
         if (presentation.showsStageDirectControls()) {
             directHolder[0] = stageDirectControls(d, primaryCol, style == null ? WorkspaceStyle.DEFAULT : style,
                     supportsTopRail, fullscreen, initialDrawer, twoColumn, actions, () -> {
@@ -890,8 +894,9 @@ final class StageMenu {
     }
 
     private static Runnable heroCards(WorkbenchDialog d, LinearLayout parent, List<StageMenuPresentation.Row> rows,
-                                      boolean parallelMode, boolean hasApp,
+                                      WorkspaceMode mode, boolean hasApp,
                                       String fullscreenLabel, Actions actions, Runnable onFullscreenToggled) {
+        boolean parallelMode = mode == WorkspaceMode.PARALLEL;
         if (rows.isEmpty()) return null;
         Context c = d.getContext();
 
@@ -929,7 +934,7 @@ final class StageMenu {
             card.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
 
             TextView subtitle = WorkbenchUi.text(c, "", 12, row.subtitleColor());
-            subtitle.setMaxLines(1);
+            subtitle.setMaxLines(mode == WorkspaceMode.PC_DESKTOP && row.command == StageMenuPresentation.Command.RAIL_ACTIVITY ? 2 : 1);
             subtitle.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
             subLp.topMargin = WorkbenchUi.dp(c, 4);
@@ -964,9 +969,12 @@ final class StageMenu {
                 if (row.command == StageMenuPresentation.Command.RAIL_ACTIVITY) {
                     card.setOnClickListener(v -> {
                         actions.railActivity();
-                        views.bind(c, iconKind,
-                                StageMenuPresentation.railActivityRow(actions.isRailActive(), parallelMode, android.os.Build.VERSION.SDK_INT)
-                                        .withSlotIndex(row.slotIndex), canLongPress);
+                        boolean active = actions.isRailActive();
+                        int sdk = android.os.Build.VERSION.SDK_INT;
+                        StageMenuPresentation.Row next = mode == WorkspaceMode.PC_DESKTOP
+                                ? StageMenuPresentation.desktopActivityRow(active, sdk)
+                                : StageMenuPresentation.railActivityRow(active, parallelMode, sdk);
+                        views.bind(c, iconKind, next.withSlotIndex(row.slotIndex), canLongPress);
                     });
                 } else if (row.command == StageMenuPresentation.Command.PIN_PARALLEL_MENUS) {
                     card.setOnClickListener(v -> {
