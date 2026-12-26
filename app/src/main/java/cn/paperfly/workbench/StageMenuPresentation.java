@@ -370,7 +370,7 @@ final class StageMenuPresentation {
             }
             modeActions.add(new Row(Command.REPLACE_TILE, "替换此格", null, "换其他应用", false, false, true, false));
         }
-        if (hasApp && spec.usesFloatingControls) {
+        if (hasApp && spec.usesFloatingControls && this.mode != WorkspaceMode.WORKBENCH_WINDOWS) {
             modeActions.add(new Row(Command.FOCUS_WORKBENCH, "切回台前", null, "聚焦此应用", false, false, true, false));
         }
         if (spec.usesFloatingControls && this.mode != WorkspaceMode.PC_DESKTOP) {

@@ -4621,9 +4621,6 @@ public final class StageActivity extends Activity {
             @Override public void replaceTile(){
                 if(hyperMode()&&!w.removed&&!w.closing)pickApp(null,w);
             }
-            @Override public void returnToStage(){
-                slots.select(w.id);switchWorkspaceMode(WorkspaceMode.STAGE);
-            }
             @Override public void closeWindow(){StageActivity.this.remove(w);}
         });
         showWorkbenchDialog(menu);

@@ -358,7 +358,6 @@ public final class StageMenuPresentationTest {
                 ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
         assertEquals(Arrays.asList(
                 StageMenuPresentation.Command.HYPER_ARRANGE,
-                StageMenuPresentation.Command.FOCUS_WORKBENCH,
                 StageMenuPresentation.Command.REVEAL_DOCK), commands(hyper.modeActionRows()));
         assertTrue(commands(hyper.moreRows()).contains(StageMenuPresentation.Command.OPEN_ON_PHYSICAL));
 
