@@ -38,8 +38,9 @@ public final class MainActivity extends Activity {
     private HomeScreen home;
     private FrameLayout entryContainer;
     private View entryLoading;
+    private TextView entryTagline;
     private TextView entryStatus;
-    private View cancelRoot;
+    private TextView cancelRoot;
     private RootActivation rootActivation;
     private ShizukuActivation shizukuActivation;
     private boolean recentLoading;
@@ -107,18 +108,22 @@ public final class MainActivity extends Activity {
         entryContainer=entry;
         entry.setBackgroundColor(paper);
         entry.addView(home,new FrameLayout.LayoutParams(-1,-1));
-        TextView opening=WorkbenchUi.text(this,getString(R.string.home_entering_workspace),18,HomeScreen.inkColor(this));
-        opening.setGravity(Gravity.CENTER);
+        entryTagline=WorkbenchUi.text(this,getString(R.string.home_tagline),18,HomeScreen.inkColor(this));
+        entryTagline.setGravity(Gravity.CENTER);
         Drawable icon=getDrawable(R.drawable.ic_workbench);
         int iconSize=WorkbenchUi.dp(this,48);
         icon.setBounds(0,0,iconSize,iconSize);
-        opening.setCompoundDrawables(null,icon,null,null);
-        opening.setCompoundDrawablePadding(WorkbenchUi.dp(this,14));
-        opening.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        entryStatus=opening;
+        entryTagline.setCompoundDrawables(null,icon,null,null);
+        entryTagline.setCompoundDrawablePadding(WorkbenchUi.dp(this,14));
+        entryStatus=WorkbenchUi.text(this,getString(R.string.home_entering_workspace),14,HomeScreen.mutedColor(this));
+        entryStatus.setGravity(Gravity.CENTER);
+        entryStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout loading=new LinearLayout(this);
         loading.setOrientation(LinearLayout.VERTICAL);loading.setGravity(Gravity.CENTER);
-        loading.addView(opening,new LinearLayout.LayoutParams(-2,-2));
+        loading.addView(entryTagline,new LinearLayout.LayoutParams(-2,-2));
+        LinearLayout.LayoutParams statusParams=new LinearLayout.LayoutParams(-2,-2);
+        statusParams.topMargin=WorkbenchUi.dp(this,8);
+        loading.addView(entryStatus,statusParams);
         cancelRoot=WorkbenchUi.button(this,"取消激活",false);
         cancelRoot.setOnClickListener(v->rootActivation.cancel());
         LinearLayout.LayoutParams cancelParams=new LinearLayout.LayoutParams(-2,-2);
@@ -187,6 +192,7 @@ public final class MainActivity extends Activity {
         entryStatus.setText(waitingRoot?R.string.home_root_activating:
                 waitingShizuku?R.string.home_shizuku_activating:R.string.home_entering_workspace);
         cancelRoot.setVisibility(waitingRoot?View.VISIBLE:View.GONE);
+        fitEntryTagline();
         home.setVisibility(routing?View.INVISIBLE:View.VISIBLE);
         entryLoading.setVisibility(routing?View.VISIBLE:View.GONE);
         if(!routing&&library!=null&&renderedHomeLibrary!=library){
@@ -431,17 +437,28 @@ public final class MainActivity extends Activity {
         if(route.take(active,entryReady,workspaceLoaded,launching,shortcutId!=null)){routingStage=true;enterWorkspace();}
     }
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean("auto_entry",route.pending());}
+    private void fitEntryTagline(){
+        boolean show=EntryPresentation.showTagline(cancelRoot.getVisibility()==View.VISIBLE,
+                getResources().getConfiguration().screenHeightDp);
+        entryTagline.setVisibility(show?View.VISIBLE:View.GONE);
+    }
     private void syncAppearance(){
         int paper=HomeScreen.paperColor(this);
         getWindow().setStatusBarColor(paper);getWindow().setNavigationBarColor(paper);
         if(entryContainer!=null)entryContainer.setBackgroundColor(paper);
-        if(entryStatus!=null)entryStatus.setTextColor(HomeScreen.inkColor(this));
+        if(entryTagline!=null)entryTagline.setTextColor(HomeScreen.inkColor(this));
+        if(entryStatus!=null)entryStatus.setTextColor(HomeScreen.mutedColor(this));
+        if(cancelRoot!=null){
+            cancelRoot.setTextColor(HomeScreen.inkColor(this));
+            cancelRoot.setBackground(WorkbenchUi.touchBorder(this,0,HomeScreen.mutedColor(this),14));
+        }
         boolean lightBars=!HomeScreen.isDark(this);
         WindowCompat.setSystemBarsAppearance(getWindow(),lightBars,lightBars);
     }
     @Override public void onConfigurationChanged(Configuration config){
         super.onConfigurationChanged(config);
         syncAppearance();
+        if(entryTagline!=null)fitEntryTagline();
         if(home!=null)home.configurationChanged();
         if(activeDialog instanceof AppPanel)((AppPanel)activeDialog).configurationChanged();
         if(activeDialog instanceof WorkbenchDialog)((WorkbenchDialog)activeDialog).fit();

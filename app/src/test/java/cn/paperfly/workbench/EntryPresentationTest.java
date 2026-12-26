@@ -4,6 +4,12 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 
 public final class EntryPresentationTest {
+    @Test public void shortRootWaitReservesSpaceForCancelUntilWindowGrows(){
+        assertTrue(EntryPresentation.showTagline(false,182));
+        assertFalse(EntryPresentation.showTagline(true,182));
+        assertTrue(EntryPresentation.showTagline(true,342));
+    }
+
     @Test public void automaticEntryHidesHomeWhileConnectionCanStillAttach(){
         assertTrue(EntryPresentation.hideHome(true,false,false,false,false));
     }
