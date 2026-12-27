@@ -1,5 +1,7 @@
 package cn.paperfly.workbench.external;
 
+import android.view.MotionEvent;
+
 import cn.paperfly.workbench.model.TrackpadConfig;
 import cn.paperfly.workbench.model.TrackpadConfig.SwipeDirection;
 
@@ -23,6 +25,20 @@ public final class TrackpadEngineTest {
         pad.onUp(140);
         assertEquals(0, listener.lastX, 0);
         assertEquals(1135.5f, listener.lastY, 0);
+        assertTrue(listener.events.contains("CLICK"));
+    }
+
+    @Test public void desktopMouseSharesCoordinatesAndDefersToAnActiveFinger() {
+        RecordingListener listener = new RecordingListener();
+        TrackpadEngine pad = new TrackpadEngine(8, 1, listener);
+        pad.setDisplaySize(1920, 1080);
+        pad.beginMouse(3).sample(3, 500, 300, 16, -12, 800, 600, MotionEvent.ACTION_HOVER_MOVE);
+        pad.finishMouse();
+        pad.onDown(10, 10, 1, 100);
+        assertNull(pad.beginMouse(3));
+        pad.onUp(140);
+        assertEquals(976, listener.lastX, 0);
+        assertEquals(528, listener.lastY, 0);
         assertTrue(listener.events.contains("CLICK"));
     }
 

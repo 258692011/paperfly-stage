@@ -249,7 +249,7 @@ final class ExternalDisplayPanel {
             dispPad.addView(aspectTrack, rowLp);
         }
 
-        dispPad.addView(fieldTitle(c, "伴侣触控板灵敏度", true));
+        dispPad.addView(fieldTitle(c, "鼠标与触控板灵敏度", true));
         float[] sensState = { prefs.touchpadSensitivity() };
         float[] values = new float[] { 0.85f, 1.15f, 1.55f };
         String[] labels = new String[] { "精细", "标准", "灵敏" };

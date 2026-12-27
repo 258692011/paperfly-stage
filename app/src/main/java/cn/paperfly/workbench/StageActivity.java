@@ -232,6 +232,7 @@ public final class StageActivity extends Activity {
     private ParallelWindowControls parallelWindowControls;
     private final DesktopSession desktop=new DesktopSession();
     private DesktopModeController desktopController;
+    private final DesktopMouse<AppWindow> desktopMouse=new DesktopMouse<>(this::sendDesktopMouse);
     private int desktopBottomInset;
     private boolean externalDesktopFullscreen;
     private String desktopPowerSummary="";
@@ -1091,7 +1092,7 @@ public final class StageActivity extends Activity {
         });
         backGesture=new StageBackGesture(this,scene,this::backFromGesture,()->{cancelCornerDrag();for(AppWindow w:windows)w.cancelTouch();},
                 ()->ending||resizing||externalPicker||hubTouchSequence||(toolbar!=null&&toolbar.isHoldingOrDragging())||desktopController.gripPressed()||(spatialMode()&&board!=null&&board.holdingMap()),()->stylusGuard.active(SystemClock.uptimeMillis()),
-                event->{if(BuildConfig.DEBUG)getSharedPreferences("workspace",MODE_PRIVATE).edit().putString("last_back_event",event).apply();});
+                this::desktopMode,event->{if(BuildConfig.DEBUG)getSharedPreferences("workspace",MODE_PRIVATE).edit().putString("last_back_event",event).apply();});
         BridgeState.add(bridgeListener);
         persistence.library(library->{
             if(ending||isFinishing()||isDestroyed())return;
@@ -2072,6 +2073,7 @@ public final class StageActivity extends Activity {
             invalidateOutline();
         }
         void setLiveDisplay(int next){
+            if(display!=next)desktopMouse.forget(this);
             if(display!=next&&externalPresenter!=null)externalPresenter.interruptTouchScroll(this);
             int previous=display;
             display=next;
@@ -2612,6 +2614,7 @@ public final class StageActivity extends Activity {
             finishTouch();
         }
         void finishTouch(){
+            desktopMouse.release(this);
             touching=false;
             stylusGuard.finish(id);
             lastTouchSnapshotAt=0;
@@ -3141,6 +3144,7 @@ public final class StageActivity extends Activity {
         if(down){
             requestUnbufferedTouch(w,event);
             w.cancelTouch();w.touching=true;
+            if(desktopMode()&&ExternalPointerTarget.isMouse(event))desktopMouse.down(w,w.display,event.getDeviceId());
             touchForwardedDown=true;
         }
         if(!w.touching)return true;
@@ -3153,7 +3157,7 @@ public final class StageActivity extends Activity {
             adaptFullscreenPrimary();
             return true;
         }
-        MotionEvent mapped=w.cropApplied?obtainUncroppedMotionEvent(w,event):null;
+        MotionEvent mapped=w.cropApplied?obtainUncroppedMotionEvent(w,event):normalizedMouseCopy(event);
         MotionEvent toForward=mapped!=null?mapped:event;
         try{
             if(w.supportsPlayerBrightness){
@@ -3165,7 +3169,7 @@ public final class StageActivity extends Activity {
             }
             forwardVerified(w,toForward);
             if(transferController!=null){
-                if(down&&event.getPointerCount()==1){
+                if(down&&event.getPointerCount()==1&&!(desktopMode()&&ExternalPointerTarget.isMouse(event))){
                     boolean local=!externalStageActive();
                     if(local&&scene!=null)scene.getLocationOnScreen(transferSceneLoc);
                     float sx=windowTouchSceneX(w,event),sy=windowTouchSceneY(w,event);
@@ -6817,9 +6821,22 @@ public final class StageActivity extends Activity {
         return dispatchStageGenericMotion(event,false);
     }
     private boolean dispatchStageGenericMotion(MotionEvent event,boolean external){
+        if(desktopMode()&&ExternalPointerTarget.isMouse(event)){
+            int action=event.getActionMasked();
+            if(DesktopMouse.buttonAction(action)&&desktopMouse.button(
+                    external?backdropHost:getWindow().getDecorView(),event))return true;
+            if(DesktopMouse.hoverAction(action)){
+                desktopMouse.beginHover();
+                try{return dispatchToStageViews(event,external);}
+                finally{desktopMouse.finishHover(event);}
+            }
+        }
+        return dispatchToStageViews(event,external);
+    }
+    private boolean dispatchToStageViews(MotionEvent event,boolean external){
         float checkX=external?event.getX():event.getRawX();
         float checkY=external?event.getY():event.getRawY();
-        if(!ending&&!switchingDefinition&&!paused&&!externalPicker
+        if(!desktopMode()&&!ending&&!switchingDefinition&&!paused&&!externalPicker
                 &&activeDialog==null&&(dockPopover==null||!dockPopover.isShowing())
                 &&!dockDragging&&(transferController==null||!transferController.isArmedOrActive())
                 &&!hitsControl(dock,checkX,checkY)){
@@ -6836,6 +6853,7 @@ public final class StageActivity extends Activity {
     }
     private boolean dispatchStageTouchPipeline(MotionEvent event){
         if(ending||switchingDefinition)return true;
+        if(event.getActionMasked()==MotionEvent.ACTION_DOWN)desktopMouse.exit();
         if(transferController!=null&&deepPressDragConfig.twoFingerDrag&&!externalStageActive()
                 &&transferController.dispatchFingers(event,dispatchAfterTransferFingersRef))return true;
         return dispatchAfterTransferFingers(event);
@@ -7833,6 +7851,7 @@ public final class StageActivity extends Activity {
         updatePresentation(scheduleLayout);
     }
     private void cancelPresentationTouches(){
+        desktopMouse.exit();
         if(oneStepController!=null)oneStepController.cancelVideoDrag();
         cancelCornerDrag();
         if(splitDivider!=null)splitDivider.cancel();
@@ -8198,6 +8217,7 @@ public final class StageActivity extends Activity {
         cancelHyperDrag();
         if(openCanvasFocus==w){keyboard.release(service,session);openCanvasFocus=null;}
         spatial.remove(w.windowId);
+        desktopMouse.forget(w);
         desktopController.remove(w.windowId);
         stageSurfaceFailures.remove(w.display);
         railActivity.invalidate();railActivity.forget(w.display);railActivityFailed=false;
@@ -9139,6 +9159,7 @@ public final class StageActivity extends Activity {
         }
     }
     @Override protected void onPause(){
+        desktopMouse.exit();
         if(externalPresenter!=null)externalPresenter.onPause();
         cancelCornerDrag();
         gestureApp=null;
@@ -9995,6 +10016,7 @@ public final class StageActivity extends Activity {
         if(externalDisplay!=null)externalDisplay.close();
         releaseAllDisplayMirrors();backgroundPickReturn=null;main.removeCallbacks(relaxRefreshRate);main.removeCallbacks(flushPendingImeCompat);main.removeCallbacks(transferEdgeScrollTick);unregisterDefaultImeObserver();unregisterScreenOffUnlockReceiver();if(rotationController!=null)rotationController.onDestroy();if(transferController!=null)transferController.destroy();if(oneStepController!=null)oneStepController.release();if(touchLayer!=null)touchLayer.close();if(imeLayer!=null)imeLayer.close();if(backGesture!=null)backGesture.close();if(active.get()==this){active.clear();WorkbenchUriDispatch.shared().cancel(queuedUriToken);queuedUriToken=null;}BridgeState.remove(bridgeListener);if(!ending)release();ending=true;uriCommandGeneration++;worker.shutdown();sampler.shutdown();icons.shutdownNow();background.close();dockRecents.close();uriRecents.close();dockVisibility.close();if(dockCatalog!=null)dockCatalog.close();if(packageEvents!=null)packageEvents.close();super.onDestroy();}
     @Override public void onConfigurationChanged(Configuration config){
+        desktopMouse.exit();
         if(oneStepController!=null)oneStepController.cancelVideoDrag();
         if(externalPresenter!=null)externalPresenter.cancelInput();
         cancelCornerDrag();
@@ -11723,6 +11745,7 @@ public final class StageActivity extends Activity {
         showWorkbenchDialog(dialog,false);
     }
     private void showWorkbenchDialog(android.app.Dialog dialog,boolean preferLocalPhone){
+        desktopMouse.exit();
         if(externalAppPicker()!=null)appPanel.dismiss();
         if(splitDivider!=null)splitDivider.cancel();
         portraitHint.hide();
@@ -11788,6 +11811,7 @@ public final class StageActivity extends Activity {
             deactivateAllDisplayMirrors();
         if(previous!=mode)returningFromTiles=previous==WorkspaceMode.PARALLEL&&mode==WorkspaceMode.STAGE;
         StageChromePolicy.GlobalControl previousControl=globalControl();
+        if(previous!=mode)desktopMouse.exit();
         boolean modeChanged=presentation.setWorkspaceMode(mode);
         if(modeChanged){
             layoutDirty=true;
@@ -13553,15 +13577,48 @@ public final class StageActivity extends Activity {
         }else if(parallelMode()?parallelTile(w)<0:!slots.primaryCard(w.id)&&!oneStepVideo.owns(w.id))return false;
         return true;
     }
+    private boolean desktopMouseReady(AppWindow w){
+        return !paused&&!stopped&&!externalPicker&&activeDialog==null
+                &&(dockPopover==null||!dockPopover.isShowing())&&!dockDragging
+                &&(transferController==null||!transferController.isArmedOrActive())
+                &&!w.returningToSystem&&!w.returnAfterOpen&&!w.frameTimedOut&&!w.wakeGate.pending()
+                &&w.isShown()&&w.getAlpha()>0f&&acceptsGenericMotion(w);
+    }
+    private boolean sendDesktopMouse(AppWindow w,int display,MotionEvent event){
+        if(w.display!=display||display<=0||!desktopMode()||service==null||ending||w.removed)return false;
+        // A newly opened panel can block new input while the old app still needs its EXIT.
+        if(event.getActionMasked()!=MotionEvent.ACTION_HOVER_EXIT&&!desktopMouseReady(w))return false;
+        if(DesktopMouse.buttonAction(event.getActionMasked())&&!w.touching)return false;
+        return sendLocalMotion(w,event);
+    }
     private boolean genericMotion(AppWindow w,MotionEvent e){
-        if(!acceptsGenericMotion(w))return false;
+        if(desktopMode()&&ExternalPointerTarget.isMouse(e)){
+            // A covered, loading or resizing PC window must not pass the wheel to the one behind it.
+            int action=e.getActionMasked();
+            if(DesktopMouse.buttonAction(action))return true;
+            if(DesktopMouse.hoverAction(action)){
+                desktopMouse.offer(w,w.display,e);
+                return true;
+            }
+            if(!desktopMouseReady(w))return true;
+        }else if(!acceptsGenericMotion(w))return false;
         if(w.slice!=null&&!w.slice.contains(e.getX(),e.getY()))return true;
         if(e.getActionMasked()==MotionEvent.ACTION_SCROLL&&externalPresenter!=null
                 &&externalPresenter.acquireTouchScroll(w,w.packageName,w.canvasDensity,e))return true;
         return sendLocalMotion(w,e);
     }
+    // Normalize only single mouse samples with known auxiliary source bits. Keep
+    // the service allowlist and the original event used by the host unchanged.
+    private MotionEvent normalizedMouseCopy(MotionEvent event){
+        int source=event.getSource();
+        if(source==InputPolicy.SOURCE_MOUSE||(source&InputPolicy.SOURCE_MOUSE)!=InputPolicy.SOURCE_MOUSE
+                ||!desktopMode()||!ExternalPointerTarget.isMouse(event))return null;
+        MotionEvent copy=MotionEvent.obtain(event);
+        copy.setSource(InputPolicy.SOURCE_MOUSE);
+        return copy;
+    }
     private boolean sendLocalMotion(AppWindow w,MotionEvent e){
-        MotionEvent mapped=w.cropApplied?obtainUncroppedMotionEvent(w,e):null;
+        MotionEvent mapped=w.cropApplied?obtainUncroppedMotionEvent(w,e):normalizedMouseCopy(e);
         try{service.liveTouch(w.display,mapped!=null?mapped:e,session);return true;}
         catch(Exception error){return false;}
         finally{if(mapped!=null)mapped.recycle();}
@@ -14776,6 +14833,7 @@ public final class StageActivity extends Activity {
                 return false;
             }
             @Override public void cancelStageTouches(){cancelPresentationTouches();}
+            @Override public void endMouseHover(){desktopMouse.exit();}
             @Override public void onBackApp(){backFromGesture();}
             @Override public void onCycleWindow(boolean reverse){cycleWindow(reverse);}
             @Override public void onToggleFullscreen(){

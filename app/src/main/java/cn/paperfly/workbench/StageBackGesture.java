@@ -19,7 +19,7 @@ final class StageBackGesture {
     private final Activity activity;
     private final FrameLayout scene;
     private final Runnable back,cancelTouches;
-    private final BooleanSupplier blocked, penActive;
+    private final BooleanSupplier blocked, penActive, desktop;
     private final StylusInputPolicy.BackGuard systemGuard = new StylusInputPolicy.BackGuard();
     private final Consumer<String> report;
     private final EdgeBackGesture gesture;
@@ -30,9 +30,9 @@ final class StageBackGesture {
     private long fallbackCommittedAt;
 
     StageBackGesture(Activity activity,FrameLayout scene,Runnable back,Runnable cancelTouches,
-                     BooleanSupplier blocked,BooleanSupplier penActive,Consumer<String> report) {
+                     BooleanSupplier blocked,BooleanSupplier penActive,BooleanSupplier desktop,Consumer<String> report) {
         this.activity=activity;this.scene=scene;this.back=back;this.cancelTouches=cancelTouches;
-        this.blocked=blocked;this.penActive=penActive;this.report=report;
+        this.blocked=blocked;this.penActive=penActive;this.desktop=desktop;this.report=report;
         float density=activity.getResources().getDisplayMetrics().density;
         gesture=new EdgeBackGesture(ViewConfiguration.get(activity).getScaledTouchSlop(),24*density,56*density);
         indicator=new Indicator(activity,density);indicator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -61,7 +61,8 @@ final class StageBackGesture {
         if(action==MotionEvent.ACTION_DOWN){
             consuming=false;fallbackCommittedAt=0;
             if(event.getPointerCount()>0
-                    &&StylusInputPolicy.shouldBypassEdgeGesture(event.getToolType(0),event.getSource(),false)){
+                    &&((event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)&&desktop.getAsBoolean())
+                    ||StylusInputPolicy.shouldBypassEdgeGesture(event.getToolType(0),event.getSource(),false))){
                 gesture.cancel();
                 return downstream.test(event);
             }
