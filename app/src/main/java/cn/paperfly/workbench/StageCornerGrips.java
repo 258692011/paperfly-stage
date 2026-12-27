@@ -26,6 +26,8 @@ final class StageCornerGrips extends View {
         void exclusionsChanged();
     }
 
+    // Keep both anchors for card width and label centering, even with one grip.
+    private static final boolean SHOW_RIGHT_GRIP = false;
     private final Host host;
     private final StageCornerGesture.Corner left = new StageCornerGesture.Corner(false);
     private final StageCornerGesture.Corner right = new StageCornerGesture.Corner(true);
@@ -105,7 +107,7 @@ final class StageCornerGrips extends View {
     void addExclusions(List<Rect> scene, List<Rect> touch, int ox, int oy) {
         if (getVisibility() != VISIBLE) return;
         addEdge(left, scene, touch, ox, oy);
-        addEdge(right, scene, touch, ox, oy);
+        if (SHOW_RIGHT_GRIP) addEdge(right, scene, touch, ox, oy);
     }
 
     private void addEdge(StageCornerGesture.Corner c, List<Rect> scene, List<Rect> touch, int ox, int oy) {
@@ -127,7 +129,7 @@ final class StageCornerGrips extends View {
                 || StylusInputPolicy.isStylusOrPalmPointer(e.getToolType(0), e.getSource())
                 || e.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) return false;
         float x = e.getX(), y = e.getY();
-        rightPressed = right.hit(x, y);
+        rightPressed = SHOW_RIGHT_GRIP && right.hit(x, y);
         if (!rightPressed && !left.hit(x, y)) return false;
         gesture = host.begin(rightPressed, (right.x - left.x) / left.density, (left.y - centerY) * 2 / left.density);
         if (gesture == null) return false;
@@ -213,7 +215,7 @@ final class StageCornerGrips extends View {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         drawCorner(canvas, left, claimed && !rightPressed);
-        drawCorner(canvas, right, claimed && rightPressed);
+        if (SHOW_RIGHT_GRIP) drawCorner(canvas, right, claimed && rightPressed);
         if (label == null) return;
         float d = left.density, x = (left.x + right.x) * .5f;
         paint.setStyle(Paint.Style.FILL);
@@ -231,11 +233,11 @@ final class StageCornerGrips extends View {
         canvas.scale(c.sign * c.density, c.density);
         paint.setStyle(Paint.Style.STROKE);
         // Two tones stay legible over both dark and light apps without reading their pixels.
-        paint.setStrokeWidth(active ? 7 : 6);
-        paint.setColor(0xb5ffffff);
+        paint.setStrokeWidth(active ? 7 : 4.5f);
+        paint.setColor(active ? 0xb5ffffff : 0x50ffffff);
         canvas.drawPath(arc, paint);
-        paint.setStrokeWidth(active ? 5.5f : 4.3f);
-        paint.setColor(active ? 0xff099c82 : 0xdd666c76);
+        paint.setStrokeWidth(active ? 5.5f : 3);
+        paint.setColor(active ? 0xff099c82 : 0x66666c76);
         canvas.drawPath(arc, paint);
         canvas.restoreToCount(save);
     }
