@@ -383,6 +383,42 @@ public final class HyperRibbonSessionTest {
         assertTrue(revealed.boundsOf("c").right <= W - revealed.outerMarginPx + 1f);
     }
 
+    @Test public void firstFlingStepUsesActualTimeSinceReleaseAtEachRefreshRate() {
+        HyperRibbonSession.Fling fling = new HyperRibbonSession.Fling();
+        for (int hz : new int[] {60, 90, 120, 144}) {
+            long interval = 1_000_000_000L / hz;
+            assertTrue(fling.start(-3000f, 1000));
+            float first = fling.step(1_000_000_000L + interval);
+            float second = fling.step(1_000_000_000L + 2 * interval);
+            assertEquals(3000f / hz, first, 0.001f);
+            assertEquals(first * Math.pow(0.06, 1d / hz), second, 0.001);
+        }
+    }
+
+    @Test public void earlyFramesKeepUnconsumedTimeAndNeverForceAMinimumJump() {
+        HyperRibbonSession.Fling fling = new HyperRibbonSession.Fling();
+        assertTrue(fling.start(220f, 1000));
+        assertEquals(0f, fling.step(999_000_000L), 0f);
+        assertEquals(0f, fling.step(1_000_000_000L), 0f);
+        assertEquals(0f, fling.step(1_001_000_000L), 0f);
+        assertTrue(fling.running());
+        assertEquals(-0.44f, fling.step(1_002_000_000L), 0.0001f);
+        assertEquals(0f, fling.step(1_002_000_000L), 0f);
+    }
+
+    @Test public void cancelledFlingDoesNotLeakVelocityOrTimeIntoNextGesture() {
+        HyperRibbonSession.Fling fling = new HyperRibbonSession.Fling();
+        assertFalse(fling.start(219f, 1000));
+        assertTrue(fling.start(1000f, 1100));
+        assertEquals(-32f, fling.step(1_200_000_000L), 0.0001f);
+        fling.stop();
+        assertEquals(0f, fling.step(1_250_000_000L), 0f);
+        assertTrue(fling.start(-1000f, 1300));
+        assertEquals(5f, fling.step(1_305_000_000L), 0.0001f);
+        assertFalse(fling.start(0f, 0L));
+        assertFalse(fling.running());
+    }
+
     @Test public void unlimitedWindowCountPreservesCustomWidthsAndSupportsSmoothPanning() {
         HyperRibbonSession session = new HyperRibbonSession();
         List<String> ids = new ArrayList<>();

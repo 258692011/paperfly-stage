@@ -1,7 +1,54 @@
 package cn.paperfly.workbench;
+import cn.paperfly.workbench.model.WorkspaceMode;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class WindowCanvasPolicyTest {
+    @Test public void localOneStepRotationWaitsForMatchingPixelsEvenInImmersiveMode(){
+        boolean flipped=WindowCanvasPolicy.axesFlipped(2340,1080,1080,2340);
+        boolean hold=WindowCanvasPolicy.holdOneStepRotation(WorkspaceMode.ONE_STEP,false,flipped);
+        assertTrue(WindowCanvasPolicy.awaitFrame(false,hold,true,true,true));
+        CanvasCommitQueue queue=new CanvasCommitQueue();
+        CanvasSize target=CanvasSize.nativeDisplay(806,2134,420);
+        queue.add(target,500);
+        assertNull(queue.ready(499));
+        assertTrue(queue.deferInteraction());
+        StageLayout.Bounds old=StageLayout.fitCanvas(new StageLayout.Bounds(0,0,806,2134),1756,970);
+        assertEquals(1756f/970,old.width()/old.height(),.0001f);
+        assertEquals(806,old.width(),.01f);
+        assertSame(target,queue.ready(500));
+    }
+    @Test public void lateRotationFrameGetsItsOwnTransitionWithoutShorteningAnExistingHold(){
+        SecureWindowPolicy.Tracker protection=new SecureWindowPolicy.Tracker();
+        WindowCanvasPolicy.RotationPreview late=new WindowCanvasPolicy.RotationPreview(protection);
+        WindowCanvasPolicy.RotationPreview noFrame=new WindowCanvasPolicy.RotationPreview(protection);
+        long deadline=late.onFirstFrame(240_000_000L,500_000_000L,280);
+        assertEquals(780_000_000L,deadline);
+        // Both original timeouts run at 600 ms. Only the window without a frame can clear.
+        assertTrue(deadline>600_000_000L);
+        assertFalse(late.waitingForFrame());
+        assertTrue(noFrame.waitingForFrame());
+        WindowCanvasPolicy.RotationPreview reverse=new WindowCanvasPolicy.RotationPreview(protection);
+        assertEquals(720_000_000L,reverse.onFirstFrame(720_000_000L,20_000_000L,280));
+    }
+    @Test public void pendingRotationCopyRejectsChangedPrimaryCancelledRequestAndProtectionChange(){
+        SecureWindowPolicy.Tracker protection=new SecureWindowPolicy.Tracker();
+        WindowCanvasPolicy.RotationPreview preview=new WindowCanvasPolicy.RotationPreview(protection);
+        assertTrue(preview.acceptsCopy(true,true,protection));
+        assertFalse(preview.acceptsCopy(false,true,protection));
+        assertFalse(preview.acceptsCopy(true,false,protection));
+        protection.observe(SecureWindowPolicy.KIND_APP_WINDOW,"app");
+        assertFalse(preview.acceptsCopy(true,true,protection));
+        protection.observe(SecureWindowPolicy.KIND_NONE,"app");
+        assertFalse(preview.acceptsCopy(true,true,protection));
+        assertTrue(new WindowCanvasPolicy.RotationPreview(protection).acceptsCopy(true,true,protection));
+    }
+    @Test public void onlyLocalOneStepWithStaleOrientationGatesTheFirstSwap(){
+        for(WorkspaceMode mode:WorkspaceMode.values()){
+            assertEquals(mode==WorkspaceMode.ONE_STEP,WindowCanvasPolicy.holdOneStepRotation(mode,false,true));
+            assertFalse(WindowCanvasPolicy.holdOneStepRotation(mode,true,true));
+            assertFalse(WindowCanvasPolicy.holdOneStepRotation(mode,false,false));
+        }
+    }
     @Test public void sceneRotationRequiresTwoValidOppositeAxes(){
         assertTrue(WindowCanvasPolicy.axesFlipped(1800,2448,2560,1688));
         assertTrue(WindowCanvasPolicy.axesFlipped(2560,1800,1800,2560));
