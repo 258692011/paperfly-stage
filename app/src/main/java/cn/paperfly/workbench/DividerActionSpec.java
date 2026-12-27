@@ -77,6 +77,11 @@ final class DividerActionSpec {
         return mode == WorkspaceMode.STAGE;
     }
 
+    String directedSwitchLabel(boolean directed) {
+        if (mode != WorkspaceMode.STAGE || enlarged) return null;
+        return directed ? "恢复整组切换" : "定向切换";
+    }
+
     String firstPositionLabel() {
         return horizontal ? "左侧" : "上方";
     }

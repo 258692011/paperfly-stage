@@ -7,6 +7,7 @@ import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -18,7 +19,7 @@ import android.widget.TextView;
  * - Top: symmetrical pair header with a labeled swap button.
  * - Middle: 2-column core cards (Sync Scroll with cyan highlight + Reset 50/50 or Split Layout).
  * - Bottom: compact 2-pill close bar on modes with top 3-dot handles, or symmetric 2-column
- *   pane action cards (Enlarge / Close) on Stage split where top handles stay absent.
+ *   pane action cards on Stage split where top handles stay absent.
  */
 final class DividerActionMenu {
     static final class Pane {
@@ -26,12 +27,21 @@ final class DividerActionMenu {
         final Drawable icon;
         final Runnable enlarge;
         final Runnable close;
+        final boolean directed;
+        final Runnable toggleDirected;
 
         Pane(String name, Drawable icon, Runnable enlarge, Runnable close) {
+            this(name, icon, enlarge, close, false, null);
+        }
+
+        Pane(String name, Drawable icon, Runnable enlarge, Runnable close,
+             boolean directed, Runnable toggleDirected) {
             this.name = name;
             this.icon = icon;
             this.enlarge = enlarge;
             this.close = close;
+            this.directed = directed;
+            this.toggleDirected = toggleDirected;
         }
     }
 
@@ -136,11 +146,11 @@ final class DividerActionMenu {
         } else {
             LinearLayout paneRow = new LinearLayout(c);
             paneRow.setBaselineAligned(false);
-            paneRow.addView(paneCard(dialog, first, spec.firstPositionLabel(), spec.enlarged),
+            paneRow.addView(paneCard(dialog, first, spec.firstPositionLabel(), spec),
                     new LinearLayout.LayoutParams(0, -2, 1f));
             LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, -2, 1f);
             rightLp.leftMargin = dp(c, 8);
-            paneRow.addView(paneCard(dialog, second, spec.secondPositionLabel(), spec.enlarged), rightLp);
+            paneRow.addView(paneCard(dialog, second, spec.secondPositionLabel(), spec), rightLp);
             dialog.body.addView(paneRow);
 
             String hint = DividerActionSpec.supportsDoubleTapSwap(spec.mode)
@@ -231,7 +241,7 @@ final class DividerActionMenu {
         return pill;
     }
 
-    private static LinearLayout paneCard(WorkbenchDialog dialog, Pane pane, String posLabel, boolean enlarged) {
+    private static LinearLayout paneCard(WorkbenchDialog dialog, Pane pane, String posLabel, DividerActionSpec spec) {
         Context c = dialog.getContext();
         LinearLayout card = WorkbenchUi.column(c);
         card.setBackground(WorkbenchUi.groupCard(c, 13));
@@ -244,9 +254,24 @@ final class DividerActionMenu {
         head.setPadding(dp(c, 2), 0, dp(c, 2), dp(c, 7));
         card.addView(head);
 
+        String action = spec.directedSwitchLabel(pane.directed);
+        if (action != null && pane.toggleDirected != null) {
+            Button toggle = WorkbenchUi.button(c, action, pane.directed);
+            toggle.setTextSize(13);
+            toggle.setSingleLine(false);
+            toggle.setPadding(dp(c, 3), dp(c, 6), dp(c, 3), dp(c, 6));
+            toggle.setSelected(pane.directed);
+            toggle.setContentDescription(posLabel + " " + pane.name + "，" + action);
+            toggle.setTooltipText(pane.directed ? action : "点侧栏单个应用时只切换此窗");
+            toggle.setOnClickListener(v -> dialog.runAfterDismiss(pane.toggleDirected));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(c, 6);
+            card.addView(toggle, lp);
+        }
+
         LinearLayout btnRow = new LinearLayout(c);
         btnRow.setBaselineAligned(false);
-        if (!enlarged && pane.enlarge != null) {
+        if (!spec.enlarged && pane.enlarge != null) {
             btnRow.addView(miniIconButton(dialog, WorkbenchIcon.Kind.FULLSCREEN, "临时放大 " + pane.name,
                     false, pane.enlarge), new LinearLayout.LayoutParams(0, dp(c, 34), 1f));
         }

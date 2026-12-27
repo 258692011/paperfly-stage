@@ -403,10 +403,16 @@ public final class StageChromePolicyTest {
         assertEquals("右侧", stageSplit.secondPositionLabel());
         assertEquals("交换左右", stageSplit.swapLabel());
         assertTrue(DividerActionSpec.supportsDoubleTapSwap(stageSplit.mode));
+        assertEquals("定向切换", stageSplit.directedSwitchLabel(false));
+        assertEquals("恢复整组切换", stageSplit.directedSwitchLabel(true));
+        DividerActionSpec enlargedSplit = DividerActionSpec.build(
+                WorkspaceMode.STAGE, false, true, false, PairSync.OFF, false, true, false, true);
+        assertNull(enlargedSplit.directedSwitchLabel(true));
 
         DividerActionSpec oneStep = DividerActionSpec.build(
                 WorkspaceMode.ONE_STEP, true, true, true, PairSync.OFF, false, true, false, false);
         assertFalse(DividerActionSpec.supportsDoubleTapSwap(oneStep.mode));
+        assertNull(oneStep.directedSwitchLabel(false));
         assertFalse(oneStep.compactRelationshipOnly);
         assertEquals("分屏布局", oneStep.secondaryCardTitle);
         assertEquals("交换左右", oneStep.swapLabel());
@@ -414,6 +420,7 @@ public final class StageChromePolicyTest {
         DividerActionSpec parallelDivider = DividerActionSpec.build(
                 WorkspaceMode.PARALLEL, false, true, true, PairSync.TAP, true, false, true, false);
         assertTrue(parallelDivider.compactRelationshipOnly);
+        assertNull(parallelDivider.directedSwitchLabel(false));
         assertTrue(parallelDivider.sync.tap);
         assertFalse(parallelDivider.sync.scroll);
         assertEquals("50/50 均分", parallelDivider.secondaryCardTitle);

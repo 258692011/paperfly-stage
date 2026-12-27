@@ -37,4 +37,18 @@ public final class StageMotionTest {
         while(m.step(1.0/120)&&frames++<150){assertTrue(m.value>=old);assertTrue(m.value<=1800);old=m.value;}
         assertTrue(frames>20);assertTrue(frames<100);assertEquals(1800,m.value,0);
     }
+
+    @Test public void exchangeRetainsTheMotionAlreadyUnderwayInEachSlot(){
+        StageMotion pane=new StageMotion(600),rail=new StageMotion(40);
+        pane.target(800);pane.step(.016);
+        double position=pane.value,speed=pane.velocity;
+        pane.swapWith(rail);
+        assertEquals(40,pane.value,0);
+        assertFalse(pane.moving());
+        assertEquals(800,rail.target,0);
+        assertEquals(position,rail.value,0);
+        assertEquals(speed,rail.velocity,0);
+        assertTrue(rail.step(.016));
+        assertTrue(rail.value>position);
+    }
 }

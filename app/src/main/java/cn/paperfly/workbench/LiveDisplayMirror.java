@@ -34,7 +34,9 @@ final class LiveDisplayMirror {
     private int cropHeight;
     private boolean active;
     private boolean screenshotFrame;
+    private boolean waitingForMirror;
     private Runnable handoff;
+    private Runnable afterHandoff;
     private Runnable handoffSubmitted;
     private ViewTreeObserver handoffObserver;
     private boolean hostSurfaceReady;
@@ -53,11 +55,11 @@ final class LiveDisplayMirror {
             @Override public void draw(Canvas canvas) {
                 // This bufferless child only punches a hole for the mirror below the host.
                 // Stop clearing that region before removing the layer behind it.
-                if (handoff == null && !screenshotFrame) super.draw(canvas);
+                if (handoff == null && !screenshotFrame && !waitingForMirror) super.draw(canvas);
             }
 
             @Override protected void dispatchDraw(Canvas canvas) {
-                if (handoff == null && !screenshotFrame) super.dispatchDraw(canvas);
+                if (handoff == null && !screenshotFrame && !waitingForMirror) super.dispatchDraw(canvas);
             }
         };
         // Keep the transparent region in the host draw instead of announcing a fully
@@ -111,6 +113,12 @@ final class LiveDisplayMirror {
         if (screenshotFrame == enabled) return;
         screenshotFrame = enabled;
         surfaceView.invalidate();
+    }
+
+    // On a direct swap the new window is already at its final size. Keep
+    // its TextureView visible through the first mirror transaction.
+    void keepTextureUntilAttached() {
+        waitingForMirror = true;
     }
 
     boolean isAttachedTo(int displayId, int width, int height) {
@@ -214,6 +222,18 @@ final class LiveDisplayMirror {
         }
     }
 
+    // Wait for the host to fill the SurfaceView hole at its old location
+    // before moving a live split pane directly to the rail.
+    void beforeMove(Runnable move) {
+        handOffToTexture();
+        if (handoff == null) move.run();
+        else afterHandoff = move;
+    }
+
+    boolean awaitingMove() {
+        return afterHandoff != null;
+    }
+
     void handOffToTexture() {
         if (handoff != null) return;
         if (!isActive() || !surfaceView.isShown() || !surfaceView.isHardwareAccelerated()) {
@@ -246,10 +266,15 @@ final class LiveDisplayMirror {
         handoffSubmitted = null;
         handoffObserver = null;
         handoff = null;
+        if (afterHandoff != null) {
+            host.post(afterHandoff);
+            afterHandoff = null;
+        }
     }
 
     void releaseControl() {
         cancelHandoff();
+        waitingForMirror = false;
         requestGeneration++;
         inFlightGeneration = -1;
         inFlightDisplayId = -1;
@@ -317,6 +342,14 @@ final class LiveDisplayMirror {
             attachedToHost = true;
             appliedCropWidth = cropWidth;
             appliedCropHeight = cropHeight;
+            if (newlyAttached && waitingForMirror) {
+                surfaceView.postOnAnimation(() -> {
+                    if (attachedToHost && waitingForMirror) {
+                        waitingForMirror = false;
+                        surfaceView.invalidate();
+                    }
+                });
+            }
             if (newlyAttached && onAttached != null) {
                 onAttached.run();
             }
