@@ -37,9 +37,9 @@ final class TabletValidation {
     private void waitReady(Step next){until(()->{if(!(Boolean)field(activity,"started")||(Boolean)field(activity,"resizing"))return false;for(Object w:windows())if(!(Boolean)field(w,"ready")||(Integer)field(w,"frames")==0)return false;return true;},next);}
     private void start()throws Exception{
         baseline=draft().snapshot();write("baseline.json",new WorkspaceCodec().encode(new WorkspaceLibrary(baseline,Collections.emptyList())));phase("running");before=identities(false);
-        int count=windows().size();call("updateOptions",baseline.options.pin(PROBE,true).autoHide(true));require(windows().size()==count,"Pinning does not launch an application");
-        later(3300,()->{require(!(Boolean)field(activity,"dockShown"),"Dock auto-hides");same("Dock auto-hide preserves canvases and surfaces",false);
-            ((DockAutoHide)field(activity,"dockVisibility")).reveal();later(300,()->{require((Boolean)field(activity,"dockShown"),"Dock can be revealed");same("Dock reveal preserves canvases and surfaces",false);addProbe(0);});});
+        int count=windows().size();call("updateOptions",baseline.options.pin(PROBE,true).dockDisplayMode(WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE));require(windows().size()==count,"Pinning does not launch an application");
+        later(400,()->{require(!(Boolean)field(activity,"dockShown"),"Follow-capsule hides Dock");same("Dock follow-capsule preserves canvases and surfaces",false);
+            call("setFloatingControlsVisible",true);later(300,()->{require((Boolean)field(activity,"dockShown"),"Dock can be revealed");same("Dock reveal preserves canvases and surfaces",false);addProbe(0);});});
     }
     private void addProbe(int count)throws Exception{if(count==3){require(probes().size()==3,"Three independent probe windows opened");before=identities(false);Object probe=probes().get(0);call("select",probe);gestures(probe);return;}call("addTarget",count==0?new AppTarget(PROBE):new AppTarget(UUID.randomUUID().toString(),PROBE));waitReady(()->addProbe(count+1));}
     private void gestures(Object probe)throws Exception{

@@ -402,7 +402,9 @@ public class StageLayoutTest {
         for(int width:new int[]{599,600}){
             StageLayout layout=new StageLayout(width,900,1f,false,5,hidden);
             assertFalse(layout.phonePortraitSideRail());
-            assertEquals(width>=600,layout.reservesDockCanvas(true,true));
+            // FOLLOW_CAPSULE (dockAutoHide=true) is a pure floating overlay and never reserves canvas space.
+            assertFalse(layout.reservesDockCanvas(true,true));
+            assertTrue(layout.reservesDockCanvas(true,false));
             assertEquals(8f,layout.target(0,0).top,0);
         }
     }
@@ -824,7 +826,7 @@ public class StageLayoutTest {
         assertFalse(tabletLandscape.phoneLandscape());
         assertEquals(StageLayout.DOCK_INSET_DP,tabletLandscape.dockInsetDp(),.001f);
         assertTrue(tabletLandscape.reservesDockCanvas(true,false));
-        assertTrue(tabletLandscape.reservesDockCanvas(true,true));
+        assertFalse(tabletLandscape.reservesDockCanvas(true,true));
         assertFalse(tabletLandscape.reservesDockCanvas(false,false));
     }
 
@@ -890,7 +892,8 @@ public class StageLayoutTest {
         assertFalse(hiddenPhonePortrait.reservesDockCanvas(true,true));
         assertTrue(hiddenPhonePortrait.reservesDockCanvas(true,false));
         StageLayout hiddenTablet=new StageLayout(3392,2400,2.625f,false,5,base.withRailHidden(true));
-        assertTrue(hiddenTablet.reservesDockCanvas(true,true));
+        assertFalse(hiddenTablet.reservesDockCanvas(true,true));
+        assertTrue(hiddenTablet.reservesDockCanvas(true,false));
         assertFalse(hiddenTablet.reservesDockCanvas(false,false));
     }
 

@@ -253,7 +253,7 @@ final class StageMenuCustomization {
             case NEW_WINDOW: return "为当前单应用独立新建一个同应用窗口";
             case APP_COMBINATIONS: return "一键切换或管理已保存的应用组合";
             case APPEARANCE: return "壁纸、配色与输入法兼容";
-            case DOCK_SETTINGS: return "配置 Dock 显示、自动隐藏与固定应用";
+            case DOCK_SETTINGS: return "配置 Dock 常驻、跟随胶囊与固定应用";
             case SHORTCUTS: return "查看多指手势与键盘操作方式";
             case BACK_APP: return "向当前聚焦应用发送一次系统返回";
             case WORKSPACE_MODE: return "一键切换至多任务平铺模式";

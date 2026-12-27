@@ -40,7 +40,7 @@ public final class StageSettingsSpecTest {
         StageSettingsSpec.Item dockItem = find(sections, StageMenuPresentation.Command.DOCK_SETTINGS);
         StageSettingsSpec.Item hubItem = find(sections, StageMenuPresentation.Command.FLOATING_HUB_SETTINGS);
         assertEquals("屏幕底部", dockItem.whereTag);
-        assertEquals("自动隐藏", dockItem.statusPill);
+        assertEquals("跟随胶囊", dockItem.statusPill);
         assertTrue(dockItem.statusActive);
         assertEquals("侧栏 / 左侧边缘", hubItem.whereTag);
         assertEquals("2 键 · 半透明胶囊", hubItem.statusPill);
@@ -83,9 +83,9 @@ public final class StageSettingsSpecTest {
                 new WorkspaceOptions(Collections.emptyList(), Collections.emptyList(), Collections.emptySet(), false, false), false));
         assertEquals("常驻显示", StageSettingsSpec.dockSummary(
                 new WorkspaceOptions(Collections.emptyList(), Collections.emptyList(), Collections.emptySet(), true, false), false));
-        assertEquals("浮钮呼出", StageSettingsSpec.dockSummary(
-                new WorkspaceOptions(Collections.emptyList(), Collections.emptyList(), Collections.emptySet(), false, false), true));
-        assertEquals("浮钮呼出 · 1 固定", StageSettingsSpec.dockSummary(
+        assertEquals("跟随胶囊", StageSettingsSpec.dockSummary(
+                new WorkspaceOptions(Collections.emptyList(), Collections.emptyList(), Collections.emptySet(), true, true), true));
+        assertEquals("常驻显示", StageSettingsSpec.dockSummary(
                 WorkspaceOptions.DEFAULT.pin("com.a/.Main", true), true));
         assertEquals("3 键 · 贴边细条", StageSettingsSpec.floatingHubSummary(FloatingHubConfig.DEFAULT));
         assertEquals("侧栏 / 左侧边缘", StageSettingsSpec.floatingHubWhereTag(FloatingHubConfig.DEFAULT));
