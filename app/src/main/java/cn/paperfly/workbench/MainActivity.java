@@ -250,6 +250,12 @@ public final class MainActivity extends Activity {
     }
     private void startStage(){
         if(!active||isFinishing()||isDestroyed()){launching=false;return;}
+        // The helper may have exited while the selected draft was loading.
+        if(!ActivationHost.ready()){
+            authorized=false;
+            recentFailed("工作台服务已断开，请重新激活。");
+            return;
+        }
         route.stayHome();routingStage=true;renderEntry();
         if(activeDialog!=null&&activeDialog.isShowing())activeDialog.dismiss();
         startActivity(stageIntent());

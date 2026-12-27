@@ -9264,6 +9264,13 @@ public final class StageActivity extends Activity {
             syncRailActivity();
         }
     }
+    // An out-of-band wake bypasses the usual batch that restores drag catchers.
+    private void finishRailWake(AppWindow w){
+        boolean wasPaused=w.activityPaused;
+        w.activityPaused=false;
+        w.pauseEscapeGuard.onResumedOrReset();
+        if(wasPaused)syncTransferCatchers();
+    }
     private void handleExternalWindowActivated(int display,String windowId,boolean resumed,long frameAfterNanos){
         if(ending||isDestroyed()||switchingDefinition||paused||stopped||display<=0||windowId==null)return;
         AppWindow target=null;
@@ -9280,8 +9287,7 @@ public final class StageActivity extends Activity {
             railActivity.resumed(target.display);
             target.awaitRailFrame(threshold);
             target.beginWakeTransition(threshold,target.frames,target.railPreview==null);
-            target.activityPaused=false;
-            target.pauseEscapeGuard.onResumedOrReset();
+            finishRailWake(target);
             railActivityFailed=false;
             applyFrame();
         }
@@ -10422,7 +10428,7 @@ public final class StageActivity extends Activity {
             boolean resumed=resized.getBoolean("resumed");
             if(resumed){
                 w.pauseFrameGate.resizeResumed(update.frames,w.frames);
-                railActivity.resumed(w.display);w.activityPaused=false;w.pauseEscapeGuard.onResumedOrReset();
+                railActivity.resumed(w.display);finishRailWake(w);
                 w.resumeRailFrameForResize(resized.getLong("frameAfterNanos",System.nanoTime()));
                 railActivityFailed=false;applyFrame();main.post(this::syncRailActivity);
             }
@@ -11126,7 +11132,7 @@ public final class StageActivity extends Activity {
             railActivity.resumed(target.display);
             // The old visual state tells awaitRailFrame whether an icon veil is in use.
             target.awaitRailFrame(frameAfter);
-            target.activityPaused=false;target.pauseEscapeGuard.onResumedOrReset();
+            finishRailWake(target);
             railActivityFailed=false;
             applyFrame();
         }
@@ -13585,7 +13591,7 @@ public final class StageActivity extends Activity {
         defaultWorkspaceMode=WorkspaceModeSpec.resolveAvailableOrNull(preferences.defaultWorkspaceMode);
         deepPressDragConfig=preferences.deepPressDrag;
         hyperLandscapeVertical=preferences.hyperLandscapeVertical;
-        oneStepController.restoreSideSlots(preferences.oneStepSideSlots);
+        oneStepController.restorePreferences(preferences.oneStepSideSlots,preferences.oneStepTheme);
         if(transferController!=null)transferController.setDeepPressConfig(deepPressDragConfig);
         WorkspaceMode initialRequested=restoredSessionWorkspaceMode!=null
                 ?restoredSessionWorkspaceMode
@@ -13643,7 +13649,7 @@ public final class StageActivity extends Activity {
                 touchGesturesEnabled,
                 screenOnMode,
                 powerOverlayEnabled,parallelDockPosition,presentation.parallelMenusPinned(),menuSlots,notificationTargets,floatingHubConfig,appPickerPreferences,defaultWorkspaceMode,deepPressDragConfig,hyperLandscapeVertical,
-                oneStepController.preferredSideSlots());
+                oneStepController.preferredSideSlots(),oneStepController.preferredTheme());
         if(snapshot.equals(lastQueuedMenuPreferences))return;
         lastQueuedMenuPreferences=snapshot;
         persistence.setMenuPreferences(snapshot,library->{},this::saveMenuPreferencesFailed);
@@ -13865,6 +13871,7 @@ public final class StageActivity extends Activity {
             @Override public void onSwitchMode(View anchor){showModePicker(anchor);}
             @Override public void onOpenMenu(View anchor){windowMenu();}
             @Override public void onBackHome(){leave();}
+            @Override public void onThemeChanged(){saveMenuPreferences();}
             @Override public void onSideSlotCountChanged(){
                 saveMenuPreferences();
                 layoutDirty=true;

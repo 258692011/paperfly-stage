@@ -10,16 +10,24 @@ import java.util.function.Consumer;
 
 /** System-composited home wallpaper, without wallpaper file access or a shell theme API. */
 final class WallpaperBackdrop implements AutoCloseable {
+    static final int LIGHT_SCRIM=0x75202b3b, HEAVY_SCRIM=0xc0202b3b, LEGACY_SCRIM=0xb0202b3b;
     private Window window;
     private WindowManager manager;
     private Consumer<Boolean> listener;
     static int blurBehindRadius(float density,boolean picker){
         return picker?Math.min(150,Math.round(60*density)):0;
     }
-    void apply(Window target,WindowManager wm,View scene){
-        apply(target,wm,scene,false);
+    static boolean darkStatusIcons(int scrim,boolean lightWallpaper){
+        // A heavy scrim darkens even a white system wallpaper.
+        return scrim==LIGHT_SCRIM&&lightWallpaper;
+    }
+    void applyWorkspace(Window target,WindowManager wm,View scene,boolean lightWallpaper){
+        apply(target,wm,scene,false,lightWallpaper);
     }
     void apply(Window target,WindowManager wm,View scene,boolean picker){
+        apply(target,wm,scene,picker,false);
+    }
+    private void apply(Window target,WindowManager wm,View scene,boolean picker,boolean lightWallpaper){
         close();window=target;manager=wm;
         target.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         target.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
@@ -28,16 +36,29 @@ final class WallpaperBackdrop implements AutoCloseable {
             int radius=blurBehindRadius(scene.getResources().getDisplayMetrics().density,picker);
             if(radius>0)target.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
             WindowManager.LayoutParams attrs=target.getAttributes();attrs.setBlurBehindRadius(radius);target.setAttributes(attrs);
-            listener=enabled->scene.setBackgroundColor(picker?(enabled?0xc4101928:0xed101928):(enabled?0x75202b3b:0xc0202b3b));
+            listener=new Consumer<Boolean>(){
+                @Override public void accept(Boolean enabled){
+                    if(listener!=this)return; // A callback may already be queued when the background changes.
+                    if(picker)scene.setBackgroundColor(enabled?0xc4101928:0xed101928);
+                    else applyScrim(target,scene,enabled?LIGHT_SCRIM:HEAVY_SCRIM,lightWallpaper);
+                }
+            };
             manager.addCrossWindowBlurEnabledListener(listener);
-        }else scene.setBackgroundColor(picker?0xed101928:0xb0202b3b);
+        }else if(picker)scene.setBackgroundColor(0xed101928);
+        else applyScrim(target,scene,LEGACY_SCRIM,lightWallpaper);
+    }
+    private static void applyScrim(Window target,View scene,int scrim,boolean lightWallpaper){
+        scene.setBackgroundColor(scrim);
+        WindowCompat.setLightStatusBar(target,darkStatusIcons(scrim,lightWallpaper));
     }
     @Override public void close(){
-        if(Build.VERSION.SDK_INT>=31&&manager!=null&&listener!=null)manager.removeCrossWindowBlurEnabledListener(listener);
+        Consumer<Boolean> previous=listener;
+        listener=null;
+        if(Build.VERSION.SDK_INT>=31&&manager!=null&&previous!=null)manager.removeCrossWindowBlurEnabledListener(previous);
         if(window!=null){
             window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER|WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
             if(Build.VERSION.SDK_INT>=31){WindowManager.LayoutParams attrs=window.getAttributes();attrs.setBlurBehindRadius(0);window.setAttributes(attrs);}
         }
-        window=null;manager=null;listener=null;
+        window=null;manager=null;
     }
 }
