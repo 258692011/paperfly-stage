@@ -18,7 +18,10 @@ UPSTREAM = 'businiaoyo/paperfly-stage'
 MIRROR = 'judydragon/paperfly-stage'
 WEB = f'https://gitee.com/{MIRROR}'
 API = f'https://gitee.com/api/v5/repos/{MIRROR}/releases'
-CURL = ['curl', '-q', '-sS', '--proto', '=https', '--connect-timeout', '15', '--max-time', '150']
+CURL_BASE = ['curl', '-q', '-sS', '--proto', '=https', '--connect-timeout', '15']
+CURL = CURL_BASE + ['--max-time', '150']
+UPLOAD_CURL = CURL_BASE + ['--max-time', '600']
+DOWNLOAD_CURL = CURL_BASE + ['--max-time', '300']
 
 
 def version(tag):
@@ -68,7 +71,7 @@ def github_release(expected):
 
 def gitee(path, method='GET', fields=None, apk=None):
     # Pass credentials through stdin only. Never follow redirects on writes.
-    args = CURL + ['-X', method, '-w', '\n%{http_code}']
+    args = (UPLOAD_CURL if apk else CURL) + ['-X', method, '-w', '\n%{http_code}']
     payload = None
     if method == 'GET':
         args += ['--retry', '3']
@@ -155,7 +158,7 @@ def snapshot(repo, tag, publish):
 
 def verify_public(tag, asset, dest):
     url = f"{WEB}/releases/download/{tag}/{asset['name']}"
-    subprocess.run(CURL + ['-fL', '--retry', '3', '--retry-all-errors', '-o', str(dest), url], check=True)
+    subprocess.run(DOWNLOAD_CURL + ['-fL', '--retry', '3', '--retry-all-errors', '-o', str(dest), url], check=True)
     verify(dest, asset)
     print('Verified', url, asset['digest'])
 

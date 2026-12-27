@@ -21,7 +21,7 @@ jobs:
         !github.event.release.draft && startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-latest
     environment: gitee-release
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - name: Load publishing tools from main
         run: git clone --quiet --no-tags --single-branch --branch main https://github.com/businiaoyo/paperfly-stage.git tools
