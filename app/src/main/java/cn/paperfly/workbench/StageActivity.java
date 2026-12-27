@@ -6050,7 +6050,7 @@ public final class StageActivity extends Activity {
     private void clearRailSplitPreview(){
         railSplitDrop=null;
         if(railSplitPreview!=null){
-            railSplitPreview.show(null);
+            railSplitPreview.clear();
             scene.removeView(railSplitPreview);
             railSplitPreview=null;
         }
@@ -6071,7 +6071,8 @@ public final class StageActivity extends Activity {
         WorkspaceCard source=slots.card(touchedSide.id);
         railSplitDrop=source==null?null:planSplitDrop(source);
         if(railSplitDrop!=null){
-            railSplitPreview=new RailSplitPreview(this,railSplitDrop,splitDivider,stageDensity());
+            int cornerDp=StagePresentation.cardCornerRadiusDp(workspaceMode(),presentation.workspaceFullscreen(),true,false,presentation.stageEnlarged());
+            railSplitPreview=new RailSplitPreview(this,railSplitDrop,splitDivider,stageDensity(),cornerDp);
             // Above the main card (40 dp), below the moving rail card (44 dp).
             railSplitPreview.setTranslationZ(dp(42));
             scene.addView(railSplitPreview,new FrameLayout.LayoutParams(-1,-1));
