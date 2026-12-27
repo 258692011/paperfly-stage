@@ -653,6 +653,11 @@ final class DesktopModeController implements StageModeController {
             return true;
         }
 
+        @Override public boolean onHoverEvent(MotionEvent event) {
+            // The frame spans the scene, but only caption and resize handles own the pointer.
+            return hit(event.getX(), event.getY()) != Hit.NONE;
+        }
+
         @Override public boolean onGenericMotionEvent(MotionEvent event) {
             return hit(event.getX(), event.getY()) != Hit.NONE;
         }

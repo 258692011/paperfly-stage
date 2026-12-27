@@ -59,6 +59,7 @@ final class StageExternalPresenter {
         int activeTargetDisplayId();
         boolean forwardKeyEventToDisplay(int displayId, KeyEvent event);
         void cancelStageTouches();
+        void endMouseHover();
         void onBackApp();
         void onCycleWindow(boolean reverse);
         void onToggleFullscreen();
@@ -1222,7 +1223,14 @@ final class StageExternalPresenter {
                     presentation.dispatchSyntheticScroll(x, y, -horizontal, vertical);
                 }
             }
+            @Override public void onDesktopMouse(MotionEvent event, float x, float y) {
+                if (isActive() && !privacyCurtainEnabled && reconnect == null && host.isForeground()) {
+                    presentation.dispatchCompanionMouse(event, x, y);
+                }
+            }
+            @Override public void onFingerDown() { host.endMouseHover(); }
             @Override public void onCancelSyntheticInput() {
+                host.endMouseHover();
                 if (presentation != null) presentation.cancelSyntheticInput();
             }
             @Override public void onTouchpadVisibilityChanged() {
