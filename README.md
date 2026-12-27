@@ -44,9 +44,9 @@
 
 <br />
 
-## 从 1.x 升级到 2.0.3
+## 从 1.x / 2.0.3 升级到 2.1.0
 
-**请保留 1.x，直接覆盖安装。** 从 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) 下载新版 APK，打开后选「更新」，按提示重新激活。原有的应用组合和设置会自动迁移。后续只维护 2.x。
+**请保留原有应用，直接覆盖安装。** 从 [码云发行版](https://gitee.com/judydragon/paperfly-stage/releases/latest) 或 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) 下载新版 APK，打开后选「更新」，按提示重新激活。原有的应用组合和设置会自动迁移。后续只维护 2.x。
 
 > [!WARNING]
 > 2.0 初期可能不够稳定，部分设备上可能出现闪退、显示或输入异常、激活失败等问题。请先保存手头的工作。若每天依赖工作台办公或上课，建议暂缓升级。1.x 无法读取升级后的配置。早期独立测试包（包名以 `.v2` 结尾）的数据不会自动合并。
@@ -69,7 +69,7 @@
 
 **外接显示器**　设备支持时，连接显示器后选择「扩展大屏」，就可以用手机或平板当触控板和键盘。可选分辨率和刷新率取决于设备、线材和显示器。
 
-**开发分支预览**　PC 桌面设置与比例记忆、单应用横向窗口和长按保护、横向胶囊、应用栏精简以及无限屏三列重排，详见[操作指南的开发版说明](docs/workspace-guide.md#开发版新增操作)。这些变更尚未发布到 2.0.3。
+**2.1.0 新增能力**　PC 桌面设置与窗口比例/大小/形态记忆、单应用横向窗口和长按保护、横向胶囊、应用栏精简、无限屏三列重排、分屏定向切换与顶部三点单窗管理、码云/GitHub 双源与每日更新提醒以及应用内文字反馈，详见[操作指南的 2.1.0 新增操作](docs/workspace-guide.md#210-新增操作)。
 
 [查看 2.0 操作指南](docs/workspace-guide.md) · 下方截图沿用 1.x 的布局示例，2.0 的部分控件位置有所调整。
 
@@ -205,7 +205,7 @@ Dock 可按需隐藏或自动收起，所有常用开关（「侧栏保持活跃
 
 ## 3 步快速上手
 
-1. 在 [码云发行版](https://gitee.com/judydragon/paperfly-stage/releases/latest) 的附件或 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) 的 Assets 中，选择 `OpenWorkbench-*-public-debug.apk`。2.0.3 的文件名是 `OpenWorkbench-2.0.3-public-debug.apk`。
+1. 在 [码云发行版](https://gitee.com/judydragon/paperfly-stage/releases/latest) 的附件或 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) 的 Assets 中，选择 `OpenWorkbench-*-public-debug.apk`。2.1.0 的文件名是 `OpenWorkbench-2.1.0-public-debug.apk`。
 2. **Android 11 及以上**可在激活页点「开始首次配对」，进入「开发者选项 → 无线调试 → 使用配对码配对设备」，在配对通知中输入 6 位配对码。**Android 10** 请使用 USB 或 Shizuku。
 3. 连接成功后，添加应用或打开已保存的组合。更新应用、重启设备后，按提示重新激活。
 

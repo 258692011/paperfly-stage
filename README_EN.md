@@ -44,9 +44,9 @@ Pin a lecture above your notes, drag a passage from the browser into a document,
 
 <br />
 
-## Upgrading to 2.0.3
+## Upgrading to 2.1.0
 
-**Keep 1.x installed.** Download the APK from [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest), choose **Update** and reactivate when prompted. Your saved app sets and settings migrate on first launch. Future updates will follow the 2.x series.
+**Keep 1.x or 2.0.3 installed.** Download the APK from [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) or [Gitee Releases](https://gitee.com/judydragon/paperfly-stage/releases/latest), choose **Update** and reactivate when prompted. Your saved app sets and settings migrate on first launch. Future updates will follow the 2.x series.
 
 > [!WARNING]
 > This major update may crash or have display, input or activation issues on some devices. Save your work first. If you rely on the app for work or school, consider waiting. Version 1.x cannot read the upgraded settings. Data from the earlier standalone preview (package ending in `.v2`) stays separate.
