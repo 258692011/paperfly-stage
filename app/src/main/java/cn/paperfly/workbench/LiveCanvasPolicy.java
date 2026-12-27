@@ -4,6 +4,12 @@ package cn.paperfly.workbench;
 final class LiveCanvasPolicy {
     private LiveCanvasPolicy() {}
 
+    // SurfaceFlinger can still own the previous producer after setSurface(null) returns.
+    // Allow up to three 60 Hz frames, counting the time spent preparing the other display.
+    static long remainingSurfaceHandoffMs(long elapsedMs) {
+        return Math.max(0L, 50L - Math.max(0L, elapsedMs));
+    }
+
     static boolean stableCanvasAllowed(String manufacturer,int sdk) {
         return stableCanvasAllowed(manufacturer,null,sdk);
     }

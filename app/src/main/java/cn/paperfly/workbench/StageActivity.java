@@ -10526,8 +10526,9 @@ public final class StageActivity extends Activity {
                 &&WindowCanvasPolicy.axesFlipped(lastSceneWidth,lastSceneHeight,sceneW,sceneH);
         boolean stageRotation=axesChanged&&!externalStageActive()&&workspaceMode()==WorkspaceMode.STAGE;
         // Only Stage pins a fixed preview rectangle. One Step follows the moving pane.
-        boolean holdRotation=stageRotation||WindowCanvasPolicy.holdOneStepRotation(workspaceMode(),externalStageActive(),axesChanged);
-        if(holdRotation)holdPrimaryAspect();
+        boolean holdAspect=stageRotation||WindowCanvasPolicy.holdOneStepLayout(workspaceMode(),externalStageActive(),
+                axesChanged,parallelLayoutChanged,oneStepVideo.active());
+        if(holdAspect)holdPrimaryAspect();
         if(sceneChanged)layoutDirty=true;
         if(layoutDirty&&openCanvasMode()){
             if(openCanvasDragBase!=null)openCanvasOverlay.cancelInteractions();
@@ -10543,7 +10544,7 @@ public final class StageActivity extends Activity {
         }
         if(size.width!=logicalWidth||size.height!=logicalHeight||size.density!=density||layoutDirty){
             layoutDirty=false;presentation.clearPrimaryCanvasRequest();resizeCanvas(size,animate,workspaceFullscreen,false,
-                    null,externalMetrics||holdRotation||sceneChanged&&!workspaceFullscreen&&!floatingControlsMode()&&!applyingFullscreenLayout,
+                    null,externalMetrics||holdAspect||sceneChanged&&!workspaceFullscreen&&!floatingControlsMode()&&!applyingFullscreenLayout,
                     sceneChanged,stageRotation);
         }
         arrange(animate);
@@ -10823,7 +10824,7 @@ public final class StageActivity extends Activity {
                 saveState();focusCurrent();finishSplitPreview();scheduleLoads();syncRailActivity();
             });
         };
-        if(sceneResize&&(sceneChanged||primaryOnly)&&oneStepMode()&&!externalStageActive()
+        if(sceneResize&&(sceneChanged||primaryOnly||parallelTransition)&&oneStepMode()&&!externalStageActive()
                 &&!paused&&!stopped&&!oneStepVideo.active()&&updates.size()==1)
             previewOneStepRotation(updates.get(0));
         boolean canvasResize=openCanvasMode();

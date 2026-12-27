@@ -17,6 +17,13 @@ final class WindowCanvasPolicy {
         return mode==WorkspaceMode.ONE_STEP&&!external&&orientationChanged;
     }
 
+    // The device can stay portrait while switching from a wide Stage pane to a tall
+    // One Step pane. Set the buffer size before resizing the display in both cases.
+    static boolean holdOneStepLayout(WorkspaceMode mode,boolean external,boolean axesChanged,
+                                     boolean modeChanged,boolean videoPinned){
+        return holdOneStepRotation(mode,external,axesChanged||modeChanged&&!videoPinned);
+    }
+
     /** One local rotation. The no-frame timeout owns the preview only until the first commit. */
     static final class RotationPreview {
         private final long ticket;

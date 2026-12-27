@@ -49,6 +49,15 @@ public class WindowCanvasPolicyTest {
             assertFalse(WindowCanvasPolicy.holdOneStepRotation(mode,false,false));
         }
     }
+    @Test public void enteringLocalOneStepCanChangePaneOrientationWithoutRotatingTheDevice(){
+        for(WorkspaceMode mode:WorkspaceMode.values()){
+            assertEquals(mode==WorkspaceMode.ONE_STEP,WindowCanvasPolicy.holdOneStepLayout(mode,false,false,true,false));
+            assertFalse(WindowCanvasPolicy.holdOneStepLayout(mode,true,false,true,false));
+            assertFalse(WindowCanvasPolicy.holdOneStepLayout(mode,false,false,false,false));
+            assertFalse(WindowCanvasPolicy.holdOneStepLayout(mode,false,false,true,true));
+        }
+        assertTrue(WindowCanvasPolicy.holdOneStepLayout(WorkspaceMode.ONE_STEP,false,true,false,true));
+    }
     @Test public void sceneRotationRequiresTwoValidOppositeAxes(){
         assertTrue(WindowCanvasPolicy.axesFlipped(1800,2448,2560,1688));
         assertTrue(WindowCanvasPolicy.axesFlipped(2560,1800,1800,2560));

@@ -3295,13 +3295,15 @@ final class LiveWindowEngine {
                                 w.surfaceAttached=false;
                             }
                         }
+                        long detachedAt=android.os.SystemClock.uptimeMillis();
                         VirtualDisplay newDisplay=null;
+                        boolean attaching=false;
                         boolean committed=false;
                         try{
                             DisplayManager dm=context.getSystemService(DisplayManager.class);
                             LiveDisplay.Created createdDisplay=LiveDisplay.createResult(
                                     dm,component.getPackageName(),width,height,density,
-                                    wasAttached?w.surface:null,virtualDisplayFlagsForDevice(),targetIgnore,playerSession,
+                                    null,virtualDisplayFlagsForDevice(),targetIgnore,playerSession,
                                     oldDisplay.getDisplay().getRefreshRate());
                             newDisplay=createdDisplay==null?null:createdDisplay.display;
                             boolean ignoreSizeApplied=createdDisplay!=null&&createdDisplay.ignoreSizeRestrictionsApplied;
@@ -3311,6 +3313,13 @@ final class LiveWindowEngine {
                             boolean newTrusted=LiveDisplay.isTrusted(newDisplay);
                             LiveImePolicy newIme = LiveImePolicy.configure(newTrusted, imeOnPhone,
                                     policy -> setDisplayImePolicy(wm, newId, policy.value));
+                            // Only a display replacement reuses the queue across two producers.
+                            // Attach before moving the task so a rejected surface can roll back.
+                            if(wasAttached){
+                                awaitSurfaceHandoff(detachedAt);
+                                attaching=true;
+                                newDisplay.setSurface(w.surface);
+                            }
                             LiveTaskTransaction transactions=new LiveTaskTransaction();
                             boolean transitionReveal=LiveCanvasPolicy.needsTaskRevealTransition(
                                     Build.MANUFACTURER,Build.DEVICE,Build.VERSION.SDK_INT);
@@ -3359,8 +3368,9 @@ final class LiveWindowEngine {
                             if(!committed){
                                 if(newDisplay!=null){
                                     secureWindowWatcher.untrackDisplay(newDisplay.getDisplay().getDisplayId());
-                                    try{newDisplay.setSurface(null);}catch(Exception ignored){}
+                                    if(attaching)try{newDisplay.setSurface(null);}catch(Exception ignored){}
                                     try{newDisplay.release();}catch(Exception ignored){}
+                                    if(attaching)awaitSurfaceHandoff(android.os.SystemClock.uptimeMillis());
                                 }
                                 synchronized(LiveWindowEngine.this){
                                     if(wasAttached&&!w.surfaceAttached&&w.surface.isValid()){
@@ -3384,6 +3394,10 @@ final class LiveWindowEngine {
             if(!swapped.success)result.putString("detail",swapped.detail);
         }catch(Exception e){result.putString("detail",e.toString());}
         return result;
+    }
+    private static void awaitSurfaceHandoff(long detachedAt){
+        long remaining=LiveCanvasPolicy.remainingSurfaceHandoffMs(android.os.SystemClock.uptimeMillis()-detachedAt);
+        if(remaining>0)android.os.SystemClock.sleep(remaining);
     }
     Bundle resize(int width,int height,int density){
         Bundle result=new Bundle();result.putIntArray("resumedDisplays",new int[0]);List<Window> changed=new ArrayList<>();

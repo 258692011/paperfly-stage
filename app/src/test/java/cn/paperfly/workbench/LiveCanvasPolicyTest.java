@@ -4,6 +4,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LiveCanvasPolicyTest {
+    @Test public void displayReplacementOnlyWaitsForTheRemainingHandoffInterval(){
+        assertEquals(50,LiveCanvasPolicy.remainingSurfaceHandoffMs(0));
+        assertEquals(19,LiveCanvasPolicy.remainingSurfaceHandoffMs(31));
+        assertEquals(0,LiveCanvasPolicy.remainingSurfaceHandoffMs(50));
+        assertEquals(0,LiveCanvasPolicy.remainingSurfaceHandoffMs(200));
+    }
+
     @Test public void unknownAndUnverifiedDevicesDefaultToOrdinaryVirtualDisplayForImeCompatibility(){
         assertFalse(LiveCanvasPolicy.stableCanvasAllowed("HONOR",37));
         assertFalse(LiveCanvasPolicy.stableCanvasAllowed("HONOR","HES-W00",37));
