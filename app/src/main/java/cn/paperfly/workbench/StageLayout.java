@@ -491,7 +491,32 @@ final class StageLayout {
     private boolean horizontalSplit(int axis) {
         return axis == 1 || (axis == 0 && !portrait());
     }
-    record SplitArea(Bounds bounds, boolean horizontal, float gap) {}
+    record SplitArea(Bounds bounds, boolean horizontal, float gap) {
+        boolean sameGeometry(SplitArea other) {
+            return other != null && horizontal == other.horizontal && gap == other.gap
+                    && bounds.left == other.bounds.left && bounds.top == other.bounds.top
+                    && bounds.right == other.bounds.right && bounds.bottom == other.bounds.bottom;
+        }
+
+        // Keep each button inside its pane and leave the actual seam draggable.
+        // A global menu can already occupy the top center with a horizontal rail.
+        Bounds menuTarget(java.util.List<Float> weights, int index, float density, int safeTop,
+                          float globalLeft, float globalRight, float globalBottom) {
+            Bounds pane = PaneLayout.member(bounds, index, weights, horizontal ? 1 : 2, gap);
+            float width = Math.min(56 * density, pane.width());
+            float left = (pane.left + pane.right - width) / 2;
+            float top = Math.max(safeTop, pane.top + (!horizontal && index > 0 ? 4 * density : 0));
+            if (top < globalBottom && left < globalRight && left + width > globalLeft) {
+                float pad = 6 * density;
+                if (globalRight + pad + width <= pane.right) left = globalRight + pad;
+                else if (globalLeft - pad - width >= pane.left) left = globalLeft - pad - width;
+                else top = globalBottom;
+            }
+            float height = Math.min(22 * density, pane.bottom - top);
+            if (width < 20 * density || height < 12 * density) return null;
+            return new Bounds(left, top, left + width, top + height);
+        }
+    }
     SplitArea splitArea(Bounds target, int axis) {
         Bounds reference = canvasTarget(0, 0);
         Bounds area = fullscreen || enlarged ? target : mapMember(target, reference, reference);

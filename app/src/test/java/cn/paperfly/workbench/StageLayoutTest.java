@@ -1,10 +1,45 @@
 package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.model.WorkspaceStyle;
+import java.util.Arrays;
+import java.util.List;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StageLayoutTest {
+    @Test public void splitMenusFollowTheActualUnevenPaneBoundsWithoutCoveringTheSeam(){
+        List<Float> weights=Arrays.asList(.25f,.4f,.35f);
+        StageLayout.Bounds bounds=new StageLayout.Bounds(80,40,1300,820);
+        for(boolean across:new boolean[]{true,false}){
+            StageLayout.SplitArea area=new StageLayout.SplitArea(bounds,across,8);
+            for(int i=0;i<weights.size();i++){
+                StageLayout.Bounds pane=PaneLayout.member(bounds,i,weights,across?1:2,8);
+                StageLayout.Bounds hit=area.menuTarget(weights,i,2,0,0,0,0);
+                assertNotNull(hit);
+                assertEquals((pane.left+pane.right)/2,(hit.left+hit.right)/2,.01f);
+                assertTrue(hit.left>=pane.left&&hit.right<=pane.right);
+                assertTrue(hit.top>=pane.top&&hit.bottom<=pane.bottom);
+                if(!across&&i>0)assertEquals(8,hit.top-pane.top,.01f);
+            }
+        }
+    }
+
+    @Test public void splitMenusAvoidCutoutAndGlobalTopMenuAndHideIfThePaneIsTooSmall(){
+        List<Float> halves=Arrays.asList(.5f,.5f);
+        StageLayout.SplitArea rows=new StageLayout.SplitArea(new StageLayout.Bounds(0,0,800,1200),false,8);
+        StageLayout.Bounds upper=rows.menuTarget(halves,0,2,30,332,468,86);
+        assertEquals(30,upper.top,.01f);
+        assertTrue(upper.left>468);
+        StageLayout.Bounds lower=rows.menuTarget(halves,1,2,30,332,468,86);
+        assertEquals(400,(lower.left+lower.right)/2,.01f);
+        StageLayout.SplitArea narrow=new StageLayout.SplitArea(new StageLayout.Bounds(0,0,160,500),false,4);
+        assertEquals(66,narrow.menuTarget(halves,0,2,0,12,148,66).top,.01f);
+        assertNull(narrow.menuTarget(Arrays.asList(.02f,.98f),0,2,0,0,0,0));
+        assertFalse(rows.sameGeometry(narrow));
+        assertFalse(rows.sameGeometry(new StageLayout.SplitArea(rows.bounds(),true,8)));
+        assertTrue(rows.sameGeometry(new StageLayout.SplitArea(new StageLayout.Bounds(0,0,800,1200),false,8)));
+    }
+
     @Test public void stagePreviewKeepsOldAspectAndClearsDockOnReturn(){
         WorkspaceStyle compact=new WorkspaceStyle(0,0,0,112,190,.19f,false,true,1,"",0);
         StageLayout full=new StageLayout(1800,2560,2,true,2,compact);

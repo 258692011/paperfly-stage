@@ -580,7 +580,7 @@ public final class StageActivity extends Activity {
         addCard.setContentDescription("添加应用卡片");addCard.setOnClickListener(v->pickApp());
         addCard.setOnTouchListener((v,e)->{handleRailTouch(null,e,true);return true;});
         addCard.setVisibility(View.INVISIBLE);
-        scene.addView(addCard,new FrameLayout.LayoutParams(dp(140),dp(100)));addCard.setTranslationZ(dp(4));
+        scene.addView(addCard,atOrigin(dp(140),dp(100)));addCard.setTranslationZ(dp(4));
         parallelDividers=new ParallelDividers(this,new ParallelDividers.Listener(){
             public void tap(Axis axis,float sceneX,float sceneY,View anchor){
                 if(!resizing&&canResizeParallel())showParallelDividerMenu(axis,sceneX,sceneY,anchor);
@@ -1183,6 +1183,11 @@ public final class StageActivity extends Activity {
             public void releaseTap(){finishSplitPreview();}
             public void edit(WorkspaceCard card,int boundary,boolean horizontal,View anchor){splitWindowActions(card,boundary,horizontal,anchor);}
             public void swap(WorkspaceCard card,int boundary){swapSplitPair(card,boundary);}
+            public void paneMenu(WorkspaceCard card,String windowId,View anchor){showSplitPaneMenu(card,windowId,anchor);}
+            public String paneName(String windowId){
+                AppWindow w=byWindowId(windowId);
+                return w==null?"应用":w.name;
+            }
         });
         scene.addView(splitDivider,new FrameLayout.LayoutParams(-1,-1));splitDivider.setTranslationZ(dp(50));splitDivider.setVisibility(View.GONE);
         Button revealDock=WorkbenchUi.button(this,"显示 Dock",false);revealDock.setTextSize(12);revealDock.setPadding(0,0,0,0);revealDock.setMinHeight(0);revealDock.setMinimumHeight(0);revealDock.setIncludeFontPadding(false);dockReveal=revealDock;dockReveal.setOnClickListener(v->dockVisibility.reveal());
@@ -1779,14 +1784,20 @@ public final class StageActivity extends Activity {
         }
         return w;
     }
+    // StageLayout translations and buffer crops are measured from the physical
+    // top left. Keep the views' own text and controls in the user's direction.
+    @android.annotation.SuppressLint("RtlHardcoded")
+    private static FrameLayout.LayoutParams atOrigin(int width,int height){
+        return new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.LEFT);
+    }
     private void attachWindow(AppWindow w,ActivityInfo info){
         w.addView(w.cover,new FrameLayout.LayoutParams(-1,-1));
         w.available=info!=null||w.userId!=0;
         w.region=savedCrop(w);
         resizeSurface(w,false,presentation.workspaceFullscreen());
-        scene.addView(w,new FrameLayout.LayoutParams(w.canvasWidth,w.canvasHeight));
-        scene.addView(w.badge,new FrameLayout.LayoutParams(dp(30),dp(30)));
-        scene.addView(w.chrome,new FrameLayout.LayoutParams(1,1));
+        scene.addView(w,atOrigin(w.canvasWidth,w.canvasHeight));
+        scene.addView(w.badge,atOrigin(dp(30),dp(30)));
+        scene.addView(w.chrome,atOrigin(1,1));
         if(info!=null){
             if(desktopMode()&&w.userId==0&&dockCatalog!=null){
                 Drawable cached=dockCatalog.cachedIcon(w.component);
@@ -2584,13 +2595,13 @@ public final class StageActivity extends Activity {
             fullscreenCanvasFailed=false;
             canvasWidth=size.width;canvasHeight=size.height;canvasDensity=size.density;
             portraitCanvas=size.portraitCompatibility;
-            setLayoutParams(new FrameLayout.LayoutParams(canvasWidth,canvasHeight));sizeRenderTarget();
+            setLayoutParams(atOrigin(canvasWidth,canvasHeight));sizeRenderTarget();
         }
         @Override public void onSurfaceTextureSizeChanged(SurfaceTexture st,int w,int h){}
         void sizeRenderTarget(){
             FrameLayout.LayoutParams params=(FrameLayout.LayoutParams)texture.getLayoutParams();
             int edge=bufferEdge>0?bufferEdge:FrameLayout.LayoutParams.MATCH_PARENT;
-            if(params.width!=edge||params.height!=edge)texture.setLayoutParams(new FrameLayout.LayoutParams(edge,edge));
+            if(params.width!=edge||params.height!=edge)texture.setLayoutParams(atOrigin(edge,edge));
             SurfaceTexture surface=texture.getSurfaceTexture();
             if(surface!=null)surface.setDefaultBufferSize(bufferEdge>0?bufferEdge:canvasWidth,bufferEdge>0?bufferEdge:canvasHeight);
         }
@@ -2611,7 +2622,7 @@ public final class StageActivity extends Activity {
             cancelTouch();ready=false;resetFrameCount();lastFrameTimestampNanos=0L;minValidFrameNanos=0L;postReclaimPending=false;postReclaimFrameAfterNanos=0L;sawDeferredZeroTimestampFrame=false;backingProtectionGeneration++;pauseFrameGate.reset();resetWakeState();wakeCoverShown=false;frameTimedOut=false;earlyFrameRecoveryGeneration++;activeSurface=null;cover.showStatus("正在接续");
             removeView(texture);texture=new TextureView(StageActivity.this);texture.setOpaque(false);textureOpaque=false;texture.setSurfaceTextureListener(this);
             if(cropApplied)applyTextureCrop();
-            addView(texture,0,new FrameLayout.LayoutParams(bufferEdge>0?bufferEdge:-1,bufferEdge>0?bufferEdge:-1));
+            addView(texture,0,atOrigin(bufferEdge>0?bufferEdge:-1,bufferEdge>0?bufferEdge:-1));
         }
         @Override public void cancelTouch(){
             if(externalPresenter!=null)externalPresenter.interruptTouchScroll(this);
@@ -6106,7 +6117,9 @@ public final class StageActivity extends Activity {
     private void updateSplitDivider(){
         if(splitDivider==null)return;AppWindow w=primary();WorkspaceCard card=w==null?null:presentedSplit(slots.card(w.id));
         updateCornerGrips(w,card);
-        boolean visible=!floatingControlsMode()&&card!=null&&card.apps.size()>1&&!card.effectiveFreeform()&&!resizing&&!canvasSettling()&&lastFrameNanos==0;
+        boolean splitCard=card!=null&&card.apps.size()>1&&!card.effectiveFreeform();
+        if(topRailHandle!=null)topRailHandle.splitCard(splitCard);
+        boolean visible=!floatingControlsMode()&&splitCard&&!resizing&&!canvasSettling()&&lastFrameNanos==0;
         if(!visible){splitDivider.setVisibility(View.GONE);splitDivider.cancel();return;}
         if(oneStepMode()&&oneStepController!=null){
             StageLayout.Bounds area=oneStepController.presentedPrimaryBounds();
@@ -6116,6 +6129,12 @@ public final class StageActivity extends Activity {
         }
         StageLayout.SplitArea split=primarySplitArea(card);
         splitDivider.configure(card,split.bounds(),split.horizontal(),split.gap(),workspaceMode());
+        if(workspaceMode()==WorkspaceMode.STAGE){
+            int target=slots.directedTarget(w.id);
+            AppWindow directed=target<0?null:byId(target);
+            splitDivider.showPaneMenus(split,directed==null?null:directed.windowId,
+                    presentation.immersive()?menuCutoutTop:0,topRailHandle);
+        }
         splitDivider.setVisibility(View.VISIBLE);
     }
     private StageLayout.SplitArea primarySplitArea(WorkspaceCard card){
@@ -12123,11 +12142,22 @@ public final class StageActivity extends Activity {
     }
 
     private void detachSplitMember(WorkspaceCard original,AppWindow w){
-        if(ending||paused||stopped||switchingDefinition||resizing||floatingControlsMode()
-                ||w==null||w.removed||w.closing||!slots.primaryCard(w.id))return;
-        WorkspaceCard current=slots.card(w.id);
-        if(current==null||current.effectiveFreeform()||!current.id.equals(original.id)
-                ||!current.apps.equals(original.apps)||!slots.detach(w.id))return;
+        if(!currentSplitPane(original,w)||slots.card(w.id)!=original)return;
+        // Retire the mirrors at their old positions before moving this pane to
+        // the rail and resizing its siblings. A later rail tap supersedes this move.
+        if(w.mirror!=null&&w.mirror.isActive()){
+            StageSelection.Request move=selection.beginHandoff(w.id,null,-1);
+            for(AppWindow peer:windows){
+                if(peer!=w&&slots.card(peer.id)==original&&peer.mirror!=null&&peer.mirror.isActive())
+                    peer.mirror.handOffToTexture();
+            }
+            w.mirror.beforeMove(()->{
+                if(selection.finishHandoff(move))finishSplitDetach(original,w);
+            });
+        }else finishSplitDetach(original,w);
+    }
+    private void finishSplitDetach(WorkspaceCard original,AppWindow w){
+        if(!currentSplitPane(original,w)||slots.card(w.id)!=original||!slots.detach(w.id))return;
         splitPreview=null;splitCommitting=false;emphasis=null;
         railOffset=0;
         groupChanged();
@@ -12166,11 +12196,40 @@ public final class StageActivity extends Activity {
         liveReflow=true;
         arrange(true);focusCurrent();changed();
     }
-    private void toggleDirectedSwitch(WorkspaceCard shown,AppWindow member){
-        if(ending||paused||stopped||switchingDefinition||workspaceMode()!=WorkspaceMode.STAGE
-                ||member.removed||member.closing||slots.card(slots.primary())!=shown
-                ||!slots.toggleDirectedSwitch(member.id))return;
-        notice(slots.directedTarget(member.id)<0?"已恢复整组切换":"定向切换已开启，点侧栏单应用只替换此窗");
+    private boolean currentSplitPane(WorkspaceCard shown,AppWindow member){
+        if(ending||paused||stopped||switchingDefinition||resizing||workspaceMode()!=WorkspaceMode.STAGE
+                ||member==null||member.removed||member.closing||!slots.primaryCard(member.id))return false;
+        WorkspaceCard current=presentedSplit(slots.card(member.id));
+        return current!=null&&!current.effectiveFreeform()&&current.apps.size()>1
+                &&current.id.equals(shown.id)&&current.apps.equals(shown.apps);
+    }
+    private void showSplitPaneMenu(WorkspaceCard shown,String windowId,View anchor){
+        AppWindow member=byWindowId(windowId);
+        if(activeDialog!=null||!currentSplitPane(shown,member))return;
+        WorkspaceCard card=slots.card(member.id);
+        boolean directed=slots.directedTarget(member.id)==member.id;
+        // A different split card can still be enlarged in the rail.
+        SplitEmphasis atOpen=emphasis;
+        boolean restore=atOpen!=null&&atOpen.applies(card);
+        WindowActionSpec spec=WindowActionSpec.stageSplit(directed,restore);
+        showWorkbenchDialog(WindowActionMenu.create(this,anchor,member.name,member.badge.icon.getDrawable(),spec,null,
+                new WindowActionMenu.Callbacks(){
+            public void toggleDirectedSwitch(){
+                if(!currentSplitPane(card,member)||slots.card(member.id)!=card||!slots.toggleDirectedSwitch(member.id))return;
+                updateSplitDivider();
+                notice(slots.directedTarget(member.id)<0?"已恢复整组切换":"定向切换已开启，点侧栏单应用只替换此窗");
+            }
+            public void toggleEnlarge(){
+                if(currentSplitPane(card,member)&&emphasis==atOpen)
+                    changeSplitEmphasis(restore?atOpen.returnFocus:windowId,card,restore);
+            }
+            public void detachPane(){
+                detachSplitMember(card,member);
+            }
+            public void closeWindow(){
+                if(currentSplitPane(card,member))remove(member);
+            }
+        }));
     }
     private void splitWindowActions(WorkspaceCard card,int boundary,boolean horizontal,View anchor){
         AppWindow current=primary();
@@ -12184,16 +12243,12 @@ public final class StageActivity extends Activity {
         DividerActionSpec spec=DividerActionSpec.build(workspaceMode(),horizontal,true,
                 canScroll,scrollLink.mode(first,second),false,true,
                 dockShown&&presentation.showsDock()&&!railHidden()&&!oneStepMode()&&!isEnlarged,isEnlarged);
-        boolean canDirect=workspaceMode()==WorkspaceMode.STAGE&&!isEnlarged;
-        int directed=canDirect?slots.directedTarget(current.id):-1;
         DividerActionMenu.Pane p1=new DividerActionMenu.Pane(first.name,first.badge.icon.getDrawable(),
                 ()->changeSplitEmphasis(first.windowId,card,false),
-                ()->{if(!ending&&!first.removed)remove(first);},directed==first.id,
-                canDirect?()->toggleDirectedSwitch(card,first):null);
+                ()->{if(!ending&&!first.removed)remove(first);});
         DividerActionMenu.Pane p2=new DividerActionMenu.Pane(second.name,second.badge.icon.getDrawable(),
                 ()->changeSplitEmphasis(second.windowId,card,false),
-                ()->{if(!ending&&!second.removed)remove(second);},directed==second.id,
-                canDirect?()->toggleDirectedSwitch(card,second):null);
+                ()->{if(!ending&&!second.removed)remove(second);});
         showWorkbenchDialog(DividerActionMenu.create(this,anchor,p1,p2,spec,new DividerActionMenu.Callbacks(){
             @Override public void swap(){
                 swapSplitPair(card,boundary);
@@ -13646,6 +13701,7 @@ public final class StageActivity extends Activity {
         if(parallelDividers!=null&&parallelDividers.handlesKey(focusedView,e.getKeyCode()))return dispatchHostKey(e);
         if(((floatingHub!=null&&floatingHub.hasFocus())
                 ||(topRailHandle!=null&&topRailHandle.hasFocus())
+                ||(splitDivider!=null&&splitDivider.hasFocus())
                 ||(floatingControlsMode()&&(dock.hasFocus()||(desktopMode()&&desktopController.taskbarFocused()))))
                 &&(e.getKeyCode()==KeyEvent.KEYCODE_DPAD_CENTER||e.getKeyCode()==KeyEvent.KEYCODE_ENTER||e.getKeyCode()==KeyEvent.KEYCODE_SPACE))return dispatchHostKey(e);
         AppWindow w=inputTarget();if(w!=null&&w.ready&&!stageSurfaceBlocksInput(w)&&!railNeedsResume(w)&&InputPolicy.allowedKey(e.getKeyCode())&&service!=null){

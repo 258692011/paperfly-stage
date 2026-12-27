@@ -223,6 +223,17 @@ public final class StageSelectionTest {
         assertSame(latest, selection.takeOpened(5).after);
     }
 
+    @Test public void railTapOrWindowRemovalCancelsPendingSplitDetach() {
+        StageSelection.Request detach = selection.beginHandoff(2, null, -1);
+        StageSelection.Request tap = selection.beginResume(3, latest, 2);
+        assertFalse(selection.finishHandoff(detach));
+        assertTrue(selection.finishResume(tap));
+        StageSelection.Request removed = selection.beginHandoff(2, null, -1);
+        selection.cancel(2);
+        assertFalse(selection.finishHandoff(removed));
+        assertFalse(selection.awaitingHandoff());
+    }
+
     @Test public void normalSelectionDoesNotWaitForDirectedFirstFrame() {
         assertEquals(StageSelection.FirstFrame.PROCEED, selection.checkFirstFrame(2, null, -1, 0, true));
         assertFalse(selection.awaitingOpen());
