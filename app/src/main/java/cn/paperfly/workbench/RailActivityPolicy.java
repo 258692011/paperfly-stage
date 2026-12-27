@@ -29,6 +29,20 @@ final class RailActivityPolicy {
         int[] displays(){return displays.clone();}
         int[] readyDisplays(){return readyDisplays.clone();}
     }
+    /** Main-thread callbacks and the deadline race to dispatch one whole-card pause. */
+    static final class CopyGate {
+        static final long TIMEOUT_MS=250L;
+        private int remaining;
+        private volatile boolean finished;
+        void add(){remaining++;}
+        boolean received(){return !finished&&--remaining==0;}
+        boolean finished(){return finished;}
+        boolean finish(){
+            if(finished)return false;
+            finished=true;
+            return true;
+        }
+    }
     /** One wake per preview. A timeout releases only the overlay, never a canvas commit. */
     static final class PreviewGate {
         static final long GRACE_MS=600L;
@@ -202,6 +216,7 @@ final class RailActivityPolicy {
         }
         boolean active(){return active;}
         int[] displays(){return displays.clone();}
+        int singleDisplay(){return displays.length==1?displays[0]:-1;}
     }
     private final Set<Integer> paused=new HashSet<>(),pausing=new HashSet<>(),resumeRequired=new HashSet<>();
     private final Map<String,CardOverride> cardOverrides=new HashMap<>();
