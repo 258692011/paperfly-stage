@@ -16,6 +16,9 @@ public final class UpdateRelease {
     private UpdateRelease(UpdateSource source,long code,String version,String notes,URI url,long size,String sha256){
         this.source=source;this.versionCode=code;this.version=version;this.notes=notes;this.url=url;this.size=size;this.sha256=sha256;
     }
+    public String displayNotes(){
+        return source==UpdateSource.NAS?notes:ReminderPolicy.readableNotes(notes);
+    }
     public static UpdateRelease parse(String body,URI origin,long current)throws Exception{
         JSONObject value=new JSONObject(body);
         require(integer(value,"schemaVersion")==1,"更新清单版本不支持");

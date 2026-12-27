@@ -76,6 +76,11 @@
 - **合入 `dev` 后自动推送开发分支**：当特性/修复分支验收通过并成功合入本地 `dev`（且 `dev` 已通过上述全部自动检查及 `python3 scripts/public_hygiene.py --rev-range origin/dev..dev` 历史审计）后，由 Agent **自动执行快进推送 `git push origin dev`**（仅推送源码分支，不打包、不打 tag、不创建 Release，严禁 `--force`；若因另一台设备已有新提交导致非快进拒绝，停止推送并提示用户先 `git pull --rebase` 处理分歧）。未合入 `dev` 的特性分支，除非用户明确要求，不自动推送。
 - 独立分支的临时验证记录与流水证据留存在 `.runtime/`（不进 git）；需要保留的公开说明写明脱敏后的型号/系统与验证结论，避免多分支并行修改 `docs/agent-handoff.md` 顶部导致合并冲突，`agent-handoff.md` 摘要在合入 `dev` 时统一补齐。
 
+## 官方 Android 包与本地发布环境
+
+- 用户要求发布正式版时，先按 [公开渠道发布说明](docs/github-update.md) 核对版本与签名，再从干净的 `main` 执行 `python3 scripts/build_official.py package`。只上传该次校验通过的产物。普通 `assembleDebug`、候选包和 NAS 构建不得直接作为公开正式包上传。
+- 同一 Git 仓库的各工作区使用 `check` 预检或 `candidate` 联调，自动从主工作区读取本机发布配置。若缺失配置、签名不符或成品渠道有误，先修正本机环境，不得用新密钥、空地址或其他渠道绕过。不要提交配置、打印管理凭据或复制密钥到工作区。打包本身不执行上传。
+
 ## 独立代码审阅
 
 - 改代码后须先按 `.agents/skills/cross-model-review/SKILL.md` 委派独立的只读审阅任务，默认使用 Codex Astra（`gpt-6.3-astra`，`medium`），执笔方也是 Astra 时同样执行。仅在用户明确指定时更换审阅模型。

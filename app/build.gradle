@@ -1,5 +1,19 @@
 plugins { id 'com.android.application' }
 
+def feedbackOrigin = providers.gradleProperty('workbenchFeedbackOrigin')
+        .orElse(providers.environmentVariable('WORKBENCH_FEEDBACK_ORIGIN'))
+        .orElse(providers.fileContents(rootProject.layout.projectDirectory.file('.local/feedback/origin')).asText)
+        .orElse('').get().trim()
+if (feedbackOrigin && !(feedbackOrigin ==~ /https:\/\/[a-zA-Z0-9.-]+/)) {
+    throw new GradleException('Expected a single HTTPS host for workbenchFeedbackOrigin')
+}
+
+// Only the daily reminder may use this optional public release mirror.
+def reminderOrigin = providers.gradleProperty('workbenchReminderOrigin').orElse('').get().trim()
+if (reminderOrigin && !(reminderOrigin ==~ /https:\/\/[a-zA-Z0-9.-]+/)) {
+    throw new GradleException('Expected a single HTTPS host for workbenchReminderOrigin')
+}
+
 def rawUpdateOrigin = providers.gradleProperty('workbenchUpdateOrigin').orElse('').get().trim()
 def updateOrigin = ''
 def cleartextUpdateHost = ''
@@ -36,6 +50,8 @@ android {
         targetSdk 34
         versionCode 145
         versionName '2.0.3'
+        buildConfigField 'String', 'FEEDBACK_ORIGIN', groovy.json.JsonOutput.toJson(feedbackOrigin)
+        buildConfigField 'String', 'REMINDER_ORIGIN', groovy.json.JsonOutput.toJson(updateOrigin ? '' : reminderOrigin)
         buildConfigField 'String', 'UPDATE_ORIGIN', groovy.json.JsonOutput.toJson(updateOrigin)
         manifestPlaceholders = [
             workbenchUpdateOrigin: updateOrigin,
