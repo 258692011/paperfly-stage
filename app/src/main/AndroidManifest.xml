@@ -94,6 +94,8 @@
             android:configChanges="density|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:resizeableActivity="true" />
         <activity android:name=".activation.WirelessActivationActivity" android:exported="false" android:resizeableActivity="true" />
+        <activity android:name=".FeedbackActivity" android:exported="false" android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation" />
         <activity android:name=".SoftwareUpdateActivity" android:exported="false" android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation" />
         <meta-data android:name="cn.paperfly.workbench.update_origin" android:value="${workbenchUpdateOrigin}" />

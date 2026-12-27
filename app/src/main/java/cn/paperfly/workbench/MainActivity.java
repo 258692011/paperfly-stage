@@ -19,6 +19,7 @@ import cn.paperfly.workbench.activation.RootActivation;
 import cn.paperfly.workbench.activation.ShizukuActivation;
 import cn.paperfly.workbench.activation.WirelessActivationActivity;
 import cn.paperfly.workbench.update.UpdateClient;
+import cn.paperfly.workbench.update.UpdateReminder;
 import cn.paperfly.workbench.data.WorkspacePersistence;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceLibrary;
@@ -36,6 +37,21 @@ public final class MainActivity extends Activity {
     private EntryRoute route;
     private WorkbenchController controller;
     private HomeScreen home;
+    private final Runnable reminderChanged=this::showUpdateIfHome;
+
+    private void showUpdateIfHome(){
+        if(!active||home==null||isFinishing()||isDestroyed())return;
+        home.updateBadge(UpdateReminder.available());
+        if(launching||routingStage||recentLoading||gestureAwaitingFocus||!workspaceLoaded||
+                home.getVisibility()!=View.VISIBLE||activeDialog!=null||!hasWindowFocus())return;
+        UpdateReminder.Notice notice=UpdateReminder.take(this);
+        if(notice==null)return;
+        showDialog(new AlertDialog.Builder(this).setTitle("发现新版本 "+notice.version)
+                .setMessage(notice.notes.isEmpty()?"打开软件更新查看安装包和版本信息。":notice.notes)
+                .setPositiveButton("立即更新",(d,w)->startActivity(new Intent(this,SoftwareUpdateActivity.class)))
+                .setNegativeButton("稍后提醒",null)
+                .setNeutralButton("跳过此版本",(d,w)->UpdateReminder.skip(this,notice.version)).create());
+    }
     private FrameLayout entryContainer;
     private View entryLoading;
     private TextView entryTagline;
@@ -201,6 +217,7 @@ public final class MainActivity extends Activity {
             renderedHomeLibrary=library;
             home.library(library);
         }
+        if(!routing&&active&&workspaceLoaded)home.post(reminderChanged);
     }
     private void onRootChanged(RootActivation.Snapshot state){
         if(!active||isFinishing()||isDestroyed())return;
@@ -334,7 +351,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
-        if(focused)continueGestureEntry();
+        if(focused){continueGestureEntry();showUpdateIfHome();}
     }
     private void continueGestureEntry(){
         if(!gestureAwaitingFocus||resolvingGesture||!active||isFinishing()||isDestroyed()||!hasWindowFocus())return;
@@ -377,6 +394,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onStart(){
         super.onStart();if(resumingRetained){resumingRetained=false;active=true;return;}
+        UpdateReminder.start(this,reminderChanged);
         rootActivation.observe(rootChanged);
         shizukuActivation.addListener(shizukuChanged);
         armAutoEntryFallback();active=true;launching=false;recentLoading=false;routingStage=gestureAwaitingFocus;workspaceLoaded=false;updateEnter();if(controller!=null)controller.refresh();reloadLibrary();
@@ -520,14 +538,27 @@ public final class MainActivity extends Activity {
                         .putExtra(WirelessActivationActivity.EXTRA_USB_GUIDE,true)));
         String updateSource=UpdateClient.usesPublicSources()?"从码云或 GitHub 检查并安装新版本":"从 NAS 检查并安装新版本";
         dialog.settingsRow(serviceGroup,WorkbenchIcon.Kind.NEXT,"软件更新",updateSource,
-                BuildConfig.VERSION_NAME,false,true,false,true,()->startActivity(new Intent(this,SoftwareUpdateActivity.class)));
+                UpdateReminder.available()?"有新版本":BuildConfig.VERSION_NAME,UpdateReminder.available(),true,false,true,()->startActivity(new Intent(this,SoftwareUpdateActivity.class)));
 
         LinearLayout infoGroup=dialog.settingsGroup("诊断与反馈","关于应用");
         dialog.settingsRow(infoGroup,WorkbenchIcon.Kind.MEMORY,"诊断记录","查看最近的窗口运行日志与异常记录",
                 null,false,true,true,true,this::report);
+        dialog.settingsRow(infoGroup,WorkbenchIcon.Kind.NEXT,"意见反馈",
+                BuildConfig.FEEDBACK_ORIGIN.isEmpty()?"前往 GitHub 提交公开问题或建议":"提交问题或建议，查看我的反馈和开发者回复",
+                null,false,true,true,true,this::openFeedback);
         dialog.settingsRow(infoGroup,WorkbenchIcon.Kind.SHORTCUT,getString(R.string.home_author_feedback),
                 getString(R.string.home_author_feedback_detail),null,false,false,false,true,this::openAuthorProfile);
         showDialog(dialog);
+    }
+    private void openFeedback(){
+        if(!BuildConfig.FEEDBACK_ORIGIN.isEmpty()){
+            startActivity(new Intent(this,FeedbackActivity.class));
+            return;
+        }
+        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/businiaoyo/paperfly-stage/issues/new/choose")));}
+        catch(ActivityNotFoundException|SecurityException unavailable){
+            Toast.makeText(this,"无法打开 GitHub，可通过「联系作者」反馈",Toast.LENGTH_LONG).show();
+        }
     }
     private void openAuthorProfile(){
         if(!active||isFinishing()||isDestroyed())return;
@@ -557,7 +588,7 @@ public final class MainActivity extends Activity {
                 .setMessage(getString(R.string.home_copy_failed,AUTHOR_PROFILE))
                 .setPositiveButton(android.R.string.ok,null).create());
     }
-    @Override protected void onStop(){gestureAwaitingFocus=false;gestureComponent=null;resolvingGesture=false;active=false;entryGeneration++;cancelAutoEntryFallback();
+    @Override protected void onStop(){UpdateReminder.stop(reminderChanged);gestureAwaitingFocus=false;gestureComponent=null;resolvingGesture=false;active=false;entryGeneration++;cancelAutoEntryFallback();
         if(rootActivation!=null)rootActivation.unobserve(rootChanged);
         if(shizukuActivation!=null)shizukuActivation.removeListener(shizukuChanged);recentEntry.cancel();super.onStop();}
     private void requestAddQuickSettingsTile(){
