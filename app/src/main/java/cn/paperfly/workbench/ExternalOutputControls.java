@@ -37,6 +37,13 @@ final class ExternalOutputControls extends LinearLayout {
         current.setBackground(WorkbenchUi.shape(c, WorkbenchUi.STATUS_ON_BG, 14));
         label(current, ExternalOutputOptions.signalLabel(info), 17, WorkbenchUi.INK, true);
         label(current, "当前输出", 12, WorkbenchUi.SUCCESS, false);
+        DisplayModeInfo ceiling = output.highRefreshBelowNative();
+        if (ceiling != null) {
+            text(this, "高刷新率仅在 " + ceiling.width + " × " + ceiling.height + " 及以下提供（"
+                    + ExternalDisplayPolicy.rateLabel(ceiling.refreshRate) + "）。"
+                    + "可能受显示器、手机接口或线材带宽限制。若显示器标称原生分辨率支持高刷，"
+                    + "可换用直连的 USB-C 转 DP 或 HDMI 2.1 线，避开带 USB 3.0 接口的扩展坞。");
+        }
         if (system == ExternalOutputOptions.SystemAction.FOLLOW_ON_RECONNECT) {
             text(this, "下次连接时仍会尝试已保存的档位。");
             action(this, "以后跟随系统", () -> actions.onSelectOutput(Preset.SYSTEM, null));

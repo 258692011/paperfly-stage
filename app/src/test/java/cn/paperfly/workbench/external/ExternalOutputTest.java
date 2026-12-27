@@ -121,4 +121,47 @@ public class ExternalOutputTest {
         assertTrue(output.select(Preset.AUTO, null));
         assertEquals(wide, output.target());
     }
+
+    @Test public void refreshUpgradeKeepsTheSignalSizeAndOnlyOffersEvenCadences() {
+        assertEquals(UHD120, new ExternalOutput(screen(UHD60, UHD60, UHD120, QHD120)).refreshUpgrade(
+                screen(UHD60, UHD60, UHD120, QHD120)));
+        // 120 Hz exists only at a smaller size: changing the desktop is never automatic.
+        DisplayInfo smallerOnly = screen(UHD60, UHD60, QHD120, FHD);
+        assertNull(new ExternalOutput(smallerOnly).refreshUpgrade(smallerOnly));
+        DisplayModeInfo qhd60 = new DisplayModeInfo(5, 2560, 1440, 60f);
+        DisplayModeInfo qhd144 = new DisplayModeInfo(6, 2560, 1440, 144f);
+        DisplayModeInfo qhd11988 = new DisplayModeInfo(7, 2560, 1440, 119.88f);
+        DisplayInfo odd = screen(qhd60, qhd60, qhd144);
+        assertNull(new ExternalOutput(odd).refreshUpgrade(odd));
+        DisplayInfo mixed = screen(qhd60, qhd60, qhd11988, QHD120, qhd144);
+        assertEquals(QHD120, new ExternalOutput(mixed).refreshUpgrade(mixed));
+        DisplayInfo fast = screen(QHD120, qhd60, QHD120);
+        assertNull(new ExternalOutput(fast).refreshUpgrade(fast));
+        assertNull(new ExternalOutput(fast).refreshUpgrade(null));
+    }
+
+    @Test public void evenCadenceAcceptsNtscMultiplesOfSixtyOnly() {
+        assertTrue(ExternalOutput.evenCadence(120f));
+        assertTrue(ExternalOutput.evenCadence(119.88f));
+        assertTrue(ExternalOutput.evenCadence(240f));
+        assertFalse(ExternalOutput.evenCadence(60f));
+        assertFalse(ExternalOutput.evenCadence(90f));
+        assertFalse(ExternalOutput.evenCadence(144f));
+        assertFalse(ExternalOutput.evenCadence(165f));
+    }
+
+    @Test public void highRefreshBelowNativeExplainsABandwidthCeilingOnly() {
+        DisplayModeInfo native3k = new DisplayModeInfo(1, 3408, 2272, 60f);
+        DisplayModeInfo qhd60 = new DisplayModeInfo(3, 2560, 1440, 60f);
+        DisplayModeInfo hd120 = new DisplayModeInfo(4, 1280, 720, 120f);
+        DisplayInfo capped = screen(native3k, native3k, QHD120, qhd60, hd120);
+        assertEquals(QHD120, new ExternalOutput(capped).highRefreshBelowNative());
+        assertNull(new ExternalOutput(screen(UHD60, UHD60, UHD120, QHD120)).highRefreshBelowNative());
+        assertNull(new ExternalOutput(screen(UHD60, UHD60, FHD)).highRefreshBelowNative());
+        // A larger timing of another aspect is not a lower-resolution trade-off.
+        DisplayModeInfo native3x2 = new DisplayModeInfo(8, 3000, 2000, 60f);
+        DisplayInfo wider = screen(native3x2, native3x2, UHD120);
+        assertNull(new ExternalOutput(wider).highRefreshBelowNative());
+        assertEquals(QHD120, new ExternalOutput(screen(native3x2, native3x2, UHD120, QHD120)).highRefreshBelowNative());
+    }
 }
