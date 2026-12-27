@@ -6813,10 +6813,12 @@ public final class StageActivity extends Activity {
         }
     }
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event){
+        noteRefreshInput(false);
         if(externalStageActive())return super.dispatchGenericMotionEvent(event);
         return dispatchStageGenericMotion(event,false);
     }
     private boolean dispatchStageGenericMotion(MotionEvent event,boolean external){
+        if(external)noteRefreshInput(false);
         float checkX=external?event.getX():event.getRawX();
         float checkY=external?event.getY():event.getRawY();
         if(!ending&&!switchingDefinition&&!paused&&!externalPicker
@@ -6831,7 +6833,12 @@ public final class StageActivity extends Activity {
         return super.dispatchGenericMotionEvent(event);
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event){
-        if(externalStageActive())return super.dispatchTouchEvent(event);
+        if(externalStageActive()){
+            // The phone touchpad drives the monitor. Pace its apps like a local touch.
+            int action=event.getActionMasked();
+            noteRefreshInput(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL);
+            return super.dispatchTouchEvent(event);
+        }
         return dispatchStageTouchPipeline(event);
     }
     private boolean dispatchStageTouchPipeline(MotionEvent event){
@@ -8023,6 +8030,17 @@ public final class StageActivity extends Activity {
             }
         }
         scheduleRefreshRateRelax(now,activeMotion);
+    }
+    // Input outside the stage touch pipeline: the phone touchpad while the stage is on a
+    // monitor, mouse hover and wheel, keyboards. The phone panel can pace the apps' frames
+    // even on the monitor, so boost it exactly like a local touch, throttled like local MOVE.
+    private void noteRefreshInput(boolean discrete){
+        if(refreshRatePolicy.maxRefreshRate()<=0f||paused||stopped||ending)return;
+        long now=SystemClock.uptimeMillis();
+        if(!discrete&&now-lastRefreshTouchAt<250L)return;
+        lastRefreshTouchAt=now;
+        refreshRatePolicy.onInteraction(now);
+        syncHostRefreshRate(false);
     }
     private void scheduleRefreshRateRelax(long now,boolean activeMotion){
         main.removeCallbacks(relaxRefreshRate);
@@ -13459,6 +13477,7 @@ public final class StageActivity extends Activity {
     }
     @Override public boolean dispatchKeyEvent(KeyEvent e){
         if(ending||switchingDefinition){keyboard.discardPending();return true;}
+        if(e.getAction()==KeyEvent.ACTION_DOWN)noteRefreshInput(false);
         if(keyboard.commandRelease(e))return true;
         if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0&&desktopController!=null)desktopController.releasePanelFocus();
         if(externalPresenter!=null&&externalPresenter.localEditorOwnsKey(e))return dispatchHostKey(e);
