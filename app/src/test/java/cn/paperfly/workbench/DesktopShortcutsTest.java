@@ -1,5 +1,6 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.DesktopShortcutLayer.GridSize;
 import cn.paperfly.workbench.model.AppTarget;
 import cn.paperfly.workbench.model.DesktopShortcuts;
 import java.util.Arrays;
@@ -8,6 +9,25 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class DesktopShortcutsTest {
+    @Test public void emptyMeasurementsDoNotSeedASinglePixelGrid() {
+        assertNull(GridSize.measure(null, 0, 240, 86, 84));
+        assertNull(GridSize.measure(null, 80, -1, 86, 84));
+        assertNull(GridSize.measure(null, 80, 240, 0, 0));
+        assertEquals(new GridSize(1, 3, 80, 80), GridSize.measure(null, 80, 240, 86, 84));
+    }
+
+    @Test public void remeasureUpdatesCellDimensionsEvenWithTheSameRowsAndColumns() {
+        GridSize tiny = GridSize.measure(null, 1, 3, 86, 84);
+        GridSize wider = GridSize.measure(tiny, 78, 3, 86, 84);
+        assertEquals(new GridSize(1, 3, 78, 1), wider);
+        GridSize taller = GridSize.measure(wider, 78, 201, 86, 84);
+        assertEquals(new GridSize(1, 3, 78, 67), taller);
+        assertSame(taller, GridSize.measure(taller, 78, 202, 86, 84));
+        GridSize normal = GridSize.measure(taller, 168, 270, 86, 84);
+        assertEquals(new GridSize(1, 3, 86, 84), normal);
+        assertSame(normal, GridSize.measure(normal, 160, 300, 86, 84));
+    }
+
     @Test public void hidingAddUsesLastCellAndStillAllowsAddingFromMenu() {
         AppTarget c = new AppTarget("c/.Main"), d = new AppTarget("d/.Main");
         DesktopShortcuts full = initial.new Grid(3, 1).add(Collections.singletonList(c));

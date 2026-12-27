@@ -8,6 +8,7 @@ import java.util.List;
 
 import cn.paperfly.workbench.DesktopModeController.PanelRequest;
 import cn.paperfly.workbench.DesktopModeController.SystemPanel;
+import cn.paperfly.workbench.DesktopModeController.Hit;
 
 import static org.junit.Assert.*;
 
@@ -138,6 +139,14 @@ public final class DesktopModeControllerTest {
         controller.endVeilSync();
         controller.clearVeilsImmediate();
         assertFalse(controller.hasActiveVeil());
+    }
+
+    @Test public void marginClaimsPointerWithoutAdvertisingAButton() {
+        assertNull(Hit.NONE.pointer(DesktopSession.EDGE_NONE));
+        assertEquals(Shape.ARROW, Hit.MARGIN.pointer(DesktopSession.EDGE_NONE));
+        assertEquals(Shape.HAND, Hit.MENU.pointer(DesktopSession.EDGE_NONE));
+        assertEquals(Shape.GRAB, Hit.MOVE.pointer(DesktopSession.EDGE_NONE));
+        assertEquals(Shape.HORIZONTAL, Hit.RESIZE.pointer(DesktopSession.EDGE_LEFT));
     }
 
     @Test public void pointerMatchesAllFourEdgesAndAllFourCorners() {

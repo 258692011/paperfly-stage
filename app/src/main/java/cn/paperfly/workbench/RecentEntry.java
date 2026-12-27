@@ -15,26 +15,42 @@ import java.util.function.Consumer;
 final class RecentEntry implements AutoCloseable {
     private final ExecutorService reader=Executors.newSingleThreadExecutor();
     private final Handler main=new Handler(Looper.getMainLooper());
-    private volatile int generation;
-    private volatile boolean reading;
-    private boolean expired;
+    private final Reads reads=new Reads();
     private final Runnable onTimeout;
     private Runnable timeout;
 
     RecentEntry(){this(null);}
     RecentEntry(Runnable onTimeout){this.onTimeout=onTimeout;}
 
-    // MainActivity can be hidden behind the entry screen while a live Binder is
-    // unresponsive. Cancel the delivery, never treat a timeout as an empty list.
-    boolean waitingForHelper(){return expired&&reading;}
+    // Leaving Home and timing out both cancel delivery, but neither can stop a
+    // Binder call already occupying the sole reader. Stage keeps its normal queue.
+    boolean waitingForHelper(){return reads.blockRetry(onTimeout!=null);}
+
+    static final class Reads {
+        private int generation;
+        private volatile boolean reading;
+
+        synchronized int generation(){return generation;}
+        synchronized void cancel(){generation++;}
+        boolean blockRetry(boolean timedEntry){return timedEntry&&reading;}
+
+        void runIfCurrent(int request,Runnable read){
+            // Serialize only the start decision with cancel(), never the IPC.
+            synchronized(this){
+                if(request!=generation)return;
+                reading=true;
+            }
+            try{read.run();}
+            finally{reading=false;}
+        }
+    }
+
     private int begin(){
         cancel();
-        expired=false;
-        int request=generation;
+        int request=reads.generation();
         if(onTimeout!=null){
             timeout=()->{
                 if(!complete(request))return;
-                expired=true;
                 onTimeout.run();
             };
             main.postDelayed(timeout,5000);
@@ -42,16 +58,12 @@ final class RecentEntry implements AutoCloseable {
         return request;
     }
     private boolean complete(int request){
-        if(request!=generation)return false;
+        if(request!=reads.generation())return false;
         cancel();
         return true;
     }
     private void submit(int request,Runnable read){
-        reader.execute(()->{
-            reading=true;
-            try{if(request==generation)read.run();}
-            finally{reading=false;}
-        });
+        reader.execute(()->reads.runIfCurrent(request,read));
     }
     void load(Consumer<List<String>> loaded,Consumer<String> failed){
         int request=begin();
@@ -82,7 +94,7 @@ final class RecentEntry implements AutoCloseable {
         });
     }
     void cancel(){
-        generation++;
+        reads.cancel();
         if(timeout!=null){main.removeCallbacks(timeout);timeout=null;}
     }
     @Override public void close(){cancel();reader.shutdown();}

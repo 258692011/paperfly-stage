@@ -406,6 +406,24 @@ public final class HyperRibbonSessionTest {
         assertEquals(0f, fling.step(1_002_000_000L), 0f);
     }
 
+    @Test public void farFutureReleaseRebasesWithoutJumpingOrPostingIdleFrames() {
+        HyperRibbonSession.Fling fling = new HyperRibbonSession.Fling();
+        assertTrue(fling.start(-1000f, 61_000));
+        assertEquals(0f, fling.step(1_000_000_000L), 0f);
+        assertEquals(8f, fling.step(1_008_000_000L), .001f);
+        for (int i = 2; i <= 200 && fling.running(); i++) {
+            assertTrue(fling.step(1_000_000_000L + i * 8_000_000L) > 0f);
+        }
+        assertFalse(fling.running());
+    }
+
+    @Test public void ordinaryEarlyFrameDoesNotChangeReleaseTime() {
+        HyperRibbonSession.Fling fling = new HyperRibbonSession.Fling();
+        assertTrue(fling.start(-1000f, 1000));
+        assertEquals(0f, fling.step(984_000_000L), 0f);
+        assertEquals(2f, fling.step(1_002_000_000L), .001f);
+    }
+
     @Test public void cancelledFlingDoesNotLeakVelocityOrTimeIntoNextGesture() {
         HyperRibbonSession.Fling fling = new HyperRibbonSession.Fling();
         assertFalse(fling.start(219f, 1000));

@@ -18,10 +18,36 @@ import org.junit.Test;
 
 public final class StageChromePolicyTest {
     @Test public void horizontalHubHonorsAvailableSpaceAndHandle() {
-        assertFalse(StageChromePolicy.horizontalHubFits(false, 800, 4, 36, 6, 12, 28));
-        assertFalse(StageChromePolicy.horizontalHubFits(true, 201, 4, 36, 6, 12, 28));
-        assertTrue(StageChromePolicy.horizontalHubFits(true, 202, 4, 36, 6, 12, 28));
-        assertFalse(StageChromePolicy.horizontalHubFits(true, 202, 0, 36, 6, 12, 28));
+        assertFalse(StageChromePolicy.horizontalHubFits(false, 800, 4, 36, 6, 12, 28, 0));
+        assertFalse(StageChromePolicy.horizontalHubFits(true, 201, 4, 36, 6, 12, 28, 0));
+        assertTrue(StageChromePolicy.horizontalHubFits(true, 202, 4, 36, 6, 12, 28, 0));
+        assertFalse(StageChromePolicy.horizontalHubFits(true, 202, 0, 36, 6, 12, 28, 0));
+    }
+
+    @Test public void fourButtonCapsuleReservesVisiblePillAndBothMargins() {
+        int pill = 112 + 6 + 6;
+        int capsule = 4 * 36 + 3 * 5 + 24;
+        int row = capsule + pill;
+        assertEquals(row, StageChromePolicy.hubRowWidth(capsule, 0, pill));
+        assertTrue(StageChromePolicy.horizontalHubFits(true, row, 4, 36, 5, 24, 0, pill));
+        assertFalse(StageChromePolicy.horizontalHubFits(true, row - 1, 4, 36, 5, 24, 0, pill));
+        assertTrue(StageChromePolicy.horizontalHubFits(true, row - 1, 4, 36, 5, 24, 0, 0));
+        assertEquals(36 + 24 + pill, StageChromePolicy.hubRowWidth(36 + 24, 0, pill));
+        assertEquals(28 + capsule, StageChromePolicy.hubRowWidth(capsule, 28, pill));
+        assertEquals(28 + pill, StageChromePolicy.hubRowWidth(36 + 24, 28, pill));
+    }
+
+    @Test public void hubReserveAndOrientationUseCurrentActionsAndSafeWidth() {
+        int padding = 24, handle = 28;
+        assertEquals(36, StageChromePolicy.hubActionSpan(1, 36, 5));
+        int span = StageChromePolicy.hubActionSpan(4, 36, 5);
+        assertEquals(159, span);
+        int required = span + padding + handle;
+        assertFalse(StageChromePolicy.horizontalHubFits(true, 0, 4, 36, 5, padding, handle, 0));
+        assertTrue(StageChromePolicy.horizontalHubFits(true, required, 4, 36, 5, padding, handle, 0));
+        assertFalse(StageChromePolicy.horizontalHubFits(true, required - 1, 4, 36, 5, padding, handle, 0));
+        assertTrue(StageChromePolicy.horizontalHubFits(true, required - 1, 3, 36, 5, padding, handle, 0));
+        assertTrue(StageChromePolicy.horizontalHubFits(true, required - 1, 4, 36, 5, padding, 0, 0));
     }
 
     @Test

@@ -404,15 +404,24 @@ final class ContentGrabPolicy {
         // Providers often separate characters on recording buttons. Articles mentioning
         // a gesture are still selectable text, even if the article is long-clickable.
         if (label.isEmpty() || (!button && label.length() > 60)) return false;
-        String lower = label.toLowerCase(Locale.ROOT).trim().replace('　', ' ');
-        if (!lower.isEmpty() && lower.charAt(0) > 127) lower = lower.replace(" ", "");
+        String lower = label.toLowerCase(Locale.ROOT).replace('　', ' ').trim();
+        if (button && !lower.isEmpty() && lower.charAt(0) > 127) lower = lower.replace(" ", "");
         for (String kw : HOLD_KEYWORDS) {
-            if (button && lower.contains(kw)) return true;
-            if (!lower.startsWith(kw)) continue;
-            if (lower.length() == kw.length() || "，,。· ".indexOf(lower.charAt(kw.length())) >= 0)
-                return true;
+            if (button ? lower.contains(kw) : holdPrefix(lower, kw)) return true;
         }
         return false;
+    }
+
+    // Skip spacing between Chinese characters, but keep the boundary before the next hint.
+    private static boolean holdPrefix(String label, String keyword) {
+        boolean spaced = keyword.charAt(0) > 127;
+        int end = 0;
+        for (int i = 0; i < keyword.length(); i++) {
+            while (spaced && end < label.length() && label.charAt(end) == ' ') end++;
+            if (end == label.length() || label.charAt(end) != keyword.charAt(i)) return false;
+            end++;
+        }
+        return end == label.length() || "，,。· ".indexOf(label.charAt(end)) >= 0;
     }
 
     static boolean isVideoOrGameClassName(String className) {

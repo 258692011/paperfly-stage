@@ -417,11 +417,21 @@ final class StageChromePolicy {
         return "侧栏活跃 · 当前模式不可切换";
     }
 
-    /** Leave room for the full row, including the grab handle. Never shrink button hit areas. */
+    static int hubActionSpan(int buttons, int buttonSize, int gap) {
+        return buttons * buttonSize + Math.max(0, buttons - 1) * gap;
+    }
+
+    // With an edge handle the pill and the expanded buttons alternate. The
+    // translucent capsule, on the other hand, shares the row with the pill.
+    static int hubRowWidth(int capsule, int handle, int pill) {
+        return handle > 0 ? handle + Math.max(capsule, pill) : capsule + pill;
+    }
+
+    /** Never shrink button hit areas. All widths include their horizontal margins. */
     static boolean horizontalHubFits(boolean requested, int available, int buttons, int buttonSize,
-                                     int gap, int padding, int handle) {
-        return requested && buttons > 0 && available >= buttons * buttonSize
-                + Math.max(0, buttons - 1) * gap + padding + handle;
+                                     int gap, int padding, int handle, int pill) {
+        return requested && buttons > 0
+                && available >= hubRowWidth(hubActionSpan(buttons, buttonSize, gap) + padding, handle, pill);
     }
 
     /** Clamp vertical exclusion band for the slim edge bar inside [0, sceneHeightPx]. */
