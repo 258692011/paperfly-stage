@@ -328,6 +328,10 @@ final class StagePresentation {
         }
         return changed;
     }
+    // One Step displays side panes even when Stage's own rail uses icons.
+    boolean showsRailPreview(boolean iconRail,boolean hidden) {
+        return !hidden && (oneStepMode() || workspaceMode==WorkspaceMode.STAGE && !iconRail);
+    }
     static float previewAlpha(float gestureAlpha,boolean visible,boolean iconCard,boolean activityPaused) { return visible&&!iconCard?gestureAlpha:0; }
     static boolean describesRailPause(boolean visible,boolean side,boolean iconCard,boolean activityPaused) { return visible&&side&&!iconCard&&activityPaused; }
     static int cardCornerRadiusDp(boolean parallelMode, boolean immersive, boolean primaryCard, boolean localImeVisible) {
