@@ -98,7 +98,7 @@ final class WorkspaceShortcuts {
         try {
             StageActivity.holdForPin();
             boolean accepted = manager.requestPinShortcut(shortcut, null);
-            toast(activity, accepted ? "请在桌面提示中确认添加" : "桌面未接受添加请求");
+            toast(activity, accepted ? "如有提示请确认，未添加请检查「桌面快捷方式」权限" : "桌面未接受添加请求");
         } catch (RuntimeException unavailable) {
             toast(activity, "暂时无法添加桌面快捷方式");
         }

@@ -513,12 +513,17 @@ public final class StageActivity extends Activity {
         WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
         backdropHost=new InsetBackdropHost(this);
         backdropHost.setOnSceneLayoutSettled(this::onSceneBoundsSettled);
-        backdropHost.setOnNormalInsetsChanged(()->{
+        backdropHost.setOnNormalInsetsChanged(localCutoutTopChanged->{
             normalScene.invalidate();
             if(presentation.immersive()){
+                // In fullscreen a changed camera inset can move the header without resizing the scene.
+                if(oneStepMode()&&localCutoutTopChanged)layoutDirty=true;
                 geometry=null;
                 scene.post(()->{
-                    if(started&&!ending&&presentation.immersive()&&!fullscreenMotion.waitingForLayout())arrange(true);
+                    if(started&&!ending&&presentation.immersive()&&!fullscreenMotion.waitingForLayout()){
+                        if(oneStepMode()&&layoutDirty)relayout();
+                        else arrange(true);
+                    }
                 });
             }
         });
@@ -13796,6 +13801,7 @@ public final class StageActivity extends Activity {
             @Override public FrameLayout scene(){return scene;}
             @Override public boolean sideLeft(){return oneStepSideLeft;}
             @Override public boolean fullscreen(){return presentation.workspaceFullscreen();}
+            @Override public int headerCutoutTop(){return backdropHost.localCutoutTop();}
             @Override public boolean isRailActive(){return railActivity.effectiveKeepActive();}
             @Override public int openCardCount(){return slots.size();}
             @Override public OneStepVideo video(){return oneStepVideo;}

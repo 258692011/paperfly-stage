@@ -64,6 +64,7 @@ final class OneStepModeController implements StageModeController {
         FrameLayout scene();
         boolean sideLeft();
         boolean fullscreen();
+        int headerCutoutTop();
         boolean isRailActive();
         int openCardCount();
         OneStepVideo video();
@@ -531,14 +532,17 @@ final class OneStepModeController implements StageModeController {
         float density = activity.getResources().getDisplayMetrics().density;
         boolean fullscreen = host.fullscreen();
         boolean sideLeft = host.sideLeft();
-        if (cachedLayout == null || !cachedLayout.matches(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f)) {
-            cachedLayout = new OneStepLayout(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f, host.video().heightRatio());
+        int top = fullscreen ? host.headerCutoutTop() : 0;
+        if (cachedLayout == null || !cachedLayout.matches(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f, top)) {
+            cachedLayout = new OneStepLayout(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f,
+                    host.video().heightRatio(), top);
         }
         return cachedLayout;
     }
 
     OneStepLayout canvasLayout(int width, int height, float density, boolean fullscreen) {
-        return new OneStepLayout(width, height, density, fullscreen, host.sideLeft(), preferredSideSlots, 0f, host.video().canvasRatio());
+        return new OneStepLayout(width, height, density, fullscreen, host.sideLeft(), preferredSideSlots, 0f,
+                host.video().canvasRatio(), fullscreen ? host.headerCutoutTop() : 0);
     }
 
     StageLayout.Bounds presentedPrimaryBounds() {

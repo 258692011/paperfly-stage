@@ -13,9 +13,12 @@ final class InsetBackdropHost extends FrameLayout {
     private boolean fullscreen,avoidIme,externalDisplay,insetsApplied,marginLayoutPending;
     private Runnable onSceneLayoutSettled;
     private Insets normalBars, normalCutout;
-    private Runnable onNormalInsetsChanged;
+    interface NormalInsetsListener {
+        void onChanged(boolean localCutoutTopChanged);
+    }
+    private NormalInsetsListener onNormalInsetsChanged;
 
-    void setOnNormalInsetsChanged(Runnable listener){onNormalInsetsChanged=listener;}
+    void setOnNormalInsetsChanged(NormalInsetsListener listener){onNormalInsetsChanged=listener;}
 
     InsetBackdropHost(Context context){
         super(context);scene=new StageScene(context);
@@ -28,9 +31,10 @@ final class InsetBackdropHost extends FrameLayout {
             Insets bars=WindowCompat.systemBarsAndCutoutInsetsIgnoringVisibility(effective);
             Insets cutout=WindowCompat.displayCutoutInsetsIgnoringVisibility(effective);
             if(!bars.equals(normalBars)||!cutout.equals(normalCutout)){
+                int oldTop=localCutoutTop();
                 normalBars=bars;
                 normalCutout=cutout;
-                if(onNormalInsetsChanged!=null)onNormalInsetsChanged.run();
+                if(onNormalInsetsChanged!=null)onNormalInsetsChanged.onChanged(oldTop!=localCutoutTop());
             }
             positionScene(effective);
             return insets;
@@ -45,6 +49,8 @@ final class InsetBackdropHost extends FrameLayout {
     }
 
     void setOnSceneLayoutSettled(Runnable listener){onSceneLayoutSettled=listener;}
+
+    int localCutoutTop(){return externalDisplay||normalCutout==null?0:normalCutout.top;}
 
     boolean isMarginLayoutPending(){return marginLayoutPending;}
 
