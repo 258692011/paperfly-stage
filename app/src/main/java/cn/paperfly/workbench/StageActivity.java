@@ -295,6 +295,7 @@ public final class StageActivity extends Activity {
     private FloatingHubConfig.Placement lastCapsuleSnapPlacement;
     private boolean lastCapsuleSnapRight;
     private StageDock dock;
+    private int dockExternalDensityDpi;
     private DockDragOverlay dockDragOverlay;
     private StageDock.Item activeDockDragItem;
     private final HyperDockInsert hyperDrop=new HyperDockInsert();
@@ -1154,32 +1155,12 @@ public final class StageActivity extends Activity {
             relayout();connect();
         },this::configurationFailed);
         loadOpenCanvasPrefs();
-        dockCatalog=new DockCatalog(this);dock=new StageDock(this,
-                ()->showModePicker(dock.parallelModeAnchor()),this::windowMenu,
-                ()->{
-                    if(hyperMode())showHyperArrangeMenu(dock.parallelLayoutAnchor());
-                    else if(desktopMode())showDesktopSettings();
-                    else if(spatialMode())showSpatialSettings();
-                    else if(openCanvasMode())showOpenCanvasLayoutPicker(dock.parallelLayoutAnchor());
-                    else showParallelLayoutPicker(dock.parallelLayoutAnchor());
-                });
+        dockCatalog=new DockCatalog(this);
         dockPopover=new DockPopover(backdropHost.scene,()->{updateDockHold();updateSecureWindowBanner();syncDisplayMirrors();});
         railRadialMenu=new RailRadialMenu(backdropHost.scene,()->{applyFrame();updateDockHold();updateSecureWindowBanner();if(!railRadialMenu.isShowing())syncRailActivity();});
         dockFolders=new DockFolderEditor(this,()->draft.snapshot().options,this::updateOptions,
                 this::showWorkbenchDialog,this::dockAppLabel,this::recentAppsForPicker);
-        dock.setPressChanged(this::updateDockHold);
-        dock.setBeforeDrag(dockPopover::dismiss);
-        dock.setDragListener(new StageDock.DragListener(){
-            @Override public boolean allowDiagonalDrag(){return hyperMode();}
-            @Override public boolean onStart(StageDock.Item item,View anchor,float rawX,float rawY){return beginDockDrag(item,anchor,rawX,rawY);}
-            @Override public void onMove(float rawX,float rawY){moveDockDrag(rawX,rawY);}
-            @Override public void onEnd(float rawX,float rawY,boolean commit){endDockDrag(rawX,rawY,commit);}
-        });
-        FrameLayout.LayoutParams dockParams=new FrameLayout.LayoutParams(-2,dock.heightPx(),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
-        dockParams.bottomMargin=dp(StageLayout.DOCK_INSET_DP)-dockParams.height;
-        dockParams.leftMargin=dockParams.rightMargin=dp(24);
-        dock.setVisibility(View.INVISIBLE);
-        scene.addView(dock,dockParams);dock.setTranslationZ(dp(65));
+        installDock(0);
         dockDragOverlay=new DockDragOverlay(this);
         scene.addView(dockDragOverlay,new FrameLayout.LayoutParams(-1,-1));dockDragOverlay.setTranslationZ(dp(75));
         oneStepController=new OneStepModeController(createOneStepHost());
@@ -12980,6 +12961,49 @@ public final class StageActivity extends Activity {
         openCanvasOverlay.setScrollLinked(a!=null&&openCanvasMode());
     }
 
+    // The scene moves between displays, but views built with the Activity keep the phone
+    // density. Measure dock tiles with the same density as the reserved stage inset.
+    private void installDock(int externalDpi){
+        if(dock!=null&&dockExternalDensityDpi==externalDpi)return;
+        int index=-1;
+        float layer=dp(65);
+        if(dock!=null){
+            dismissDockInteraction();
+            dock.animate().cancel();
+            index=scene.indexOfChild(dock);
+            layer=dock.getTranslationZ();
+            scene.removeView(dock);
+        }
+        dockExternalDensityDpi=externalDpi;
+        android.content.Context context=this;
+        if(externalDpi>0){
+            Configuration override=new Configuration();
+            override.densityDpi=externalDpi;
+            context=createConfigurationContext(override);
+        }
+        dock=new StageDock(context,
+                ()->showModePicker(dock.parallelModeAnchor()),this::windowMenu,
+                ()->{
+                    if(hyperMode())showHyperArrangeMenu(dock.parallelLayoutAnchor());
+                    else if(desktopMode())showDesktopSettings();
+                    else if(spatialMode())showSpatialSettings();
+                    else if(openCanvasMode())showOpenCanvasLayoutPicker(dock.parallelLayoutAnchor());
+                    else showParallelLayoutPicker(dock.parallelLayoutAnchor());
+                });
+        dock.setPressChanged(this::updateDockHold);
+        dock.setBeforeDrag(dockPopover::dismiss);
+        dock.setDragListener(new StageDock.DragListener(){
+            @Override public boolean allowDiagonalDrag(){return hyperMode();}
+            @Override public boolean onStart(StageDock.Item item,View anchor,float rawX,float rawY){return beginDockDrag(item,anchor,rawX,rawY);}
+            @Override public void onMove(float rawX,float rawY){moveDockDrag(rawX,rawY);}
+            @Override public void onEnd(float rawX,float rawY,boolean commit){endDockDrag(rawX,rawY,commit);}
+        });
+        FrameLayout.LayoutParams dockParams=new FrameLayout.LayoutParams(-2,dock.heightPx(),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        dockParams.bottomMargin=dp(StageLayout.DOCK_INSET_DP)-dockParams.height;
+        dockParams.leftMargin=dockParams.rightMargin=dp(24);
+        dock.setVisibility(View.INVISIBLE);
+        scene.addView(dock,index,dockParams);dock.setTranslationZ(layer);
+    }
     private void refreshDock(){
         if(dock==null||draft==null)return;
         validateScrollPair();
@@ -15403,6 +15427,7 @@ public final class StageActivity extends Activity {
         externalPresenter.showPanel(preferLocalPhone,externalStageActive()?null:anchor,onBack);
     }
     private void syncModeControllerDensities(){
+        installDock(externalStageActive()?stageDensityDpi():0);
         float d=externalStageActive()?stageDensity():0f;
         if(desktopController!=null)desktopController.setDisplayDensity(d);
         if(board!=null)board.setDisplayDensity(stageDensity());

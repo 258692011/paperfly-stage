@@ -621,6 +621,8 @@ final class StageExternalPresenter {
                         if (isActive() && connectedDisplay != null) {
                             applyMetrics(connectedDisplay);
                             host.notice("外屏比例校正：" + aspectMode.label);
+                        } else if (connectedDisplay != null) {
+                            syncPanelScaleLabels();
                         }
                     }
 
@@ -663,7 +665,20 @@ final class StageExternalPresenter {
                     }
                 }, onBack);
         settingsDialog = dialog;
+        syncPanelScaleLabels();
         host.showDialog(dialog, preferLocalPhone);
+    }
+
+    private void syncPanelScaleLabels() {
+        if (settingsDialog == null || connectedDisplay == null) return;
+        if (isActive()) {
+            ExternalDisplayPanel.syncScaleLabels(settingsDialog, stageWidth, stageHeight);
+        } else {
+            ExternalDisplayPolicy.ViewportSpec preview = ExternalDisplayPolicy.computeViewport(
+                    connectedDisplay.width, connectedDisplay.height, connectedDisplay.signalWidth,
+                    connectedDisplay.signalHeight, prefs.aspectMode());
+            ExternalDisplayPanel.syncScaleLabels(settingsDialog, preview.stageWidth, preview.stageHeight);
+        }
     }
 
     private void applyActiveAppScale(ExternalDisplayPolicy.AppScalePreset preset) {
@@ -738,9 +753,13 @@ final class StageExternalPresenter {
             }
             return;
         }
-        if (settingsDialog != null && settingsDialog.isShowing()
-                && (previous == null || previous.displayId != next.displayId)) {
-            refreshOpenSettingsPanel();
+        if (settingsDialog != null && settingsDialog.isShowing()) {
+            if (previous == null || previous.displayId != next.displayId) {
+                refreshOpenSettingsPanel();
+            } else if (previous.width != next.width || previous.height != next.height
+                    || previous.signalWidth != next.signalWidth || previous.signalHeight != next.signalHeight) {
+                syncPanelScaleLabels();
+            }
         }
         if (host.isForeground() && prefs.promptOnConnect() && promptedDisplayId != next.displayId) {
             promptedDisplayId = next.displayId;
@@ -1068,14 +1087,15 @@ final class StageExternalPresenter {
                 windowWidth, windowHeight, info.signalWidth, info.signalHeight, prefs.aspectMode());
         int nextDensity = ExternalDisplayPolicy.effectiveDensityDpi(
                 viewport.stageWidth, viewport.stageHeight, info.nativeDensityDpi, prefs.displayScale());
-        boolean geometryChanged = stageWidth != viewport.stageWidth || stageHeight != viewport.stageHeight
-                || nextDensity != densityDpi;
+        boolean sizeChanged = stageWidth != viewport.stageWidth || stageHeight != viewport.stageHeight;
+        boolean geometryChanged = sizeChanged || nextDensity != densityDpi;
         if (geometryChanged) {
             cancelScreenshot();
             cancelInput();
         }
         stageWidth = viewport.stageWidth;
         stageHeight = viewport.stageHeight;
+        if (sizeChanged && settingsDialog != null && settingsDialog.isShowing()) syncPanelScaleLabels();
         // The picker's themed context is pinned to the density at which its views were built.
         if (nextDensity != densityDpi) dismissPicker();
         densityDpi = nextDensity;

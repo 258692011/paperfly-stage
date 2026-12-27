@@ -40,8 +40,19 @@ final class ExternalDisplayPanel {
 
     private static final Object PRIVACY_SWITCH_TAG = new Object();
     private static final Object PRIVACY_SYNCING_TAG = new Object();
+    private static final Object SCALE_TITLE_TAG = new Object();
 
     private ExternalDisplayPanel() {}
+
+    static void syncScaleLabels(WorkbenchDialog dialog, int width, int height) {
+        boolean fullHd = ExternalDisplayPolicy.isFullHdViewport(width, height);
+        TextView title = dialog.findPanelViewWithTag(SCALE_TITLE_TAG);
+        title.setText(fullHd ? "外屏桌面缩放（DPI）" : "外屏桌面缩放");
+        for (ExternalDisplayPolicy.DisplayScale scale : ExternalDisplayPolicy.DisplayScale.values()) {
+            TextView button = dialog.findPanelViewWithTag(scale);
+            button.setText(scale.optionLabel(fullHd));
+        }
+    }
 
     static void syncPrivacyCurtain(WorkbenchDialog dialog, boolean enabled) {
         if (dialog == null) return;
@@ -167,7 +178,9 @@ final class ExternalDisplayPanel {
         LinearLayout displayGroup = dialog.settingsGroup("缩放、比例与触控板", "实时生效");
         LinearLayout dispPad = paddedColumn(c);
 
-        dispPad.addView(fieldTitle(c, "外屏桌面缩放", false));
+        TextView scaleTitle = fieldTitle(c, "外屏桌面缩放", false);
+        scaleTitle.setTag(SCALE_TITLE_TAG);
+        dispPad.addView(scaleTitle);
         ExternalDisplayPolicy.DisplayScale[] scaleState = { prefs.displayScale() };
         ExternalDisplayPolicy.DisplayScale[] allScales = ExternalDisplayPolicy.DisplayScale.values();
         List<TextView> scaleButtons = new ArrayList<>();
@@ -178,8 +191,8 @@ final class ExternalDisplayPanel {
             }
         };
         for (ExternalDisplayPolicy.DisplayScale scale : allScales) {
-            TextView option = buildSegOption(c, scale.label + " " + Math.round(scale.factor * 100) + "%",
-                    scale == scaleState[0], true);
+            TextView option = buildSegOption(c, scale.label, scale == scaleState[0], true);
+            option.setTag(scale);
             option.setOnClickListener(v -> {
                 scaleState[0] = scale;
                 syncScales.run();

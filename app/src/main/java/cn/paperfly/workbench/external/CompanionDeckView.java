@@ -149,6 +149,8 @@ public final class CompanionDeckView extends FrameLayout {
     private ExternalDisplayPolicy.DeckTab activeTab = ExternalDisplayPolicy.DeckTab.TOUCHPAD;
     private WorkspaceMode activeWorkspaceMode = WorkspaceMode.PC_DESKTOP;
     private ExternalDisplayPolicy.DisplayScale activeDisplayScale = ExternalDisplayPolicy.DisplayScale.STANDARD;
+    private TextView scaleHeading;
+    private boolean fullHdScale;
     private ExternalDisplayPolicy.AppScalePreset activeAppScale = ExternalDisplayPolicy.AppScalePreset.AUTO;
     private boolean privacyCurtainActive;
     private boolean blackoutActive;
@@ -574,6 +576,14 @@ public final class CompanionDeckView extends FrameLayout {
         if (info != null) {
             displayBadge.setText(info.signalLabel());
             trackpad.setDisplaySize(info.width, info.height);
+            boolean fullHd = ExternalDisplayPolicy.isFullHdViewport(info.width, info.height);
+            if (fullHdScale != fullHd) {
+                fullHdScale = fullHd;
+                scaleHeading.setText(fullHd ? "外屏桌面缩放（DPI）" : "外屏桌面缩放（实时铺满）");
+                for (Map.Entry<ExternalDisplayPolicy.DisplayScale, TextView> entry : scaleButtons.entrySet()) {
+                    entry.getValue().setText(entry.getKey().optionLabel(fullHd));
+                }
+            }
         }
         trackpad.setSensitivity(sensitivity);
         trackpad.setNaturalScroll(naturalScroll);
@@ -1091,11 +1101,12 @@ public final class CompanionDeckView extends FrameLayout {
                 tileSpec("切换下一个", "切到下一张应用卡片", () -> actions.onCycleWindow(false)),
                 tileSpec("隐私遮屏", "一键隐藏/恢复外屏画面", actions::onTogglePrivacyCurtain)));
 
-        column.addView(sectionHeading("外屏桌面缩放（实时铺满）"));
+        scaleHeading = sectionHeading("外屏桌面缩放（实时铺满）");
+        column.addView(scaleHeading);
         LinearLayout scaleRow = new LinearLayout(context);
         scaleRow.setOrientation(LinearLayout.HORIZONTAL);
         for (ExternalDisplayPolicy.DisplayScale scale : ExternalDisplayPolicy.DisplayScale.values()) {
-            TextView chip = mouseButton(scale.label + " (" + Math.round(scale.factor * 100) + "%)",
+            TextView chip = mouseButton(scale.optionLabel(false),
                     BG_TILE, INK, () -> actions.onChangeScale(scale));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
             if (scaleRow.getChildCount() > 0) lp.leftMargin = dp(6);
