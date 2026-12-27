@@ -62,7 +62,8 @@ public final class WorkspaceCodec {
     private static final int ONE_STEP_SIDE_SLOTS = 46;
     private static final int ONE_STEP_THEME = 47;
     private static final int WINDOW_PREFERENCES = 48;
-    public static final int SCHEMA_VERSION = WINDOW_PREFERENCES;
+    private static final int DESKTOP_WINDOW_FORM = 49;
+    public static final int SCHEMA_VERSION = DESKTOP_WINDOW_FORM;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -490,7 +491,7 @@ public final class WorkspaceCodec {
                         : MenuPreferences.DEFAULT.oneStepSideSlots,
                 version >= ONE_STEP_THEME ? MenuPreferences.OneStepTheme.valueOf(requiredString(value, "oneStepTheme"))
                         : MenuPreferences.DEFAULT.oneStepTheme,
-                version >= WINDOW_PREFERENCES ? readWindows(value.getJSONObject("windows"))
+                version >= WINDOW_PREFERENCES ? readWindows(value.getJSONObject("windows"), version)
                         : WindowPreferences.DEFAULT);
     }
 
@@ -697,7 +698,8 @@ public final class WorkspaceCodec {
             WindowPreferences.AppKey app = entry.getKey();
             WindowPreferences.Ratio ratio = entry.getValue();
             ratios.put(new JSONObject().put("package", app.packageName()).put("userId", app.userId())
-                    .put("aspect", (double) ratio.aspect()).put("locked", ratio.locked()));
+                    .put("aspect", jsonFloat(ratio.aspect())).put("locked", ratio.locked())
+                    .put("area", jsonFloat(ratio.areaFraction())).put("form", ratio.form().name()));
         }
         JSONArray preserved = new JSONArray();
         for (WindowPreferences.AppKey app : preferences.preserveLongPress)
@@ -706,7 +708,7 @@ public final class WorkspaceCodec {
                 .put("desktopRatios", ratios).put("preserveLongPress", preserved);
     }
 
-    private WindowPreferences readWindows(JSONObject value) throws JSONException {
+    private WindowPreferences readWindows(JSONObject value, int version) throws JSONException {
         java.util.EnumSet<WindowPreferences.Option> options = java.util.EnumSet.noneOf(WindowPreferences.Option.class);
         JSONArray choices = value.getJSONArray("options");
         for (int i = 0; i < choices.length(); i++) {
@@ -715,13 +717,28 @@ public final class WorkspaceCodec {
         }
         Map<WindowPreferences.AppKey, WindowPreferences.Ratio> ratios = new LinkedHashMap<>();
         JSONArray items = value.getJSONArray("desktopRatios");
+        boolean hasForm = version >= DESKTOP_WINDOW_FORM;
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.getJSONObject(i);
             WindowPreferences.AppKey app = new WindowPreferences.AppKey(
                     requiredString(item, "package"), requiredInt(item, "userId"));
-            if (!(item.get("aspect") instanceof Number aspect) || ratios.containsKey(app))
-                throw new IllegalArgumentException("Invalid desktop ratio");
-            ratios.put(app, new WindowPreferences.Ratio(aspect.floatValue(), requiredBoolean(item, "locked")));
+            if (hasForm != item.has("area") || hasForm != item.has("form"))
+                throw new IllegalArgumentException("Unexpected desktop ratio format");
+            if (ratios.containsKey(app)) throw new IllegalArgumentException("Invalid desktop ratio");
+            double rawAspect = requiredFiniteNumber(item, "aspect");
+            boolean validAspect = rawAspect == 0d || rawAspect == (double) .01f
+                    || (rawAspect >= .01d && rawAspect <= 100d);
+            if (!validAspect) throw new IllegalArgumentException("Invalid desktop ratio");
+            boolean locked = requiredBoolean(item, "locked");
+            if (hasForm) {
+                double rawArea = requiredFiniteNumber(item, "area");
+                if (rawArea < 0d || rawArea > 1d || (rawArea > 0d && (float) rawArea == 0f))
+                    throw new IllegalArgumentException("Invalid desktop area");
+                WindowPreferences.Form form = WindowPreferences.Form.valueOf(requiredString(item, "form"));
+                ratios.put(app, new WindowPreferences.Ratio((float) rawAspect, locked, (float) rawArea, form));
+            } else {
+                ratios.put(app, new WindowPreferences.Ratio((float) rawAspect, locked));
+            }
         }
         java.util.Set<WindowPreferences.AppKey> preserved = new java.util.LinkedHashSet<>();
         JSONArray apps = value.getJSONArray("preserveLongPress");
@@ -732,6 +749,18 @@ public final class WorkspaceCodec {
         }
         return new WindowPreferences(options, WindowPreferences.IconSize.valueOf(requiredString(value, "iconSize")),
                 ratios, preserved);
+    }
+
+    private static double jsonFloat(float value) {
+        return Double.parseDouble(Float.toString(value == 0f ? 0f : value));
+    }
+
+    private static double requiredFiniteNumber(JSONObject value, String key) throws JSONException {
+        Object item = value.get(key);
+        if (!(item instanceof Number number)) throw new IllegalArgumentException("Expected number");
+        double raw = number.doubleValue();
+        if (!Double.isFinite(raw)) throw new IllegalArgumentException("Expected finite number");
+        return raw;
     }
 
     private boolean requiredBoolean(JSONObject value, String key) throws JSONException {

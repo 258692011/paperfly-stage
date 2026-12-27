@@ -4,6 +4,22 @@ import org.json.*;
 public final class LegacyWorkspaceFixture {
  public static JSONObject downgrade(JSONObject root,int version)throws Exception{
   root.put("schemaVersion",version);
+  if(version<49&&root.has("menuPreferences")){
+   JSONObject menu=root.getJSONObject("menuPreferences");
+   if(menu.has("windows")){
+    JSONObject win=menu.getJSONObject("windows");
+    if(win.has("desktopRatios")){
+     JSONArray raw=win.getJSONArray("desktopRatios"),kept=new JSONArray();
+     for(int i=0;i<raw.length();i++){
+      JSONObject entry=new JSONObject(raw.getJSONObject(i).toString());
+      entry.remove("area");
+      entry.remove("form");
+      if(entry.optDouble("aspect",0)>0)kept.put(entry);
+     }
+     win.put("desktopRatios",kept);
+    }
+   }
+  }
   if(version<48&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("windows");
   if(version<47&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("oneStepTheme");
   if(version<46&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("oneStepSideSlots");

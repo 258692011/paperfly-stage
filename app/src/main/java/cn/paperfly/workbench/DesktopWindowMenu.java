@@ -92,8 +92,8 @@ final class DesktopWindowMenu {
             actions.addView(undo, new LinearLayout.LayoutParams(dp(c, 44), dp(c, 44)));
         }
         menu.body.addView(actions, new LinearLayout.LayoutParams(-1, -2));
-        if (window.hasRatio() || hasSavedRatio) {
-            menu.row(WorkbenchIcon.Kind.RESET, "恢复默认比例", "清除此应用记住的比例和锁定", false, false, () -> {
+        if (window.hasPreference() || hasSavedRatio) {
+            menu.row(WorkbenchIcon.Kind.RESET, "恢复默认比例和形态", "清除此应用记住的比例、大小和形态", false, false, () -> {
                 if (!valid.getAsBoolean()) return;
                 session.resetRatio(window);
                 resized.accept(true);

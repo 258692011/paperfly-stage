@@ -2829,6 +2829,97 @@ public class WorkspaceRepositoryTest {
         duplicate.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("desktopRatios")
                 .put(app).put(app);
         rejectWithoutWriting(duplicate);
+        JSONObject earlyForm = developmentFixture(48);
+        earlyForm.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("desktopRatios")
+                .put(new JSONObject(app.toString()).put("area", .3).put("form", "FREE"));
+        rejectWithoutWriting(earlyForm);
+        JSONObject missingArea = developmentFixture(49);
+        missingArea.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("desktopRatios")
+                .put(new JSONObject(app.toString()).put("form", "FREE"));
+        rejectWithoutWriting(missingArea);
+        JSONObject missingForm = developmentFixture(49);
+        missingForm.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("desktopRatios")
+                .put(new JSONObject(app.toString()).put("area", .3));
+        rejectWithoutWriting(missingForm);
+        JSONObject badForm = developmentFixture(49);
+        badForm.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("desktopRatios")
+                .put(new JSONObject(app.toString()).put("area", .3).put("form", "UNKNOWN"));
+        rejectWithoutWriting(badForm);
+        for (Object area : Arrays.asList(-0.1, -1e-46, 1e-46, 1.00000001, 1.1, "0.5", JSONObject.NULL, null)) {
+            JSONObject badArea = developmentFixture(49);
+            badArea.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("desktopRatios")
+                    .put(new JSONObject(app.toString()).put("area", area).put("form", "FREE"));
+            rejectWithoutWriting(badArea);
+        }
+        for (Object aspect : Arrays.asList(-1e-46, 0.0099999999, 100.000001)) {
+            JSONObject badNarrowAspect = developmentFixture(49);
+            badNarrowAspect.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("desktopRatios")
+                    .put(new JSONObject(app.toString()).put("aspect", aspect).put("area", .3).put("form", "FREE"));
+            rejectWithoutWriting(badNarrowAspect);
+        }
+        assertEquals(new WindowPreferences.Ratio(0f, false, 0f, WindowPreferences.Form.FULL),
+                new WindowPreferences.Ratio(-0.0f, false, -0.0f, WindowPreferences.Form.FULL));
+        JSONObject zeroAspectFree = developmentFixture(49);
+        zeroAspectFree.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("desktopRatios")
+                .put(new JSONObject(app.toString()).put("aspect", 0).put("locked", false).put("area", 0).put("form", "FREE"));
+        rejectWithoutWriting(zeroAspectFree);
+        JSONObject zeroAspectLocked = developmentFixture(49);
+        zeroAspectLocked.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("desktopRatios")
+                .put(new JSONObject(app.toString()).put("aspect", 0).put("locked", true).put("area", 0).put("form", "FULL"));
+        rejectWithoutWriting(zeroAspectLocked);
+        JSONObject zeroAspectWithArea = developmentFixture(49);
+        zeroAspectWithArea.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("desktopRatios")
+                .put(new JSONObject(app.toString()).put("aspect", 0).put("locked", false).put("area", .25).put("form", "FULL"));
+        rejectWithoutWriting(zeroAspectWithArea);
+    }
+
+    @Test public void desktopWindowFormsMigrateFromSchema48AndSurviveReloadAndFailures() throws Exception {
+        Disk disk = new Disk();
+        JSONObject v48 = developmentFixture(48);
+        v48.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("desktopRatios")
+                .put(new JSONObject().put("package", "legacy.app").put("userId", 0).put("aspect", .5625).put("locked", true))
+                .put(new JSONObject().put("package", "legacy.min").put("userId", 0).put("aspect", (double) .01f).put("locked", false));
+        String original = disk.document = v48.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(original, disk.document);
+        disk.fail = false;
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        WindowPreferences.AppKey legacy = new WindowPreferences.AppKey("legacy.app", 0);
+        WindowPreferences.AppKey legacyMin = new WindowPreferences.AppKey("legacy.min", 0);
+        assertEquals(new WindowPreferences.Ratio(.5625f, true, 0f, WindowPreferences.Form.FREE),
+                migrated.menuPreferences.windows.desktopRatios.get(legacy));
+        assertEquals(new WindowPreferences.Ratio(.01f, false, 0f, WindowPreferences.Form.FREE),
+                migrated.menuPreferences.windows.desktopRatios.get(legacyMin));
+        assertEquals(migrated.menuPreferences.windows, new WorkspaceRepository(disk).load().menuPreferences.windows);
+
+        WindowPreferences.AppKey freeResized = new WindowPreferences.AppKey("free.app", 0);
+        WindowPreferences.AppKey maxDefault = new WindowPreferences.AppKey("max.app", 0);
+        WindowPreferences.AppKey snappedClone = new WindowPreferences.AppKey("free.app", 999);
+        WindowPreferences.AppKey minBound = new WindowPreferences.AppKey("min.app", 0);
+        WindowPreferences updated = migrated.menuPreferences.windows
+                .withRatio(freeResized, new WindowPreferences.Ratio(.72f, false, .34f, WindowPreferences.Form.FREE))
+                .withRatio(maxDefault, new WindowPreferences.Ratio(0f, false, 0f, WindowPreferences.Form.FULL))
+                .withRatio(snappedClone, new WindowPreferences.Ratio(1.5f, true, .42f, WindowPreferences.Form.LEFT))
+                .withRatio(minBound, new WindowPreferences.Ratio(.01f, false, 1f, WindowPreferences.Form.FREE));
+        MenuPreferences next = migrated.menuPreferences.withWindows(updated);
+        String beforeSave = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(next));
+        assertEquals(beforeSave, disk.document);
+        disk.fail = false;
+        repo.setMenuPreferences(next);
+        repo.activate("preset");
+        WorkspaceLibrary reloaded = new WorkspaceRepository(disk).load();
+        assertEquals(updated, reloaded.menuPreferences.windows);
+        assertEquals(WindowPreferences.Form.FULL, reloaded.menuPreferences.windows.desktopRatios.get(maxDefault).form());
+        assertFalse(reloaded.menuPreferences.windows.desktopRatios.get(maxDefault).hasAspect());
+        assertEquals(.34f, reloaded.menuPreferences.windows.desktopRatios.get(freeResized).areaFraction(), .0001f);
+        assertEquals(WindowPreferences.Form.LEFT, reloaded.menuPreferences.windows.desktopRatios.get(snappedClone).form());
+        assertEquals("split", reloaded.current.cards.get(0).id);
+        assertEquals(2, reloaded.saved.get(0).cards.get(0).apps.size());
     }
 
     @Test public void oneStepThemeSurvivesMigrationOtherPreferencesAndFailedWrites() throws Exception {
