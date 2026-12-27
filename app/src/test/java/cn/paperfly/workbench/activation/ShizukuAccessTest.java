@@ -28,10 +28,10 @@ public final class ShizukuAccessTest {
         assertFalse(ShizukuAccess.supported(13, 10001, 37, true));
     }
 
-    @Test public void compatibleManagersAreVisibleByPackageOrLiveBinder() {
-        assertTrue(ShizukuAccess.visible(true, false));
-        assertTrue(ShizukuAccess.visible(false, true));
-        assertFalse(ShizukuAccess.visible(false, false));
+    @Test public void detectsCompatibleManagersByPackageOrLiveBinder() {
+        assertTrue(ShizukuAccess.detected(true, false));
+        assertTrue(ShizukuAccess.detected(false, true));
+        assertFalse(ShizukuAccess.detected(false, false));
         assertTrue(java.util.Arrays.asList(ShizukuAccess.MANAGER_PACKAGES).contains("roro.stellar.manager"));
         assertTrue(ShizukuAccess.MANAGER_PACKAGES[0].equals("moe.shizuku.privileged.api"));
     }
@@ -51,7 +51,7 @@ public final class ShizukuAccessTest {
         assertFalse(ShizukuAccess.canInitializeSui(33,true));
         assertFalse(ShizukuAccess.canInitializeSui(37,false));
         assertTrue(ShizukuAccess.canInitializeSui(34,true));
-        assertTrue(ShizukuAccess.visible(false,true));
+        assertTrue(ShizukuAccess.detected(false,true));
         assertFalse(ShizukuAccess.supported(12,0,37,true));
     }
 }

@@ -501,11 +501,12 @@ public final class MainActivity extends Activity {
         LinearLayout serviceGroup=dialog.settingsGroup("激活与版本","服务连接");
         dialog.settingsRow(serviceGroup,WorkbenchIcon.Kind.CHECK,authorized?"连接状态":"激活工作台",
                 authorized?"服务已连接，可查看激活方式与权限状态":
-                        PlatformCapabilities.supportsWirelessPairing(Build.VERSION.SDK_INT)
-                                ?"在本机通过无线调试激活，无需电脑":"使用 USB 或 Shizuku 激活",
+                        "选择无线调试、USB、Shizuku 或 Root 激活",
                 authorized?"已连接":"待激活",authorized,true,true,true,this::openActivation);
         dialog.settingsRow(serviceGroup,WorkbenchIcon.Kind.SHORTCUT,"USB 激活说明",
-                "使用电脑连接数据线执行激活命令的步骤指南",null,false,true,true,true,this::activation);
+                "使用电脑连接数据线执行激活命令的步骤指南",null,false,true,true,true,
+                ()->startActivity(new Intent(this,WirelessActivationActivity.class)
+                        .putExtra(WirelessActivationActivity.EXTRA_USB_GUIDE,true)));
         String updateSource=UpdateClient.usesPublicSources()?"从码云或 GitHub 检查并安装新版本":"从 NAS 检查并安装新版本";
         dialog.settingsRow(serviceGroup,WorkbenchIcon.Kind.NEXT,"软件更新",updateSource,
                 BuildConfig.VERSION_NAME,false,true,false,true,()->startActivity(new Intent(this,SoftwareUpdateActivity.class)));
@@ -588,9 +589,6 @@ public final class MainActivity extends Activity {
                 .setMessage(QuickSettingsTilePolicy.manualGuide())
                 .setPositiveButton("知道了",null).show();
     }
-    private void activation(){new AlertDialog.Builder(this).setTitle("USB 激活一次")
-        .setMessage("1. 在本机开启 USB 调试，连接电脑并允许调试。\n2. 在电脑运行随安装包提供的激活脚本，或运行：\n\n"+Activation.COMMAND+"\n\n显示已激活后即可拔线使用。设备重启、更新 APK 或服务被系统终止后，需要再次激活。")
-        .setPositiveButton("检查激活",(d,w)->controller.refresh()).setNeutralButton("复制命令",(d,w)->getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("USB 激活",Activation.COMMAND))).show();}
     private void report(){String details=getSharedPreferences("workspace",MODE_PRIVATE).getString("last_stage_report","尚无窗口记录。");new AlertDialog.Builder(this).setTitle("最近的窗口记录").setMessage(details)
         .setPositiveButton("完成",null).setNeutralButton("设备诊断",(d,w)->controller.diagnose()).show();}
     @Override protected void onDestroy(){cancelPendingUriToken();active=false;loadGeneration++;cancelAutoEntryFallback();recentEntry.close();if(activeDialog!=null)activeDialog.dismiss();if(controller!=null)controller.close();if(home!=null)home.close();super.onDestroy();}
