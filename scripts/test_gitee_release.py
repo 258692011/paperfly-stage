@@ -81,12 +81,99 @@ class ReleaseTests(unittest.TestCase):
 
     @patch('gitee_release.gitee')
     def test_existing_release_metadata_conflict(self, request):
-        for mismatch in [dict(prerelease=True, name='Manual'), dict(body=None)]:
+        stale_body = 'notes\n\nAPK SHA-256  \n`' + ('0' * 64) + '`'
+        for mismatch in [
+            dict(prerelease=True, name='Manual'),
+            dict(body=None),
+            dict(prerelease=False, assets=[], body=stale_body),
+            dict(prerelease='false', assets=[], body=stale_body),
+            dict(prerelease=True, assets=[self.asset], body=stale_body),
+            dict(prerelease=True, assets=[{'name': 'UPPER.APK'}], body=stale_body),
+            dict(prerelease=True, assets=None, body=stale_body),
+            dict(prerelease=True, assets={}, body=stale_body),
+            dict(prerelease=True, assets=[{'name': None}], body=stale_body),
+            dict(prerelease=True, assets=[{}], body=stale_body),
+            dict(prerelease=True, assets=[], body='edited\n\nAPK SHA-256  \n`' + ('0' * 64) + '`'),
+            dict(prerelease=True, assets=[], body='notes\n\nAPK SHA-256  \n`not-a-sha`'),
+        ]:
             request.reset_mock()
             request.return_value = dict(self.mirror, **mismatch)
-            with self.assertRaisesRegex(ValueError, 'Conflicting Gitee'):
+            with self.subTest(mismatch=mismatch), self.assertRaisesRegex(ValueError, 'Conflicting Gitee'):
                 sync.publish_release(self.release, self.apk, self.asset, 'commit')
             request.assert_called_once_with('/tags/v2.0.3')
+
+    @patch('gitee_release.verify_public')
+    @patch('gitee_release.gitee')
+    def test_refresh_empty_prerelease_stale_sha256(self, request, verify):
+        for release_body, stale_body in [
+            ('notes', 'notes\n\nAPK SHA-256  \n`' + ('0' * 64) + '`'),
+            ('line1\r\nline2  ', 'line1\nline2\n\nAPK SHA-256  \n`' + ('0' * 64) + '`  \r\n'),
+            ('', '\n\nAPK SHA-256  \n`' + ('0' * 64) + '`'),
+        ]:
+            request.reset_mock()
+            verify.reset_mock()
+            release = dict(self.release, body=release_body)
+            expected_body = release_body.rstrip() + '\n\nAPK SHA-256  \n`' + self.asset['digest'][7:] + '`'
+            stale = dict(self.mirror, prerelease=True, assets=[{'name': 'v2.0.3.zip'}], body=stale_body)
+            refreshed = dict(self.mirror, prerelease=True, assets=[{'name': 'v2.0.3.zip'}], body=expected_body)
+            uploaded = dict(self.mirror, prerelease=True, body=expected_body)
+            final = dict(self.mirror, body=expected_body)
+            request.side_effect = [stale, stale, {}, refreshed, {}, uploaded, {}, final, final]
+            with self.subTest(release_body=release_body):
+                sync.publish_release(release, self.apk, self.asset, 'commit')
+                calls = request.call_args_list
+                self.assertEqual(('/tags/v2.0.3',), calls[1].args)
+                self.assertEqual(('/12', 'PATCH'), calls[2].args[:2])
+                self.assertTrue(calls[2].args[2]['prerelease'])
+                self.assertEqual(expected_body, calls[2].args[2]['body'])
+                self.assertEqual(('/12/attach_files', 'POST'), calls[4].args)
+                verify.assert_called_once()
+                self.assertFalse(calls[6].args[2]['prerelease'])
+
+    @patch('gitee_release.gitee')
+    def test_refresh_aborts_when_prerelease_changes_before_or_during_patch(self, request):
+        stale = dict(self.mirror, prerelease=True, assets=[{'name': 'v2.0.3.zip'}],
+                     body='notes\n\nAPK SHA-256  \n`' + ('0' * 64) + '`')
+        for changed in [
+            None,
+            dict(stale, id=99),
+            dict(stale, prerelease=False),
+            dict(stale, assets=[{'name': 'v2.0.3.zip'}, self.asset]),
+            dict(stale, body='manual edit'),
+            dict(stale, body='notes\n\nAPK SHA-256  \n`' + ('1' * 64) + '`'),
+        ]:
+            request.reset_mock()
+            request.side_effect = [stale, changed]
+            with self.subTest(phase='before', changed=changed), \
+                    self.assertRaisesRegex(ValueError, 'before refresh'):
+                sync.publish_release(self.release, self.apk, self.asset, 'commit')
+            self.assertEqual(2, len(request.call_args_list))
+
+        request.reset_mock()
+        request.side_effect = [stale, stale, RuntimeError('Gitee PATCH /12 HTTP 500')]
+        with self.assertRaisesRegex(RuntimeError, '500'):
+            sync.publish_release(self.release, self.apk, self.asset, 'commit')
+        self.assertEqual(3, len(request.call_args_list))
+
+        for after in [
+            None,
+            dict(self.mirror, id=99, prerelease=True, assets=[]),
+            dict(self.mirror, prerelease=False, assets=[]),
+            dict(self.mirror, prerelease=True, assets=[{'name': 'other.apk'}]),
+            dict(self.mirror, prerelease=True, assets=None),
+        ]:
+            request.reset_mock()
+            request.side_effect = [stale, stale, {}, after]
+            with self.subTest(phase='after', after=after), \
+                    self.assertRaisesRegex(ValueError, 'during refresh'):
+                sync.publish_release(self.release, self.apk, self.asset, 'commit')
+            self.assertEqual(4, len(request.call_args_list))
+
+        request.reset_mock()
+        request.side_effect = [stale, stale, {}, dict(self.mirror, prerelease=True, assets=[], body='tampered')]
+        with self.assertRaisesRegex(ValueError, 'Conflicting Gitee'):
+            sync.publish_release(self.release, self.apk, self.asset, 'commit')
+        self.assertEqual(4, len(request.call_args_list))
 
     @patch('gitee_release.time.sleep')
     @patch('gitee_release.gitee')
