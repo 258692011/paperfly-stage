@@ -1,12 +1,14 @@
-# GitHub 应用内更新
+# 码云与 GitHub 应用内更新
 
 2.0.3（145）沿用 1.x 的包名 `cn.paperfly.workbench` 和签名，可直接覆盖 1.0.0（110）至 1.4.19（144）。后续只维护 2.x，正式发布使用原仓库的 GitHub Latest。支持 GitHub 更新的旧版可在应用内更新，也可手动下载 APK 覆盖安装。不要先卸载。
 
 更新说明须提示大版本初期的稳定性风险。首次打开会迁移组合与设置，按提示重新激活。1.x 无法读取升级后的配置。早期独立测试包 `cn.paperfly.workbench.v2` 的数据不在本次迁移范围内。自建更新中心沿用 `open-workbench / stable`。
 
-公开版在「管理首页 → 帮助与设置 → 软件更新」检查 GitHub Releases 最新正式版。发现新版时显示版本、更新说明和安装包大小。下载完成后核对文件大小、SHA-256、包名、实际版本、最低 Android 版本和签名，随后打开系统安装器。首次使用系统可能要求允许工作台安装应用。覆盖安装后原配置保留，按提示重新激活即可。
+进入「管理首页 → 帮助与设置 → 软件更新」即可查新。已发布的 2.0.3 及之前版本仍使用 GitHub。装有双源功能的公开版每次进入默认选择「自动」，也可在本页单独选择码云或 GitHub。选择后立即查新，只在本次页面内有效。私有 NAS 构建只连接配置的更新中心。
 
-GitHub 限流或网络不通时，可重试或打开同一页面里的「查看 GitHub 发布页」。GitHub 的公网请求不需要登录或令牌。APK 下载仅允许从项目发布地址跳转一次至 GitHub Release CDN。工作台的辅助服务不参与更新。
+自动模式按顺序检查码云、GitHub 的正式版，取版本号较高的可用更新。单个源不可用时显示另一个源的检查结果。若两边提供相同的新版本，大小和 SHA-256 必须一致，优先从码云下载。下载出现网络故障时会从另一个源重新下载一次，版本、文件大小和摘要保持不变。手选更新源时不切换。退出页面会取消操作。也可以点对应的发布页按钮自行下载。
+
+码云从指定仓库的 Latest 和发行版附件列表读取文件名、地址和大小，从同步工作流写入发行说明末尾的 APK SHA-256 段读取摘要。仅允许项目的 HTTPS 附件地址和对应的 foruda.gitee.com 下载路径，最多两次跳转。GitHub 使用附件 digest 和 size，允许一次跳转至其 Release CDN。公开查询不需要令牌。安装前重新验证大小、摘要、包名、版本、最低 Android 版本和签名，只有系统安装器可执行安装。
 
 ## 发布格式
 
@@ -25,7 +27,7 @@ GitHub 限流或网络不通时，可重试或打开同一页面里的「查看 
 
 ## 码云正式版同步
 
-GitHub 发布正式版后，工作流 [Mirror Android release to Gitee](https://github.com/businiaoyo/paperfly-stage/actions/workflows/gitee-release.yml) 将 GitHub Latest 的源码快照、发行说明和原始 APK 同步到[码云发行版](https://gitee.com/judydragon/paperfly-stage/releases/latest)。请先在草稿中上传完整附件，再发布为最新正式版。单独推送代码、标签或发布预览版不会触发。App 内更新仍使用 GitHub。
+GitHub 发布正式版后，工作流 [Mirror Android release to Gitee](https://github.com/businiaoyo/paperfly-stage/actions/workflows/gitee-release.yml) 将 GitHub Latest 的源码快照、发行说明和原始 APK 同步到[码云发行版](https://gitee.com/judydragon/paperfly-stage/releases/latest)。请先在草稿中上传完整附件，再发布为最新正式版。单独推送代码、标签或发布预览版不会触发。应用内双源查新依赖这两处公开发行信息。
 
 工作流只处理主分支已有的正式标签，保留码云独立提交历史。镜像补充中英文下载入口，通过公开仓检查后才推送。上传附件后会匿名回下载，核对大小和 SHA-256，验证通过后才将新建的码云预览版转为正式版。已存在的同名标签或附件如果内容不符会停止，不能强推或覆盖。
 

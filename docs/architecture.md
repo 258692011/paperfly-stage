@@ -535,7 +535,7 @@ flowchart TD
 
 ## 后续扩展与验证
 
-0.15.0 新增独立 `SoftwareUpdateActivity` 和 `update/` 包，通过现有 NAS 公共 API 检查和下载，同源限制、大小/哈希/包身份/签名校验后交给系统安装器。网络与校验使用独立线程，发布凭据只在开发机。没有向 shell 服务添加下载或安装能力，工作台配置 schema 不变。客户端边界与发布步骤见 [NAS 更新发布](software-update-publishing.md)。 公开构建复用同一下载、验签及安装流程，从 GitHub Releases 选择 APK。只有 GitHub 渠道允许一次到 Release CDN 的 HTTPS 跳转，内网渠道保留同源规则。[GitHub 应用内更新](github-update.md)
+0.15.0 新增独立 `SoftwareUpdateActivity` 和 `update/` 包，通过现有 NAS 公共 API 检查和下载，同源限制、大小/哈希/包身份/签名校验后交给系统安装器。网络与校验使用独立线程，发布凭据只在开发机。没有向 shell 服务添加下载或安装能力，工作台配置 schema 不变。客户端边界与发布步骤见 [NAS 更新发布](software-update-publishing.md)。公开构建由 `UpdateSource` 选择码云或 GitHub，`PublicRelease` 共用正式版本和文件身份规则，两个平台的清单与跳转分别校验。下载切源保持同一版本、长度与摘要，复用验签与安装流程。私有更新中心始终独立并禁止跳转。见[双源更新](github-update.md)。
 
 图片多场景资源清理、更多组内布局交互、缺失应用的独立管理入口、长时功耗与更多厂商兼容仍可继续扩展。当前多成员自由模式已支持重叠窗口的移动、缩放、网格和层叠；单成员仍固定为普通平铺。
 
