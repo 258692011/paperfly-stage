@@ -2,6 +2,7 @@ package cn.paperfly.workbench.external;
 
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayInfo;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayModeInfo;
+import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayScale;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.Arrays;
 import java.util.Collections;
@@ -56,13 +57,40 @@ public final class ExternalDisplayPolicyTest {
         assertNull(ExternalDisplayPolicy.choosePreferredDisplay(Collections.emptyList(), -1));
     }
 
+    @Test public void fullHdUsesCalibratedDensityInBothOrientations() {
+        assertEquals(181, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, null));
+        assertEquals(181, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 240, DisplayScale.fromKey("standard")));
+        assertEquals(181, ExternalDisplayPolicy.effectiveDensityDpi(1080, 1920, 320, DisplayScale.STANDARD));
+        assertEquals(160, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 240, DisplayScale.fromKey("compact")));
+        assertEquals(160, ExternalDisplayPolicy.effectiveDensityDpi(1080, 1920, 160, DisplayScale.COMPACT));
+        assertEquals(266, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, DisplayScale.COMFORTABLE));
+        assertEquals(320, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, DisplayScale.LARGE));
+    }
+
+    @Test public void scaleLabelsFollowCorrectedViewportAndUseTheSameDpiAsTheStage() {
+        ExternalDisplayPolicy.ViewportSpec corrected = ExternalDisplayPolicy.computeViewport(
+                1440, 1080, 1920, 1080, ExternalDisplayPolicy.AspectMode.AUTO);
+        assertTrue(ExternalDisplayPolicy.isFullHdViewport(corrected.stageWidth, corrected.stageHeight));
+        for (DisplayScale scale : DisplayScale.values()) {
+            int dpi = ExternalDisplayPolicy.effectiveDensityDpi(corrected.stageWidth, corrected.stageHeight, 160, scale);
+            assertEquals(scale.label + " " + dpi, scale.optionLabel(true));
+        }
+        ExternalDisplayPolicy.ViewportSpec wide = ExternalDisplayPolicy.computeViewport(
+                1920, 1080, 1920, 1080, ExternalDisplayPolicy.AspectMode.RATIO_21_9);
+        assertFalse(ExternalDisplayPolicy.isFullHdViewport(wide.stageWidth, wide.stageHeight));
+        assertEquals(280, ExternalDisplayPolicy.effectiveDensityDpi(wide.stageWidth, wide.stageHeight, 160, null));
+        assertEquals("小 85%", DisplayScale.COMPACT.optionLabel(false));
+        assertEquals("标准 100%", DisplayScale.STANDARD.optionLabel(false));
+    }
+
     @Test public void effectiveDensityScalesComfortablyAcrossMonitorResolutions() {
-        assertEquals(213, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, ExternalDisplayPolicy.DisplayScale.STANDARD));
+        assertEquals(213, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1200, 160, DisplayScale.STANDARD));
+        assertEquals(181, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1200, 160, DisplayScale.COMPACT));
+        assertEquals(213, ExternalDisplayPolicy.effectiveDensityDpi(1600, 900, 160, DisplayScale.STANDARD));
+        assertEquals(160, ExternalDisplayPolicy.effectiveDensityDpi(1280, 720, 160, DisplayScale.STANDARD));
         assertEquals(280, ExternalDisplayPolicy.effectiveDensityDpi(2560, 1440, 160, ExternalDisplayPolicy.DisplayScale.STANDARD));
         assertEquals(280, ExternalDisplayPolicy.effectiveDensityDpi(3440, 1440, 160, ExternalDisplayPolicy.DisplayScale.STANDARD));
         assertEquals(384, ExternalDisplayPolicy.effectiveDensityDpi(3840, 2160, 320, ExternalDisplayPolicy.DisplayScale.STANDARD));
-        assertTrue(ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, ExternalDisplayPolicy.DisplayScale.COMFORTABLE) > 213);
-        assertTrue(ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, ExternalDisplayPolicy.DisplayScale.COMPACT) < 213);
     }
 
     @Test public void fourKCanvasCapLimitsUltraHighResWhileKeepingTwoKNative() {
