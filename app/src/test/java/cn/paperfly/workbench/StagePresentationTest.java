@@ -82,6 +82,29 @@ public class StagePresentationTest {
         p.setWorkspaceFullscreen(false);assertTrue(p.showsDock());
     }
 
+    @Test public void switchingToOneStepShowsPausedSidePanesWithoutChangingStageIconPreference() {
+        StagePresentation p=new StagePresentation();
+        assertFalse(p.showsRailPreview(true,false));
+        assertTrue(p.showsRailPreview(false,false));
+        p.setWorkspaceMode(WorkspaceMode.ONE_STEP);
+        assertTrue(p.showsRailPreview(true,false));
+        assertTrue(p.showsRailPreview(false,false));
+        assertFalse(p.showsRailPreview(true,true));
+        p.setWorkspaceMode(WorkspaceMode.STAGE);
+        assertFalse(p.showsRailPreview(true,false));
+        assertFalse(p.showsRailPreview(false,true));
+    }
+
+    @Test public void otherModesOwnTheirPreviewPolicy() {
+        StagePresentation p=new StagePresentation();
+        for(WorkspaceMode mode:WorkspaceMode.values()){
+            p.setWorkspaceMode(mode);
+            if(p.workspaceMode()==WorkspaceMode.STAGE||p.oneStepMode())continue;
+            assertFalse(p.showsRailPreview(false,false));
+            assertFalse(p.showsRailPreview(true,false));
+        }
+    }
+
     @Test public void pausedStandardRailPreviewKeepsTheLastFrameVisible() {
         assertEquals(.73f,StagePresentation.previewAlpha(.73f,true,false,false),0);
         assertEquals(.73f,StagePresentation.previewAlpha(.73f,true,false,true),0);

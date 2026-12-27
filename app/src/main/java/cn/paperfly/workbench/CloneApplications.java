@@ -12,7 +12,6 @@ import android.os.UserManager;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -36,7 +35,7 @@ final class CloneApplications {
     Bundle applications() {
         Bundle result = new Bundle();
         ArrayList<String> components = new ArrayList<>(), labels = new ArrayList<>(), profiles = new ArrayList<>();
-        ArrayList<Integer> users = new ArrayList<>();
+        ArrayList<Integer> users = new ArrayList<>(), failedUsers = new ArrayList<>();
         try {
             for (Profile profile : profiles()) {
                 Set<String> packages = new HashSet<>();
@@ -53,6 +52,7 @@ final class CloneApplications {
                         users.add(profile.id);
                     }
                 } catch (ReflectiveOperationException | RuntimeException unavailable) {
+                    failedUsers.add(profile.id);
                     android.util.Log.w("WorkbenchLive", "Clone launcher query unavailable user=" + profile.id, unavailable);
                 }
             }
@@ -61,6 +61,7 @@ final class CloneApplications {
             result.putStringArrayList("labels", labels);
             result.putStringArrayList("profiles", profiles);
             result.putIntegerArrayList("users", users);
+            if (!failedUsers.isEmpty()) result.putIntegerArrayList("failedUsers", failedUsers);
         } catch (ReflectiveOperationException | RuntimeException error) {
             result.putString("detail", "无法读取分身应用");
             android.util.Log.w("WorkbenchLive", "Clone user query unavailable", error);
@@ -127,9 +128,9 @@ final class CloneApplications {
 
     private List<Profile> profiles() throws ReflectiveOperationException {
         UserManager manager = context.getSystemService(UserManager.class);
-        if (manager == null) return Collections.emptyList();
+        if (manager == null) throw new IllegalStateException("User manager unavailable");
         Object value = manager.getClass().getMethod("getUsers").invoke(manager);
-        if (!(value instanceof List)) return Collections.emptyList();
+        if (!(value instanceof List)) throw new IllegalStateException("User list unavailable");
         List<Profile> result = new ArrayList<>();
         for (Object info : (List<?>) value) {
             int id = info.getClass().getField("id").getInt(info);

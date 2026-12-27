@@ -102,9 +102,16 @@ final class RailFramePreview extends View {
     // Use the same lifetime and wake gate as a real preview. No loading status or timer.
     static RailFramePreview identity(TextureView texture, Drawable icon) {
         RailFramePreview frame = new RailFramePreview(texture, null, new Rect(), 0, 0);
-        Drawable.ConstantState state = icon == null ? null : icon.getConstantState();
-        frame.fallbackIcon = state == null ? icon : state.newDrawable(texture.getResources()).mutate();
+        frame.updateFallbackIcon(icon);
         return frame;
+    }
+
+    // Metadata can arrive after the pause. Keep the existing preview and wake gate intact.
+    void updateFallbackIcon(Drawable icon) {
+        if (image != null || icon == null) return;
+        Drawable.ConstantState state = icon.getConstantState();
+        fallbackIcon = state == null ? icon : state.newDrawable(getResources()).mutate();
+        if (isAttachedToWindow()) invalidate();
     }
 
     boolean hasImage() { return image != null; }
