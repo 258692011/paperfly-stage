@@ -6,6 +6,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OneStepLayoutTest {
+    @Test public void landscapeNativeCanvasReachesOuterEdgeAndBottomOnEitherSide() {
+        for (boolean sideLeft : new boolean[]{false, true}) {
+            for (int slots : new int[]{3, 4}) {
+                OneStepLayout layout = new OneStepLayout(2400, 1005, 2.625f, false, sideLeft, slots, 0);
+                StageLayout.Bounds pane = layout.primaryCanvasBounds();
+                StageLayout.Bounds nativePane = StageLayout.fitCanvasAtNativeScale(pane,
+                        ((int) pane.width()) & ~1, ((int) pane.height()) & ~1);
+                if (sideLeft) assertEquals(2400, nativePane.right, 0f);
+                else assertEquals(0, nativePane.left, 0f);
+                assertEquals(1005, nativePane.bottom, 0f);
+                assertEquals(1005, layout.sideSlotBounds(slots - 1).bottom, 0f);
+            }
+        }
+    }
+
     @Test public void retainedSidePreviewKeepsEveryEdgeWhenRotationChangesItsSlot() {
         StageLayout.CoverCrop result = new StageLayout.CoverCrop();
         for (int count = 3; count <= 5; count++) {

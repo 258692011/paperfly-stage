@@ -828,6 +828,23 @@ public class StageLayoutTest {
         assertFalse(tabletLandscape.reservesDockCanvas(false,false));
     }
 
+    @Test public void oneStepExtendsOnlyLandscapePhonesUnderCameraAndGestureBar(){
+        assertTrue(StageLayout.extendOneStepEdges(true,2000,920,2.5f));
+        assertFalse(StageLayout.extendOneStepEdges(false,2000,920,2.5f));
+        assertFalse(StageLayout.extendOneStepEdges(true,920,2000,2.5f));
+        assertFalse(StageLayout.extendOneStepEdges(true,2000,1250,2.5f));
+        assertEquals(0,StageLayout.oneStepSideInset(115,115,0));
+        assertEquals(96,StageLayout.oneStepSideInset(115,115,96));
+        assertEquals(130,StageLayout.oneStepSideInset(130,115,130));
+        assertEquals(96,StageLayout.oneStepSideInset(96,0,96));
+        assertTrue(StageLayout.oneStepGestureBar(49,0,0,0,0));
+        assertFalse(StageLayout.oneStepGestureBar(96,0,0,0,96));
+        assertFalse(StageLayout.oneStepGestureBar(49,0,96,0,0));
+        assertFalse(StageLayout.oneStepGestureBar(49,0,0,96,0));
+        assertFalse(StageLayout.oneStepGestureBar(49,49,0,0,0));
+        assertFalse(StageLayout.oneStepGestureBar(0,0,0,0,0));
+    }
+
     @Test public void phoneLandscapeCapsInflatedStatusBarInsetWithoutCoveringTopCutout(){
         float density=3.25f;
         int cap=Math.round(StageLayout.PHONE_LANDSCAPE_MAX_STATUS_BAR_DP*density);

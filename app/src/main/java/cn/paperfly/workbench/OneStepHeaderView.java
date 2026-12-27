@@ -453,7 +453,7 @@ final class OneStepHeaderView extends FrameLayout {
 
     void applyLayout(OneStepLayout layout) {
         if (layout == null) return;
-        if (getPaddingTop() != layout.headerInset()) setPadding(0, layout.headerInset(), 0, 0);
+        if (getPaddingTop() != layout.headerInset()) setPadding(getPaddingLeft(), layout.headerInset(), getPaddingRight(), 0);
         StageLayout.Bounds b = layout.headerBounds();
         LayoutParams lp = (LayoutParams) getLayoutParams();
         int left = Math.round(b.left);
