@@ -12,6 +12,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
 import cn.paperfly.workbench.update.UpdateClient;
+import cn.paperfly.workbench.update.UpdateReminder;
 import cn.paperfly.workbench.update.UpdateRelease;
 import cn.paperfly.workbench.update.UpdateSource;
 import java.io.File;
@@ -46,7 +47,20 @@ public final class SoftwareUpdateActivity extends Activity {
         ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_workbench);box.addView(icon,new LinearLayout.LayoutParams(dp(72),dp(72)));space(20);
         box.addView(WorkbenchUi.text(this,"软件更新",28,INK));space(10);
         box.addView(WorkbenchUi.text(this,"纸飞工作台 · 当前版本 "+BuildConfig.VERSION_NAME,14,MUTED));space(20);
-        if(publicBuild)addSources();
+        if(publicBuild){
+            CheckBox automatic=new CheckBox(this);
+            automatic.setText("每天自动检查更新");
+            automatic.setTextColor(INK);
+            automatic.setEnabled(false);
+            box.addView(automatic);space(12);
+            UpdateReminder.readEnabled(this,enabled->{
+                if(closed)return;
+                automatic.setChecked(enabled);
+                automatic.setEnabled(true);
+                automatic.setOnCheckedChangeListener((v,on)->UpdateReminder.enable(this,on));
+            });
+            addSources();
+        }
         title=WorkbenchUi.text(this,"正在检查更新…",20,INK);box.addView(title);space(10);
         detail=WorkbenchUi.text(this,checkingSource(),14,MUTED);detail.setLineSpacing(dp(3),1);box.addView(detail);space(16);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setVisibility(View.INVISIBLE);box.addView(progress,new LinearLayout.LayoutParams(-1,dp(6)));space(20);
@@ -130,6 +144,7 @@ public final class SoftwareUpdateActivity extends Activity {
                 }));
                 main.post(()->{
                     if(closed)return;
+                    if(selected==UpdateSource.AUTO)UpdateReminder.checkedManually(this,result);
                     release=result.release;
                     if(release==null){
                         title.setText("已是最新版本");
@@ -140,7 +155,7 @@ public final class SoftwareUpdateActivity extends Activity {
                         title.setText(getString(R.string.update_available,release.version));
                         detail.setText(String.format(java.util.Locale.CHINA,"%s · 安装包 %.1f MB",
                                 release.source.label,release.size/1048576d));
-                        notes.setText(release.notes);notes.setVisibility(release.notes.isEmpty()?View.GONE:View.VISIBLE);
+                        notes.setText(release.displayNotes());notes.setVisibility(release.notes.isEmpty()?View.GONE:View.VISIBLE);
                         idle("下载并安装",this::download);
                     }
                 });
