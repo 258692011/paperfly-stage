@@ -12,8 +12,9 @@ public final class UpdateRelease {
     public final long versionCode,size;
     public final String version,notes,sha256;
     public final URI url;
-    private UpdateRelease(long code,String version,String notes,URI url,long size,String sha256){
-        this.versionCode=code;this.version=version;this.notes=notes;this.url=url;this.size=size;this.sha256=sha256;
+    public final UpdateSource source;
+    private UpdateRelease(UpdateSource source,long code,String version,String notes,URI url,long size,String sha256){
+        this.source=source;this.versionCode=code;this.version=version;this.notes=notes;this.url=url;this.size=size;this.sha256=sha256;
     }
     public static UpdateRelease parse(String body,URI origin,long current)throws Exception{
         JSONObject value=new JSONObject(body);
@@ -30,17 +31,18 @@ public final class UpdateRelease {
         require(url.getHost()!=null&&url.getHost().equalsIgnoreCase(origin.getHost())&&port(url)==port(origin)
                 &&url.getScheme().equalsIgnoreCase(origin.getScheme())&&url.getUserInfo()==null&&url.getFragment()==null&&url.getQuery()==null
                 &&url.getPath().startsWith("/api/v1/artifacts/")&&url.normalize().equals(url),"更新包地址不属于当前更新中心");
-        return validated(code,version,notes,url,integer(artifact,"size"),artifact.getString("sha256"));
+        return validated(UpdateSource.NAS,code,version,notes,url,integer(artifact,"size"),artifact.getString("sha256"));
     }
-    static UpdateRelease fromGitHub(String version,String notes,URI url,long size,String hash){
-        return validated(APK_VERSION_CODE_ONLY,version,notes,url,size,hash);
+    static UpdateRelease fromPublic(UpdateSource source,String version,String notes,URI url,long size,String hash){
+        require(source.downloadUrl(version).equals(url),"安装包地址与更新源不符");
+        return validated(source,APK_VERSION_CODE_ONLY,version,notes,url,size,hash);
     }
-    private static UpdateRelease validated(long code,String version,String notes,URI url,long size,String hash){
+    private static UpdateRelease validated(UpdateSource source,long code,String version,String notes,URI url,long size,String hash){
         require(notes.length()<=16000,"更新说明过长");
         require(size>0&&size<=MAX_APK_BYTES,"更新包大小无效");
         String normalizedHash=hash.toLowerCase(Locale.ROOT);
         require(normalizedHash.matches("[0-9a-f]{64}"),"更新包校验信息无效");
-        return new UpdateRelease(code,version,notes,url,size,normalizedHash);
+        return new UpdateRelease(source,code,version,notes,url,size,normalizedHash);
     }
     boolean matchesArchive(String name,long code,long installedCode){
         return code>installedCode&&version.equals(name)

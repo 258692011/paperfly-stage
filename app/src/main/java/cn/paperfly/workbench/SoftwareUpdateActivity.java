@@ -13,6 +13,7 @@ import android.view.View;
 import android.widget.*;
 import cn.paperfly.workbench.update.UpdateClient;
 import cn.paperfly.workbench.update.UpdateRelease;
+import cn.paperfly.workbench.update.UpdateSource;
 import java.io.File;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -23,7 +24,10 @@ public final class SoftwareUpdateActivity extends Activity {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private UpdateClient client;
-    private final boolean github=UpdateClient.usesGitHub();
+    private final boolean publicBuild=UpdateClient.usesPublicSources();
+    private UpdateSource choice=publicBuild?UpdateSource.AUTO:UpdateSource.NAS;
+    private LinearLayout sourceBar;
+    private String transferSource;
     private UpdateRelease release;
     private File downloaded;
     private LinearLayout box;
@@ -36,24 +40,32 @@ public final class SoftwareUpdateActivity extends Activity {
         super.onCreate(saved);client=new UpdateClient(this);
         getWindow().setStatusBarColor(HomeScreen.PAPER);getWindow().setNavigationBarColor(HomeScreen.PAPER);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(HomeScreen.PAPER);
-        LinearLayout outer=WorkbenchUi.column(this);outer.setGravity(Gravity.CENTER);outer.setPadding(dp(20),dp(24),dp(20),dp(24));scroll.addView(outer);
+        LinearLayout outer=WorkbenchUi.column(this);outer.setGravity(publicBuild?Gravity.TOP|Gravity.CENTER_HORIZONTAL:Gravity.CENTER);outer.setPadding(dp(20),dp(24),dp(20),dp(24));scroll.addView(outer);
         box=WorkbenchUi.column(this);box.setPadding(dp(28),dp(24),dp(28),dp(28));box.setBackground(WorkbenchUi.shape(this,0xffffffff,24));outer.addView(box,new LinearLayout.LayoutParams(-1,-2));
         Button back=button("返回主页",false);back.setOnClickListener(v->finish());box.addView(back,new LinearLayout.LayoutParams(-2,dp(48)));space(24);
         ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_workbench);box.addView(icon,new LinearLayout.LayoutParams(dp(72),dp(72)));space(20);
         box.addView(WorkbenchUi.text(this,"软件更新",28,INK));space(10);
-        box.addView(WorkbenchUi.text(this,"纸飞工作台2.0 · 当前版本 "+BuildConfig.VERSION_NAME,14,MUTED));space(28);
+        box.addView(WorkbenchUi.text(this,"纸飞工作台 · 当前版本 "+BuildConfig.VERSION_NAME,14,MUTED));space(20);
+        if(publicBuild)addSources();
         title=WorkbenchUi.text(this,"正在检查更新…",20,INK);box.addView(title);space(10);
         detail=WorkbenchUi.text(this,checkingSource(),14,MUTED);detail.setLineSpacing(dp(3),1);box.addView(detail);space(16);
-        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setVisibility(View.GONE);box.addView(progress,new LinearLayout.LayoutParams(-1,dp(6)));space(20);
+        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setVisibility(View.INVISIBLE);box.addView(progress,new LinearLayout.LayoutParams(-1,dp(6)));space(20);
         action=button("检查更新",true);box.addView(action,new LinearLayout.LayoutParams(-1,dp(52)));space(16);
-        String hint=github?"更新后按提示重新激活，应用组合和工作台设置会保留。"
+        String hint=publicBuild?"更新后按提示重新激活，应用组合和工作台设置会保留。"
                 :"连接到 NAS 所在网络即可更新。更新后按提示重新激活，应用组合和工作台设置会保留。";
         box.addView(WorkbenchUi.text(this,hint,12,MUTED));
-        if(github){
+        if(publicBuild){
             space(16);
-            Button releases=button("查看 GitHub 发布页",false);
-            releases.setOnClickListener(v->openGitHub());
-            box.addView(releases,new LinearLayout.LayoutParams(-1,dp(48)));
+            LinearLayout links=new LinearLayout(this);
+            box.addView(links,new LinearLayout.LayoutParams(-1,-2));
+            for(UpdateSource source:new UpdateSource[]{UpdateSource.GITEE,UpdateSource.GITHUB}){
+                Button link=button(source.label+" 发布页",false);
+                link.setPadding(dp(4),dp(6),dp(4),dp(6));
+                link.setOnClickListener(v->openPage(source));
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
+                if(links.getChildCount()>0)lp.leftMargin=dp(8);
+                links.addView(link,lp);
+            }
         }
         notes=WorkbenchUi.text(this,"",15,INK);
         notes.setLineSpacing(dp(4),1);notes.setPadding(0,dp(20),0,0);notes.setVisibility(View.GONE);
@@ -65,29 +77,93 @@ public final class SoftwareUpdateActivity extends Activity {
     private Button button(String text,boolean primary){Button b=WorkbenchUi.button(this,text,primary);b.setTextColor(primary?0xffffffff:INK);b.setBackground(WorkbenchUi.touch(this,primary?0xff4c607a:0xffe9edf3,14));return b;}
     private int dp(float value){return WorkbenchUi.dp(this,value);}
     private void space(int size){WorkbenchUi.space(box,size);}
-    private void idle(String label,Runnable next){busy=false;action.setEnabled(true);action.setText(label);action.setOnClickListener(v->next.run());progress.setVisibility(View.GONE);}
-    private void working(String message){busy=true;title.setText(message);action.setEnabled(false);progress.setVisibility(View.VISIBLE);progress.setIndeterminate(true);}
-    private String checkingSource(){return github?"连接 GitHub Releases":"连接 NAS 更新中心";}
-    private void openGitHub(){
-        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(UpdateClient.GITHUB_RELEASE_PAGE)));}
+    private void idle(String label,Runnable next){busy=false;updateSources();action.setEnabled(true);action.setText(label);action.setOnClickListener(v->next.run());progress.setVisibility(View.INVISIBLE);}
+    private void working(String message){busy=true;updateSources();title.setText(message);action.setText(message);action.setEnabled(false);progress.setVisibility(View.VISIBLE);progress.setIndeterminate(true);}
+    private void addSources(){
+        box.addView(WorkbenchUi.text(this,"更新源",13,MUTED));space(8);
+        sourceBar=new LinearLayout(this);
+        sourceBar.setBackground(WorkbenchUi.shape(this,0xffedf1f6,16));
+        sourceBar.setPadding(dp(3),dp(3),dp(3),dp(3));
+        for(UpdateSource source:new UpdateSource[]{UpdateSource.AUTO,UpdateSource.GITEE,UpdateSource.GITHUB}){
+            Button b=button(source.label,false);
+            b.setPadding(dp(2),dp(6),dp(2),dp(6));
+            b.setBackground(WorkbenchUi.touch(this,0,13));
+            b.setTag(source);
+            b.setOnClickListener(v->{
+                if(!busy&&!closed&&choice!=source){choice=source;check();}
+            });
+            sourceBar.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        box.addView(sourceBar,new LinearLayout.LayoutParams(-1,-2));space(20);
+    }
+    private void updateSources(){
+        if(sourceBar==null)return;
+        for(int i=0;i<sourceBar.getChildCount();i++){
+            Button b=(Button)sourceBar.getChildAt(i);
+            boolean selected=b.getTag()==choice;
+            b.setEnabled(!busy);
+            if(b.isSelected()!=selected){
+                b.setSelected(selected);
+                b.setTextColor(selected?0xffffffff:INK);
+                b.setBackground(WorkbenchUi.touch(this,selected?0xff4c607a:0,13));
+            }
+        }
+    }
+    private String checkingSource(){
+        return choice==UpdateSource.AUTO?"正在检查码云和 GitHub…":getString(R.string.update_connecting,choice.label);
+    }
+    private void openPage(UpdateSource source){
+        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(source.page())));}
         catch(android.content.ActivityNotFoundException error){
             Toast.makeText(this,"请使用浏览器打开项目发布页",Toast.LENGTH_LONG).show();
         }
     }
     private void check(){
-        if(busy||closed)return;release=null;downloaded=null;notes.setText("");notes.setVisibility(View.GONE);working("正在检查更新…");detail.setText(checkingSource());
+        if(busy||closed)return;
+        release=null;downloaded=null;notes.setText("");notes.setVisibility(View.GONE);
+        working("正在检查更新…");detail.setText(checkingSource());
+        UpdateSource selected=choice;
         worker.execute(()->{
-            try{UpdateRelease found=client.check();main.post(()->{
-                if(closed)return;release=found;
-                if(found==null){title.setText("已是最新版本");detail.setText("当前版本 "+BuildConfig.VERSION_NAME);idle("重新检查",this::check);}
-                else{title.setText("发现新版本 "+found.version);detail.setText(String.format(java.util.Locale.CHINA,"安装包 %.1f MB",found.size/1048576d));notes.setText(found.notes);notes.setVisibility(found.notes.isEmpty()?View.GONE:View.VISIBLE);idle("下载并安装",this::download);}
-            });}catch(Exception error){error("暂时无法检查更新",error,this::check);}
+            try{
+                UpdateSource.Result result=client.check(selected,source->main.post(()->{
+                    if(!closed)detail.setText(getString(R.string.update_connecting,source.label));
+                }));
+                main.post(()->{
+                    if(closed)return;
+                    release=result.release;
+                    if(release==null){
+                        title.setText("已是最新版本");
+                        String sources=result.checked==UpdateSource.AUTO?"码云和 GitHub":result.checked.label;
+                        detail.setText(getString(R.string.update_checked,sources,BuildConfig.VERSION_NAME));
+                        idle("重新检查",this::check);
+                    }else{
+                        title.setText(getString(R.string.update_available,release.version));
+                        detail.setText(String.format(java.util.Locale.CHINA,"%s · 安装包 %.1f MB",
+                                release.source.label,release.size/1048576d));
+                        notes.setText(release.notes);notes.setVisibility(release.notes.isEmpty()?View.GONE:View.VISIBLE);
+                        idle("下载并安装",this::download);
+                    }
+                });
+            }catch(Exception error){error("暂时无法检查更新",error,this::check);}
         });
     }
     private void download(){
-        if(busy||release==null||closed)return;UpdateRelease selected=release;working("正在下载 "+selected.version);progress.setIndeterminate(false);progress.setProgress(0);
+        if(busy||release==null||closed)return;
+        UpdateRelease selected=release;
+        UpdateSource mode=choice;
+        working("正在下载 "+selected.version);progress.setIndeterminate(false);progress.setProgress(0);
         worker.execute(()->{
-            try{File file=client.download(selected,bytes->main.post(()->{if(!closed){int percent=(int)(bytes*100/selected.size);progress.setProgress(percent);detail.setText("已下载 "+percent+"%");}}));
+            try{
+                File file=client.download(mode,selected,source->main.post(()->{
+                    if(closed)return;
+                    transferSource=source.label;
+                    progress.setProgress(0);
+                    detail.setText(getString(source==selected.source?R.string.update_connecting:R.string.update_switching,source.label));
+                }),bytes->main.post(()->{
+                    if(closed)return;
+                    int percent=(int)(bytes*100/selected.size);
+                    progress.setProgress(percent);detail.setText(getString(R.string.update_progress,transferSource,percent));
+                }));
                 main.post(()->{if(closed)return;downloaded=file;title.setText("更新包已就绪");detail.setText("已完成完整性与应用签名核对");idle("安装更新",this::install);if(resumed)install();});
             }catch(Exception error){error("下载未完成",error,this::download);}
         });
@@ -121,7 +197,8 @@ public final class SoftwareUpdateActivity extends Activity {
             boolean network=error instanceof java.net.ConnectException||error instanceof java.net.SocketTimeoutException
                     ||error instanceof java.net.UnknownHostException||error instanceof javax.net.ssl.SSLException;
             String message=error.getMessage();
-            if(network)message=github?"无法连接 GitHub，请检查网络后重试。":"无法连接 NAS，请确认设备与 NAS 在同一网络后重试。";
+            if(error instanceof org.json.JSONException)message="更新信息格式无效，请重新检查。";
+            if(network)message=publicBuild?"无法连接更新源，请检查网络或切换更新源。":"无法连接 NAS，请确认设备与 NAS 在同一网络后重试。";
             detail.setText(message==null?"请稍后重试。":message);idle("重试",retry);
         });
     }

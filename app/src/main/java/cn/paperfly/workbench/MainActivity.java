@@ -500,7 +500,7 @@ public final class MainActivity extends Activity {
                 authorized?"已连接":"待激活",authorized,true,true,true,this::openActivation);
         dialog.settingsRow(serviceGroup,WorkbenchIcon.Kind.SHORTCUT,"USB 激活说明",
                 "使用电脑连接数据线执行激活命令的步骤指南",null,false,true,true,true,this::activation);
-        String updateSource=UpdateClient.usesGitHub()?"从 GitHub 检查并安装新版本":"从 NAS 检查并安装新版本";
+        String updateSource=UpdateClient.usesPublicSources()?"从码云或 GitHub 检查并安装新版本":"从 NAS 检查并安装新版本";
         dialog.settingsRow(serviceGroup,WorkbenchIcon.Kind.NEXT,"软件更新",updateSource,
                 BuildConfig.VERSION_NAME,false,true,false,true,()->startActivity(new Intent(this,SoftwareUpdateActivity.class)));
 
