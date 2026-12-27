@@ -1,0 +1,94 @@
+name: Sync upstream releases
+
+# 把上游已发布的 Release 条目同步到本仓库：标题、正文照上游原文，下载地址指向上游。
+# 只写说明里的上游链接，不下载、不上传任何附件。
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-releases
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    if: github.repository == '258692011/paperfly-stage'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM: businiaoyo/paperfly-stage
+      MAX_CREATE: "200"
+    steps:
+      - name: Sync release entries from upstream
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+
+          TOKEN = os.environ["GH_TOKEN"]
+          ME = os.environ["GITHUB_REPOSITORY"]
+          UPSTREAM = os.environ["UPSTREAM"]
+          MAX_CREATE = int(os.environ.get("MAX_CREATE", "200"))
+          API = "https://api.github.com"
+
+          def call(method, path, data=None):
+              body = None if data is None else json.dumps(data).encode("utf-8")
+              req = urllib.request.Request(API + path, data=body, method=method)
+              req.add_header("Authorization", "Bearer " + TOKEN)
+              req.add_header("Accept", "application/vnd.github+json")
+              req.add_header("X-GitHub-Api-Version", "2022-11-28")
+              with urllib.request.urlopen(req) as r:
+                  raw = r.read()
+                  return json.loads(raw) if raw else None
+
+          def get_all(path):
+              out = []
+              page = 1
+              while True:
+                  sep = "&" if "?" in path else "?"
+                  data = call("GET", path + sep + "per_page=100&page=" + str(page))
+                  if not data:
+                      break
+                  out.extend(data)
+                  if len(data) < 100:
+                      break
+                  page += 1
+              return out
+
+          upstream = get_all("/repos/%s/releases" % UPSTREAM)
+          mine = get_all("/repos/%s/releases" % ME)
+          have = {r["tag_name"]: r for r in mine}
+          try:
+              latest = call("GET", "/repos/%s/releases/latest" % UPSTREAM).get("tag_name")
+          except Exception:
+              latest = None
+
+          created = 0
+          updated = 0
+          for u in upstream:
+              tag = u["tag_name"]
+              cur = have.get(tag)
+              if cur is not None:
+                  if u.get("html_url") and u["html_url"] not in (cur.get("body") or ""):
+                      text = cur.get("body") or ""
+                      text += ("\n\n---\n" if text.strip() else "") + "上游发布地址：" + u["html_url"]
+                      for a in u.get("assets", []):
+                          text += "\n上游下载地址：" + a["browser_download_url"]
+                      call("PATCH", "/repos/%s/releases/%s" % (ME, cur["id"]), {"body": text})
+                      updated += 1
+                  continue
+              if created >= MAX_CREATE:
+                  continue
+              text = u.get("body") or ""
+              if u.get("html_url"):
+                  text += ("\n\n---\n" if text.strip() else "") + "上游发布地址：" + u["html_url"]
+                  for a in u.get("assets", []):
+                      text += "\n上游下载地址：" + a["browser_download_url"]
+              payload = {"tag_name": tag, "target_commitish": u.get("target_commitish") or "main", "name": u.get("name") or tag, "body": text, "draft": False, "prerelease": bool(u.get("prerelease")), "make_latest": "true" if tag == latest else "false"}
+              call("POST", "/repos/%s/releases" % ME, payload)
+              created += 1
+          print("created %d, updated %d" % (created, updated))
+          PY
