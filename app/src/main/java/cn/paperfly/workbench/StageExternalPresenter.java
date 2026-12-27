@@ -210,7 +210,7 @@ final class StageExternalPresenter {
         int display = isActive() && connected() ? connectedDisplay.displayId : 0;
         // Shared input focus normally belongs to the external app while the phone pad is in use.
         priority.update(display, prefs.trackpad(), resumed && host.isForeground(),
-                companionDeck != null && companionDeck.touchpadVisible(),
+                touchpadVisible(),
                 privacyCurtainEnabled || host.modalOpen());
     }
 
@@ -405,6 +405,10 @@ final class StageExternalPresenter {
         return isActive() && prefs.keyboard().onPhone();
     }
 
+    boolean touchpadVisible() {
+        return companionDeck != null && companionDeck.touchpadVisible();
+    }
+
     boolean editingCompanionText() {
         return companionDeck != null && companionDeck.isLocalImeFocused();
     }
@@ -567,6 +571,8 @@ final class StageExternalPresenter {
                         if (!saved) host.notice("键盘位置仅在本次使用时生效，已保留原设置");
                         if (!isActive()) return;
                         if (companionDeck != null) companionDeck.clearLocalImeFocus();
+                        // The dialog already restored touch routing with the previous preference.
+                        host.syncTouchLayer();
                         host.setImeOnPhone(onPhone, true);
                     }
 
@@ -1219,7 +1225,10 @@ final class StageExternalPresenter {
             @Override public void onCancelSyntheticInput() {
                 if (presentation != null) presentation.cancelSyntheticInput();
             }
-            @Override public void onTouchpadVisibilityChanged() { syncDragPriority(); }
+            @Override public void onTouchpadVisibilityChanged() {
+                syncDragPriority();
+                if (companionDeck != null && isActive()) host.syncTouchLayer();
+            }
             @Override public void onTrackpadSettings() {
                 showTrackpad(true, () -> showPanel(true));
             }

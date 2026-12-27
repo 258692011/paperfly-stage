@@ -3137,7 +3137,9 @@ public final class StageActivity extends Activity {
             // Touches delivered via the non-focusable HostTouchLayer do not steal focus to display 0,
             // avoiding the per-touch focusTopTask + syncInputTransactions stall. Direct host
             // touches and target switches still require a focus request ahead of DOWN.
-            boolean proxied=touchLayer!=null&&touchLayer.isDispatching();
+            // A pad click can be nested inside a proxied phone UP. It still needs the
+            // external focus check and bounded IME handoff, just like a monitor tap.
+            boolean proxied=touchLayer!=null&&touchLayer.isDispatching()&&!externalStageActive();
             if(!proxied||switched||focusGate.shouldRequestFocusOnTouch(w.display)){
                 focusCurrent();
             }
@@ -7662,10 +7664,14 @@ public final class StageActivity extends Activity {
     }
     private void syncTouchLayer(){
         if(touchLayer!=null){
-            boolean interactive=!ending&&!switchingDefinition&&!paused&&!stopped&&!externalPicker&&activeDialog==null&&!externalStageActive();
-            touchLayer.setInteractive(interactive);
-            if(activeModeController!=null)activeModeController.setChromeInteractive(interactive&&stageChromeReady());
-            syncSystemGestureExclusion(interactive);
+            boolean available=!ending&&!switchingDefinition&&!paused&&!stopped&&!externalPicker&&activeDialog==null;
+            boolean external=externalStageActive();
+            boolean local=available&&!external;
+            touchLayer.setInteractive(InputFocusGate.proxyTouch(available,external,
+                    external&&phoneKeyboardRequested(),external&&externalPresenter.touchpadVisible(),
+                    external&&externalPresenter.editingCompanionText()));
+            if(activeModeController!=null)activeModeController.setChromeInteractive(local&&stageChromeReady());
+            syncSystemGestureExclusion(local);
         }
         syncDisplayMirrors();
     }
@@ -7755,7 +7761,7 @@ public final class StageActivity extends Activity {
         }
         List<android.graphics.Rect> finalTouch=touchRects.isEmpty()?Collections.emptyList():touchRects;
         List<android.graphics.Rect> finalScene=sceneRects.isEmpty()?Collections.emptyList():sceneRects;
-        if(touchLayer!=null)touchLayer.setSystemGestureExclusionRects(finalTouch);
+        if(touchLayer!=null)touchLayer.setSystemGestureExclusionRects(interactive?finalTouch:Collections.emptyList());
         if(scene!=null&&!appliedSceneExclusionRects.equals(finalScene)){
             appliedSceneExclusionRects=finalScene;
             scene.setSystemGestureExclusionRects(finalScene);
