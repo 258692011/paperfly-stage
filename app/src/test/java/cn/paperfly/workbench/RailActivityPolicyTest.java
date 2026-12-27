@@ -7,6 +7,36 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class RailActivityPolicyTest {
+    @Test public void failedPreviewCopiesWaitForWholeCardAndDispatchOnce(){
+        var gate=new RailActivityPolicy.CopyGate();
+        gate.add();
+        gate.add();
+        assertFalse(gate.received());
+        assertFalse(gate.finished());
+        assertTrue(gate.received());
+        assertTrue(gate.finish());
+        assertFalse(gate.finish());
+    }
+
+    @Test public void previewTimeoutIgnoresLateImageAndCannotPauseNewSelection(){
+        var policy=new RailActivityPolicy();
+        var side=card("side",false,true,11);
+        var pause=policy.sync(cards(side),true);
+        var gate=new RailActivityPolicy.CopyGate();
+        gate.add();
+        assertTrue(policy.pendingPause(pause,11));
+        var wake=policy.resume(side);
+        assertTrue(gate.finish());
+        assertFalse(policy.pendingPause(pause,11));
+        policy.cancelUndispatchedPause(pause);
+        complete(policy,wake);
+        assertTrue(gate.finished());
+        assertFalse(gate.received());
+        assertFalse(gate.finish());
+        assertFalse(policy.inactive(11));
+    }
+
+
     @Test public void desktopResumesMinimizedWindowsAndPreservesStagePreferences(){
         RailActivityPolicy p=new RailActivityPolicy();
         p.setKeepActive(true);

@@ -1853,6 +1853,7 @@ public final class StageActivity extends Activity {
         CanvasUpdate resizeVeilUpdate;
         long resizeVeilAfter;
         RailFramePreview railPreview;
+        boolean describingPausedIdentity;
         final RailActivityPolicy.PreviewGate railPreviewGate=new RailActivityPolicy.PreviewGate();
         final RailActivityPolicy.WakeGate wakeGate=new RailActivityPolicy.WakeGate();
         PreviewCopy<Surface,Bitmap> wakePixelProbe;
@@ -2352,27 +2353,37 @@ public final class StageActivity extends Activity {
                 main.post(()->reapplyPausedRailWindow(AppWindow.this));
             }
         }
-        boolean retainRailFrame(){
-            deactivateMirror();
-            resetWakeState();
-            if(railPreview!=null){
-                // Invalidate even a posted clear if a replacement capture fails.
-                boolean reuse=!railPreviewClearPosted;
-                railPreviewGate.reset();
-                railPreviewClearPosted=false;
-                if(reuse)return true;
-            }
-            RailFramePreview frame=takePreparedFrame(this);
-            if(frame==null)frame=RailFramePreview.capture(texture,canvasWidth,canvasHeight);
-            if(frame==null){
-                android.util.Log.w("WorkbenchScene","RAIL_PREVIEW_UNAVAILABLE id="+id+" display="+display+" pkg="+packageName);
-                return false;
-            }
-            clearRailFrame();
+        void describePausedIdentity(boolean pausedIcon){
+            if(pausedIcon){
+                if(getContentDescription()!=badge.getContentDescription())setContentDescription(badge.getContentDescription());
+            }else if(describingPausedIdentity)setContentDescription("应用窗口："+name);
+            describingPausedIdentity=pausedIcon;
+        }
+        void setRailFrame(RailFramePreview frame){
+            if(frame.hasImage())describePausedIdentity(false);
+            if(railPreview!=null)removeView(railPreview);
             railPreview=frame;
             addView(frame,indexOfChild(cover),new FrameLayout.LayoutParams(-1,-1));
             applyRailPreviewCrop();
-            return true;
+        }
+        RailFramePreview captureRailFrame(){
+            deactivateMirror();
+            if(SecureWindowPolicy.isProtected(secureWindow.kind()))return null;
+            if(railPreview!=null&&railPreview.hasImage()&&!railPreviewClearPosted)return railPreview;
+            RailFramePreview frame=takePreparedFrame(this);
+            if(frame==null)frame=RailFramePreview.capture(texture,canvasWidth,canvasHeight);
+            if(frame!=null)return frame;
+            android.util.Log.w("WorkbenchScene","RAIL_PREVIEW_UNAVAILABLE id="+id+" display="+display+" pkg="+packageName);
+            return railPreview!=null&&railPreview.hasImage()?railPreview:null;
+        }
+        void retainRailFrame(RailFramePreview frame){
+            resetWakeState();
+            // Invalidate a posted reveal even if both copies failed.
+            railPreviewGate.reset();
+            railPreviewClearPosted=false;
+            if(frame==null||SecureWindowPolicy.isProtected(secureWindow.kind()))
+                frame=RailFramePreview.identity(texture,badge.icon.getDrawable());
+            if(railPreview!=frame)setRailFrame(frame);
         }
         void awaitRailFrame(long frameAfter){
             // A failed/blocked copy uses the shared icon veil. Keep it through the same
@@ -2422,6 +2433,7 @@ public final class StageActivity extends Activity {
             railPreviewClearPosted=false;
             boolean hadPreview=railPreview!=null;
             if(hadPreview)removeView(railPreview);
+            describePausedIdentity(false);
             railPreview=null;
             if(hadPreview&&!removed&&!ending)syncDisplayMirror(this);
         }
@@ -3326,6 +3338,10 @@ public final class StageActivity extends Activity {
         if(floatingControlsMode()&&(!started||externalPicker))return;
         for(AppWindow w:windows){
             if(w.wakeGate.pending())w.completeWakeIfReady();
+            // A card paused in the hidden or icon-only rail has no readable live buffer.
+            if(w.activityPaused&&w.railPreview==null&&w.ready&&!w.removed&&!w.closing
+                    &&workspaceMode()==WorkspaceMode.STAGE&&!iconRail()&&!railHidden()
+                    &&!slots.primaryCard(w.id)&&railActivity.isPaused(w.display))w.retainRailFrame(null);
             if(w.railPreview!=null||w.railPreviewGate.waiting()){
                 if(w.railPreviewGate.held()&&!railActivity.inactive(w.display)
                         &&(isWindowKeptActive(w)||railPrimary(w)))
@@ -3342,8 +3358,122 @@ public final class StageActivity extends Activity {
                 return;
             }
         }
+        if(!request.active()&&!individualActivityMode()&&!iconRail()&&!railHidden()
+                &&prepareRailPause(request))return;
         Runnable afterFocus=(request.active()||desktopMode())?()->{if(!resumeLoadedSelection(null))focusCurrent();}:null;
         enqueueRailActivity(request,afterFocus,desktopMode()?this::focusCurrent:null,null,null,false);
+    }
+    // Keep the usual single-window pause synchronous when the last frame is available.
+    // On a failed read, keep the whole card live until the copies finish or time out.
+    private boolean prepareRailPause(RailActivityPolicy.Request pause){
+        if(pause.singleDisplay()>0){
+            AppWindow w=windowForDisplay(pause.singleDisplay());
+            if(w==null||w.activityPaused)return false;
+            RailFramePreview frame=w.captureRailFrame();
+            if(frame!=null||w.activeSurface==null||SecureWindowPolicy.isProtected(w.secureWindow.kind())){
+                w.retainRailFrame(frame);
+                return false;
+            }
+            new RailPauseRetry(pause,pause.displays(),new RailFramePreview[1]).copy(w,0);
+            return true;
+        }
+        int[] displays=pause.displays();
+        RailFramePreview[] frames=new RailFramePreview[displays.length];
+        RailPauseRetry retry=null;
+        for(int i=0;i<displays.length;i++){
+            AppWindow w=windowForDisplay(displays[i]);
+            if(w==null||w.activityPaused)continue;
+            frames[i]=w.captureRailFrame();
+            if(frames[i]==null&&w.activeSurface!=null&&!SecureWindowPolicy.isProtected(w.secureWindow.kind())){
+                if(retry==null)retry=new RailPauseRetry(pause,displays,frames);
+                retry.copy(w,i);
+            }
+        }
+        if(retry!=null)return true;
+        retainRailFrames(displays,frames);
+        return false;
+    }
+    private void retainRailFrames(int[] displays,RailFramePreview[] frames){
+        for(int i=0;i<displays.length;i++){
+            AppWindow w=windowForDisplay(displays[i]);
+            if(w!=null&&!w.activityPaused)w.retainRailFrame(frames[i]);
+        }
+    }
+    private final class RailPauseRetry implements Runnable {
+        final RailActivityPolicy.Request pause;
+        final int[] displays;
+        final RailFramePreview[] frames;
+        final RailActivityPolicy.CopyGate copies=new RailActivityPolicy.CopyGate();
+        final WorkspaceMode mode=workspaceMode();
+        final AppWindow[] members;
+        final SurfaceTexture[] surfaces;
+        final int[] revisions;
+        final long[] previewTickets;
+        RailPauseRetry(RailActivityPolicy.Request pause,int[] displays,RailFramePreview[] frames){
+            this.pause=pause;this.displays=displays;this.frames=frames;
+            members=new AppWindow[displays.length];
+            surfaces=new SurfaceTexture[displays.length];
+            revisions=new int[displays.length];
+            previewTickets=new long[displays.length];
+            for(int i=0;i<displays.length;i++){
+                AppWindow w=members[i]=windowForDisplay(displays[i]);
+                if(w!=null){
+                    surfaces[i]=w.activeSurface;
+                    revisions[i]=w.canvasRevision;
+                    previewTickets[i]=w.secureWindow.previewTicket();
+                }
+            }
+            railActivityCalls++;
+            main.postDelayed(this,RailActivityPolicy.CopyGate.TIMEOUT_MS);
+        }
+        void copy(AppWindow w,int i){
+            int width=w.canvasWidth,height=w.canvasHeight;
+            SecureWindowPolicy.Tracker protection=w.secureWindow;
+            copies.add();
+            worker.execute(()->{
+                if(copies.finished())return;
+                if(!protection.permitsPreview(previewTickets[i])){
+                    main.post(this::copyFinished);
+                    return;
+                }
+                StageFrameCopy.copy(surfaces[i],width,height,RailFramePreview.MAX_BUFFER_EDGE,main,image->{
+                    if(image!=null){
+                        if(!copies.finished()&&current(w,i)&&protection.permitsPreview(previewTickets[i])
+                                &&RailFramePreview.hasRibbonContent(image.getWidth(),image.getHeight(),image::getPixel)){
+                            frames[i]=RailFramePreview.bufferFrame(w.texture,image,width,height);
+                        }else image.recycle();
+                    }
+                    copyFinished();
+                });
+            });
+        }
+        private void copyFinished(){
+            if(copies.received())run();
+        }
+        boolean current(AppWindow w,int i){
+            return w!=null&&w.ready&&!w.removed&&!w.closing&&w.display==displays[i]
+                    &&w.activeSurface==surfaces[i]&&w.canvasRevision==revisions[i]&&w.requestedCanvas==null
+                    &&!railPrimary(w)&&railActivity.pendingPause(pause,displays[i]);
+        }
+        @Override public void run(){
+            if(!copies.finish())return;
+            main.removeCallbacks(this);
+            railActivityCalls--;
+            boolean valid=service!=null&&mode==workspaceMode()&&!railPresentationBlocked()&&railActivitySettled();
+            for(int i=0;valid&&i<members.length;i++)valid=current(members[i],i);
+            if(!valid){
+                railActivity.cancelUndispatchedPause(pause);
+                if(screenOffPaused)reconcileScreenOffDisplays();
+                syncRailActivity();
+                return;
+            }
+            // A sibling can still be waiting after this member delivered its frame.
+            for(int i=0;i<members.length;i++){
+                if(!members[i].secureWindow.permitsPreview(previewTickets[i]))frames[i]=null;
+            }
+            retainRailFrames(displays,frames);
+            enqueueRailActivity(pause,null,null);
+        }
     }
     private void captureOffscreenPreview(AppWindow w,RailActivityPolicy.Request request){
         WorkspaceMode mode=workspaceMode();
@@ -3368,9 +3498,7 @@ public final class StageActivity extends Activity {
             if(image!=null){
                 if(w.railPreview==null&&w.secureWindow.kind()==SecureWindowPolicy.KIND_NONE
                         &&(!hyper||RailFramePreview.hasRibbonContent(image.getWidth(),image.getHeight(),image::getPixel))){
-                    w.railPreview=RailFramePreview.bufferFrame(w.texture,image,width,height);
-                    w.addView(w.railPreview,w.indexOfChild(w.cover),new FrameLayout.LayoutParams(-1,-1));
-                    w.applyRailPreviewCrop();
+                    w.setRailFrame(RailFramePreview.bufferFrame(w.texture,image,width,height));
                 }else image.recycle();
             }
             enqueueRailActivity(request,null,null);
@@ -3622,7 +3750,7 @@ public final class StageActivity extends Activity {
                 w.railPreviewGate.reset();
                 w.railPreviewClearPosted=false;
             }
-        }else if(!request.active()&&!desktopMode()&&!iconRail()&&!railHidden())retainRailFrames(members);
+        }
         railActivityCalls++;worker.execute(()->{
             long requestedAt=System.nanoTime();
             Bundle result;
@@ -3857,12 +3985,6 @@ public final class StageActivity extends Activity {
                 ||w.removed||w.closing||w.retrying||!w.ready||!w.available||w.activeSurface==null)return false;
         WorkspaceCard card=slots.card(w.id);
         return card!=null&&card.id.equals(cardId)&&cardMembers(w).size()==1;
-    }
-    private void retainRailFrames(List<AppWindow> members){
-        for(AppWindow w:members){
-            if(w.activityPaused)continue;
-            w.retainRailFrame();
-        }
     }
     private void resumeRailCard(AppWindow w,Runnable resumed,Runnable cancelled){
         resumeRailCard(w,resumed,cancelled,null,false);
@@ -5607,7 +5729,9 @@ public final class StageActivity extends Activity {
             boolean chromeVisible=!side&&card.effectiveFreeform();
             w.chrome.setVisibility(chromeVisible?View.VISIBLE:View.GONE);
             if(chromeVisible)w.chrome.position((float)(w.x.value+w.sweep.value),(float)(w.y.value+w.sweepY.value),(float)w.width.value,(float)w.height.value,baseZ+dp(1));
-            w.setImportantForAccessibility(!railHiddenSide&&!iconCard&&!(side&&w.activityPaused)?View.IMPORTANT_FOR_ACCESSIBILITY_AUTO:View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            boolean identityCard=side&&!oneStep&&!iconCard&&w.railPreview!=null&&!w.railPreview.hasImage()&&card.apps.size()==1;
+            w.setImportantForAccessibility(!railHiddenSide&&!iconCard&&(!(side&&w.activityPaused)||identityCard)
+                    ?View.IMPORTANT_FOR_ACCESSIBILITY_AUTO:View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             float width=(float)w.width.value,height=(float)w.height.value;
             if(width<=0||height<=0)continue;
             float x=(float)(w.x.value+w.sweep.value),y=(float)(w.y.value+w.sweepY.value);
@@ -5667,10 +5791,12 @@ public final class StageActivity extends Activity {
             // Share the cue with the badge and keep it through fly-out, including split cards.
             if(w.closing||(railDismissReady&&touchedCard==card))alpha*=.64f;
             w.setAlpha(StagePresentation.previewAlpha(alpha,visible,iconCard,side&&w.activityPaused));
-            w.badge.setPausedDescription(StagePresentation.describesRailPause(visible,side,iconCard,w.activityPaused));
+            boolean describePause=StagePresentation.describesRailPause(visible,side,iconCard,w.activityPaused);
+            w.badge.setPausedDescription(describePause);
             w.badge.setDeferredDescription(RailLazyLoadPolicy.describesDeferred(
                     visible,side,w.ready||w.requested||w.display>=0||w.load!=null||w.failed,w.available));
             w.badge.setPinnedActive(visible&&side&&railActivity.hasCardPinnedActive(card.id));
+            if(identityCard||w.describingPausedIdentity)w.describePausedIdentity(identityCard&&describePause);
             boolean representative=slots.representative(w.id)==w.id;
             if(oneStep){
                 if(w.badge.getVisibility()!=View.INVISIBLE)w.badge.setVisibility(View.INVISIBLE);
@@ -5689,7 +5815,7 @@ public final class StageActivity extends Activity {
                 }
                 continue;
             }
-            if(!representative||!side||railHiddenMode){
+            if(!representative||!side||railHiddenMode||identityCard){
                 if(w.badge.getVisibility()!=View.INVISIBLE)w.badge.setVisibility(View.INVISIBLE);
                 continue;
             }
@@ -12223,7 +12349,7 @@ public final class StageActivity extends Activity {
         return new HyperQuickNavOverlay.WindowSource(
                 w.name,
                 w.badge.icon.getDrawable(),
-                protectedContent?null:w.railPreview,
+                protectedContent||w.railPreview==null||!w.railPreview.hasImage()?null:w.railPreview,
                 st,
                 capturedW,
                 capturedH,
@@ -13302,7 +13428,7 @@ public final class StageActivity extends Activity {
             String label=info==null?packageName+" · 暂不可用":AppLaunchEntries.label(packages,info);
             String title=label+(w.userId!=0?" · 分身":"")+(w.additionalInstance?" · 新窗口":"");
             Drawable loadedIcon=info==null?null:loadAppIcon(info);
-            main.post(()->{if(ending||w.removed||generation!=w.metadataGeneration)return;w.available=readyToRetry;w.capabilitySignals=refreshedSignals;w.name=title;w.chrome.name(title);if(w.hyperDots!=null)w.hyperDots.name(title);w.cover.name(title);w.setContentDescription("应用窗口："+title);namingDefinition=null;
+            main.post(()->{if(ending||w.removed||generation!=w.metadataGeneration)return;w.available=readyToRetry;w.capabilitySignals=refreshedSignals;w.name=title;w.chrome.name(title);if(w.hyperDots!=null)w.hyperDots.name(title);w.cover.name(title);if(!w.describingPausedIdentity)w.setContentDescription("应用窗口："+title);namingDefinition=null;
                 if(loadedIcon!=null){w.badge.icon.setImageDrawable(loadedIcon);w.cover.icon(loadedIcon);if(desktopMode())drawDesktopWindows();}
                 if(!readyToRetry){
                     if(scrollLink.contains(w))scrollLink.clear();

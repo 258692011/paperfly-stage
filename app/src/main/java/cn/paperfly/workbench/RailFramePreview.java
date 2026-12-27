@@ -6,6 +6,7 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.SurfaceTexture;
+import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.view.PixelCopy;
 import android.view.Surface;
@@ -28,6 +29,7 @@ final class RailFramePreview extends View {
     }
 
     private final Bitmap image;
+    private Drawable fallbackIcon;
     private final Rect source;
     private final int contentWidth, contentHeight;
     private final RectF destination = new RectF();
@@ -72,7 +74,7 @@ final class RailFramePreview extends View {
     // A resumed side card can have a different aspect from its old rail frame.
     // Until the resume gate releases it, do not expose a second app behind it.
     void beginOpenCanvasResize(CanvasSize target) {
-        if (source.width() != image.getWidth() || source.height() != image.getHeight()) return;
+        if (image == null || source.width() != image.getWidth() || source.height() != image.getHeight()) return;
         canvasPreview = new OpenCanvasResizePreview(image, contentWidth, contentHeight, target);
         canvasPreview.setCallback(this);
         invalidate();
@@ -97,6 +99,16 @@ final class RailFramePreview extends View {
         return new RailFramePreview(texture, image, new Rect(0, 0, image.getWidth(), image.getHeight()), width, height);
     }
 
+    // Use the same lifetime and wake gate as a real preview. No loading status or timer.
+    static RailFramePreview identity(TextureView texture, Drawable icon) {
+        RailFramePreview frame = new RailFramePreview(texture, null, new Rect(), 0, 0);
+        Drawable.ConstantState state = icon == null ? null : icon.getConstantState();
+        frame.fallbackIcon = state == null ? icon : state.newDrawable(texture.getResources()).mutate();
+        return frame;
+    }
+
+    boolean hasImage() { return image != null; }
+
     static RailFramePreview capture(TextureView texture, int canvasWidth, int canvasHeight) {
         int width = texture.getWidth(), height = texture.getHeight();
         if (!texture.isAvailable() || width <= 0 || height <= 0) return null;
@@ -106,7 +118,7 @@ final class RailFramePreview extends View {
         try {
             image = texture.getBitmap(Math.max(1, Math.round(width * scale)),
                     Math.max(1, Math.round(height * scale)));
-        } catch (IllegalStateException unavailable) {
+        } catch (IllegalStateException | OutOfMemoryError unavailable) {
             return null;
         }
         return fromBitmap(texture, image, canvasWidth, canvasHeight);
@@ -241,6 +253,17 @@ final class RailFramePreview extends View {
     }
 
     @Override protected void onDraw(Canvas canvas) {
+        if (image == null) {
+            canvas.drawColor(0xff272f3b);
+            if (fallbackIcon != null) {
+                int x = getWidth() / 2, y = getHeight() / 2, radius = Math.min(x, y) / 4;
+                fallbackIcon.copyBounds(cropRect);
+                fallbackIcon.setBounds(x - radius, y - radius, x + radius, y + radius);
+                fallbackIcon.draw(canvas);
+                fallbackIcon.setBounds(cropRect);
+            }
+            return;
+        }
         if (canvasPreview != null) {
             canvasPreview.setBounds(0, 0, getWidth(), getHeight());
             canvasPreview.draw(canvas);
