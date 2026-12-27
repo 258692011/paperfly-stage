@@ -44,7 +44,7 @@ public final class MainActivity extends Activity {
     private RootActivation rootActivation;
     private ShizukuActivation shizukuActivation;
     private boolean recentLoading;
-    private final RecentEntry recentEntry=new RecentEntry();
+    private final RecentEntry recentEntry=new RecentEntry(this::recentTimedOut);
     private WorkspaceLibrary library;
     private WorkspaceLibrary renderedHomeLibrary;
     private Dialog activeDialog;
@@ -168,6 +168,7 @@ public final class MainActivity extends Activity {
             applyReloadAndStart(request,null);
             return;
         }
+        if(recentReadBlocked())return;
         recentEntry.loadRunningBackground(runningKeys->{
             if(!active||isFinishing()||isDestroyed()||request!=entryGeneration)return;
             applyReloadAndStart(request,runningKeys);
@@ -224,6 +225,7 @@ public final class MainActivity extends Activity {
     private void enterRecent(boolean automatic){
         if(!active||launching||!authorized||!workspaceLoaded)return;
         int request=++entryGeneration;launching=true;recentLoading=!automatic;updateEnter();
+        if(recentReadBlocked())return;
         recentEntry.load(components->{
             if(!active||isFinishing()||isDestroyed()||request!=entryGeneration)return;
             WorkspacePersistence.get(this).enterRecent(components,automatic,definition->{
@@ -234,6 +236,15 @@ public final class MainActivity extends Activity {
             if(automatic)startStage();
             else recentFailed(message);
         });
+    }
+    private boolean recentReadBlocked(){
+        if(!recentEntry.waitingForHelper())return false;
+        recentFailed("工作台服务仍未响应，请稍后重试或重新激活。");
+        return true;
+    }
+    private void recentTimedOut(){
+        if(active&&launching&&!isFinishing()&&!isDestroyed())
+            recentFailed("读取后台应用超时，已保留工作台。请重试或重新激活。");
     }
     private void recentFailed(String message){
         gestureComponent=null;

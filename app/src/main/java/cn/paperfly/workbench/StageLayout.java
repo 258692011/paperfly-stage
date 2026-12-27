@@ -372,7 +372,17 @@ final class StageLayout {
     float railHeight() { return horizontalRail() ? horizontalRailHeight() : Math.max(dp(100), railBottom() - railTop()); }
     float railViewport() { return horizontalRail() ? Math.max(dp(100), railRight() - railLeft()) : railHeight(); }
     float railWidth() { return enlarged ? 0f : railWidthFor(width, height, density, style); }
-    int railEntries() { return Math.max(1, windowCount); } // N - 1 side cards and one Add card.
+    private boolean showRailAdd = true;
+    // Keep an entry when the rail is empty or the Dock is unavailable. A hidden
+    // add tile occupies neither a hit target nor a scroll or centering slot.
+    void configureRailAdd(boolean hideWhenPossible, boolean dockAvailable) {
+        showRailAdd = !hideWhenPossible || requiresRailAdd(windowCount, fullscreen, dockAvailable);
+    }
+    static boolean requiresRailAdd(int windowCount, boolean fullscreen, boolean dockAvailable) {
+        return windowCount <= 1 || fullscreen || !dockAvailable;
+    }
+    boolean showsRailAdd() { return showRailAdd; }
+    int railEntries() { return Math.max(1, windowCount) - (showRailAdd ? 0 : 1); }
     float railGap() {
         if (style.cardMode == WorkspaceStyle.CARDS_CUSTOM) return dp(CUSTOM_CARD_GAP_DP);
         return dp(style.compactCards ? COMPACT_GAP_DP : 12);
@@ -591,8 +601,12 @@ final class StageLayout {
     }
 
     /** Fit the existing canvas without stretching, cropping or changing application configuration. */
+    static float fitScale(float width, float height, int canvasWidth, int canvasHeight) {
+        return Math.min(width / canvasWidth, height / canvasHeight);
+    }
+
     static Bounds fitCanvas(Bounds pane, int canvasWidth, int canvasHeight) {
-        float scale = Math.min(pane.width() / canvasWidth, pane.height() / canvasHeight);
+        float scale = fitScale(pane.width(), pane.height(), canvasWidth, canvasHeight);
         float width = canvasWidth * scale, height = canvasHeight * scale;
         float x = pane.left + (pane.width() - width) / 2, y = pane.top + (pane.height() - height) / 2;
         return new Bounds(x, y, x + width, y + height);

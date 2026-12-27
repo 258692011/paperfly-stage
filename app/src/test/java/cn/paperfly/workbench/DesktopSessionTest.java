@@ -8,6 +8,31 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class DesktopSessionTest {
+    @Test public void onlyFreeResizeClearsPreferenceAfterTemporaryLayout() {
+        desk.setAspect(a, 9f / 16);
+        desk.toggleLock(a);
+        desk.begin(a, true, 0, 0);
+        assertFalse(desk.commit(-30, -50));
+        assertTrue(desk.arrange(true));
+        desk.begin(a, false, a.left + 20, a.top - 10);
+        assertFalse(desk.commit(a.left + 40, a.top - 10));
+        desk.begin(a, true, 0, 0);
+        assertTrue(desk.commit(-30, -50));
+        assertFalse(desk.commit(-30, -50));
+    }
+
+    @Test public void compactTitleKeepsContentRatioAndTopEdge() {
+        desk.setAspect(a, 4f / 3);
+        float edge = a.top - desk.titleHeight();
+        desk.viewport(1280, 844, 1, false, true);
+        assertEquals(28, desk.titleHeight(), 0);
+        assertEquals(edge, a.top - desk.titleHeight(), 1);
+        assertEquals(4f / 3, a.width / a.height, .003);
+        desk.viewport(1280, 844, 1, false, false);
+        assertEquals(36, desk.titleHeight(), 0);
+        assertEquals(edge, a.top - desk.titleHeight(), 1);
+    }
+
     private final DesktopSession desk = new DesktopSession();
     private Window a, b, c;
 
@@ -16,6 +41,47 @@ public final class DesktopSessionTest {
         a = desk.add("a");
         b = desk.add("b");
         c = desk.add("c");
+    }
+
+    @Test public void onlyFreeContentRatioAndLockReturnOnReopen() {
+        desk.setAspect(a, 9f / 16);
+        desk.toggleLock(a);
+        desk.toggleMax(a);
+        var choice = a.ratio();
+        desk.remove(a.id);
+        desk.viewport(660, 1100, 1.4f);
+        Window fresh = desk.add("a", choice);
+        assertEquals(9f / 16, fresh.width / fresh.height, .003);
+        assertTrue(fresh.locked());
+        assertFalse(fresh.maximized());
+        assertTrue(fresh.top + fresh.height <= 1100);
+        desk.toggleLock(fresh);
+        desk.begin(fresh, true, 0, 0);
+        desk.commit(80, -40);
+        assertNull(fresh.ratio());
+        assertSame(fresh, desk.add("a", choice));
+        assertNull(fresh.ratio());
+        desk.setAspect(fresh, 1);
+        desk.resetRatio(fresh);
+        assertNull(fresh.ratio());
+        assertFalse(fresh.canRestoreSize());
+    }
+
+    @Test public void fixedCanvasIsCenteredWithoutStretchOrClickThrough() {
+        desk.setAspect(a, 9f / 16);
+        StageLayout.Bounds fit = a.fittedContent(2400, 1080);
+        assertEquals(2400f / 1080, fit.width() / fit.height(), .001f);
+        assertEquals(a.width, fit.width(), .01f);
+        assertTrue(a.inMargin(a.left + 24, a.top + 5));
+        assertFalse(a.inMargin(a.left + 24, fit.top + 5));
+        assertEquals(a.top + a.height / 2, (fit.top + fit.bottom) / 2, .01f);
+        desk.toggleMax(a);
+        fit = a.fittedContent(1080, 2400);
+        assertEquals(.45f, fit.width() / fit.height(), .001f);
+        assertTrue(a.inMargin(a.left + 1, a.top + 64));
+        assertFalse(a.inMargin(fit.left + 1, a.top + 64));
+        a.fitCanvas((int) a.width, (int) a.height);
+        assertFalse(a.inMargin(a.left + 1, a.top + 1));
     }
 
     private static void same(StageLayout.Bounds before, Window after) {

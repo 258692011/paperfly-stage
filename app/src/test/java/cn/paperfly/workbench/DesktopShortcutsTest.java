@@ -8,6 +8,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class DesktopShortcutsTest {
+    @Test public void hidingAddUsesLastCellAndStillAllowsAddingFromMenu() {
+        AppTarget c = new AppTarget("c/.Main"), d = new AppTarget("d/.Main");
+        DesktopShortcuts full = initial.new Grid(3, 1).add(Collections.singletonList(c));
+        assertEquals(2, full.new Grid(3, 1).pageCount);
+        DesktopShortcuts.Grid hidden = full.new Grid(3, 1, false);
+        assertEquals(1, hidden.pageCount);
+        assertEquals(c, hidden.at(2).app);
+        DesktopShortcuts more = hidden.add(Collections.singletonList(d));
+        assertEquals(4, more.pins.size());
+        assertEquals(2, more.new Grid(3, 1, false).pageCount);
+        assertEquals(d, more.new Grid(3, 1, false).at(3).app);
+    }
+
     private final AppTarget a = new AppTarget("a/.Main"), b = new AppTarget("b/.Main");
     private final DesktopShortcuts initial = DesktopShortcuts.EMPTY.new Grid(6, 3).add(Arrays.asList(a, b));
 

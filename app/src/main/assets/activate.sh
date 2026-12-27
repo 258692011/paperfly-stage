@@ -25,7 +25,24 @@ if [ -f "$PID_FILE" ]; then
     case "$NAME" in paperfly_workbench_server*) kill "$OLD" 2>/dev/null; sleep 1 ;; esac
   esac
 fi
+LOG=/data/local/tmp/paperfly-workbench-server.log
+# Clear the previous attachment marker before the child can run. Keep the shell
+# alive through nohup initialization even on hosts that close the transport at EOF.
+: > "$LOG" || exit 44
 CLASSPATH="$APK" nohup app_process /system/bin cn.paperfly.workbench.StandaloneServer \
-  > /data/local/tmp/paperfly-workbench-server.log 2>&1 < /dev/null &
-echo $! > "$PID_FILE"
-echo 'OpenWorkbench 2.0 helper started. Open the app to check activation.'
+  >> "$LOG" 2>&1 < /dev/null &
+HELPER=$!
+echo "$HELPER" > "$PID_FILE"
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  sleep 0.2
+  if grep -q 'Another workbench helper is already attached' "$LOG"; then
+    echo 'An existing helper is connected. Check activation in the app.'
+    exit 0
+  fi
+  kill -0 "$HELPER" 2>/dev/null || { echo 'Workbench helper exited before connecting.'; exit 44; }
+  if grep -q '^Attached to app process ' "$LOG"; then
+    echo 'Workbench helper connected. Check activation in the app.'
+    exit 0
+  fi
+done
+echo 'Waiting for the app. Open Paperfly Workbench and check activation.'

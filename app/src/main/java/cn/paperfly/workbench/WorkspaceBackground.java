@@ -19,23 +19,23 @@ final class WorkspaceBackground implements AutoCloseable {
     private final ExecutorService decoder=Executors.newSingleThreadExecutor();
     private final Handler main=new Handler(Looper.getMainLooper());
     private int generation;
-    private boolean applied,lastWallpaper;
+    private boolean applied,lastWallpaper,lastLighter;
     private String lastUri="";
     private int lastStart,lastMiddle,lastEnd;
     private final WallpaperBackdrop wallpaper=new WallpaperBackdrop();
-    void apply(Activity activity,View scene,WorkspaceStyle style){
-        if(applied&&lastWallpaper==style.wallpaperBackground&&lastUri.equals(style.backgroundUri)
+    void apply(Activity activity,View scene,WorkspaceStyle style,boolean lighter){
+        if(applied&&lastWallpaper==style.wallpaperBackground&&(!lastWallpaper||lastLighter==lighter)&&lastUri.equals(style.backgroundUri)
                 &&lastStart==style.backgroundStart&&lastMiddle==style.backgroundMiddle&&lastEnd==style.backgroundEnd){
             return;
         }
-        applied=true;lastWallpaper=style.wallpaperBackground;lastUri=style.backgroundUri;
+        applied=true;lastLighter=lighter;lastWallpaper=style.wallpaperBackground;lastUri=style.backgroundUri;
         lastStart=style.backgroundStart;lastMiddle=style.backgroundMiddle;lastEnd=style.backgroundEnd;
         wallpaper.close();
         int request=++generation;
         int[] colors=style.backgroundColors();
         scene.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,colors));
         if(style.wallpaperBackground){
-            wallpaper.applyWorkspace(activity.getWindow(),activity.getWindowManager(),scene,isSystemWallpaperLight(activity));
+            wallpaper.applyWorkspace(activity.getWindow(),activity.getWindowManager(),scene,isSystemWallpaperLight(activity),lighter);
             return;
         }
         activity.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);

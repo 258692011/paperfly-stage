@@ -56,16 +56,21 @@ final class FloatingHubEditor {
     private Action selected;
     private boolean choosingCorner;
     private boolean subpage;
+    private final Supplier<Boolean> horizontal;
+    private final Consumer<Boolean> setHorizontal;
 
     static WorkbenchDialog create(Activity activity, View anchor,
                                   Supplier<FloatingHubConfig> current, Supplier<String> liveLocation,
-                                  Consumer<FloatingHubConfig> onChange, Runnable onBack) {
-        return new FloatingHubEditor(activity, anchor, current, liveLocation, onChange, onBack).dialog;
+                                  Consumer<FloatingHubConfig> onChange, Runnable onBack,
+                                  Supplier<Boolean> horizontal, Consumer<Boolean> setHorizontal) {
+        return new FloatingHubEditor(activity, anchor, current, liveLocation, onChange, onBack, horizontal, setHorizontal).dialog;
     }
 
     private FloatingHubEditor(Activity activity, View anchor, Supplier<FloatingHubConfig> current,
                               Supplier<String> liveLocation, Consumer<FloatingHubConfig> onChange,
-                              Runnable onBack) {
+                              Runnable onBack, Supplier<Boolean> horizontal, Consumer<Boolean> setHorizontal) {
+        this.horizontal = horizontal;
+        this.setHorizontal = setHorizontal;
         this.current = current;
         this.liveLocation = liveLocation;
         this.onChange = onChange;
@@ -125,6 +130,7 @@ final class FloatingHubEditor {
         reset = dialog.action("恢复默认", false, () -> {
             selected = null;
             choosingCorner = false;
+            setHorizontal.accept(false);
             apply(FloatingHubConfig.DEFAULT);
             showMain();
         });
@@ -237,7 +243,7 @@ final class FloatingHubEditor {
         styles.setMinimumHeight(dp(compact ? 39 : 44));
         styles.setBackground(WorkbenchUi.touch(c, 0, 10));
         styles.addView(text("贴边样式", 15, INK), weight());
-        TextView value = text(styleLabel(cfg.idleStyle), 13, SECONDARY);
+        TextView value = text(styleLabel(cfg.idleStyle) + (horizontal.get() ? " · 横向" : " · 纵向"), 13, SECONDARY);
         glyph(value, Kind.NEXT, 15, SECONDARY, true);
         styles.addView(value);
         styles.setOnClickListener(v -> showStyles());
@@ -576,12 +582,12 @@ final class FloatingHubEditor {
                 strip.setBackground(WorkbenchUi.shape(c, ACCENT, 3));
                 sample.addView(strip, new FrameLayout.LayoutParams(dp(4), dp(55), edge));
             } else {
-                LinearLayout pill = WorkbenchUi.column(c);
+                LinearLayout pill = horizontal.get() ? row() : WorkbenchUi.column(c);
                 pill.setPadding(dp(8), dp(7), dp(8), dp(7));
                 pill.setBackground(WorkbenchUi.shape(c, 0x99161a22, 20));
                 for (Action action : current.get().verticalOrderedActions()) {
                     pill.addView(WorkbenchUi.icon(c, WorkbenchFloatingHub.iconFor(action), ACCENT),
-                            new LayoutParams(dp(19), dp(29)));
+                            new LayoutParams(dp(horizontal.get() ? 24 : 19), dp(29)));
                 }
                 sample.addView(pill, new FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, edge));
             }
@@ -600,6 +606,14 @@ final class FloatingHubEditor {
         }
         page.addView(options);
         page.addView(text(current.get().idleStyle.detail, 13, SECONDARY), below(12));
+        page.addView(bold("悬浮胶囊展开方向", 15), below(18));
+        WorkbenchUi.Choices direction = new WorkbenchUi.Choices(c, new String[]{"纵向", "横向"},
+                horizontal.get() ? 1 : 0, index -> {
+                    setHorizontal.accept(index == 1);
+                    showStyles();
+                });
+        page.addView(direction, below(8));
+        page.addView(text("空间不足时暂用纵向。台前调度的横向工具条不受影响。", 13, SECONDARY), below(8));
     }
 
     private LinearLayout heading(String title, View value) {

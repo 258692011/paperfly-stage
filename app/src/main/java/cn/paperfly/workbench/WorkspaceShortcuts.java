@@ -6,9 +6,11 @@ import android.content.Intent;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.graphics.drawable.Icon;
+import android.net.Uri;
 import android.view.View;
 import android.widget.Toast;
 import cn.paperfly.workbench.model.WorkspaceDefinition;
+import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -40,6 +42,31 @@ final class WorkspaceShortcuts {
 
     static void pin(Activity activity, WorkspaceDefinition definition) {
         publish(activity.getApplicationContext(), definition, activity);
+    }
+
+    /** Always resolve the current draft. Do not embed a list of apps or a display identifier. */
+    static void pinDesktop(Activity host) {
+        Context context = host.getApplicationContext();
+        IO.execute(() -> {
+            try {
+                ShortcutManager manager = context.getSystemService(ShortcutManager.class);
+                if (manager == null || !manager.isRequestPinShortcutSupported()) {
+                    toast(context, "当前桌面不支持添加快捷方式");
+                    return;
+                }
+                WorkspaceMode mode = WorkspaceMode.PC_DESKTOP;
+                String uri = WorkbenchUriPolicy.Command.mode(mode).toCanonicalUri();
+                Intent launch = new Intent(Intent.ACTION_VIEW, Uri.parse(uri), context, WorkbenchUriActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ShortcutInfo shortcut = new ShortcutInfo.Builder(context, "mode-desktop")
+                        .setShortLabel(WorkspaceModeSpec.of(mode).label)
+                        .setIcon(Icon.createWithResource(context, R.drawable.ic_workbench))
+                        .setIntent(launch).build();
+                host.runOnUiThread(() -> requestPin(host, manager, shortcut));
+            } catch (RuntimeException unavailable) {
+                toast(context, "暂时无法创建 PC 入口");
+            }
+        });
     }
 
     static void refresh(Context context, WorkspaceDefinition definition) {
@@ -96,7 +123,7 @@ final class WorkspaceShortcuts {
         if (activity.isFinishing() || activity.isDestroyed()
                 || activity.getWindow().getDecorView().getWindowVisibility() != View.VISIBLE) return;
         try {
-            StageActivity.holdForPin();
+            if (activity instanceof StageActivity stage) stage.holdForPin();
             boolean accepted = manager.requestPinShortcut(shortcut, null);
             toast(activity, accepted ? "如有提示请确认，未添加请检查「桌面快捷方式」权限" : "桌面未接受添加请求");
         } catch (RuntimeException unavailable) {

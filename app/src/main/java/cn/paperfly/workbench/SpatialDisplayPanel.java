@@ -14,12 +14,12 @@ final class SpatialDisplayPanel {
 
     static WorkbenchDialog create(Activity host, SpatialCanvasController controller, SpatialCanvasSession board,
             StageExternalDisplay externalDisplay, Runnable openExternalPanel) {
-        return create(host, null, controller, board, externalDisplay, openExternalPanel, null);
+        return create(host, null, controller, board, externalDisplay, openExternalPanel, null, null);
     }
 
     static WorkbenchDialog create(Activity host, View anchor, SpatialCanvasController controller,
                                   SpatialCanvasSession board, StageExternalDisplay externalDisplay,
-                                  Runnable openExternalPanel, Runnable onBack) {
+                                  Runnable openExternalPanel, Runnable onBack, Runnable returnToStage) {
         WorkbenchDialog panel = new WorkbenchDialog(host, WorkspaceModeSpec.SPATIAL_LABEL + " · " + Math.round(board.zoom() * 100) + "%",
                 "拖动窗口顶边三点移动，拖右下角调大小 · 滚轮缩放，触控板双指漫游", 400).panelSurface();
         if (anchor != null) panel.anchoredTo(anchor);
@@ -28,6 +28,10 @@ final class SpatialDisplayPanel {
         LinearLayout canvasGroup = panel.settingsGroup("视野与小地图", WorkspaceModeSpec.SPATIAL_LABEL);
         panel.settingsRow(canvasGroup, WorkbenchIcon.Kind.SPATIAL_CANVAS, "鸟瞰全局",
                 "缩放至全局总览，轻点任意窗口回到精读", null, false, false, true, true, controller::fitBoard);
+        if (board.size() > 1) {
+            panel.settingsRow(canvasGroup, WorkbenchIcon.Kind.LAYOUT_GRID, "按三列重排窗口",
+                    "按加入顺序对齐，保留窗口大小和裁切区域", null, false, false, true, true, controller::arrangeGrid);
+        }
         if (board.focusedId() != null) {
             panel.settingsRow(canvasGroup, WorkbenchIcon.Kind.RESIZE, "精读当前窗口",
                     "将焦点窗口居中并适配屏幕视野", null, false, false, true, true,
@@ -79,6 +83,9 @@ final class SpatialDisplayPanel {
             extGroup.addView(empty, new LinearLayout.LayoutParams(-1, -2));
         }
 
+        if (returnToStage != null) {
+            panel.action("切回台前调度", true, () -> panel.runAfterDismiss(returnToStage));
+        }
         if (onBack != null) {
             panel.action("返回主菜单", false, () -> panel.runAfterDismiss(onBack));
         }

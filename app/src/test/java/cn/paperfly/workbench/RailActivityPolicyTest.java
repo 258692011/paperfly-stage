@@ -375,6 +375,37 @@ public class RailActivityPolicyTest {
         assertTrue(policy.complete(resume,false));assertTrue(policy.isPaused(20));
     }
 
+    @Test public void rejectedPauseDoesNotStarveOtherCardsOrFloodNotices(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        RailActivityPolicy.Card first=card("video",false,true,20);
+        RailActivityPolicy.Card second=card("browser",false,true,30);
+        var state=cards(card("main",true,true,10),first,second);
+        var failed=policy.sync(state,true);
+        assertTrue(policy.finish(failed,false).current());
+        assertTrue(policy.reportFailure(failed));
+        // A newly ready sibling must not cause another pause of the uncertain display.
+        var joined=cards(card("main",true,true,10),card("video",false,true,20,21),second);
+        var next=policy.sync(joined,true);
+        assertArrayEquals(new int[]{30},next.displays());
+        complete(policy,next);
+        assertNull(policy.sync(joined,true));
+        assertTrue(policy.inactive(20));
+        complete(policy,policy.resume(first));
+        var again=policy.sync(state,true);
+        assertTrue(policy.finish(again,false).current());
+        assertFalse(policy.reportFailure(again));
+        var wake=policy.resume(first);
+        assertTrue(policy.reportFailure(wake));
+        complete(policy,wake);
+        complete(policy,policy.sync(state,true));
+        complete(policy,policy.resume(first));
+        var newFailure=policy.sync(state,true);
+        policy.finish(newFailure,false);
+        assertTrue(policy.reportFailure(newFailure));
+        policy.forgetCard("video");
+        assertTrue(policy.reportFailure(newFailure));
+    }
+
     @Test public void failedPauseDoesNotHideCardOrClaimPaused(){
         RailActivityPolicy policy=new RailActivityPolicy();policy.setKeepActive(false);
         RailActivityPolicy.Request pause=policy.sync(cards(card("main",true,true,10),card("side",false,true,20)),true);

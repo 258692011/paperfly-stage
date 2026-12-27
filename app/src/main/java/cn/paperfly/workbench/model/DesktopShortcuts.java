@@ -55,14 +55,17 @@ public final class DesktopShortcuts {
         public final int rows, columns, pageSize, pageCount, addCell;
         private final Pin[] cells;
 
-        public Grid(int columns, int rows) {
+        public Grid(int columns, int rows) { this(columns, rows, true); }
+
+        public Grid(int columns, int rows, boolean showAdd) {
             if (columns < 1 || rows < 1 || columns * rows < 3)
                 throw new IllegalArgumentException("Desktop grid too small");
             this.columns = columns;
             this.rows = rows;
             int capacity = columns * rows;
-            pageSize = pins.size() < capacity ? capacity : capacity - 1;
-            pageCount = pins.size() / pageSize + 1;
+            int needed = pins.size() + (showAdd ? 1 : 0);
+            pageSize = needed <= capacity ? capacity : capacity - 1;
+            pageCount = Math.max(1, (needed + pageSize - 1) / pageSize);
             cells = new Pin[pageCount * pageSize];
             List<Pin> overflow = new ArrayList<>();
             for (Pin pin : pins) {
@@ -75,7 +78,7 @@ public final class DesktopShortcuts {
                 while (cells[free] != null) free++;
                 cells[free++] = pin;
             }
-            while (cells[free] != null) free++;
+            while (free < cells.length && cells[free] != null) free++;
             addCell = free;
         }
 

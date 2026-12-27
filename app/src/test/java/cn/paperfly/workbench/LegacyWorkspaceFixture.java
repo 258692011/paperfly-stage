@@ -4,6 +4,7 @@ import org.json.*;
 public final class LegacyWorkspaceFixture {
  public static JSONObject downgrade(JSONObject root,int version)throws Exception{
   root.put("schemaVersion",version);
+  if(version<48&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("windows");
   if(version<47&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("oneStepTheme");
   if(version<46&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("oneStepSideSlots");
   if(version<45)root.remove("desktopShortcuts");

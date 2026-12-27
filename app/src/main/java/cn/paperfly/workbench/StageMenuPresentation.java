@@ -354,6 +354,9 @@ final class StageMenuPresentation {
         boolean nonStage = this.mode != WorkspaceMode.STAGE;
         boolean parallel = this.mode == WorkspaceMode.PARALLEL;
         boolean customHeroMode = this.mode == WorkspaceMode.STAGE || parallel;
+        // The taskbar menu grows upward. Reserve the controls while its front window
+        // loads, so 'Switch mode' never moves into the location of a physical return.
+        boolean pendingDesktop = this.mode == WorkspaceMode.PC_DESKTOP && !hasApp && layout.count() > 0;
         this.customHeroEditable = customHeroMode;
 
         this.railPosition = RailPosition.resolve(resolvedStyle, supportsTopRail);
@@ -379,9 +382,9 @@ final class StageMenuPresentation {
                 }
             }
         } else if (this.mode == WorkspaceMode.PC_DESKTOP) {
-            if (hasApp) {
-                heroes.add(new Row(Command.DESKTOP_SETTINGS, "排列窗口", null, "平铺、层叠或重载画面",
-                        false, false, true, false));
+            if (hasApp || pendingDesktop) {
+                heroes.add(new Row(Command.DESKTOP_SETTINGS, "排列窗口", null,
+                        hasApp ? "平铺、层叠或重载画面" : "当前窗口尚未就绪", false, false, hasApp, false));
             }
         } else {
             heroes.add(fullscreenRow(fullscreen, hasApp, true, spec.fullscreenLabel));
@@ -422,15 +425,15 @@ final class StageMenuPresentation {
                 && !heroActions.contains(MenuSlotAction.DOCK_VISIBLE)) {
             windowActions.add(floatingDockRow(dockVisible, -1));
         }
-        if (hasApp) {
+        if (hasApp || pendingDesktop) {
             if (spec.usesFloatingControls && this.mode != WorkspaceMode.WORKBENCH_WINDOWS) {
-                windowActions.add(new Row(Command.FOCUS_WORKBENCH, "切回台前", null, "聚焦此应用", false, false, true, false));
+                windowActions.add(new Row(Command.FOCUS_WORKBENCH, "切回台前", null, "聚焦此应用", false, false, hasApp, false));
             }
             if (this.mode == WorkspaceMode.STAGE) {
                 windowActions.add(stageEnlargeRow(resolvedStyle, fullscreen, this.stageEnlarged));
             }
             if (!heroActions.contains(MenuSlotAction.OPEN_ON_PHYSICAL) && canReturnToPhysical) {
-                windowActions.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "移回物理主屏", false, false, true, false));
+                windowActions.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "移回物理主屏", false, false, hasApp, false));
             } else if (!multiMember && cardCommands && spec.supportsCardCommands) {
                 windowActions.add(new Row(Command.NEW_WINDOW, "多开窗口", null, "新建同应用窗", false, false, true, false));
             }

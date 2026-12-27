@@ -13,6 +13,7 @@ public final class ActivationHost {
     public static void observe(Runnable observer){BridgeState.add(observer);}
     public static void unobserve(Runnable observer){BridgeState.remove(observer);}
     public static String usbCommand() { return Activation.COMMAND; }
+    public static String windowsUsbCommand() { return Activation.WINDOWS_COMMAND; }
     public static String startupCommand(Context context) throws IOException { return Activation.scriptBody(context); }
     public static boolean rootReady() { return BridgeState.readyFrom(BridgeSource.ROOT); }
     public static boolean shellReady() { return BridgeState.readyFrom(BridgeSource.SHELL); }

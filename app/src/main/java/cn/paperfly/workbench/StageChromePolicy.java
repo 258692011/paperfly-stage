@@ -417,6 +417,13 @@ final class StageChromePolicy {
         return "侧栏活跃 · 当前模式不可切换";
     }
 
+    /** Leave room for the full row, including the grab handle. Never shrink button hit areas. */
+    static boolean horizontalHubFits(boolean requested, int available, int buttons, int buttonSize,
+                                     int gap, int padding, int handle) {
+        return requested && buttons > 0 && available >= buttons * buttonSize
+                + Math.max(0, buttons - 1) * gap + padding + handle;
+    }
+
     /** Clamp vertical exclusion band for the slim edge bar inside [0, sceneHeightPx]. */
     static int[] edgeExclusionVerticalRange(int centerY, int exclusionHeightPx, int sceneHeightPx) {
         if (sceneHeightPx <= 0 || exclusionHeightPx <= 0) return new int[]{0, 0};

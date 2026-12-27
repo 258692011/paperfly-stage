@@ -84,6 +84,12 @@ final class WorkspaceStylePanel {
     static void show(Activity activity, View anchor, WorkspaceStyle value, WorkspaceMode mode, ImeCompatUi imeCompat,
                      Consumer<Dialog> show, BiConsumer<WorkspaceStyle, WorkspaceMode> apply, Runnable image,
                      Runnable onBack, String backLabel) {
+        show(activity, anchor, value, mode, imeCompat, show, apply, image, onBack, backLabel, false, null);
+    }
+
+    static void show(Activity activity, View anchor, WorkspaceStyle value, WorkspaceMode mode, ImeCompatUi imeCompat,
+                     Consumer<Dialog> show, BiConsumer<WorkspaceStyle, WorkspaceMode> apply, Runnable image,
+                     Runnable onBack, String backLabel, boolean lighter, Consumer<Boolean> setLighter) {
         WorkspaceMode resolved = mode == null ? WorkspaceMode.DEFAULT : mode;
         String parentTitle = (backLabel == null || backLabel.isEmpty()) ? "主菜单" : backLabel;
         WorkbenchDialog dialog = new WorkbenchDialog(activity,
@@ -106,6 +112,9 @@ final class WorkspaceStylePanel {
         dialog.settingsRow(bgGroup, WorkbenchIcon.Kind.IMAGE, "选择自选背景图片",
                 "从相册选择本地图片",
                 bgBadge, !value.backgroundUri.isEmpty() || value.wallpaperBackground, true, false, true, image);
+
+        android.widget.Switch lightWallpaper = setLighter == null ? null : dialog.switchRow(bgGroup,
+                WorkbenchIcon.Kind.APPEARANCE, "减轻桌面壁纸遮罩", "保留文字对比度，适用于各模式的系统壁纸", lighter, null);
 
         // Group 2: IME compatibility
         final WorkbenchUi.Choices imeChoices;
@@ -148,6 +157,8 @@ final class WorkspaceStylePanel {
             else dialog.dismiss();
         });
         dialog.action(onBack != null ? "应用并返回" : "应用", true, () -> {
+            if (lightWallpaper != null && lightWallpaper.isChecked() != lighter)
+                setLighter.accept(lightWallpaper.isChecked());
             int selected = backgrounds.selected;
             int[] colors = selected < 2
                     ? new int[]{value.backgroundStart, value.backgroundMiddle, value.backgroundEnd}

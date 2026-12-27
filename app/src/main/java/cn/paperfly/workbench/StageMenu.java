@@ -62,6 +62,10 @@ final class StageMenu {
         default void applyRailPosition(StageMenuPresentation.RailPosition position) {}
         default void applyCardMode(int cardMode) {}
         default void applyFlatRail(boolean flatRail) {}
+        default int railWindowCount() { return 0; }
+        default boolean showRailAdd() { return true; }
+        default boolean showRailBadges() { return true; }
+        default void setRailExtras(boolean add, boolean badges) {}
         default void previewCustomRailDimension(boolean horizontal, boolean portrait, int dp) {}
         default void commitCustomRailDimension(boolean horizontal, boolean portrait, int dp) {}
         default void applyAspectRatio(float aspectRatio) {}
@@ -214,7 +218,7 @@ final class StageMenu {
         final SeekBar scaleSlider;
         final WorkbenchDialog dialog;
         final Actions actions;
-        final Runnable onFullscreenSync;
+        final Runnable onFullscreenSync, syncExtras;
 
         StageMenuPresentation.DirectTab openDrawer;
         boolean horizontalRail;
@@ -240,7 +244,7 @@ final class StageMenu {
                            TextView aspectSummary, TextView scaleSummary,
                            LinearLayout scaleDrawer, TextView scaleHint, TextView scaleValue,
                            TextView scaleReset, SeekBar scaleSlider,
-                           Runnable onFullscreenSync) {
+                           Runnable onFullscreenSync, Runnable syncExtras) {
             this.dialog = dialog;
             this.actions = actions;
             this.openDrawer = initialDrawer;
@@ -268,6 +272,7 @@ final class StageMenu {
             this.scaleReset = scaleReset;
             this.scaleSlider = scaleSlider;
             this.onFullscreenSync = onFullscreenSync;
+            this.syncExtras = syncExtras;
         }
 
         void cancelActiveSliderPreview(Context c) {
@@ -317,6 +322,7 @@ final class StageMenu {
                 style = actions.currentStyle();
             }
 
+            syncExtras.run();
             horizontalRail = horiz;
             portraitScene = portrait;
             customMin = StageLayout.customRailMinDp(horiz);
@@ -974,6 +980,7 @@ final class StageMenu {
                             StageMenuPresentation.dockVisibleRow(actions.isDockVisible(),
                                             actions.isFullscreen(), actions.isStageEnlarged())
                                     .withSlotIndex(row.slotIndex), canLongPress);
+                    if (onFullscreenToggled != null) onFullscreenToggled.run();
                 });
             } else if (row.command == StageMenuPresentation.Command.WORKSPACE_FULLSCREEN) {
                 // In-place fullscreen toggle (no menu dismissal), syncing dependent tiles & sliders immediately.
@@ -1131,6 +1138,35 @@ final class StageMenu {
         tiltGroupLp.topMargin = WorkbenchUi.dp(c, 5);
         tiltRow.addView(tiltGroup, tiltGroupLp);
         railSubContainer.addView(tiltRow, tiltRowLp);
+        LinearLayout extras = new LinearLayout(c);
+        extras.setBaselineAligned(false);
+        SegmentButton<String> add = buildTextSegment(c, "add", "末尾加号");
+        SegmentButton<String> badges = buildTextSegment(c, "badges", "预览角标");
+        Runnable syncExtras = () -> {
+            boolean full = actions.isFullscreen(), dock = actions.isDockVisible();
+            boolean required = StageLayout.requiresRailAdd(actions.railWindowCount(), full, dock);
+            String label = !required ? "末尾加号" : full ? "全屏保留加号"
+                    : !dock ? "Dock 隐藏时保留加号" : "空栏保留加号";
+            if (!label.contentEquals(add.label.getText())) add.label.setText(label);
+            add.apply(c, required || actions.showRailAdd(), !required);
+            badges.apply(c, actions.showRailBadges(), true);
+        };
+        syncExtras.run();
+        add.container.setOnClickListener(v -> {
+            actions.setRailExtras(!actions.showRailAdd(), actions.showRailBadges());
+            syncExtras.run();
+        });
+        badges.container.setOnClickListener(v -> {
+            actions.setRailExtras(actions.showRailAdd(), !actions.showRailBadges());
+            syncExtras.run();
+        });
+        extras.addView(add.container, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams badgesLp = new LinearLayout.LayoutParams(0, -2, 1);
+        badgesLp.leftMargin = WorkbenchUi.dp(c, 6);
+        extras.addView(badges.container, badgesLp);
+        LinearLayout.LayoutParams extrasLp = new LinearLayout.LayoutParams(-1, -2);
+        extrasLp.topMargin = WorkbenchUi.dp(c, 8);
+        railSubContainer.addView(extras, extrasLp);
         railPane.addView(railSubContainer, subContainerLp);
         FrameLayout panes = new FrameLayout(c);
         panes.addView(railPane, new FrameLayout.LayoutParams(-1, -2));
@@ -1176,7 +1212,7 @@ final class StageMenu {
                 tiltRow, tiltSummary,
                 aspectSummary, scaleSummary,
                 scaleDrawer, scaleHint, scaleValue, scaleReset, scaleSlider,
-                onFullscreenSync);
+                onFullscreenSync, syncExtras);
         d.body.setTag(R.id.stage_direct_style, binding);
 
         railTab.container.setOnClickListener(v -> binding.selectTab(c, StageMenuPresentation.DirectTab.RAIL,
