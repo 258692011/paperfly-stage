@@ -77,6 +77,10 @@ final class DividerActionSpec {
         return mode == WorkspaceMode.STAGE;
     }
 
+    boolean hasPaneMenus() {
+        return mode != WorkspaceMode.ONE_STEP;
+    }
+
     String firstPositionLabel() {
         return horizontal ? "左侧" : "上方";
     }

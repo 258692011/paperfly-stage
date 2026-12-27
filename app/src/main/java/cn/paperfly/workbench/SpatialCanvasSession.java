@@ -2,7 +2,7 @@ package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.model.CropRegion;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -23,11 +23,11 @@ final class SpatialCanvasSession {
         boolean visible, active;
         int z;
 
-        Tile(String id, int place) {
-            this.id = id;
-            // Three columns per project row. Removed windows leave their neighbours untouched.
-            x = ((place + 1) % 3 - 1) * GRID_STEP;
-            y = ((place + 1) / 3) * GRID_STEP;
+        Tile(String id) { this.id = id; }
+
+        void position(int place, float step) {
+            x = (place % 3) * step;
+            y = (place / 3) * step;
         }
 
         float edge() { return Math.max(width, height); }
@@ -43,12 +43,13 @@ final class SpatialCanvasSession {
         }
     }
 
-    private final Map<String, Tile> byId = new HashMap<>();
+    private final Map<String, Tile> byId = new LinkedHashMap<>();
     private final List<Tile> order = new ArrayList<>();
     private final StageMotion cameraX = new StageMotion(0), cameraY = new StageMotion(0);
     // Keep the spring's settling threshold in world units for consistent precision.
     private final StageMotion magnification = new StageMotion(1000);
     private int nextPlace;
+    private float gridStep = GRID_STEP;
     private float base = 1f;
     private boolean preview, fitAll;
     private String aligned;
@@ -101,7 +102,8 @@ final class SpatialCanvasSession {
     Tile put(String id, String title, int canvasWidth, int canvasHeight, CropRegion region) {
         Tile tile = get(id);
         if (tile == null) {
-            tile = new Tile(id, nextPlace++);
+            tile = new Tile(id);
+            tile.position(nextPlace++, gridStep);
             tile.z = order.size();
             byId.put(id, tile);
             order.add(tile);
@@ -131,7 +133,16 @@ final class SpatialCanvasSession {
         if (order.isEmpty()) reset();
     }
 
+    /** Explicit only. Moving, focusing and closing tiles must never reflow their neighbours. */
+    void arrangeGrid() {
+        gridStep = GRID_STEP;
+        for (Tile tile : byId.values()) gridStep = Math.max(gridStep, tile.edge() + 120f);
+        nextPlace = 0;
+        for (Tile tile : byId.values()) tile.position(nextPlace++, gridStep);
+    }
+
     void reset() {
+        gridStep = GRID_STEP;
         byId.clear();
         order.clear();
         nextPlace = 0;

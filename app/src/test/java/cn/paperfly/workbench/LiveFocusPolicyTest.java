@@ -19,6 +19,15 @@ public class LiveFocusPolicyTest {
         assertFalse(LiveFocusPolicy.restoreTaskFocusability("Honor","dali",37));
     }
 
+    @Test public void missedFrameOnlyRepairsVerifiedReusedTasksWithoutFocus(){
+        assertTrue(LiveFocusPolicy.repairMissedFrameFocusability(36,true,false,true,true));
+        assertFalse(LiveFocusPolicy.repairMissedFrameFocusability(35,true,false,true,true));
+        assertFalse(LiveFocusPolicy.repairMissedFrameFocusability(36,false,false,true,true));
+        assertFalse(LiveFocusPolicy.repairMissedFrameFocusability(36,true,true,true,true));
+        assertFalse(LiveFocusPolicy.repairMissedFrameFocusability(36,true,false,false,true));
+        assertFalse(LiveFocusPolicy.repairMissedFrameFocusability(36,true,false,true,false));
+    }
+
     @Test public void localKeyboardSwitchOnlyDefersFirstShortRelease() {
         LiveFocusPolicy.ImeHandoff handoff = new LiveFocusPolicy.ImeHandoff();
         handoff.start(2, 3, 320, 100);

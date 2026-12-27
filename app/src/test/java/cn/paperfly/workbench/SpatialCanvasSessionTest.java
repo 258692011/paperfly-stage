@@ -5,6 +5,36 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class SpatialCanvasSessionTest {
+    @Test public void fiveWindowsUseThreeAlignedColumnsAndOnlyExplicitReflowClosesGaps() {
+        s.viewport(1200, 800);
+        for (String id : new String[]{"a", "b", "c", "d", "e"}) s.put(id, id, 1200, 800);
+        SpatialCanvasSession.Tile a = s.get("a"), b = s.get("b"), c = s.get("c"), d = s.get("d"), e = s.get("e");
+        assertEquals(a.y, c.y, 0);
+        assertEquals(a.x, d.x, 0);
+        assertEquals(b.x, e.x, 0);
+        assertEquals(d.y, e.y, 0);
+        s.focus("b");
+        s.drag(d, 133, 70, false);
+        float offset = d.x;
+        s.remove("a");
+        s.put("d", "D", 800, 1200);
+        assertEquals(offset, d.x, 0);
+        b.resize(1400, 1f);
+        s.arrangeGrid();
+        assertEquals("b", s.focusedId());
+        assertSame(b, s.at(s.size() - 1));
+        assertEquals(1400, b.edge(), 0);
+        assertEquals(785, d.edge(), .1f);
+        assertTrue(d.height > d.width);
+        assertEquals(0, b.x, 0);
+        assertTrue(c.x - b.x > b.edge());
+        assertEquals(b.x, e.x, 0);
+        assertEquals(b.y, d.y, 0);
+        SpatialCanvasSession.Tile next = s.put("f", "F", 800, 1200);
+        assertEquals(c.x, next.x, 0);
+        assertEquals(e.y, next.y, 0);
+    }
+
     private final SpatialCanvasSession s = new SpatialCanvasSession();
 
     @Test public void sliceBoundsTrackTheSelectionAndRestoreWithoutMovingTheTile() {

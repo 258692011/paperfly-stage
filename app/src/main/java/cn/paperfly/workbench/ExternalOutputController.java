@@ -41,6 +41,8 @@ final class ExternalOutputController {
     private boolean checkedWindow, checkedRetry, previousOverride;
     private final ExternalModeRequests overrides;
     private boolean closed;
+    // A one-time offer made at connection. Any outcome is remembered for this monitor.
+    private boolean autoTrial;
 
     ExternalOutputController(Activity activity, StageExternalPresenter.Host host,
             ExternalDisplayPreferences prefs, ExternalStagePresentation presentation,
@@ -65,8 +67,24 @@ final class ExternalOutputController {
 
     void start() {
         OutputChoice saved = prefs.outputChoice(baseline);
-        // Do not change the signal or hide the first-run touchpad guide on first connection.
-        if (ExternalOutputOptions.hasSavedMode(saved)) select(saved, false, true);
+        if (ExternalOutputOptions.hasSavedMode(saved)) {
+            select(saved, false, true);
+        } else if (saved == null) {
+            offerRefreshUpgrade();
+        }
+    }
+
+    /**
+     * Android usually connects at the monitor's preferred 60 Hz timing even when the same
+     * resolution also runs at 120 Hz. Try that once per monitor. The phone only asks after
+     * the monitor actually reports the new signal, and reverts unless the user keeps it.
+     */
+    private void offerRefreshUpgrade() {
+        DisplayModeInfo upgrade = selected.refreshUpgrade(actual);
+        if (upgrade == null || !host.isForeground() || host.modalOpen()) return;
+        autoTrial = true;
+        select(OutputChoice.manual(upgrade.width, upgrade.height, upgrade.refreshRate), false, false);
+        if (trial == null) autoTrial = false;
     }
 
     void showPicker(boolean local, int serviceEdge, int stageEdge, Runnable back) {
@@ -235,7 +253,7 @@ final class ExternalOutputController {
         if (changed && calibration != null) calibration.dismiss();
         if (trial != null) {
             if (tableChanged && !trial.refreshModes(info)) {
-                restore("可用档位已改变，已请求恢复原输出");
+                restore("可用档位已改变，已请求恢复原输出", false);
             } else evaluate(false);
             return;
         }
@@ -329,7 +347,8 @@ final class ExternalOutputController {
             case CONFIRMING:
                 if (confirm == null) {
                     if (!host.isForeground() || host.modalOpen()) {
-                        restore("已请求恢复原输出");
+                        // Another dialog hid the confirmation. The user has not answered.
+                        restore("已请求恢复原输出", false);
                         return;
                     }
                     showConfirmation();
@@ -338,7 +357,8 @@ final class ExternalOutputController {
                 keepButton.setEnabled(true);
                 keepButton.setAlpha(1f);
                 long left = trial.remaining(now);
-                status.setText(activity.getString(R.string.stage_confirm_output, ExternalOutputOptions.signalLabel(actual),
+                status.setText(activity.getString(autoTrial ? R.string.stage_confirm_refresh_upgrade
+                        : R.string.stage_confirm_output, ExternalOutputOptions.signalLabel(actual),
                         (left + 999) / 1000));
                 main.postDelayed(check, Math.min(1000L, left));
                 break;
@@ -364,7 +384,8 @@ final class ExternalOutputController {
     }
 
     private void showConfirmation() {
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "切换外屏输出", null, 390).panelSurface();
+        WorkbenchDialog dialog = new WorkbenchDialog(activity,
+                autoTrial ? "开启外屏高刷新率" : "切换外屏输出", null, 390).panelSurface();
         confirm = dialog;
         status = WorkbenchUi.text(dialog.getContext(), "", 14, WorkbenchUi.INK);
         status.setLineSpacing(0f, 1.25f);
@@ -401,7 +422,20 @@ final class ExternalOutputController {
     }
 
     private void restore(String message) {
+        restore(message, true);
+    }
+
+    /** @param answered declined, confirmation timed out or the system refused the timing. */
+    private void restore(String message, boolean answered) {
         if (trial == null || closed) return;
+        if (autoTrial && answered) {
+            // Never offer it again on reconnect. Leaving the app, a covering dialog or a
+            // renegotiated table is not an answer: offer again on the next connection.
+            boolean applied = trial.target != null && ExternalOutput.matches(actual, trial.target);
+            if (host.isForeground()) prefs.setOutputChoice(baseline, OutputChoice.SYSTEM);
+            message = applied ? "已请求恢复原输出，可在「分辨率与刷新率」中再次选择"
+                    : "系统未切换外屏刷新率，当前输出 " + ExternalOutputOptions.signalLabel(actual);
+        }
         DisplayModeInfo previous = trial.restoreMode(actual);
         boolean tableChanged = !trial.before.supportedModes.equals(actual.supportedModes);
         finishTrial();
@@ -425,6 +459,7 @@ final class ExternalOutputController {
     private void finishTrial() {
         main.removeCallbacks(check);
         trial = null;
+        autoTrial = false;
         WorkbenchDialog old = confirm;
         confirm = null;
         status = null;

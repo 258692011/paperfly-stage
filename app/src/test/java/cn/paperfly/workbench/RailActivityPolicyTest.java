@@ -7,6 +7,36 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class RailActivityPolicyTest {
+    @Test public void failedPreviewCopiesWaitForWholeCardAndDispatchOnce(){
+        var gate=new RailActivityPolicy.CopyGate();
+        gate.add();
+        gate.add();
+        assertFalse(gate.received());
+        assertFalse(gate.finished());
+        assertTrue(gate.received());
+        assertTrue(gate.finish());
+        assertFalse(gate.finish());
+    }
+
+    @Test public void previewTimeoutIgnoresLateImageAndCannotPauseNewSelection(){
+        var policy=new RailActivityPolicy();
+        var side=card("side",false,true,11);
+        var pause=policy.sync(cards(side),true);
+        var gate=new RailActivityPolicy.CopyGate();
+        gate.add();
+        assertTrue(policy.pendingPause(pause,11));
+        var wake=policy.resume(side);
+        assertTrue(gate.finish());
+        assertFalse(policy.pendingPause(pause,11));
+        policy.cancelUndispatchedPause(pause);
+        complete(policy,wake);
+        assertTrue(gate.finished());
+        assertFalse(gate.received());
+        assertFalse(gate.finish());
+        assertFalse(policy.inactive(11));
+    }
+
+
     @Test public void desktopResumesMinimizedWindowsAndPreservesStagePreferences(){
         RailActivityPolicy p=new RailActivityPolicy();
         p.setKeepActive(true);
@@ -343,6 +373,37 @@ public class RailActivityPolicyTest {
         complete(policy,policy.sync(cards(card("main",true,true,10),side),true));
         RailActivityPolicy.Request resume=policy.resume(side);
         assertTrue(policy.complete(resume,false));assertTrue(policy.isPaused(20));
+    }
+
+    @Test public void rejectedPauseDoesNotStarveOtherCardsOrFloodNotices(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        RailActivityPolicy.Card first=card("video",false,true,20);
+        RailActivityPolicy.Card second=card("browser",false,true,30);
+        var state=cards(card("main",true,true,10),first,second);
+        var failed=policy.sync(state,true);
+        assertTrue(policy.finish(failed,false).current());
+        assertTrue(policy.reportFailure(failed));
+        // A newly ready sibling must not cause another pause of the uncertain display.
+        var joined=cards(card("main",true,true,10),card("video",false,true,20,21),second);
+        var next=policy.sync(joined,true);
+        assertArrayEquals(new int[]{30},next.displays());
+        complete(policy,next);
+        assertNull(policy.sync(joined,true));
+        assertTrue(policy.inactive(20));
+        complete(policy,policy.resume(first));
+        var again=policy.sync(state,true);
+        assertTrue(policy.finish(again,false).current());
+        assertFalse(policy.reportFailure(again));
+        var wake=policy.resume(first);
+        assertTrue(policy.reportFailure(wake));
+        complete(policy,wake);
+        complete(policy,policy.sync(state,true));
+        complete(policy,policy.resume(first));
+        var newFailure=policy.sync(state,true);
+        policy.finish(newFailure,false);
+        assertTrue(policy.reportFailure(newFailure));
+        policy.forgetCard("video");
+        assertTrue(policy.reportFailure(newFailure));
     }
 
     @Test public void failedPauseDoesNotHideCardOrClaimPaused(){

@@ -1,10 +1,63 @@
 package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.model.WorkspaceStyle;
+import java.util.Arrays;
+import java.util.List;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StageLayoutTest {
+    @Test public void optionalAddDoesNotLeaveGhostSlotOrRemoveOnlyEntry() {
+        for (boolean full : new boolean[]{false, true}) {
+            for (int count : new int[]{1, 2, 9}) {
+                StageLayout layout = new StageLayout(1600, 1000, 1.25f, full, count, WorkspaceStyle.DEFAULT);
+                assertEquals(count, layout.railEntries());
+                layout.configureRailAdd(true, true);
+                boolean forced = full || count == 1;
+                assertEquals(forced, layout.showsRailAdd());
+                assertEquals(forced ? count : count - 1, layout.railEntries());
+                layout.configureRailAdd(true, false);
+                assertTrue(layout.showsRailAdd());
+                assertEquals(count, layout.railEntries());
+                layout.configureRailAdd(false, true);
+                assertTrue(layout.showsRailAdd());
+            }
+        }
+    }
+
+    @Test public void splitMenusFollowTheActualUnevenPaneBoundsWithoutCoveringTheSeam(){
+        List<Float> weights=Arrays.asList(.25f,.4f,.35f);
+        StageLayout.Bounds bounds=new StageLayout.Bounds(80,40,1300,820);
+        for(boolean across:new boolean[]{true,false}){
+            StageLayout.SplitArea area=new StageLayout.SplitArea(bounds,across,8);
+            for(int i=0;i<weights.size();i++){
+                StageLayout.Bounds pane=PaneLayout.member(bounds,i,weights,across?1:2,8);
+                StageLayout.Bounds hit=area.menuTarget(weights,i,2,0,0,0,0);
+                assertNotNull(hit);
+                assertEquals((pane.left+pane.right)/2,(hit.left+hit.right)/2,.01f);
+                assertTrue(hit.left>=pane.left&&hit.right<=pane.right);
+                assertTrue(hit.top>=pane.top&&hit.bottom<=pane.bottom);
+                if(!across&&i>0)assertEquals(8,hit.top-pane.top,.01f);
+            }
+        }
+    }
+
+    @Test public void splitMenusAvoidCutoutAndGlobalTopMenuAndHideIfThePaneIsTooSmall(){
+        List<Float> halves=Arrays.asList(.5f,.5f);
+        StageLayout.SplitArea rows=new StageLayout.SplitArea(new StageLayout.Bounds(0,0,800,1200),false,8);
+        StageLayout.Bounds upper=rows.menuTarget(halves,0,2,30,332,468,86);
+        assertEquals(30,upper.top,.01f);
+        assertTrue(upper.left>468);
+        StageLayout.Bounds lower=rows.menuTarget(halves,1,2,30,332,468,86);
+        assertEquals(400,(lower.left+lower.right)/2,.01f);
+        StageLayout.SplitArea narrow=new StageLayout.SplitArea(new StageLayout.Bounds(0,0,160,500),false,4);
+        assertEquals(66,narrow.menuTarget(halves,0,2,0,12,148,66).top,.01f);
+        assertNull(narrow.menuTarget(Arrays.asList(.02f,.98f),0,2,0,0,0,0));
+        assertFalse(rows.sameGeometry(narrow));
+        assertFalse(rows.sameGeometry(new StageLayout.SplitArea(rows.bounds(),true,8)));
+        assertTrue(rows.sameGeometry(new StageLayout.SplitArea(new StageLayout.Bounds(0,0,800,1200),false,8)));
+    }
+
     @Test public void stagePreviewKeepsOldAspectAndClearsDockOnReturn(){
         WorkspaceStyle compact=new WorkspaceStyle(0,0,0,112,190,.19f,false,true,1,"",0);
         StageLayout full=new StageLayout(1800,2560,2,true,2,compact);
@@ -349,7 +402,9 @@ public class StageLayoutTest {
         for(int width:new int[]{599,600}){
             StageLayout layout=new StageLayout(width,900,1f,false,5,hidden);
             assertFalse(layout.phonePortraitSideRail());
-            assertEquals(width>=600,layout.reservesDockCanvas(true,true));
+            // FOLLOW_CAPSULE (dockAutoHide=true) is a pure floating overlay and never reserves canvas space.
+            assertFalse(layout.reservesDockCanvas(true,true));
+            assertTrue(layout.reservesDockCanvas(true,false));
             assertEquals(8f,layout.target(0,0).top,0);
         }
     }
@@ -771,8 +826,25 @@ public class StageLayoutTest {
         assertFalse(tabletLandscape.phoneLandscape());
         assertEquals(StageLayout.DOCK_INSET_DP,tabletLandscape.dockInsetDp(),.001f);
         assertTrue(tabletLandscape.reservesDockCanvas(true,false));
-        assertTrue(tabletLandscape.reservesDockCanvas(true,true));
+        assertFalse(tabletLandscape.reservesDockCanvas(true,true));
         assertFalse(tabletLandscape.reservesDockCanvas(false,false));
+    }
+
+    @Test public void oneStepExtendsOnlyLandscapePhonesUnderCameraAndGestureBar(){
+        assertTrue(StageLayout.extendOneStepEdges(true,2000,920,2.5f));
+        assertFalse(StageLayout.extendOneStepEdges(false,2000,920,2.5f));
+        assertFalse(StageLayout.extendOneStepEdges(true,920,2000,2.5f));
+        assertFalse(StageLayout.extendOneStepEdges(true,2000,1250,2.5f));
+        assertEquals(0,StageLayout.oneStepSideInset(115,115,0));
+        assertEquals(96,StageLayout.oneStepSideInset(115,115,96));
+        assertEquals(130,StageLayout.oneStepSideInset(130,115,130));
+        assertEquals(96,StageLayout.oneStepSideInset(96,0,96));
+        assertTrue(StageLayout.oneStepGestureBar(49,0,0,0,0));
+        assertFalse(StageLayout.oneStepGestureBar(96,0,0,0,96));
+        assertFalse(StageLayout.oneStepGestureBar(49,0,96,0,0));
+        assertFalse(StageLayout.oneStepGestureBar(49,0,0,96,0));
+        assertFalse(StageLayout.oneStepGestureBar(49,49,0,0,0));
+        assertFalse(StageLayout.oneStepGestureBar(0,0,0,0,0));
     }
 
     @Test public void phoneLandscapeCapsInflatedStatusBarInsetWithoutCoveringTopCutout(){
@@ -820,7 +892,8 @@ public class StageLayoutTest {
         assertFalse(hiddenPhonePortrait.reservesDockCanvas(true,true));
         assertTrue(hiddenPhonePortrait.reservesDockCanvas(true,false));
         StageLayout hiddenTablet=new StageLayout(3392,2400,2.625f,false,5,base.withRailHidden(true));
-        assertTrue(hiddenTablet.reservesDockCanvas(true,true));
+        assertFalse(hiddenTablet.reservesDockCanvas(true,true));
+        assertTrue(hiddenTablet.reservesDockCanvas(true,false));
         assertFalse(hiddenTablet.reservesDockCanvas(false,false));
     }
 

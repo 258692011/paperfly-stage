@@ -13,6 +13,21 @@ import java.util.UUID;
 
 /** Persistent workspace preferences and legacy minimized IDs for compatibility. */
 public final class WorkspaceOptions {
+    /** Unified bottom Dock display mode shared across Stage, Parallel, Ribbon, Open Canvas and Spatial modes. */
+    public enum DockDisplayMode {
+        ALWAYS("常驻显示", "始终显示在底部，自动为应用预留空间"),
+        FOLLOW_CAPSULE("跟随胶囊", "平时隐藏，展开侧边胶囊时同步悬浮弹出"),
+        OFF("关闭", "平时隐藏，仅手动点「展开 Dock」时临时显示");
+
+        public final String label;
+        public final String detail;
+
+        DockDisplayMode(String label, String detail) {
+            this.label = label;
+            this.detail = detail;
+        }
+    }
+
     public static final int MAX_DOCK_APPS = 24;
     public static final WorkspaceOptions DEFAULT = fromDockEntries(Collections.emptyList(), Collections.emptyList(),
             Collections.emptySet(), true, false);
@@ -259,6 +274,19 @@ public final class WorkspaceOptions {
         }
         if (ids.equals(minimizedWindows) && visibleCards.equals(parallelVisibleCards)) return this;
         return fromDockEntries(dockEntries, recentApps, ids, dockVisible, dockAutoHide, visibleCards);
+    }
+
+    public DockDisplayMode dockDisplayMode() {
+        if (!dockVisible) return DockDisplayMode.OFF;
+        return dockAutoHide ? DockDisplayMode.FOLLOW_CAPSULE : DockDisplayMode.ALWAYS;
+    }
+
+    public WorkspaceOptions dockDisplayMode(DockDisplayMode mode) {
+        if (mode == null) throw new IllegalArgumentException("Dock display mode required");
+        boolean nextVisible = mode != DockDisplayMode.OFF;
+        boolean nextAutoHide = mode == DockDisplayMode.FOLLOW_CAPSULE;
+        if (dockVisible == nextVisible && dockAutoHide == nextAutoHide) return this;
+        return fromDockEntries(dockEntries, recentApps, minimizedWindows, nextVisible, nextAutoHide, parallelVisibleCards);
     }
 
     public WorkspaceOptions visible(boolean value) {

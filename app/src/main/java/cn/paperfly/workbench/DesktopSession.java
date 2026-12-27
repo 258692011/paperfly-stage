@@ -1,5 +1,7 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.WindowPreferences;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -27,14 +29,53 @@ final class DesktopSession {
         final String id;
         // Content bounds in scene pixels, shared by the app, its frame and input.
         float left, top, width, height;
+        float insetX, insetY;
+
+        // A fixed native canvas, a constrained axis or a pending resize can differ from the frame.
+        // Compute this in place on drag. The frame consumes touches in any resulting margins.
+        void fitCanvas(int canvasWidth, int canvasHeight) {
+            insetX = insetY = 0;
+            if (canvasWidth <= 0 || canvasHeight <= 0) return;
+            float scale = StageLayout.fitScale(width, height, canvasWidth, canvasHeight);
+            float dx = width - canvasWidth * scale, dy = height - canvasHeight * scale;
+            if (dx > 1f) insetX = dx * .5f;
+            if (dy > 1f) insetY = dy * .5f;
+        }
+
+        boolean inMargin(float x, float y) {
+            return x < left + insetX || x >= left + width - insetX
+                    || y < top + insetY || y >= top + height - insetY;
+        }
+
+        StageLayout.Bounds fittedContent(int canvasWidth, int canvasHeight) {
+            fitCanvas(canvasWidth, canvasHeight);
+            return new StageLayout.Bounds(left + insetX, top + insetY,
+                    left + width - insetX, top + height - insetY);
+        }
         int z;
         boolean minimized;
         private boolean locked;
-        // Content aspect only. Snapping/maximizing temporarily overrides the free geometry.
+        // Content aspect and area fraction only. Snapping/maximizing temporarily overrides free geometry.
         private float aspect;
+        private float areaFraction;
+        private boolean pendingAreaFit;
+        private WindowPreferences.Ratio suspendedFree;
         private float minWidthDp, minHeightDp;
         private Placement previous;
         boolean locked() { return locked; }
+        boolean hasRatio() { return aspect > 0; }
+        boolean hasPreference() { return aspect > 0 || snap != Snap.NONE || suspendedFree != null; }
+        WindowPreferences.Ratio ratio() {
+            WindowPreferences.Form form = formFor(snap);
+            if (aspect > 0) return new WindowPreferences.Ratio(aspect, locked, areaFraction, form);
+            if (suspendedFree != null) {
+                return new WindowPreferences.Ratio(suspendedFree.aspect(), suspendedFree.locked(),
+                        suspendedFree.areaFraction(), form);
+            }
+            return form != WindowPreferences.Form.FREE
+                    ? new WindowPreferences.Ratio(0f, false, 0f, form)
+                    : null;
+        }
         boolean canRestoreSize() { return previous != null; }
         private float x, y, w, h; // normal outer bounds as fractions of the work area
         private Snap snap = Snap.NONE, beforeMax = Snap.NONE;
@@ -56,15 +97,34 @@ final class DesktopSession {
     }
 
     private static final class Placement {
-        final float x, y, w, h, aspect, minWidthDp, minHeightDp;
+        final float x, y, w, h, aspect, areaFraction, minWidthDp, minHeightDp;
         Placement(Window window) {
             x = window.x;
             y = window.y;
             w = window.w;
             h = window.h;
             aspect = window.aspect;
+            areaFraction = window.areaFraction;
             minWidthDp = window.minWidthDp;
             minHeightDp = window.minHeightDp;
+        }
+    }
+
+    private static WindowPreferences.Form formFor(Snap snap) {
+        switch (snap) {
+            case LEFT: return WindowPreferences.Form.LEFT;
+            case RIGHT: return WindowPreferences.Form.RIGHT;
+            case FULL: return WindowPreferences.Form.FULL;
+            default: return WindowPreferences.Form.FREE;
+        }
+    }
+
+    private static Snap snapFor(WindowPreferences.Form form) {
+        switch (form) {
+            case LEFT: return Snap.LEFT;
+            case RIGHT: return Snap.RIGHT;
+            case FULL: return Snap.FULL;
+            default: return Snap.NONE;
         }
     }
 
@@ -98,6 +158,7 @@ final class DesktopSession {
         return false;
     }
     int size() { return stack.size(); }
+    String recentId(int index) { return stack.get(stack.size() - 1 - index).id; }
     float titleHeight() { return title; }
     boolean moving() { return held != null; }
     boolean resizing(String id) { return held != null && held.id.equals(id) && (resizeEdges != EDGE_NONE || unsnapping); }
@@ -122,10 +183,19 @@ final class DesktopSession {
         viewport(width, height, density, false);
     }
 
+    private boolean compactTitle;
+    boolean compactTitle() { return compactTitle; }
+
     void viewport(int width, int height, float density, boolean hideTaskbar) {
+        viewport(width, height, density, hideTaskbar, false);
+    }
+
+    void viewport(int width, int height, float density, boolean hideTaskbar, boolean compact) {
         if (width <= 0 || height <= 0 || density <= 0) return;
         boolean sameScreen = width == sceneW && height == sceneH && dp == density;
-        if (sameScreen && taskbarHidden == hideTaskbar) return;
+        if (sameScreen && taskbarHidden == hideTaskbar && compactTitle == compact) return;
+        compactTitle = compact;
+        float previousTitle = title;
         cancel();
         float previousWorkH = workH;
         taskbarHidden = hideTaskbar;
@@ -136,14 +206,18 @@ final class DesktopSession {
         workH = Math.max(2, height - (hideTaskbar ? 0 : Math.round(TASKBAR_DP * dp)));
         areaW = Math.max(1, width - margin * 2);
         areaH = Math.max(2, workH - margin * 2);
-        title = Math.min(Math.round(TITLE_DP * dp), areaH * .4f);
+        title = Math.min(Math.round((compact ? 28 : TITLE_DP) * dp), areaH * .4f);
         for (Window window : stack) {
-            // A taskbar toggle should never resize a free window that still fits.
-            if (sameScreen && window.snap == Snap.NONE) {
+            if (window.pendingAreaFit) {
+                window.pendingAreaFit = false;
+                fitSavedFreeWindow(window);
+                if (window.snap != Snap.NONE) project(window);
+            } else if (sameScreen && window.snap == Snap.NONE) {
+                // A taskbar toggle should never resize a free window that still fits.
                 boolean fitBefore = window.top + window.height <= previousWorkH;
                 if (window.aspect > 0)
-                    fitAspect(window, window.left, window.top - title, window.width, window.height);
-                else position(window, window.left, window.top - title, window.width, window.height + title);
+                    fitAspect(window, window.left, window.top - previousTitle, window.width, window.height);
+                else position(window, window.left, window.top - previousTitle, window.width, window.height + title);
                 if (!hideTaskbar && fitBefore)
                     window.top = Math.min(window.top, margin + areaH - window.height);
                 remember(window);
@@ -151,17 +225,55 @@ final class DesktopSession {
         }
     }
 
-    Window add(String id) {
+    Window add(String id) { return add(id, null); }
+
+    Window add(String id, WindowPreferences.Ratio initialRatio) {
         Window window = windows.get(id);
         if (window == null) {
             desktopHidden.clear();
             window = new Window(id);
             cascade(window, stack.size());
+            if (initialRatio != null) applyInitialPreference(window, initialRatio);
             windows.put(id, window);
             stack.add(0, window);
             reindex();
         }
         return window;
+    }
+
+    private void applyInitialPreference(Window window, WindowPreferences.Ratio pref) {
+        if (pref.hasAspect()) {
+            window.aspect = pref.aspect();
+            window.locked = pref.locked();
+            window.areaFraction = pref.areaFraction();
+            if (sceneW > 0 && sceneH > 0) fitSavedFreeWindow(window);
+            else window.pendingAreaFit = true;
+        }
+        Snap snap = snapFor(pref.form());
+        if (snap != Snap.NONE) {
+            window.beforeMax = Snap.NONE;
+            window.snap = snap;
+            if (sceneW > 0 && sceneH > 0) project(window);
+        }
+    }
+
+    private void fitSavedFreeWindow(Window window) {
+        Snap savedSnap = window.snap;
+        window.snap = Snap.NONE;
+        project(window);
+        if (window.aspect > 0) {
+            window.minWidthDp = MIN_WIDTH_DP;
+            window.minHeightDp = MIN_CONTENT_HEIGHT_DP;
+            float targetArea = window.areaFraction > 0
+                    ? window.areaFraction * usableContentArea()
+                    : window.width * window.height;
+            fitAspectArea(window, window.left + window.width * .5f,
+                    window.top - title + window.height * .5f, targetArea);
+            window.left = limit(window.left, margin, margin + areaW - window.width);
+            window.top = Math.min(window.top, margin + areaH - window.height);
+            remember(window);
+        }
+        window.snap = savedSnap;
     }
 
     void remove(String id) {
@@ -327,7 +439,12 @@ final class DesktopSession {
         float left = margin + areaW * window.x, top = margin + areaH * window.y;
         float width = areaW * window.w, height = areaH * window.h;
         if (window.aspect > 0) {
-            fitAspect(window, left, top, width, Math.max(1, height - title));
+            if (window.areaFraction > 0) {
+                fitAspectArea(window, left + width * .5f, top + Math.max(1, height - title) * .5f,
+                        window.areaFraction * usableContentArea());
+            } else {
+                fitAspect(window, left, top, width, Math.max(1, height - title));
+            }
             if (window.x >= 0) window.left = Math.max(margin, window.left);
         } else position(window, left, top, width, height);
         // A smaller viewport can grow a normal window to its minimum size.
@@ -339,21 +456,46 @@ final class DesktopSession {
     }
 
     void toggleLock(Window window) {
+        window.suspendedFree = null;
         window.locked = !window.locked;
-        if (window.locked && window.aspect == 0) window.aspect = freeAspect(window);
+        if (window.locked && window.aspect == 0) {
+            window.aspect = freeAspect(window);
+            window.areaFraction = freeAreaFraction(window);
+        }
+    }
+
+    private float usableContentArea() {
+        return Math.max(1f, areaW * Math.max(1f, areaH - title));
+    }
+
+    private float contentAreaFraction(Window window) {
+        return limit((window.width * window.height) / usableContentArea(), .001f, 1f);
     }
 
     private float freeAspect(Window window) {
-        if (window.snap == Snap.NONE) return window.width / window.height;
-        return limit(Math.round(window.w * areaW), minWidth(window), areaW)
-                / (limit(Math.round(window.h * areaH), minHeight(window), areaH) - title);
+        if (window.snap == Snap.NONE) return limit(window.width / Math.max(1f, window.height), .01f, 100f);
+        float w = limit(Math.round(window.w * areaW), minWidth(window), areaW);
+        float h = Math.max(1f, limit(Math.round(window.h * areaH), minHeight(window), areaH) - title);
+        return limit(w / h, .01f, 100f);
+    }
+
+    private float freeAreaFraction(Window window) {
+        if (window.snap == Snap.NONE) return contentAreaFraction(window);
+        float w = limit(Math.round(window.w * areaW), minWidth(window), areaW);
+        float h = Math.max(1f, limit(Math.round(window.h * areaH), minHeight(window), areaH) - title);
+        return limit((w * h) / usableContentArea(), .001f, 1f);
     }
 
     void setAspect(Window window, float aspect) {
         if (!(aspect > 0) || !Float.isFinite(aspect)) return;
         if (window.snap == Snap.NONE && window.aspect == aspect) return;
         cancel();
+        applyAspect(window, aspect);
+    }
+
+    private void applyAspect(Window window, float aspect) {
         window.previous = new Placement(window);
+        window.suspendedFree = null;
         if (window.snap != Snap.NONE) {
             window.snap = Snap.NONE;
             project(window);
@@ -364,6 +506,27 @@ final class DesktopSession {
         fitAspect(window, window.left, window.top - title, window.width, window.height);
         window.left = limit(window.left, margin, margin + areaW - window.width);
         window.top = Math.min(window.top, margin + areaH - window.height);
+        window.areaFraction = contentAreaFraction(window);
+        remember(window);
+    }
+
+    void resetRatio(Window window) {
+        cancel();
+        window.previous = null;
+        window.suspendedFree = null;
+        window.locked = false;
+        window.aspect = 0;
+        window.areaFraction = 0;
+        window.pendingAreaFit = false;
+        window.minWidthDp = MIN_WIDTH_DP;
+        window.minHeightDp = MIN_CONTENT_HEIGHT_DP;
+        window.w = .60f;
+        window.h = .69f;
+        window.snap = Snap.NONE;
+        window.beforeMax = Snap.NONE;
+        project(window);
+        window.left = limit(window.left, margin, margin + areaW - window.width);
+        window.top = Math.min(window.top, margin + areaH - window.height);
         remember(window);
     }
 
@@ -372,28 +535,38 @@ final class DesktopSession {
         if (previous == null) return;
         cancel();
         window.previous = null;
+        window.suspendedFree = null;
         window.x = previous.x;
         window.y = previous.y;
         window.w = previous.w;
         window.h = previous.h;
         window.aspect = previous.aspect;
+        window.areaFraction = previous.areaFraction;
+        window.pendingAreaFit = false;
         window.minWidthDp = previous.minWidthDp;
         window.minHeightDp = previous.minHeightDp;
         window.snap = Snap.NONE;
         project(window);
-        if (window.locked && window.aspect == 0) window.aspect = freeAspect(window);
+        if (window.locked && window.aspect == 0) {
+            window.aspect = freeAspect(window);
+            window.areaFraction = freeAreaFraction(window);
+        }
     }
 
     // Keep the content center and area when possible. On a short landscape screen a
     // portrait preset can require less than the usual minimum width to fit at all.
     private void fitAspect(Window window, float left, float top, float width, float contentHeight) {
+        fitAspectArea(window, left + width * .5f, top + contentHeight * .5f, width * contentHeight);
+    }
+
+    private void fitAspectArea(Window window, float centerX, float centerY, float targetArea) {
         float r = window.aspect;
         float max = Math.min(areaH - title, areaW / r);
         float min = Math.min(max, Math.max(minHeight(window) - title, minWidth(window) / r));
-        float h = limit((float) Math.sqrt(width * contentHeight / r), min, max);
+        float h = limit((float) Math.sqrt(Math.max(1f, targetArea) / r), min, max);
         float w = Math.max(1, Math.round(h * r));
         h = Math.max(1, Math.round(h));
-        setBounds(window, left + (width - w) / 2, top + (contentHeight - h) / 2, w, h + title);
+        setBounds(window, centerX - w * .5f, centerY - h * .5f, w, h + title);
     }
 
     private void position(Window window, float left, float top, float width, float height) {
@@ -452,9 +625,16 @@ final class DesktopSession {
         int i = 0;
         for (Window window : windows.values()) {
             if (window.minimized) continue;
+            if (window.aspect > 0) {
+                window.suspendedFree = new WindowPreferences.Ratio(
+                        window.aspect, window.locked, window.areaFraction, WindowPreferences.Form.FREE);
+            }
             window.aspect = 0;
+            window.areaFraction = 0;
+            window.pendingAreaFit = false;
             window.locked = false;
             window.previous = null;
+            window.beforeMax = Snap.NONE;
             if (tile) {
                 int row = i / cols;
                 int inRow = Math.min(cols, count - row * cols);
@@ -571,21 +751,39 @@ final class DesktopSession {
         setBounds(held, x, y, w, h);
     }
 
-    void commit(float x, float y) {
-        if (held == null) return;
+    /** True when the committed gesture updated the remembered ratio, size or form. */
+    boolean commit(float x, float y) {
+        if (held == null) return false;
+        Snap previousSnap = held.snap;
         drag(x, y);
-        if (resizeEdges != EDGE_NONE && !held.locked
-                && (held.width != initialW || held.height + title != initialH)) held.aspect = 0;
+        boolean sizeChanged = resizeEdges != EDGE_NONE
+                && (held.width != initialW || held.height + title != initialH);
+        if (resizeEdges != EDGE_NONE && !sizeChanged) {
+            if (held.snap == Snap.NONE) setBounds(held, initialX, initialY, initialW, initialH);
+            else project(held);
+            held = null;
+            resizeEdges = EDGE_NONE;
+            unsnapping = false;
+            preview = Snap.NONE;
+            return false;
+        }
+        if (sizeChanged) {
+            held.suspendedFree = null;
+            if (!held.locked) held.aspect = limit(held.width / Math.max(1f, held.height), .01f, 100f);
+            held.areaFraction = contentAreaFraction(held);
+        }
         if (preview == Snap.NONE) remember(held);
         else {
             if (preview == Snap.FULL && !held.maximized()) held.beforeMax = held.snap;
             held.snap = preview;
             project(held);
         }
+        boolean formChanged = held.snap != previousSnap;
         held = null;
         resizeEdges = EDGE_NONE;
         unsnapping = false;
         preview = Snap.NONE;
+        return sizeChanged || formChanged;
     }
 
     Window cancel() {

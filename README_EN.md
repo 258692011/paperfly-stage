@@ -44,9 +44,9 @@ Pin a lecture above your notes, drag a passage from the browser into a document,
 
 <br />
 
-## Upgrading to 2.0.3
+## Upgrading to 2.1.0
 
-**Keep 1.x installed.** Download the APK from [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest), choose **Update** and reactivate when prompted. Your saved app sets and settings migrate on first launch. Future updates will follow the 2.x series.
+**Keep 1.x or 2.0.3 installed.** Download the APK from [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) or [Gitee Releases](https://gitee.com/judydragon/paperfly-stage/releases/latest), choose **Update** and reactivate when prompted. Your saved app sets and settings migrate on first launch. Future updates will follow the 2.x series.
 
 > [!WARNING]
 > This major update may crash or have display, input or activation issues on some devices. Save your work first. If you rely on the app for work or school, consider waiting. Version 1.x cannot read the upgraded settings. Data from the earlier standalone preview (package ending in `.v2`) stays separate.
@@ -210,6 +210,8 @@ On Xiaomi and Redmi devices, check **USB debugging (Security settings)** if the 
 ## Compatibility & Updates
 
 App behavior varies by device, Android version and app. Some protected video and secure screens may remain blank. On supported builds, use **帮助与设置 → 软件更新** to check for updates. [Report a problem](https://github.com/businiaoyo/paperfly-stage/issues/new/choose) with your device, system version, workspace mode and steps to reproduce.
+
+Official builds with daily update reminders use Cloudflare to fetch public release metadata, with direct fallback to the release hosts. We use aggregate request counts only. We do not generate tracking IDs, store IP addresses for analytics or send separate analytics requests. Disable daily checks under **帮助与设置 → 软件更新**. [Update privacy details (Chinese)](docs/github-update.md#自动查新与隐私).
 
 ## Building from Source & Project Structure
 

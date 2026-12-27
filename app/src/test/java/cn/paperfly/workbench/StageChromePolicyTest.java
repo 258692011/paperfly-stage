@@ -10,6 +10,7 @@ import cn.paperfly.workbench.model.WorkspaceCard;
 import cn.paperfly.workbench.model.WorkspaceDefinition;
 import cn.paperfly.workbench.model.WorkspaceDraft;
 import cn.paperfly.workbench.model.WorkspaceMode;
+import cn.paperfly.workbench.model.WorkspaceOptions;
 import cn.paperfly.workbench.model.WorkspaceStyle;
 import java.util.Arrays;
 import java.util.Collections;
@@ -17,6 +18,39 @@ import java.util.List;
 import org.junit.Test;
 
 public final class StageChromePolicyTest {
+    @Test public void horizontalHubHonorsAvailableSpaceAndHandle() {
+        assertFalse(StageChromePolicy.horizontalHubFits(false, 800, 4, 36, 6, 12, 28, 0));
+        assertFalse(StageChromePolicy.horizontalHubFits(true, 201, 4, 36, 6, 12, 28, 0));
+        assertTrue(StageChromePolicy.horizontalHubFits(true, 202, 4, 36, 6, 12, 28, 0));
+        assertFalse(StageChromePolicy.horizontalHubFits(true, 202, 0, 36, 6, 12, 28, 0));
+    }
+
+    @Test public void fourButtonCapsuleReservesVisiblePillAndBothMargins() {
+        int pill = 112 + 6 + 6;
+        int capsule = 4 * 36 + 3 * 5 + 24;
+        int row = capsule + pill;
+        assertEquals(row, StageChromePolicy.hubRowWidth(capsule, 0, pill));
+        assertTrue(StageChromePolicy.horizontalHubFits(true, row, 4, 36, 5, 24, 0, pill));
+        assertFalse(StageChromePolicy.horizontalHubFits(true, row - 1, 4, 36, 5, 24, 0, pill));
+        assertTrue(StageChromePolicy.horizontalHubFits(true, row - 1, 4, 36, 5, 24, 0, 0));
+        assertEquals(36 + 24 + pill, StageChromePolicy.hubRowWidth(36 + 24, 0, pill));
+        assertEquals(28 + capsule, StageChromePolicy.hubRowWidth(capsule, 28, pill));
+        assertEquals(28 + pill, StageChromePolicy.hubRowWidth(36 + 24, 28, pill));
+    }
+
+    @Test public void hubReserveAndOrientationUseCurrentActionsAndSafeWidth() {
+        int padding = 24, handle = 28;
+        assertEquals(36, StageChromePolicy.hubActionSpan(1, 36, 5));
+        int span = StageChromePolicy.hubActionSpan(4, 36, 5);
+        assertEquals(159, span);
+        int required = span + padding + handle;
+        assertFalse(StageChromePolicy.horizontalHubFits(true, 0, 4, 36, 5, padding, handle, 0));
+        assertTrue(StageChromePolicy.horizontalHubFits(true, required, 4, 36, 5, padding, handle, 0));
+        assertFalse(StageChromePolicy.horizontalHubFits(true, required - 1, 4, 36, 5, padding, handle, 0));
+        assertTrue(StageChromePolicy.horizontalHubFits(true, required - 1, 3, 36, 5, padding, handle, 0));
+        assertTrue(StageChromePolicy.horizontalHubFits(true, required - 1, 4, 36, 5, padding, 0, 0));
+    }
+
     @Test
     public void onlyAutomaticEmbeddedCapsuleHandsOffToFloatingHub() {
         FloatingHubConfig saved = FloatingHubConfig.DEFAULT.withPosition(true, 0.85f);
@@ -76,7 +110,8 @@ public final class StageChromePolicyTest {
     public void floatingHubVisibilityAndRestorePillRules() {
         assertTrue(StageChromePolicy.showsFloatingHub(
                 StageChromePolicy.GlobalControl.FLOATING_HUB, true, false, false, false));
-        assertFalse(StageChromePolicy.showsFloatingHub(
+        // Floating hub remains visible alongside the floating Dock so edge capsule and Dock expand together.
+        assertTrue(StageChromePolicy.showsFloatingHub(
                 StageChromePolicy.GlobalControl.FLOATING_HUB, true, true, false, false));
         assertFalse(StageChromePolicy.showsFloatingHub(
                 StageChromePolicy.GlobalControl.FLOATING_HUB, true, false, true, false));
@@ -96,6 +131,37 @@ public final class StageChromePolicyTest {
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.OPEN_CANVAS, false, false, false, true, false));
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.SPATIAL_CANVAS, false, false, false, false, true));
         assertFalse(StageChromePolicy.showsRestorePill(WorkspaceMode.ONE_STEP, true, true, true, true, true));
+    }
+
+    @Test
+    public void capsuleToFloatingDockLinkageRespectsModeIdleStyleAndPersistence() {
+        FloatingHubConfig edgeBar = FloatingHubConfig.DEFAULT;
+        FloatingHubConfig translucent = edgeBar.withIdleStyle(IdleStyle.TRANSLUCENT_CAPSULE);
+        StageChromePolicy.GlobalControl hub = StageChromePolicy.GlobalControl.FLOATING_HUB;
+
+        // Unified-Dock modes link edge bar to floating Dock in FOLLOW_CAPSULE and when ALWAYS is suppressed (e.g. fullscreen).
+        for (WorkspaceMode mode : new WorkspaceMode[]{
+                WorkspaceMode.STAGE, WorkspaceMode.PARALLEL, WorkspaceMode.WORKBENCH_WINDOWS,
+                WorkspaceMode.OPEN_CANVAS, WorkspaceMode.SPATIAL_CANVAS}) {
+            assertTrue(mode.name(), StageChromePolicy.linksCapsuleToFloatingDock(
+                    mode, hub, edgeBar, WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
+            assertTrue(mode.name(), StageChromePolicy.linksCapsuleToFloatingDock(
+                    mode, hub, edgeBar, WorkspaceOptions.DockDisplayMode.ALWAYS, false));
+            assertFalse(mode.name(), StageChromePolicy.linksCapsuleToFloatingDock(
+                    mode, hub, edgeBar, WorkspaceOptions.DockDisplayMode.ALWAYS, true));
+            assertFalse(mode.name(), StageChromePolicy.linksCapsuleToFloatingDock(
+                    mode, hub, edgeBar, WorkspaceOptions.DockDisplayMode.OFF, false));
+            assertFalse(mode.name(), StageChromePolicy.linksCapsuleToFloatingDock(
+                    mode, hub, translucent, WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
+            assertFalse(mode.name(), StageChromePolicy.linksCapsuleToFloatingDock(
+                    mode, StageChromePolicy.GlobalControl.STAGE_BAR, edgeBar, WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
+        }
+
+        // OneStep (top header) and PC Desktop (taskbar) never link to the floating bottom Dock.
+        assertFalse(StageChromePolicy.linksCapsuleToFloatingDock(
+                WorkspaceMode.ONE_STEP, hub, edgeBar, WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
+        assertFalse(StageChromePolicy.linksCapsuleToFloatingDock(
+                WorkspaceMode.PC_DESKTOP, hub, edgeBar, WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
     }
 
     @Test
@@ -274,12 +340,12 @@ public final class StageChromePolicyTest {
 
         assertThrows(NullPointerException.class, () -> def.withSwitchModeBehavior(null));
 
-        // Mode switch and rail-active toggle keep the expanded floating hub open; other actions collapse it.
+        // Mode switch, rail-active, and Dock action let StageActivity own collapse/toggle directly.
         assertFalse(StageChromePolicy.shouldCollapseHubOnAction(Action.SWITCH_MODE));
         assertFalse(StageChromePolicy.shouldCollapseHubOnAction(Action.RAIL_ACTIVE));
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.MENU));
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.ADD_APP));
-        assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.DOCK));
+        assertFalse(StageChromePolicy.shouldCollapseHubOnAction(Action.DOCK));
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.FULLSCREEN));
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.ENLARGE));
 
@@ -403,10 +469,15 @@ public final class StageChromePolicyTest {
         assertEquals("右侧", stageSplit.secondPositionLabel());
         assertEquals("交换左右", stageSplit.swapLabel());
         assertTrue(DividerActionSpec.supportsDoubleTapSwap(stageSplit.mode));
+        assertTrue(stageSplit.hasPaneMenus());
+        DividerActionSpec enlargedSplit = DividerActionSpec.build(
+                WorkspaceMode.STAGE, false, true, false, PairSync.OFF, false, true, false, true);
+        assertTrue(enlargedSplit.hasPaneMenus());
 
         DividerActionSpec oneStep = DividerActionSpec.build(
                 WorkspaceMode.ONE_STEP, true, true, true, PairSync.OFF, false, true, false, false);
         assertFalse(DividerActionSpec.supportsDoubleTapSwap(oneStep.mode));
+        assertFalse(oneStep.hasPaneMenus());
         assertFalse(oneStep.compactRelationshipOnly);
         assertEquals("分屏布局", oneStep.secondaryCardTitle);
         assertEquals("交换左右", oneStep.swapLabel());
@@ -414,6 +485,7 @@ public final class StageChromePolicyTest {
         DividerActionSpec parallelDivider = DividerActionSpec.build(
                 WorkspaceMode.PARALLEL, false, true, true, PairSync.TAP, true, false, true, false);
         assertTrue(parallelDivider.compactRelationshipOnly);
+        assertTrue(parallelDivider.hasPaneMenus());
         assertTrue(parallelDivider.sync.tap);
         assertFalse(parallelDivider.sync.scroll);
         assertEquals("50/50 均分", parallelDivider.secondaryCardTitle);
@@ -421,6 +493,24 @@ public final class StageChromePolicyTest {
         assertEquals("上方", parallelDivider.firstPositionLabel());
         assertEquals("下方", parallelDivider.secondPositionLabel());
         assertEquals("交换上下", parallelDivider.swapLabel());
+    }
+
+    @Test public void stagePaneMenuActsOnOneWindowAndShowsTheReverseActionWhenDirected() {
+        WindowActionSpec pane = WindowActionSpec.stageSplit(false, false);
+        assertEquals(WorkspaceMode.STAGE, pane.mode);
+        assertFalse(pane.showReplaceTile || pane.showReturnToStage || pane.showSyncScroll || pane.showSwitchLayout);
+        assertEquals(2, pane.quickItems.size());
+        assertEquals(WindowActionSpec.QuickCommand.DIRECTED_SWITCH, pane.quickItems.get(0).command);
+        assertEquals("定向切换", pane.quickItems.get(0).label);
+        assertFalse(pane.quickItems.get(0).active);
+        assertEquals(WindowActionSpec.QuickCommand.ENLARGE, pane.quickItems.get(1).command);
+        WindowActionSpec directed = WindowActionSpec.stageSplit(true, false);
+        assertEquals("恢复整组切换", directed.quickItems.get(0).label);
+        assertTrue(directed.quickItems.get(0).active);
+        assertEquals("定向切换中", directed.statusBadge);
+        WindowActionSpec enlarged = WindowActionSpec.stageSplit(true, true);
+        assertEquals(1, enlarged.quickItems.size());
+        assertEquals(WindowActionSpec.QuickCommand.RESTORE_LAYOUT, enlarged.quickItems.get(0).command);
     }
 
     @Test

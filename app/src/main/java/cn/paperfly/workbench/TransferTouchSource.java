@@ -25,10 +25,14 @@ final class TransferTouchSource<E> {
     }
 
     void begin(DeepPressDragConfig config, boolean localFinger, boolean scrollLinked) {
+        begin(config, localFinger, scrollLinked, false);
+    }
+
+    void begin(DeepPressDragConfig config, boolean localFinger, boolean scrollLinked, boolean preserveSingle) {
         // Linked windows allow native file drags but reserve ordinary two-finger motion
         // for independent scrolling. Never run the content probe in those windows.
         pairRequired = localFinger && config.twoFingerDrag;
-        probeEnabled = !scrollLinked && config.enabled;
+        probeEnabled = !scrollLinked && config.enabled && (!preserveSingle || pairRequired);
     }
 
     boolean pairRequired() { return pairRequired; }

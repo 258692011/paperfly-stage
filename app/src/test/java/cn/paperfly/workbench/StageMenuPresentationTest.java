@@ -13,6 +13,23 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class StageMenuPresentationTest {
+    @Test public void loadingDesktopKeepsModeRowStableWithoutEnablingWindowOperations() {
+        for (int sdk : new int[]{29, 30, 36}) {
+            StageMenuPresentation[] menus = new StageMenuPresentation[2];
+            for (int i = 0; i < menus.length; i++) {
+                menus[i] = new StageMenuPresentation(i == 1, false, false, false, sdk,
+                        false, WorkspaceMode.PC_DESKTOP, false, ScreenOnMode.PRIMARY, false, false,
+                        WorkspaceStyle.DEFAULT, false, MenuSlots.DEFAULT, true, false,
+                        new StageMenuPresentation.LayoutInfo(5, true, false));
+            }
+            assertEquals(commands(menus[1].heroRows()), commands(menus[0].heroRows()));
+            assertEquals(commands(menus[1].windowActionRows()), commands(menus[0].windowActionRows()));
+            for (StageMenuPresentation.Row row : menus[0].heroRows()) assertFalse(row.enabled);
+            for (StageMenuPresentation.Row row : menus[0].windowActionRows()) assertFalse(row.enabled);
+            assertTrue(menus[0].modeRow().enabled);
+        }
+    }
+
     @Test public void notificationSettingsRequireAnActivityIntentCheckAndStayInMore() {
         for (int sdk : new int[]{29, 30, 31, 36}) {
             for (WorkspaceMode mode : WorkspaceMode.values()) {
@@ -390,7 +407,7 @@ public final class StageMenuPresentationTest {
             } else {
                 assertTrue(shown.checked);
                 assertFalse(resumed.checked);
-                assertEquals("平铺 Dock 已收起", resumed.subtitle);
+                assertEquals("悬浮 Dock 已收起", resumed.subtitle);
             }
         }
         assertFalse(StageMenuPresentation.dockVisibleRow(true, false, false).isFloatingDock());
@@ -506,15 +523,17 @@ public final class StageMenuPresentationTest {
 
         StageMenuPresentation enlarged = new StageMenuPresentation(
                 true, false, false, false, PlatformCapabilities.ANDROID_11, true, WorkspaceMode.STAGE, false,
-                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, withDockHero, true, true);
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, withDockHero, false, true);
         StageMenuPresentation.Row enlargeOn = row(enlarged, StageMenuPresentation.Command.STAGE_ENLARGE);
         assertEquals("还原布局", enlargeOn.label);
         assertTrue(enlargeOn.checked);
         assertTrue(enlargeOn.enabled);
         assertEquals("临时放大铺满", enlarged.aspectRatioSummary());
-        StageMenuPresentation.Row dockDuringEnlarge = row(enlarged, StageMenuPresentation.Command.DOCK_VISIBLE);
-        assertFalse(dockDuringEnlarge.enabled);
-        assertEquals("放大", dockDuringEnlarge.badge);
+        // Enlarged Stage suspends persistent Dock and keeps the custom Dock hero enabled for floating reveal.
+        StageMenuPresentation.Row dockDuringEnlarge = row(enlarged, StageMenuPresentation.Command.REVEAL_DOCK);
+        assertTrue(dockDuringEnlarge.enabled);
+        assertTrue(dockDuringEnlarge.isFloatingDock());
+        assertEquals("收起", dockDuringEnlarge.badge);
 
         // Hidden rail + fullscreen is already edge-to-edge, so STAGE_ENLARGE disables cleanly when not enlarged.
         StageMenuPresentation alreadyMax = new StageMenuPresentation(
@@ -533,6 +552,44 @@ public final class StageMenuPresentationTest {
             assertFalse(other.stageEnlarged());
             assertFalse(commands(other.windowActionRows()).contains(StageMenuPresentation.Command.STAGE_ENLARGE));
         }
+    }
+
+    @Test public void customDockHeroMatchesUnifiedPersistentAndFloatingStates() {
+        MenuSlots stageDockHero = MenuSlots.DEFAULT.withStageHero(1, MenuSlotAction.DOCK_VISIBLE);
+        MenuSlots parallelDockHero = MenuSlots.DEFAULT.withParallelHero(0, MenuSlotAction.DOCK_VISIBLE);
+
+        // Stage persistent -> DOCK_VISIBLE ("常驻")
+        StageMenuPresentation stageAlways = new StageMenuPresentation(
+                true, false, false, false, PlatformCapabilities.ANDROID_11, true, WorkspaceMode.STAGE, false,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, stageDockHero, true, false,
+                StageMenuPresentation.LayoutInfo.UNKNOWN, true);
+        StageMenuPresentation.Row alwaysHero = row(stageAlways, StageMenuPresentation.Command.DOCK_VISIBLE);
+        assertEquals("常驻", alwaysHero.badge);
+        assertTrue(alwaysHero.enabled);
+
+        // Stage fullscreen -> enabled REVEAL_DOCK hero (can summon floating Dock without exiting fullscreen)
+        StageMenuPresentation stageFull = new StageMenuPresentation(
+                true, false, true, false, PlatformCapabilities.ANDROID_11, true, WorkspaceMode.STAGE, false,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, stageDockHero, false, false,
+                StageMenuPresentation.LayoutInfo.UNKNOWN, false);
+        StageMenuPresentation.Row fullHero = row(stageFull, StageMenuPresentation.Command.REVEAL_DOCK);
+        assertTrue(fullHero.enabled);
+        assertTrue(fullHero.isFloatingDock());
+
+        // Parallel persistent -> DOCK_VISIBLE ("常驻"), never an invalid HIDE_DOCK
+        StageMenuPresentation parallelAlways = new StageMenuPresentation(
+                true, false, false, false, PlatformCapabilities.ANDROID_11, false, WorkspaceMode.PARALLEL, true,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, parallelDockHero, true, false,
+                StageMenuPresentation.LayoutInfo.UNKNOWN, true);
+        assertEquals("常驻", row(parallelAlways, StageMenuPresentation.Command.DOCK_VISIBLE).badge);
+        assertFalse(commands(parallelAlways.windowActionRows()).contains(StageMenuPresentation.Command.HIDE_DOCK));
+
+        // Parallel non-persistent (FOLLOW_CAPSULE) -> REVEAL_DOCK / HIDE_DOCK
+        StageMenuPresentation parallelFollow = new StageMenuPresentation(
+                true, false, false, false, PlatformCapabilities.ANDROID_11, false, WorkspaceMode.PARALLEL, true,
+                ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false, parallelDockHero, false, false,
+                StageMenuPresentation.LayoutInfo.UNKNOWN, false);
+        assertEquals(StageMenuPresentation.Command.REVEAL_DOCK, parallelFollow.heroRows().get(0).command);
     }
 
     private static StageMenuPresentation.Row row(StageMenuPresentation presentation, StageMenuPresentation.Command command) {

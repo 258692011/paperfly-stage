@@ -16,6 +16,7 @@ import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
 import cn.paperfly.workbench.model.WorkspaceMode;
+import cn.paperfly.workbench.model.MenuPreferences.OneStepTheme;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -64,6 +65,7 @@ final class OneStepModeController implements StageModeController {
         FrameLayout scene();
         boolean sideLeft();
         boolean fullscreen();
+        int headerCutoutTop();
         boolean isRailActive();
         int openCardCount();
         OneStepVideo video();
@@ -84,7 +86,8 @@ final class OneStepModeController implements StageModeController {
         void onSwitchMode(View anchor);
         void onOpenMenu(View anchor);
         void onBackHome();
-        void onLayoutChanged(boolean resizeCanvas);
+        void onSideSlotCountChanged();
+        void onThemeChanged();
         void onOpenProgressChanged(boolean animate);
         void onChromeInteraction();
         void onNotice(String message);
@@ -323,6 +326,20 @@ final class OneStepModeController implements StageModeController {
         return openProgress;
     }
 
+    void restorePreferences(int preferred, OneStepTheme savedTheme) {
+        setTheme(OneStepCraftUi.Theme.valueOf(savedTheme.name()));
+        preferredSideSlots = preferred;
+        cachedLayout = null;
+    }
+
+    OneStepTheme preferredTheme() {
+        return OneStepTheme.valueOf(theme.name());
+    }
+
+    int preferredSideSlots() {
+        return preferredSideSlots;
+    }
+
     int sideSlotCount() {
         return layout().sideSlotCount();
     }
@@ -522,14 +539,17 @@ final class OneStepModeController implements StageModeController {
         float density = activity.getResources().getDisplayMetrics().density;
         boolean fullscreen = host.fullscreen();
         boolean sideLeft = host.sideLeft();
-        if (cachedLayout == null || !cachedLayout.matches(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f)) {
-            cachedLayout = new OneStepLayout(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f, host.video().heightRatio());
+        int top = fullscreen ? host.headerCutoutTop() : 0;
+        if (cachedLayout == null || !cachedLayout.matches(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f, top)) {
+            cachedLayout = new OneStepLayout(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f,
+                    host.video().heightRatio(), top);
         }
         return cachedLayout;
     }
 
     OneStepLayout canvasLayout(int width, int height, float density, boolean fullscreen) {
-        return new OneStepLayout(width, height, density, fullscreen, host.sideLeft(), preferredSideSlots, 0f, host.video().canvasRatio());
+        return new OneStepLayout(width, height, density, fullscreen, host.sideLeft(), preferredSideSlots, 0f,
+                host.video().canvasRatio(), fullscreen ? host.headerCutoutTop() : 0);
     }
 
     StageLayout.Bounds presentedPrimaryBounds() {
@@ -559,9 +579,25 @@ final class OneStepModeController implements StageModeController {
         return rects;
     }
 
+    void setHeaderCutout(android.view.DisplayCutout cutout, FrameLayout.LayoutParams margins) {
+        // A corner camera can overlap the controls. A centered punch hole costs no header space.
+        int top = margins.topMargin;
+        int bottom = top + dp(OneStepLayout.FormFactor.PHONE_LANDSCAPE.headerHeightDp);
+        int left = 0, right = 0;
+        if (cutout != null) {
+            Rect l = cutout.getBoundingRectLeft(), r = cutout.getBoundingRectRight();
+            if (l.bottom > top && l.top < bottom) left = Math.max(0, cutout.getSafeInsetLeft() - margins.leftMargin);
+            if (r.bottom > top && r.top < bottom) right = Math.max(0, cutout.getSafeInsetRight() - margins.rightMargin);
+        }
+        headerView.setPadding(left, headerView.getPaddingTop(), right, 0);
+    }
+
     void applyChromeLayout() {
         if (!active || host.scene().getWidth() <= 0 || host.scene().getHeight() <= 0) return;
         OneStepLayout l = layout();
+        // A density change also changes the Z of the live primary window.
+        edgeHandleOverlay.setTranslationZ(dp(48));
+        headerView.setTranslationZ(dp(58));
         headerView.applyLayout(l);
         headerView.applyOpenProgress(l, openProgress);
         headerView.setShelfCount(host.transferShelfCount());
@@ -723,7 +759,7 @@ final class OneStepModeController implements StageModeController {
                     preferredSideSlots = target;
                     cachedLayout = null;
                     applyChromeLayout();
-                    host.onLayoutChanged(true);
+                    host.onSideSlotCountChanged();
                     sub.setText(layoutSubtitle(target));
                     for (int i = 0; i < slotCaps.size(); i++) {
                         styleSegmentCap(c, slotCaps.get(i), OneStepLayout.MIN_SIDE_SLOTS + i == target);
@@ -853,6 +889,7 @@ final class OneStepModeController implements StageModeController {
             themeCaps.get(i).setOnClickListener(v -> {
                 if (theme != targetTheme) {
                     setTheme(targetTheme);
+                    host.onThemeChanged();
                     restyleDialog.run();
                 }
             });

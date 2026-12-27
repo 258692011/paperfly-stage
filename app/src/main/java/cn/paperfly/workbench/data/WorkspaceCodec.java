@@ -21,6 +21,7 @@ import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import cn.paperfly.workbench.model.WorkspaceOptions;
 import cn.paperfly.workbench.model.WindowPlacement;
+import cn.paperfly.workbench.model.WindowPreferences;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import cn.paperfly.workbench.model.WorkspaceCard;
@@ -58,7 +59,11 @@ public final class WorkspaceCodec {
     private static final int FLOATING_HUB_ENLARGE_ACTION = 43;
     private static final int TWO_FINGER_DRAG = 44;
     private static final int DESKTOP_SHORTCUTS = 45;
-    public static final int SCHEMA_VERSION = DESKTOP_SHORTCUTS;
+    private static final int ONE_STEP_SIDE_SLOTS = 46;
+    private static final int ONE_STEP_THEME = 47;
+    private static final int WINDOW_PREFERENCES = 48;
+    private static final int DESKTOP_WINDOW_FORM = 49;
+    public static final int SCHEMA_VERSION = DESKTOP_WINDOW_FORM;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -136,7 +141,7 @@ public final class WorkspaceCodec {
                     ? readParallelLayouts(root.getJSONObject("parallelLayouts"))
                     : ParallelLayoutPreferences.fromLegacyPresets(legacyParallelPresets.get());
             if (version >= 15) {
-                Map<String, AppDisplayProfile> profiles = readDisplayProfiles(root.getJSONObject("displayProfiles"));
+                Map<String, AppDisplayProfile> profiles = readDisplayProfiles(root.getJSONObject("displayProfiles"), version);
                 WorkspaceDefinition current = readDefinition(currentJson, version, requireTopRail, format);
                 return new WorkspaceLibrary(current, saved, choices,
                         (Boolean) autoImport, menuPreferences, profiles, reloadAppPolicy, imeWidthCompat,
@@ -445,6 +450,12 @@ public final class WorkspaceCodec {
             throw new IllegalArgumentException("Unexpected deepPressDrag format");
         if ((version >= HYPER_LANDSCAPE_VERTICAL) != value.has("hyperLandscapeVertical"))
             throw new IllegalArgumentException("Unexpected hyperLandscapeVertical format");
+        if ((version >= ONE_STEP_SIDE_SLOTS) != value.has("oneStepSideSlots"))
+            throw new IllegalArgumentException("Unexpected oneStepSideSlots format");
+        if ((version >= WINDOW_PREFERENCES) != value.has("windows"))
+            throw new IllegalArgumentException("Unexpected window preferences");
+        if ((version >= ONE_STEP_THEME) != value.has("oneStepTheme"))
+            throw new IllegalArgumentException("Unexpected oneStepTheme format");
         FloatingHubConfig floatingHub = hasHub
                 ? readFloatingHub(value.getJSONObject("floatingHub"), version)
                 : FloatingHubConfig.DEFAULT;
@@ -475,7 +486,13 @@ public final class WorkspaceCodec {
                 appPicker,
                 defaultWorkspaceMode,
                 deepPressDrag,
-                hyperLandscapeVertical);
+                hyperLandscapeVertical,
+                version >= ONE_STEP_SIDE_SLOTS ? requiredInt(value, "oneStepSideSlots")
+                        : MenuPreferences.DEFAULT.oneStepSideSlots,
+                version >= ONE_STEP_THEME ? MenuPreferences.OneStepTheme.valueOf(requiredString(value, "oneStepTheme"))
+                        : MenuPreferences.DEFAULT.oneStepTheme,
+                version >= WINDOW_PREFERENCES ? readWindows(value.getJSONObject("windows"), version)
+                        : WindowPreferences.DEFAULT);
     }
 
     private DeepPressDragConfig readDeepPressDrag(JSONObject obj, int version) throws JSONException {
@@ -667,7 +684,83 @@ public final class WorkspaceCodec {
                         .put("enabled", preferences.deepPressDrag.enabled)
                         .put("holdDurationMs", preferences.deepPressDrag.holdDurationMs)
                         .put("twoFingerDrag", preferences.deepPressDrag.twoFingerDrag))
-                .put("hyperLandscapeVertical", preferences.hyperLandscapeVertical);
+                .put("hyperLandscapeVertical", preferences.hyperLandscapeVertical)
+                .put("oneStepSideSlots", preferences.oneStepSideSlots)
+                .put("oneStepTheme", preferences.oneStepTheme.name())
+                .put("windows", writeWindows(preferences.windows));
+    }
+
+    private JSONObject writeWindows(WindowPreferences preferences) throws JSONException {
+        JSONArray options = new JSONArray();
+        for (WindowPreferences.Option option : preferences.options) options.put(option.name());
+        JSONArray ratios = new JSONArray();
+        for (Map.Entry<WindowPreferences.AppKey, WindowPreferences.Ratio> entry : preferences.desktopRatios.entrySet()) {
+            WindowPreferences.AppKey app = entry.getKey();
+            WindowPreferences.Ratio ratio = entry.getValue();
+            ratios.put(new JSONObject().put("package", app.packageName()).put("userId", app.userId())
+                    .put("aspect", jsonFloat(ratio.aspect())).put("locked", ratio.locked())
+                    .put("area", jsonFloat(ratio.areaFraction())).put("form", ratio.form().name()));
+        }
+        JSONArray preserved = new JSONArray();
+        for (WindowPreferences.AppKey app : preferences.preserveLongPress)
+            preserved.put(new JSONObject().put("package", app.packageName()).put("userId", app.userId()));
+        return new JSONObject().put("options", options).put("iconSize", preferences.iconSize.name())
+                .put("desktopRatios", ratios).put("preserveLongPress", preserved);
+    }
+
+    private WindowPreferences readWindows(JSONObject value, int version) throws JSONException {
+        java.util.EnumSet<WindowPreferences.Option> options = java.util.EnumSet.noneOf(WindowPreferences.Option.class);
+        JSONArray choices = value.getJSONArray("options");
+        for (int i = 0; i < choices.length(); i++) {
+            if (!(choices.get(i) instanceof String name) || !options.add(WindowPreferences.Option.valueOf(name)))
+                throw new IllegalArgumentException("Invalid window option");
+        }
+        Map<WindowPreferences.AppKey, WindowPreferences.Ratio> ratios = new LinkedHashMap<>();
+        JSONArray items = value.getJSONArray("desktopRatios");
+        boolean hasForm = version >= DESKTOP_WINDOW_FORM;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            WindowPreferences.AppKey app = new WindowPreferences.AppKey(
+                    requiredString(item, "package"), requiredInt(item, "userId"));
+            if (hasForm != item.has("area") || hasForm != item.has("form"))
+                throw new IllegalArgumentException("Unexpected desktop ratio format");
+            if (ratios.containsKey(app)) throw new IllegalArgumentException("Invalid desktop ratio");
+            double rawAspect = requiredFiniteNumber(item, "aspect");
+            boolean validAspect = rawAspect == 0d || rawAspect == (double) .01f
+                    || (rawAspect >= .01d && rawAspect <= 100d);
+            if (!validAspect) throw new IllegalArgumentException("Invalid desktop ratio");
+            boolean locked = requiredBoolean(item, "locked");
+            if (hasForm) {
+                double rawArea = requiredFiniteNumber(item, "area");
+                if (rawArea < 0d || rawArea > 1d || (rawArea > 0d && (float) rawArea == 0f))
+                    throw new IllegalArgumentException("Invalid desktop area");
+                WindowPreferences.Form form = WindowPreferences.Form.valueOf(requiredString(item, "form"));
+                ratios.put(app, new WindowPreferences.Ratio((float) rawAspect, locked, (float) rawArea, form));
+            } else {
+                ratios.put(app, new WindowPreferences.Ratio((float) rawAspect, locked));
+            }
+        }
+        java.util.Set<WindowPreferences.AppKey> preserved = new java.util.LinkedHashSet<>();
+        JSONArray apps = value.getJSONArray("preserveLongPress");
+        for (int i = 0; i < apps.length(); i++) {
+            JSONObject item = apps.getJSONObject(i);
+            if (!preserved.add(new WindowPreferences.AppKey(requiredString(item, "package"), requiredInt(item, "userId"))))
+                throw new IllegalArgumentException("Duplicate long press preference");
+        }
+        return new WindowPreferences(options, WindowPreferences.IconSize.valueOf(requiredString(value, "iconSize")),
+                ratios, preserved);
+    }
+
+    private static double jsonFloat(float value) {
+        return Double.parseDouble(Float.toString(value == 0f ? 0f : value));
+    }
+
+    private static double requiredFiniteNumber(JSONObject value, String key) throws JSONException {
+        Object item = value.get(key);
+        if (!(item instanceof Number number)) throw new IllegalArgumentException("Expected number");
+        double raw = number.doubleValue();
+        if (!Double.isFinite(raw)) throw new IllegalArgumentException("Expected finite number");
+        return raw;
     }
 
     private boolean requiredBoolean(JSONObject value, String key) throws JSONException {
@@ -691,12 +784,14 @@ public final class WorkspaceCodec {
         return choices;
     }
 
-    private Map<String, AppDisplayProfile> readDisplayProfiles(JSONObject value) throws JSONException {
+    private Map<String, AppDisplayProfile> readDisplayProfiles(JSONObject value, int version) throws JSONException {
         Map<String, AppDisplayProfile> profiles = new LinkedHashMap<>();
         for (java.util.Iterator<String> keys = value.keys(); keys.hasNext();) {
             String packageName = keys.next();
             JSONObject item = value.getJSONObject(packageName);
             AppDisplayProfile.Mode mode = AppDisplayProfile.Mode.valueOf(requiredString(item, "mode"));
+            if (mode == AppDisplayProfile.Mode.LANDSCAPE && version < WINDOW_PREFERENCES)
+                throw new IllegalArgumentException("Unexpected landscape profile");
             AppDisplayProfile.Scale scale = AppDisplayProfile.Scale.valueOf(requiredString(item, "scale"));
             profiles.put(packageName, new AppDisplayProfile(mode, scale));
         }

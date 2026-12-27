@@ -2,6 +2,7 @@ package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.model.ParallelLayoutPreferences;
 import cn.paperfly.workbench.model.WorkspaceMode;
+import cn.paperfly.workbench.model.WorkspaceOptions;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -39,6 +40,7 @@ final class StagePresentation {
         boolean resolved = workspaceMode == WorkspaceMode.STAGE && value;
         if (stageEnlarged == resolved) return false;
         stageEnlarged = resolved;
+        if (resolved) parallelControlsVisible = false;
         clearPrimaryCanvasRequest();
         return true;
     }
@@ -69,12 +71,24 @@ final class StagePresentation {
                 ending,started,changingConfigurations,externalPicker,alreadyPrepared,parkSurfaces);
     }
     boolean immersive() { return workspaceFullscreen || workspaceMode == WorkspaceMode.PC_DESKTOP; }
-    boolean dockSupportedByMode() { return workspaceMode != WorkspaceMode.ONE_STEP; }
+    boolean usesUnifiedDock() {
+        return workspaceMode != WorkspaceMode.ONE_STEP && workspaceMode != WorkspaceMode.PC_DESKTOP;
+    }
+    boolean dockSupportedByMode() { return usesUnifiedDock(); }
+    boolean persistentDockActive(WorkspaceOptions.DockDisplayMode dockMode) {
+        return usesUnifiedDock() && dockMode == WorkspaceOptions.DockDisplayMode.ALWAYS
+                && !workspaceFullscreen && !stageEnlarged();
+    }
     boolean showsDock() { return !workspaceFullscreen && !stageEnlarged() && dockSupportedByMode(); }
     DockShortcutOutcome dockShortcutOutcome() {
         if (usesFloatingControls()) return DockShortcutOutcome.TOGGLE_FLOATING_CONTROLS;
         if (stageEnlarged()) return DockShortcutOutcome.EXIT_STAGE_ENLARGE;
         return DockShortcutOutcome.TOGGLE_PERSISTED_DOCK;
+    }
+    DockShortcutOutcome dockShortcutOutcome(WorkspaceOptions.DockDisplayMode dockMode) {
+        if (!usesUnifiedDock()) return DockShortcutOutcome.TOGGLE_FLOATING_CONTROLS;
+        if (persistentDockActive(dockMode)) return DockShortcutOutcome.TOGGLE_PERSISTED_DOCK;
+        return DockShortcutOutcome.TOGGLE_FLOATING_CONTROLS;
     }
     WorkspaceMode workspaceMode() { return workspaceMode; }
     WorkspaceModeSpec modeSpec() { return WorkspaceModeSpec.of(workspaceMode); }
@@ -82,10 +96,10 @@ final class StagePresentation {
     boolean openCanvasMode() { return workspaceMode==WorkspaceMode.OPEN_CANVAS; }
     boolean oneStepMode() { return workspaceMode==WorkspaceMode.ONE_STEP; }
     boolean usesFloatingControls() { return modeSpec().usesFloatingControls; }
-    boolean floatingControlsVisible() { return usesFloatingControls()&&parallelControlsVisible; }
+    boolean floatingControlsVisible() { return usesUnifiedDock() && parallelControlsVisible; }
     boolean setFloatingControlsVisible(boolean visible) {
-        if (!usesFloatingControls()||parallelControlsVisible==visible) return false;
-        parallelControlsVisible=visible;
+        if (!usesUnifiedDock() || parallelControlsVisible == visible) return false;
+        parallelControlsVisible = visible;
         return true;
     }
     boolean parallelControlsVisible() { return floatingControlsVisible(); }
@@ -97,9 +111,7 @@ final class StagePresentation {
         return parallelMenusPinned ? WindowMenus.PINNED : WindowMenus.HIDDEN;
     }
     boolean setParallelControlsVisible(boolean visible) {
-        if (!usesFloatingControls()||parallelControlsVisible==visible) return false;
-        parallelControlsVisible=visible;
-        return true;
+        return setFloatingControlsVisible(visible);
     }
     boolean parallelEdgeHidden() { return parallelEdgeHidden; }
     void toggleParallelEdge() { parallelEdgeHidden=!parallelEdgeHidden; }
@@ -328,6 +340,10 @@ final class StagePresentation {
         }
         return changed;
     }
+    // One Step displays side panes even when Stage's own rail uses icons.
+    boolean showsRailPreview(boolean iconRail,boolean hidden) {
+        return !hidden && (oneStepMode() || workspaceMode==WorkspaceMode.STAGE && !iconRail);
+    }
     static float previewAlpha(float gestureAlpha,boolean visible,boolean iconCard,boolean activityPaused) { return visible&&!iconCard?gestureAlpha:0; }
     static boolean describesRailPause(boolean visible,boolean side,boolean iconCard,boolean activityPaused) { return visible&&side&&!iconCard&&activityPaused; }
     static int cardCornerRadiusDp(boolean parallelMode, boolean immersive, boolean primaryCard, boolean localImeVisible) {
@@ -370,6 +386,7 @@ final class StagePresentation {
     boolean setWorkspaceFullscreen(boolean value) {
         if (workspaceFullscreen == value) return false;
         workspaceFullscreen = value;
+        parallelControlsVisible = false;
         clearPrimaryCanvasRequest();
         return true;
     }

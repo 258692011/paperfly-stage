@@ -25,7 +25,7 @@ final class AdbPrerequisites {
         String text=output==null?"":output;
         if(exitCode==41||text.contains("Use a standard ADB shell")){
             if(text.contains("uid=0)")||text.contains("uid=0 ")||text.endsWith("uid=0"))
-                return "当前无线调试以 Root 身份（UID 0）运行，无法通过普通 ADB 方式启动。请关闭开发者选项中的“Root 调试”或停用 ADB Root 模块后重试（Android 14+ 也可直接使用下方 Root 激活）。";
+                return "当前无线调试以 Root 身份（UID 0）运行，无法通过普通 ADB 方式启动。请关闭开发者选项中的“Root 调试”或停用 ADB Root 模块后重试（Android 14+ 也可选择 Root 激活）。";
             return "当前 ADB Shell 不是标准 shell 身份（UID 2000），请关闭 Root 调试或使用标准无线调试后重试。";
         }
         if(exitCode==42||text.contains("OpenWorkbench is not installed")){
@@ -35,6 +35,8 @@ final class AdbPrerequisites {
         }
         if(exitCode==43||text.contains("app_process is unavailable"))
             return "当前系统缺少 app_process 运行环境，无法启动本机工作台服务。";
+        if(exitCode==44)
+            return "工作台助手未能持续运行。请保持设备解锁，在工作台首页重试连接，或改用电脑 USB 激活。";
         return null;
     }
 }

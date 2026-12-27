@@ -14,6 +14,39 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class ContentGrabPolicyTest {
+    @Test public void spacedHoldLabelsKeepTheirSuffixBoundaryWithoutMatchingArticleText() {
+        for (String hint : List.of("按住说话 轻触切换", "按住说话　轻触切换", "按 住　说 话  轻触切换", "松 手 发 送，上滑取消")) {
+            NodeSnapshot text = node(hint, "", "", "android.widget.TextView", "",
+                    20, 600, 700, 800, true, true, false);
+            NodeSnapshot description = node("", "", hint, "android.view.View", "",
+                    20, 600, 700, 800, true, true, false);
+            for (NodeSnapshot control : List.of(text, description)) {
+                assertTrue(hint, ContentGrabPolicy.extract(List.of(control), List.of(), 1000, 1000, 2).avoided);
+            }
+        }
+        for (String body : List.of("按住说话的操作步骤", "这里介绍按住说话 和轻触切换", "按 住 说 话时应注意什么")) {
+            NodeSnapshot article = node(body, "", "", "android.widget.TextView", "body",
+                    0, 0, 1000, 400, true, true, false);
+            assertEquals(body, ContentGrabPolicy.extract(List.of(article), List.of(), 1000, 1000, 2).primaryText);
+        }
+    }
+
+    @Test public void recordingButtonsAndLargeVideoTexturesKeepNativeHoldButArticlesRemainSelectable() {
+        for (String hint : Arrays.asList("按　住 说 话", "松手发送，上滑取消", "长按加速", "Hold to talk")) {
+            NodeSnapshot button = node(hint, "", "", "android.widget.TextView", "",
+                    20, 600, 700, 800, true, true, false);
+            assertTrue(hint, ContentGrabPolicy.shouldAvoidAutoGrab(List.of(button), 1000000, 2));
+        }
+        NodeSnapshot article = node("这里介绍长按加速和按住说话的操作", "", "", "android.widget.TextView", "body",
+                0, 0, 1000, 400, true, true, false);
+        assertFalse(ContentGrabPolicy.shouldAvoidAutoGrab(List.of(article), 1000000, 2));
+        for (String id : List.of("player_view", "video_surface", "photo")) {
+            NodeSnapshot layer = node("", "", "", "android.view.TextureView", id, 0, 0, 1000, 700,
+                    true, false, false);
+            assertEquals(!id.equals("photo"), ContentGrabPolicy.shouldAvoidAutoGrab(List.of(article, layer), 1000000, 2));
+        }
+    }
+
 
     private static NodeSnapshot node(String text, String selected, String desc, String cls, String id,
                                      int l, int t, int r, int b, boolean click, boolean longClick, boolean popup) {

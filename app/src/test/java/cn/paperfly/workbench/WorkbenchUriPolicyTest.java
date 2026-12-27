@@ -8,6 +8,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class WorkbenchUriPolicyTest {
+    @Test public void desktopShortcutIsExplicitAndDoesNotDependOnAStoredRecipeOrAppList() {
+        WorkbenchUriPolicy.Command desktop = WorkbenchUriPolicy.Command.mode(WorkspaceMode.PC_DESKTOP);
+        assertEquals("paperfly://mode?name=desktop", desktop.toCanonicalUri());
+        assertTrue(desktop.suppressesEmptyColdPicker());
+        assertEquals(desktop, WorkbenchUriPolicy.parse(desktop.toCanonicalUri()).command);
+    }
+
 
     @Test public void parsesCoreCommandsAndAliases() {
         assertEquals(WorkbenchUriPolicy.Command.simple(WorkbenchUriPolicy.Action.OPEN),

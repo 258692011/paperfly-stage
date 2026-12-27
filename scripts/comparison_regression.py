@@ -144,7 +144,7 @@ class Comparison:
             self.members, self.tiles = (A, B, C), ((A, C), B)
         self.shell("log -t WorkbenchLoad comparison-start")
         self.device.launch(workspace(mode, fullscreen, grouped))
-        self.check(open_label)
+        return self.check(open_label)
 
     def check(self, label, focus=None, portrait=False, condition=lambda windows: True):
         name = self.prefix + label
@@ -199,6 +199,9 @@ class Comparison:
                           "cat /data/local/tmp/wb-ui.xml && rm /data/local/tmp/wb-ui.xml")
         nodes = [n for n in ElementTree.fromstring(tree).iter("node") if n.get("package") == qa.HOST]
         matches = [n for n in nodes if n.get("text") == label]
+        if self.mode == "STAGE" and label == "回到原布局":
+            # Only the menu tile is selected. A rail shortcut has the same label.
+            matches = [n for n in nodes if n.get("content-desc") == label and n.get("selected") == "true"]
         if unavailable:
             if not any(unavailable + " · 暂不可用" in n.get("content-desc", "") for n in nodes):
                 raise AssertionError("Host has not marked the enlarged window unavailable")
@@ -535,12 +538,30 @@ class Comparison:
         self.tiles = (A, B)
         self.check("B returns with original task", B)
 
+    def stage_split_zoom(self, windows):
+        # The non-fullscreen tablet fixture has a 48px status bar and 2px/dp.
+        def right_menu(panes, label):
+            left, top, right = panes[B]["corners"][:3]
+            self.menu(round((left + right) / 2), round(top + 48 + 16), label)
+
+        original = self.steps[self.prefix + "open"]["focus"]
+        edge = windows[A]["corners"][2]
+        right_menu(windows, "临时放大")
+        enlarged = self.check("enlarged split member", B,
+                              condition=lambda w: w[A]["corners"][2] < edge - 180)
+        right_menu(enlarged, "回到原布局")
+        restored = self.check("restored split member", original,
+                              condition=lambda w: abs(w[A]["corners"][2] - edge) < 8)
+        return round((restored[A]["corners"][2] + restored[B]["corners"][0]) / 2)
+
     def run(self):
         self.parallel()
-        for mode, x, y in (("STAGE", 1436, 830), ("ONE_STEP", 959, 954),
+        for mode, x, y in (("STAGE", None, 830), ("ONE_STEP", 959, 954),
                            ("WORKBENCH_WINDOWS", 1280, 882), ("OPEN_CANVAS", 636, 72)):
-            self.launch(mode)
-            if mode in ("STAGE", "ONE_STEP"):
+            windows = self.launch(mode)
+            if mode == "STAGE":
+                x = self.stage_split_zoom(windows)
+            elif mode == "ONE_STEP":
                 original = self.steps[self.prefix + "open"]["focus"]
                 self.menu(x, y, "临时放大右侧窗口")
                 panes = self.check("enlarged split member", B,

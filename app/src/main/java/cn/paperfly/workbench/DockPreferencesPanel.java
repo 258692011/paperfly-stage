@@ -2,26 +2,32 @@ package cn.paperfly.workbench;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 import cn.paperfly.workbench.model.DockEntry;
 import cn.paperfly.workbench.model.WorkspaceOptions;
+import cn.paperfly.workbench.model.WorkspaceOptions.DockDisplayMode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-/** Settings for the fixed shortcuts and the bottom Dock display policy, with live in-place toggles. */
+/** Settings for the fixed shortcuts and the unified bottom Dock display mode, with live in-place controls. */
 final class DockPreferencesPanel {
+    private static final DockDisplayMode[] MODES = DockDisplayMode.values();
+
     private final Activity activity;
     private final Supplier<WorkspaceOptions> options;
     private final Consumer<WorkspaceOptions> update;
     private final Consumer<Dialog> show;
     private final Function<String, String> label;
     private final DockFolderEditor folders;
-    private final boolean parallel;
+    private final boolean hasEdgeBar;
+    private final boolean translucentCapsule;
     private final View anchor;
     private final Runnable onBack;
     private final String backLabel;
@@ -29,34 +35,29 @@ final class DockPreferencesPanel {
     DockPreferencesPanel(Activity activity, Supplier<WorkspaceOptions> options,
                          Consumer<WorkspaceOptions> update, Consumer<Dialog> show,
                          Function<String, String> label, DockFolderEditor folders) {
-        this(activity, options, update, show, label, folders, false, null, null, null);
+        this(activity, options, update, show, label, folders, true, false, null, null, null);
     }
 
     DockPreferencesPanel(Activity activity, Supplier<WorkspaceOptions> options,
                          Consumer<WorkspaceOptions> update, Consumer<Dialog> show,
                          Function<String, String> label, DockFolderEditor folders,
-                         boolean parallel) {
-        this(activity, options, update, show, label, folders, parallel, null, null, null);
+                         boolean hasEdgeBar) {
+        this(activity, options, update, show, label, folders, hasEdgeBar, false, null, null, null);
     }
 
     DockPreferencesPanel(Activity activity, Supplier<WorkspaceOptions> options,
                          Consumer<WorkspaceOptions> update, Consumer<Dialog> show,
                          Function<String, String> label, DockFolderEditor folders,
-                         boolean parallel, View anchor, Runnable onBack) {
-        this(activity, options, update, show, label, folders, parallel, anchor, onBack, "全部设置");
-    }
-
-    DockPreferencesPanel(Activity activity, Supplier<WorkspaceOptions> options,
-                         Consumer<WorkspaceOptions> update, Consumer<Dialog> show,
-                         Function<String, String> label, DockFolderEditor folders,
-                         boolean parallel, View anchor, Runnable onBack, String backLabel) {
+                         boolean hasEdgeBar, boolean translucentCapsule,
+                         View anchor, Runnable onBack, String backLabel) {
         this.activity = activity;
         this.options = options;
         this.update = update;
         this.show = show;
         this.label = label;
         this.folders = folders;
-        this.parallel = parallel;
+        this.hasEdgeBar = hasEdgeBar;
+        this.translucentCapsule = translucentCapsule;
         this.anchor = anchor;
         this.onBack = onBack;
         this.backLabel = (backLabel == null || backLabel.isEmpty()) ? "全部设置" : backLabel;
@@ -64,50 +65,45 @@ final class DockPreferencesPanel {
 
     void display() {
         WorkspaceOptions current = options.get();
-        DockMenuPresentation presentation = new DockMenuPresentation(current, parallel);
+        DockDisplayMode activeMode = current.dockDisplayMode();
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "底部 Dock 栏",
-                parallel ? "长按图标管理，拖动可替换窗口" : "长按图标管理，向上拖入分屏", 440).panelSurface();
+                "常驻显示或随侧边胶囊同步悬浮唤出", 440).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onBack != null) dialog.backAction(backLabel, onBack);
 
-        LinearLayout displayGroup = dialog.settingsGroup("显示方式", "屏幕底部");
-        final LinearLayout autoHideContainer = WorkbenchUi.column(dialog.getContext());
-        dialog.switchRowLive(displayGroup, WorkbenchIcon.Kind.DOCK,
-                presentation.dockVisible.label,
-                parallel ? "由悬浮胶囊按需呼出" : "关闭后释放底部空间给主应用",
-                presentation.dockVisible.checked,
-                true,
-                false,
-                on -> on ? "已开启" : "已关闭",
-                on -> parallel ? "由悬浮胶囊按需呼出" : (on ? "底部常驻或自动隐藏显示" : "已关闭 · 释放底部空间"),
-                checked -> {
-                    WorkspaceOptions cur = options.get();
-                    if (cur.dockVisible != checked) {
-                        WorkspaceOptions next = new DockMenuPresentation(cur, parallel).toggleDockVisible();
-                        update.accept(next);
-                        boolean showAutoHide = new DockMenuPresentation(next, parallel).showsAutoHide;
-                        autoHideContainer.setVisibility(showAutoHide ? View.VISIBLE : View.GONE);
-                        dialog.fit();
-                    }
-                });
+        LinearLayout displayGroup = dialog.settingsGroup("显示方式", "5 模式通用");
+        Context c = dialog.getContext();
+        LinearLayout modeBox = WorkbenchUi.column(c);
+        int padH = WorkbenchUi.dp(c, 12);
+        int padV = WorkbenchUi.dp(c, 10);
+        modeBox.setPadding(padH, padV, padH, padV);
 
-        dialog.groupDivider(autoHideContainer);
-        dialog.switchRowLive(autoHideContainer, WorkbenchIcon.Kind.APPEARANCE,
-                presentation.dockAutoHide.label,
-                "2.5 秒无操作后收起，底部轻扫可唤回",
-                presentation.dockAutoHide.checked,
-                true,
-                false,
-                on -> on ? "2.5 秒" : "常驻",
-                on -> on ? "2.5 秒无操作后收起，底部轻扫唤回" : "始终显示在底部",
-                checked -> {
-                    WorkspaceOptions cur = options.get();
-                    if (cur.dockAutoHide != checked) {
-                        update.accept(new DockMenuPresentation(cur, parallel).toggleDockAutoHide());
-                    }
-                });
-        autoHideContainer.setVisibility(presentation.showsAutoHide ? View.VISIBLE : View.GONE);
-        displayGroup.addView(autoHideContainer, new LinearLayout.LayoutParams(-1, -2));
+        String[] labels = new String[MODES.length];
+        int selectedIndex = 0;
+        for (int i = 0; i < MODES.length; i++) {
+            labels[i] = MODES[i].label;
+            if (MODES[i] == activeMode) selectedIndex = i;
+        }
+        TextView hintView = WorkbenchUi.text(c,
+                DockMenuPresentation.detailFor(activeMode, hasEdgeBar, translucentCapsule),
+                12.5f, WorkbenchUi.MUTED_READABLE);
+        hintView.setLineSpacing(0f, 1.2f);
+
+        WorkbenchUi.Choices modeChoices = new WorkbenchUi.Choices(c, labels, selectedIndex, index -> {
+            if (index < 0 || index >= MODES.length) return;
+            DockDisplayMode nextMode = MODES[index];
+            hintView.setText(DockMenuPresentation.detailFor(nextMode, hasEdgeBar, translucentCapsule));
+            WorkspaceOptions cur = options.get();
+            if (cur.dockDisplayMode() != nextMode) {
+                update.accept(new DockMenuPresentation(cur).selectMode(nextMode));
+                dialog.fit();
+            }
+        });
+        modeBox.addView(modeChoices, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(-1, -2);
+        hintLp.topMargin = WorkbenchUi.dp(c, 10);
+        modeBox.addView(hintView, hintLp);
+        displayGroup.addView(modeBox, new LinearLayout.LayoutParams(-1, -2));
 
         int count = current.dockAppCount();
         LinearLayout pinGroup = dialog.settingsGroup("固定应用与文件夹",
@@ -188,7 +184,9 @@ final class DockPreferencesPanel {
         display();
     }
 
-    private void pick() {
+    private void pick() { pickPins(this::display); }
+
+    void pickPins(Runnable afterClose) {
         AppPanel panel = new AppPanel(activity, new AppPanel.Host() {
             @Override public List<AppPanel.Item> selected() {
                 List<String> pins = options.get().pinnedApps;
@@ -221,7 +219,7 @@ final class DockPreferencesPanel {
                 }
             }
             @Override public void select(int id) {}
-        }).forPins().onClose(this::display);
+        }).forPins().onClose(afterClose);
         show.accept(panel);
     }
 }

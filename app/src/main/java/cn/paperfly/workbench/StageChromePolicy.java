@@ -2,6 +2,7 @@ package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.model.FloatingHubConfig;
 import cn.paperfly.workbench.model.WorkspaceMode;
+import cn.paperfly.workbench.model.WorkspaceOptions;
 
 /**
  * Pure-Java single source of truth for exposed Stage chrome visibility, global anchor ownership,
@@ -11,7 +12,7 @@ final class StageChromePolicy {
     enum GlobalControl {
         /** Unified customizable capsule parked in the open space above the left/right Stage rail (normal & fullscreen). */
         STAGE_BAR,
-        /** Refined bare three-dot handle centered on the main app top edge when Stage uses a top or bottom rail. */
+        /** Main menu centered on the main app top edge when Stage uses a top or bottom rail. */
         TOP_HANDLE,
         /** Same customizable capsule collapsed to a slim edge bar when no rail space exists (hidden rail or tiled/spatial modes). */
         FLOATING_HUB,
@@ -225,17 +226,41 @@ final class StageChromePolicy {
 
     /**
      * Floating hub is shown whenever it owns global controls (or when Stage split is temporarily
-     * enlarged and needs the restore pill), unless suppressed by an active drag/picker or revealed floating Dock.
+     * enlarged and needs the restore pill), unless suppressed by an active drag/picker.
+     * It stays visible alongside a revealed floating Dock so the edge capsule and Dock can expand together.
      */
     static boolean showsFloatingHub(GlobalControl control, boolean floatingControlsMode,
                                     boolean floatingDockOpen, boolean interactionBusy,
                                     boolean restorePillActive) {
         if (control == GlobalControl.NONE || interactionBusy) return false;
         if (control == GlobalControl.FLOATING_HUB) {
-            return !floatingControlsMode || !floatingDockOpen;
+            return true;
         }
         // In Stage normal/top-handle mode with a temporarily enlarged split pane, show the restore pill only.
         return (control == GlobalControl.STAGE_BAR || control == GlobalControl.TOP_HANDLE) && restorePillActive;
+    }
+
+    /**
+     * True when expanding/collapsing the edge slim-bar capsule should automatically reveal/hide
+     * the floating Dock in sync:
+     * - Applies to all 5 unified-Dock modes (excluding OneStep and PC Desktop).
+     * - Requires the edge-bar floating hub (never permanently pins a floating Dock to a translucent capsule).
+     * - Active in FOLLOW_CAPSULE mode, and in ALWAYS mode while persistent Dock is temporarily suppressed
+     *   (e.g. workspace/immersive fullscreen or Stage temporary enlarge).
+     * - Never auto-pops Dock in OFF mode.
+     */
+    static boolean linksCapsuleToFloatingDock(WorkspaceMode mode,
+                                              GlobalControl control,
+                                              FloatingHubConfig config,
+                                              WorkspaceOptions.DockDisplayMode dockMode,
+                                              boolean persistentDockActive) {
+        WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
+        if (resolved == WorkspaceMode.ONE_STEP || resolved == WorkspaceMode.PC_DESKTOP) return false;
+        if (control != GlobalControl.FLOATING_HUB || config == null) return false;
+        if (config.idleStyle != FloatingHubConfig.IdleStyle.EDGE_BAR) return false;
+        if (persistentDockActive) return false;
+        return dockMode == WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE
+                || dockMode == WorkspaceOptions.DockDisplayMode.ALWAYS;
     }
 
     static boolean showsRestorePill(WorkspaceMode mode, boolean stageSplitEnlarged,
@@ -376,10 +401,11 @@ final class StageChromePolicy {
         return Math.max(margin + handleHeight * 0.5f, safeInset + menuHeight * 0.5f);
     }
 
-    /** Keep the expanded sidebar capsule open after mode switch or rail-active toggle for immediate feedback. */
+    /** Keep the expanded sidebar capsule open after mode switch, rail-active, or Dock toggle so StageActivity owns its transition. */
     static boolean shouldCollapseHubOnAction(FloatingHubConfig.Action action) {
         return action != FloatingHubConfig.Action.SWITCH_MODE
-                && action != FloatingHubConfig.Action.RAIL_ACTIVE;
+                && action != FloatingHubConfig.Action.RAIL_ACTIVE
+                && action != FloatingHubConfig.Action.DOCK;
     }
 
     /** Side-rail active shortcut is editable only in modes with a rail activity toggle on Android 11+. */
@@ -415,6 +441,23 @@ final class StageChromePolicy {
             return "侧栏活跃 · 当前模式常开";
         }
         return "侧栏活跃 · 当前模式不可切换";
+    }
+
+    static int hubActionSpan(int buttons, int buttonSize, int gap) {
+        return buttons * buttonSize + Math.max(0, buttons - 1) * gap;
+    }
+
+    // With an edge handle the pill and the expanded buttons alternate. The
+    // translucent capsule, on the other hand, shares the row with the pill.
+    static int hubRowWidth(int capsule, int handle, int pill) {
+        return handle > 0 ? handle + Math.max(capsule, pill) : capsule + pill;
+    }
+
+    /** Never shrink button hit areas. All widths include their horizontal margins. */
+    static boolean horizontalHubFits(boolean requested, int available, int buttons, int buttonSize,
+                                     int gap, int padding, int handle, int pill) {
+        return requested && buttons > 0
+                && available >= hubRowWidth(hubActionSpan(buttons, buttonSize, gap) + padding, handle, pill);
     }
 
     /** Clamp vertical exclusion band for the slim edge bar inside [0, sceneHeightPx]. */

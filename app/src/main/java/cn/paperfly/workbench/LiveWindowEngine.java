@@ -2204,6 +2204,15 @@ final class LiveWindowEngine {
             if (root == null || root.id != window.taskId || !Objects.equals(root.token, window.taskToken)) {
                 return false;
             }
+            if (LiveFocusPolicy.repairMissedFrameFocusability(Build.VERSION.SDK_INT,
+                    window.reusedTask, root.focused, root.token != null, root.topActivity != null)) {
+                try {
+                    recentTasks.restoreFocusability(root.token);
+                    Log.i("WorkbenchLive", "FRAME_RECOVERY_FOCUSABLE display=" + id);
+                } catch (Exception | LinkageError error) {
+                    Log.w("WorkbenchLive", "First frame focusability recovery failed", error);
+                }
+            }
             if (LiveCanvasPolicy.needsTaskRevealTransition(
                     Build.MANUFACTURER, Build.DEVICE, Build.VERSION.SDK_INT) && root.token != null) {
                 LiveTaskTransaction transactions = new LiveTaskTransaction();
@@ -3253,7 +3262,8 @@ final class LiveWindowEngine {
             if(!resized.success)result.putString("detail",resized.detail);
         }catch(Exception e){result.putString("detail",e.toString());}return result;
     }
-    Bundle reconfigureOne(int id,int width,int height,int density,boolean fullscreen,boolean ignoreSizeRestrictions){
+    Bundle reconfigureOne(int id,int width,int height,int density,boolean fullscreen,boolean ignoreSizeRestrictions,
+                          SurfaceHandoff handoff){
         Window w=windows.get(id);
         if(w==null||!CanvasSize.validLiveBounds(width,height)||density<100||density>640){
             Bundle invalid=new Bundle();invalid.putString("detail","窗口参数无效");return invalid;
@@ -3295,13 +3305,15 @@ final class LiveWindowEngine {
                                 w.surfaceAttached=false;
                             }
                         }
+                        long detachedAt=android.os.SystemClock.uptimeMillis();
                         VirtualDisplay newDisplay=null;
+                        boolean attaching=false;
                         boolean committed=false;
                         try{
                             DisplayManager dm=context.getSystemService(DisplayManager.class);
                             LiveDisplay.Created createdDisplay=LiveDisplay.createResult(
                                     dm,component.getPackageName(),width,height,density,
-                                    wasAttached?w.surface:null,virtualDisplayFlagsForDevice(),targetIgnore,playerSession,
+                                    null,virtualDisplayFlagsForDevice(),targetIgnore,playerSession,
                                     oldDisplay.getDisplay().getRefreshRate());
                             newDisplay=createdDisplay==null?null:createdDisplay.display;
                             boolean ignoreSizeApplied=createdDisplay!=null&&createdDisplay.ignoreSizeRestrictionsApplied;
@@ -3311,39 +3323,39 @@ final class LiveWindowEngine {
                             boolean newTrusted=LiveDisplay.isTrusted(newDisplay);
                             LiveImePolicy newIme = LiveImePolicy.configure(newTrusted, imeOnPhone,
                                     policy -> setDisplayImePolicy(wm, newId, policy.value));
+                            // Only a display replacement reuses the queue across two producers.
+                            // Attach before moving the task so a rejected surface can roll back.
+                            if(wasAttached){
+                                handoff.pause(id,SystemClock.uptimeMillis()-detachedAt);
+                                if(windows.get(id)!=w||w.display!=oldDisplay||!stagePresented||!w.active
+                                        ||w.surface==null||!w.surface.isValid())
+                                    throw new IllegalStateException("显示器切换时画面已失效");
+                                attaching=true;
+                                newDisplay.setSurface(w.surface);
+                            }
                             LiveTaskTransaction transactions=new LiveTaskTransaction();
                             boolean transitionReveal=LiveCanvasPolicy.needsTaskRevealTransition(
                                     Build.MANUFACTURER,Build.DEVICE,Build.VERSION.SDK_INT);
-                            LiveTaskCompat.Root[] migratedRoot={null};
-                            TaskRestore.run(new TaskRestore.Backend(){
+                            boolean newSecure=LiveDisplay.isSecure(newDisplay);
+                            LiveTaskCompat.Root migratedRoot=new LiveDisplayTransfer(tasks,root,newId,new LiveDisplayTransfer.Visibility(){
                                 @Override public void hide()throws Exception{
                                     Object tx=transactions.create();
                                     transactions.setHidden(tx,root.token,true);
                                     transactions.apply(tx);
                                 }
-                                @Override public void move()throws Exception{
-                                    tasks.moveRootToDisplay(root,newId);
-                                    for(LiveTaskCompat.Root candidate:tasks.rootsOnDisplay(newId)){
-                                        if(candidate.id==root.id&&candidate.userId==w.user&&root.token.equals(candidate.token)){
-                                            migratedRoot[0]=candidate;
-                                            break;
-                                        }
-                                    }
-                                    if(migratedRoot[0]==null)throw new IllegalStateException("显示器迁移后未找到目标任务");
-                                }
                                 @Override public void show()throws Exception{
                                     transactions.show(root.token,transitionReveal);
                                 }
-                            });
+                            }).run(LiveTaskTransaction.ANDROID_LOGGER);
                             synchronized(LiveWindowEngine.this){
                                 windows.remove(id);
                                 w.display=newDisplay;
-                                w.displaySecure=LiveDisplay.isSecure(newDisplay);
+                                w.displaySecure=newSecure;
                                 w.surfaceAttached=wasAttached;
                                 w.width=width;w.height=height;w.density=density;
                                 w.ignoreSizeRestrictions=ignoreSizeApplied&&newTrusted;
                                 w.imePolicy=newIme;
-                                rememberTask(w,migratedRoot[0]);
+                                rememberTask(w,migratedRoot);
                                 windows.put(newId,w);
                                 secureWindowWatcher.untrackDisplay(id);
                                 focusedDisplay=-1;
@@ -3352,18 +3364,21 @@ final class LiveWindowEngine {
                             committed=true;
                             resultingDisplay[0]=newId;
                             frameAfter[0]=System.nanoTime();
-                            oldDisplay.release();
-                            syncWindowStatusBarInset(w,migratedRoot[0]);
+                            // Once published, a cleanup failure must not send the host back to the old ID.
+                            try{oldDisplay.release();}
+                            catch(RuntimeException | LinkageError error){Log.w("WorkbenchLive","Old display release failed",error);}
+                            syncWindowStatusBarInset(w,migratedRoot);
                             Log.i("WorkbenchLive","RECONFIGURE_DISPLAY old="+id+" new="+newId+" ignoreRestrictions="+w.ignoreSizeRestrictions);
                         }finally{
                             if(!committed){
                                 if(newDisplay!=null){
                                     secureWindowWatcher.untrackDisplay(newDisplay.getDisplay().getDisplayId());
-                                    try{newDisplay.setSurface(null);}catch(Exception ignored){}
+                                    if(attaching)try{newDisplay.setSurface(null);}catch(Exception ignored){}
                                     try{newDisplay.release();}catch(Exception ignored){}
+                                    if(attaching)handoff.pause(id,0);
                                 }
                                 synchronized(LiveWindowEngine.this){
-                                    if(wasAttached&&!w.surfaceAttached&&w.surface.isValid()){
+                                    if(wasAttached&&!w.surfaceAttached&&w.surface!=null&&w.surface.isValid()){
                                         oldDisplay.setSurface(w.surface);
                                         w.surfaceAttached=true;
                                     }

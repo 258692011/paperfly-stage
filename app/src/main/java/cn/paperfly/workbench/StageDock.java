@@ -117,16 +117,6 @@ final class StageDock extends LinearLayout {
         showParallelActions(false,false,false);
     }
     int heightPx(){return getPaddingTop()+dp(ITEM_SIZE_DP)+getPaddingBottom();}
-    // The normal stage also controls visibility directly during fullscreen motion.
-    // Discard a stale floating-mode target before the next mode takes ownership.
-    void syncRevealOnModeChange(){
-        animate().cancel();
-        revealed=getVisibility()==VISIBLE;
-        setTranslationX(0f);
-        setRevealDirection(false,false,false);
-        setAlpha(1f);
-        setTranslationY(0f);
-    }
     private int revealOffsetX, revealOffsetY;
     void setRevealDirection(boolean adjacent,boolean right,boolean above){
         revealOffsetX=adjacent?dp(right?14:-14):0;
@@ -140,8 +130,15 @@ final class StageDock extends LinearLayout {
         setTranslationX(0f);
         setTranslationY(0f);
     }
+    void applyTransition(boolean visible,float alpha,float translationY){
+        animate().cancel();
+        revealed=visible;
+        setAlpha(alpha);
+        setTranslationY(translationY);
+        setVisibility(visible?VISIBLE:GONE);
+    }
     void setRevealed(boolean visible){
-        if(revealed==visible&&(!visible||getVisibility()==VISIBLE))return;
+        if(revealed==visible&&(visible?getVisibility()==VISIBLE&&getAlpha()>=0.999f&&Math.abs(getTranslationY())<0.5f:getVisibility()==GONE))return;
         animate().cancel();
         revealed=visible;
         if(visible){

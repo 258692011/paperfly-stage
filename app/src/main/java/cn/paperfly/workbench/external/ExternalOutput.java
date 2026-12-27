@@ -57,6 +57,51 @@ public final class ExternalOutput {
         return matches(info, target);
     }
 
+    /**
+     * The fastest timing at exactly the current signal size, or null. It never changes the
+     * desktop geometry, so it is the only change worth trying before the user has chosen.
+     * Only multiples of 60 Hz qualify: 24/30/60 fps content and a 60 Hz phone panel stay
+     * evenly paced there, while e.g. 144 Hz would judder them and remains a manual choice.
+     */
+    public ExternalDisplayPolicy.DisplayModeInfo refreshUpgrade(ExternalDisplayPolicy.DisplayInfo info) {
+        if (info == null || info.activeModeId <= 0 || !(info.refreshRate > 0f)) return null;
+        ExternalDisplayPolicy.DisplayModeInfo best = null;
+        for (ExternalDisplayPolicy.DisplayModeInfo mode : modes) {
+            if (mode.width != info.signalWidth || mode.height != info.signalHeight) continue;
+            if (mode.refreshRate < info.refreshRate + 1f || !evenCadence(mode.refreshRate)) continue;
+            if (best == null || mode.refreshRate > best.refreshRate) best = mode;
+        }
+        return best;
+    }
+
+    static boolean evenCadence(float hz) {
+        float ratio = hz / 60f;
+        long multiple = Math.round(ratio);
+        return multiple >= 2 && Math.abs(ratio - multiple) <= 0.01f;
+    }
+
+    /**
+     * When the panel's own resolution tops out at 60 Hz, the largest timing that still runs
+     * faster; null when the native size already offers high refresh or nothing does. The table
+     * reflects the monitor, phone port and cable together, so this explains, never promises.
+     */
+    public ExternalDisplayPolicy.DisplayModeInfo highRefreshBelowNative() {
+        ExternalDisplayPolicy.DisplayModeInfo largest = null;
+        for (ExternalDisplayPolicy.DisplayModeInfo mode : modes) {
+            if (fitsPanel(mode) && (largest == null || BY_SIZE.compare(mode, largest) > 0)) largest = mode;
+        }
+        if (largest == null) return null;
+        long nativePixels = (long) largest.width * largest.height;
+        ExternalDisplayPolicy.DisplayModeInfo fast = null;
+        for (ExternalDisplayPolicy.DisplayModeInfo mode : modes) {
+            if (mode.width == largest.width && mode.height == largest.height && mode.refreshRate > 60.1f) return null;
+            // Only a smaller desktop is a trade-off. A larger other-aspect timing is not.
+            if (mode.refreshRate > 60.1f && (long) mode.width * mode.height < nativePixels
+                    && (fast == null || BY_QUALITY.compare(mode, fast) > 0)) fast = mode;
+        }
+        return fast;
+    }
+
     public static boolean matches(ExternalDisplayPolicy.DisplayInfo info, ExternalDisplayPolicy.DisplayModeInfo mode) {
         return info != null && info.activeModeId > 0 && mode != null
                 && mode.width == info.signalWidth && mode.height == info.signalHeight

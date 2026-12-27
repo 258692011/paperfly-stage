@@ -24,6 +24,22 @@ final class SplitEmphasis {
         enlarged = card.withSplit(weights, card.axis);
     }
 
+    // Only one pane changed occupants. Keep both the displayed proportions
+    // and the pane that will regain focus when the user restores the layout.
+    SplitEmphasis afterExchange(WorkspaceCard card) {
+        String focus = returnFocus;
+        for (int i = 0; i < original.apps.size(); i++) {
+            if (original.apps.get(i).id.equals(returnFocus)) focus = card.apps.get(i).id;
+        }
+        return new SplitEmphasis(card, enlarged.weights, focus);
+    }
+
+    private SplitEmphasis(WorkspaceCard card, List<Float> weights, String focus) {
+        original = card;
+        enlarged = card.withSplit(weights, card.axis);
+        returnFocus = focus;
+    }
+
     boolean applies(WorkspaceCard card) {
         return card != null && !card.effectiveFreeform() && card.id.equals(original.id)
                 && card.axis == original.axis && card.apps.equals(original.apps)

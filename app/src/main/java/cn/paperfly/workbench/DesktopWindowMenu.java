@@ -37,7 +37,8 @@ final class DesktopWindowMenu {
     private DesktopWindowMenu() {}
 
     static WorkbenchDialog create(Activity activity, View anchor, String name, DesktopSession session,
-                                  Window window, BooleanSupplier valid, Consumer<Boolean> changed) {
+                                  Window window, BooleanSupplier valid, boolean hasSavedRatio, Runnable rememberRatio,
+                                  Consumer<Boolean> changed) {
         WorkbenchDialog menu = new WorkbenchDialog(activity, name + " 窗口菜单", null, 306)
                 .menuSurface().anchoredBelowCentered(anchor);
         Context c = menu.getContext();
@@ -46,10 +47,14 @@ final class DesktopWindowMenu {
         strip.setBaselineAligned(false);
         int pad = dp(c, 4);
         strip.setPadding(pad, pad, pad, pad);
+        Consumer<Boolean> resized = sizeChanged -> {
+            rememberRatio.run();
+            changed.accept(sizeChanged);
+        };
         for (Preset preset : Preset.values()) {
             View cell = ratioCell(c, preset, preset.matches(window));
             cell.setOnClickListener(v -> apply(menu, valid, window,
-                    () -> session.setAspect(window, preset.ratio), changed));
+                    () -> session.setAspect(window, preset.ratio), resized));
             strip.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
         }
         menu.body.addView(strip, new LinearLayout.LayoutParams(-1, -2));
@@ -66,6 +71,7 @@ final class DesktopWindowMenu {
                 return;
             }
             session.toggleLock(window);
+            rememberRatio.run();
             bindLock(lock, window.locked());
         });
         actions.addView(lock, new LinearLayout.LayoutParams(0, -2, 1));
@@ -82,10 +88,17 @@ final class DesktopWindowMenu {
         actions.addView(pin, new LinearLayout.LayoutParams(0, -2, 1));
         if (window.canRestoreSize()) {
             View undo = WorkbenchUi.iconButton(c, WorkbenchIcon.Kind.RESET, "还原上次尺寸");
-            undo.setOnClickListener(v -> apply(menu, valid, window, () -> session.restoreSize(window), changed));
+            undo.setOnClickListener(v -> apply(menu, valid, window, () -> session.restoreSize(window), resized));
             actions.addView(undo, new LinearLayout.LayoutParams(dp(c, 44), dp(c, 44)));
         }
         menu.body.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+        if (window.hasPreference() || hasSavedRatio) {
+            menu.row(WorkbenchIcon.Kind.RESET, "恢复默认比例和形态", "清除此应用记住的比例、大小和形态", false, false, () -> {
+                if (!valid.getAsBoolean()) return;
+                session.resetRatio(window);
+                resized.accept(true);
+            });
+        }
         return menu;
     }
 

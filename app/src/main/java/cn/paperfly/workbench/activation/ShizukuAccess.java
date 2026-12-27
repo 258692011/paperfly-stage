@@ -10,10 +10,10 @@ final class ShizukuAccess {
     private ShizukuAccess() {}
 
     /**
-     * The Shizuku entry is shown for a known manager package, or for any manager that has already
+     * Detect a known manager package, or any compatible manager that has already
      * delivered a live Shizuku binder, so compatible managers with unknown package names still work.
      */
-    static boolean visible(boolean knownManagerInstalled, boolean binderAlive) {
+    static boolean detected(boolean knownManagerInstalled, boolean binderAlive) {
         return knownManagerInstalled || binderAlive;
     }
 

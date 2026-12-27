@@ -131,9 +131,9 @@ final class StageSettingsSpec {
                                 row.command,
                                 "底部 Dock 栏",
                                 "屏幕底部",
-                                "显隐、自动隐藏与固定应用",
+                                "常驻、跟随胶囊与固定应用",
                                 dockSummary(s.options, s.floatingControlsMode),
-                                s.floatingControlsMode || s.options.dockVisible, false, false, true);
+                                s.options.dockDisplayMode() != WorkspaceOptions.DockDisplayMode.OFF, false, false, true);
                         break;
                     case PIN_PARALLEL_MENUS:
                         exposed.add(new Item(
@@ -286,12 +286,12 @@ final class StageSettingsSpec {
 
     static String dockSummary(WorkspaceOptions options, boolean floatingControlsMode) {
         WorkspaceOptions o = options == null ? WorkspaceOptions.DEFAULT : options;
-        if (floatingControlsMode) {
-            int pinned = o.dockAppCount();
-            return pinned > 0 ? "浮钮呼出 · " + pinned + " 固定" : "浮钮呼出";
+        switch (o.dockDisplayMode()) {
+            case ALWAYS: return "常驻显示";
+            case FOLLOW_CAPSULE: return "跟随胶囊";
+            case OFF:
+            default: return "已关闭";
         }
-        if (!o.dockVisible) return "已关闭";
-        return o.dockAutoHide ? "自动隐藏" : "常驻显示";
     }
 
     static String gesturesSummary(boolean enabled) {

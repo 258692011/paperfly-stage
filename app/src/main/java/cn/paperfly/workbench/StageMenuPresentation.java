@@ -342,6 +342,18 @@ final class StageMenuPresentation {
                           boolean showPairAxis, ScreenOnMode screenOnMode, boolean powerOverlay,
                           boolean parallelMenusPinned, WorkspaceStyle style, boolean supportsTopRail,
                           MenuSlots slots, boolean dockVisible, boolean stageEnlarged, LayoutInfo layout) {
+        this(hasApp, multiMember, fullscreen, railActive, sdkInt, cardCommands, mode,
+                showPairAxis, screenOnMode, powerOverlay, parallelMenusPinned, style, supportsTopRail,
+                slots, dockVisible, stageEnlarged, layout,
+                mode == WorkspaceMode.STAGE && dockVisible && !fullscreen && !stageEnlarged);
+    }
+
+    StageMenuPresentation(boolean hasApp, boolean multiMember, boolean fullscreen, boolean railActive,
+                          int sdkInt, boolean cardCommands, WorkspaceMode mode,
+                          boolean showPairAxis, ScreenOnMode screenOnMode, boolean powerOverlay,
+                          boolean parallelMenusPinned, WorkspaceStyle style, boolean supportsTopRail,
+                          MenuSlots slots, boolean dockVisible, boolean stageEnlarged, LayoutInfo layout,
+                          boolean persistentDockActive) {
         boolean canReturnToPhysical = PlatformCapabilities.supportsWindowTransactions(sdkInt);
         this.mode = mode == null ? WorkspaceMode.DEFAULT : mode;
         this.hasApp = hasApp;
@@ -354,6 +366,9 @@ final class StageMenuPresentation {
         boolean nonStage = this.mode != WorkspaceMode.STAGE;
         boolean parallel = this.mode == WorkspaceMode.PARALLEL;
         boolean customHeroMode = this.mode == WorkspaceMode.STAGE || parallel;
+        // The taskbar menu grows upward. Reserve the controls while its front window
+        // loads, so 'Switch mode' never moves into the location of a physical return.
+        boolean pendingDesktop = this.mode == WorkspaceMode.PC_DESKTOP && !hasApp && layout.count() > 0;
         this.customHeroEditable = customHeroMode;
 
         this.railPosition = RailPosition.resolve(resolvedStyle, supportsTopRail);
@@ -372,16 +387,17 @@ final class StageMenuPresentation {
                 MenuSlotAction action = parallel ? resolvedSlots.parallelHero(i) : resolvedSlots.stageHero(i);
                 if (!StageMenuCustomization.isSupportedOnSdk(action, sdkInt)) continue;
                 Row hero = buildHeroRow(action, i, hasApp, multiMember, fullscreen, railActive, sdkInt,
-                        cardCommands, parallel, screenOnMode, powerOverlay, parallelMenusPinned, dockVisible, this.stageEnlarged);
+                        cardCommands, parallel, screenOnMode, powerOverlay, parallelMenusPinned, dockVisible,
+                        this.stageEnlarged, persistentDockActive);
                 if (hero != null) {
                     heroes.add(hero);
                     heroActions.add(action);
                 }
             }
         } else if (this.mode == WorkspaceMode.PC_DESKTOP) {
-            if (hasApp) {
-                heroes.add(new Row(Command.DESKTOP_SETTINGS, "排列窗口", null, "平铺、层叠或重载画面",
-                        false, false, true, false));
+            if (hasApp || pendingDesktop) {
+                heroes.add(new Row(Command.DESKTOP_SETTINGS, "排列窗口", null,
+                        hasApp ? "平铺、层叠或重载画面" : "当前窗口尚未就绪", false, false, hasApp, false));
             }
         } else {
             heroes.add(fullscreenRow(fullscreen, hasApp, true, spec.fullscreenLabel));
@@ -418,19 +434,21 @@ final class StageMenuPresentation {
         if (hasApp && this.mode == WorkspaceMode.SPATIAL_CANVAS) {
             windowActions.add(new Row(Command.SLICE_WINDOW, "自由拼装", null, "框选局部画面", false, false, true, false));
         }
-        if (spec.usesFloatingControls && this.mode != WorkspaceMode.PC_DESKTOP
-                && !heroActions.contains(MenuSlotAction.DOCK_VISIBLE)) {
+        boolean unifiedDock = this.mode != WorkspaceMode.ONE_STEP && this.mode != WorkspaceMode.PC_DESKTOP;
+        boolean showFloatingDockAction = unifiedDock && !heroActions.contains(MenuSlotAction.DOCK_VISIBLE)
+                && (spec.usesFloatingControls ? !persistentDockActive : !persistentDockActive);
+        if (showFloatingDockAction) {
             windowActions.add(floatingDockRow(dockVisible, -1));
         }
-        if (hasApp) {
+        if (hasApp || pendingDesktop) {
             if (spec.usesFloatingControls && this.mode != WorkspaceMode.WORKBENCH_WINDOWS) {
-                windowActions.add(new Row(Command.FOCUS_WORKBENCH, "切回台前", null, "聚焦此应用", false, false, true, false));
+                windowActions.add(new Row(Command.FOCUS_WORKBENCH, "切回台前", null, "聚焦此应用", false, false, hasApp, false));
             }
             if (this.mode == WorkspaceMode.STAGE) {
                 windowActions.add(stageEnlargeRow(resolvedStyle, fullscreen, this.stageEnlarged));
             }
             if (!heroActions.contains(MenuSlotAction.OPEN_ON_PHYSICAL) && canReturnToPhysical) {
-                windowActions.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "移回物理主屏", false, false, true, false));
+                windowActions.add(new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null, "移回物理主屏", false, false, hasApp, false));
             } else if (!multiMember && cardCommands && spec.supportsCardCommands) {
                 windowActions.add(new Row(Command.NEW_WINDOW, "多开窗口", null, "新建同应用窗", false, false, true, false));
             }
@@ -488,7 +506,7 @@ final class StageMenuPresentation {
                 more.add(new Row(Command.NEW_WINDOW, "多开同应用窗口", null, "独立新建一个同应用窗口", false, false, true, false));
             }
             more.add(externalDisplayRow());
-            more.add(new Row(Command.DOCK_SETTINGS, "底部 Dock 栏", null, "显示、自动隐藏与固定应用", false, false, true, false));
+            more.add(new Row(Command.DOCK_SETTINGS, "底部 Dock 栏", null, "常驻、跟随胶囊与固定应用", false, false, true, false));
             more.add(floatingHubRow());
             more.add(new Row(Command.KEEP_SCREEN_ON, "息屏策略", null, screenOnLabel(screenOnMode, sdkInt), false, false, true, false));
             more.add(new Row(Command.POWER_OVERLAY, "功耗悬浮胶囊", null, "在角落悬浮显示实时功耗与温度", true, powerOverlay, true, false));
@@ -527,7 +545,8 @@ final class StageMenuPresentation {
     private static Row buildHeroRow(MenuSlotAction action, int slotIndex, boolean hasApp, boolean multiMember,
                                     boolean fullscreen, boolean railActive, int sdkInt, boolean cardCommands,
                                     boolean parallelMode, ScreenOnMode screenOnMode, boolean powerOverlay,
-                                    boolean parallelMenusPinned, boolean dockVisible, boolean stageEnlarged) {
+                                    boolean parallelMenusPinned, boolean dockVisible, boolean stageEnlarged,
+                                    boolean persistentDockActive) {
         switch (action) {
             case OPEN_ON_PHYSICAL:
                 return new Row(Command.OPEN_ON_PHYSICAL, "切回原屏", null,
@@ -540,8 +559,9 @@ final class StageMenuPresentation {
             case PIN_PARALLEL_MENUS:
                 return parallelMenusRow(parallelMenusPinned).withSlotIndex(slotIndex);
             case DOCK_VISIBLE:
-                return parallelMode ? floatingDockRow(dockVisible, slotIndex)
-                        : dockVisibleRow(dockVisible, fullscreen, stageEnlarged).withSlotIndex(slotIndex);
+                return persistentDockActive
+                        ? persistentDockHeroRow().withSlotIndex(slotIndex)
+                        : floatingDockRow(dockVisible, slotIndex);
             case POWER_OVERLAY:
                 return powerOverlayRow(powerOverlay).withSlotIndex(slotIndex);
             case KEEP_SCREEN_ON:
@@ -568,7 +588,7 @@ final class StageMenuPresentation {
             case APPEARANCE:
                 return appearanceRow().withSlotIndex(slotIndex);
             case DOCK_SETTINGS:
-                return new Row(Command.DOCK_SETTINGS, "Dock 设置", null, "显示、自动隐藏与固定",
+                return new Row(Command.DOCK_SETTINGS, "Dock 设置", null, "常驻、跟随胶囊与固定",
                         false, false, true, false, slotIndex);
             case SHORTCUTS:
                 return new Row(Command.SHORTCUTS, "手势与快捷键", null, "多指手势与键盘操作",
@@ -616,7 +636,7 @@ final class StageMenuPresentation {
             case APPEARANCE:
                 return appearanceRow();
             case DOCK_SETTINGS:
-                return new Row(Command.DOCK_SETTINGS, "底部 Dock 栏", null, "显示、自动隐藏与固定应用",
+                return new Row(Command.DOCK_SETTINGS, "底部 Dock 栏", null, "常驻、跟随胶囊与固定应用",
                         false, false, true, false);
             case KEEP_SCREEN_ON:
                 return new Row(Command.KEEP_SCREEN_ON, "息屏策略", null, screenOnLabel(screenOnMode, sdkInt),
@@ -717,11 +737,16 @@ final class StageMenuPresentation {
                 true, fullscreen, hasApp || fullscreen, false);
     }
 
+    static Row persistentDockHeroRow() {
+        return new Row(Command.DOCK_VISIBLE, "Dock 显示", "常驻",
+                "已常驻显示 · 点此改为跟随胶囊", true, true, true, false);
+    }
+
     static Row floatingDockRow(boolean visible, int slotIndex) {
         Command command = visible ? Command.HIDE_DOCK : Command.REVEAL_DOCK;
         if (slotIndex < 0) return new Row(command, visible ? "收起 Dock" : "展开 Dock", false, false);
         return new Row(command, "Dock 显示", visible ? "展开" : "收起",
-                visible ? "平铺 Dock 已展开" : "平铺 Dock 已收起", true, visible, true, false, slotIndex);
+                visible ? "悬浮 Dock 已展开" : "悬浮 Dock 已收起", true, visible, true, false, slotIndex);
     }
 
     static Row dockVisibleRow(boolean dockVisible, boolean fullscreen, boolean stageEnlarged) {

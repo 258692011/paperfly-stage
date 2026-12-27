@@ -640,4 +640,35 @@ public final class OpenCanvasLayoutTest {
         assertEquals(one.canvasPane(0).width(), three.canvasPane(0).width(), 0.01f);
         assertEquals(one.canvasPane(0).height(), three.canvasPane(0).height(), 0.01f);
     }
+
+    @Test public void effectiveViewportWithDockInsetKeepsCompactAndAxisDecisionsConsistent() {
+        float density = 2f;
+        int dockInsetPx = Math.round(StageLayout.DOCK_INSET_DP * density); // 62dp = 124px
+
+        // 1. Crossing 500dp threshold: 960dp x 540dp is tablet without Dock, but 960dp x 478dp with persistent Dock is compact.
+        int w1 = Math.round(960 * density);
+        int h1Raw = Math.round(540 * density);
+        int h1Effective = h1Raw - dockInsetPx;
+        assertFalse(OpenCanvasLayout.isCompactPhone(w1, h1Raw, density));
+        assertTrue(OpenCanvasLayout.isCompactPhone(w1, h1Effective, density));
+        OpenCanvasSession trio = new OpenCanvasSession();
+        trio.sync(java.util.Arrays.asList("a", "b", "c"));
+        OpenCanvasLayout layout1 = trio.layout(w1, h1Effective, density);
+        assertEquals(OpenCanvasLayout.isCompactPhone(w1, h1Effective, density), layout1.isCompactPhone());
+        assertTrue(layout1.screenBounds(0).bottom <= h1Effective + 0.01f);
+
+        // 2. Near-square viewport: 540dp x 560dp (portrait raw) -> 540dp x 498dp (landscape + compact effective).
+        int w2 = Math.round(540 * density);
+        int h2Raw = Math.round(560 * density);
+        int h2Effective = h2Raw - dockInsetPx;
+        OpenCanvasSession pair = new OpenCanvasSession();
+        pair.sync(java.util.Arrays.asList("a", "b"));
+        OpenCanvasLayout layout2 = pair.layout(w2, h2Effective, density);
+        boolean compact = OpenCanvasLayout.isCompactPhone(w2, h2Effective, density);
+        boolean stacked = compact ? h2Effective > w2 : pair.pair().stacked(w2, h2Effective);
+        assertTrue(compact);
+        assertFalse(stacked);
+        // Side-by-side split uses a vertical divider bar when effective viewport is landscape.
+        assertTrue(layout2.divider(0).verticalBar);
+    }
 }

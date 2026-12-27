@@ -5,6 +5,130 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CardSessionTest {
+    @Test public void directedSwitchExchangesOnlyOnePaneAndKeepsBothLayoutsAndSavedRecipe(){
+        AppTarget a=new AppTarget("a/.Main"),b=new AppTarget("b/.Main"),c=new AppTarget("c/.Main");
+        AppTarget clone=new AppTarget("a/.Main",999),extra=new AppTarget("00000000-0000-0000-0000-000000000001","a/.Main");
+        WorkspaceCard group=new WorkspaceCard("group",Arrays.asList(a,b,c),a.id)
+                .withSplit(Arrays.asList(.2f,.5f,.3f),2)
+                .withPlacement(b.id,new WindowPlacement(.1f,.3f,.45f,.6f));
+        WorkspaceCard side=WorkspaceCard.single("side",clone).withFreeform(true);
+        WorkspaceCard missing=WorkspaceCard.single("offline",new AppTarget("offline/.Main"));
+        WorkspaceDefinition saved=new WorkspaceDefinition("saved","test",Arrays.asList(missing,group,
+                WorkspaceCard.single("extra",extra),side),WorkspaceStyle.DEFAULT);
+        WorkspaceDraft d=new WorkspaceDraft(saved);
+        CardSession s=new CardSession();s.bind(d);
+        s.add(1,a);s.add(2,b);s.add(3,c);s.add(4,clone);s.add(5,extra);
+        assertTrue(s.toggleDirectedSwitch(2));
+        assertSame(saved,d.snapshot());assertEquals(1,s.primary());
+        assertTrue(s.exchangeDirected(4,2));
+        WorkspaceCard updated=s.card(1);
+        assertEquals(4,s.primary());assertEquals(4,s.directedTarget(3));
+        assertEquals(Arrays.asList(a,clone,c),updated.apps);
+        assertEquals(group.id,updated.id);assertEquals(group.axis,updated.axis);
+        assertEquals(group.weights,updated.weights);
+        assertSame(group.placements.get(b.id),updated.placements.get(clone.id));
+        assertSame(group.placements.get(a.id),updated.placements.get(a.id));
+        assertSame(side.placements.get(clone.id),s.card(2).placements.get(b.id));
+        assertEquals(side.id,s.card(2).id);assertTrue(s.card(2).freeform);
+        assertEquals(b.id,s.card(2).focusedWindowId);assertEquals(2,s.slotOf(2));
+        assertSame(missing,d.snapshot().cards.get(0));
+        assertTrue(s.exchangeDirected(5,4));
+        assertEquals(Arrays.asList(a,extra,c),s.card(1).apps);assertEquals(5,s.directedTarget(1));
+        assertEquals(1,s.slotOf(4));assertEquals(2,s.slotOf(2));
+        assertTrue(s.exchangeDirected(2,5));
+        assertEquals(group.apps,s.card(2).apps);assertEquals(group.weights,s.card(2).weights);
+        assertEquals(Arrays.asList(1,2,3,4,5),s.ids());
+        assertSame(group,saved.cards.get(1));assertEquals(a.id,group.focusedWindowId);
+        assertSame(side,saved.cards.get(3));assertSame(clone,side.apps.get(0));
+    }
+
+    @Test public void repeatedDirectedTapWaitsForFirstFrameWithoutChangingTheSplit(){
+        checkDirectedFirstFrame(false,StageSelection.FirstFrame.WAIT);
+    }
+
+    @Test public void directedTapAfterTimeoutRetriesBeforeChangingTheSplit(){
+        checkDirectedFirstFrame(true,StageSelection.FirstFrame.RETRY);
+    }
+
+    private void checkDirectedFirstFrame(boolean timedOut,StageSelection.FirstFrame expected){
+        WorkspaceDraft d=draft();CardSession s=new CardSession();s.bind(d);
+        s.add(1,"a/.Main");s.add(2,"b/.Main");s.add(3,"c/.Main");
+        s.mergeIntoPrimary(2);s.splitOptions(.65f,1);
+        assertTrue(s.toggleDirectedSwitch(2));
+        WorkspaceDefinition before=d.snapshot();
+        WorkspaceCard group=s.card(1);
+        StageSelection selection=new StageSelection();
+        selection.awaitOpen(3,null,2);
+        if(timedOut)selection.cancel(3);
+        StageSelection.Request tap=selection.beginResume(3,null,s.directedTarget(1));
+        assertTrue(selection.finishResume(tap));
+        assertEquals(expected,selection.checkFirstFrame(3,null,tap.directedTarget,0,timedOut));
+        assertEquals(2,selection.openingDirectedTarget(3));
+        assertSame(before,d.snapshot());assertSame(group,s.card(2));assertEquals(1,s.slotOf(3));
+        StageSelection.Request opened=selection.takeOpened(3);
+        assertEquals(StageSelection.FirstFrame.PROCEED,selection.checkFirstFrame(3,null,opened.directedTarget,1,false));
+        assertTrue(s.exchangeDirected(3,opened.directedTarget));
+        assertEquals(group.weights,s.card(1).weights);assertEquals(1,s.slotOf(2));assertEquals(3,s.directedTarget(1));
+    }
+
+    @Test public void directedSwitchStaysWithPositionAcrossFocusRatioSwapAndWholeGroupSelection(){
+        WorkspaceDraft d=draft();CardSession s=new CardSession();s.bind(d);
+        s.add(1,"a/.Main");s.add(2,"b/.Main");s.add(3,"c/.Main");s.add(4,"missing/.Main");
+        s.mergeIntoPrimary(2);s.moveMember(4,3);
+        assertTrue(s.toggleDirectedSwitch(2));
+        assertTrue(s.select(2));assertTrue(s.select(1));
+        s.splitOptions(.6f,1);
+        assertEquals(2,s.directedTarget(1));
+        assertTrue(s.swapPrimarySplitMembers(0,1));assertEquals(1,s.directedTarget(2));
+        WorkspaceDefinition before=d.snapshot();
+        assertFalse(s.exchangeDirected(3,1));assertFalse(s.toggleDirectedSwitch(3));
+        assertSame(before,d.snapshot());
+        assertTrue(s.select(3));assertEquals(1,s.directedTarget(2));
+        assertTrue(s.toggleDirectedSwitch(4));assertEquals(4,s.directedTarget(3));
+        assertTrue(s.select(2));assertEquals(1,s.directedTarget(2));assertEquals(4,s.directedTarget(3));
+        assertTrue(s.toggleDirectedSwitch(1));assertEquals(-1,s.directedTarget(2));
+        assertEquals(4,s.directedTarget(3));
+    }
+
+    @Test public void directedSwitchRejectsStaleOrUnavailableDestinationsWithoutChangingDraft(){
+        WorkspaceDraft d=draft();CardSession s=new CardSession();s.bind(d);
+        s.add(1,"a/.Main");s.add(2,"b/.Main");s.add(3,"c/.Main");
+        assertFalse(s.toggleDirectedSwitch(1));assertFalse(s.toggleDirectedSwitch(99));
+        s.mergeIntoPrimary(2);
+        WorkspaceDefinition before=d.snapshot();
+        assertFalse(s.exchangeDirected(3,-1));
+        assertTrue(s.toggleDirectedSwitch(1));assertTrue(s.toggleDirectedSwitch(2));
+        assertFalse(s.exchangeDirected(3,1));assertFalse(s.exchangeDirected(99,2));
+        assertFalse(s.exchangeDirected(1,2));assertFalse(s.exchangeDirected(2,2));
+        assertEquals(2,s.directedTarget(1));
+        assertTrue(s.toggleDirectedSwitch(2));assertFalse(s.exchangeDirected(3,2));
+        assertSame(before,d.snapshot());
+        assertTrue(s.toggleDirectedSwitch(1));
+        s.bind(d);s.add(1,"a/.Main");s.add(2,"b/.Main");s.add(3,"c/.Main");
+        assertEquals(-1,s.directedTarget(1));
+        assertTrue(s.toggleDirectedSwitch(1));
+        WorkspaceCard side=s.card(3),missing=d.snapshot().cards.get(2);
+        d.replace(before.withCards(Arrays.asList(s.card(1),side.withApps(
+                Arrays.asList(side.apps.get(0),missing.apps.get(0)),side.focusedWindowId))));
+        WorkspaceDefinition withUnavailable=d.snapshot();
+        assertFalse(s.exchangeDirected(3,1));assertSame(withUnavailable,d.snapshot());
+    }
+
+    @Test public void directedSwitchClearsOnFreeformOrMembershipChanges(){
+        WorkspaceDraft d=draft();CardSession s=new CardSession();s.bind(d);
+        s.add(1,"a/.Main");s.add(2,"b/.Main");s.add(3,"c/.Main");
+        s.mergeIntoPrimary(2);assertTrue(s.toggleDirectedSwitch(2));
+        s.freeform(1,true);assertFalse(s.toggleDirectedSwitch(2));
+        s.freeform(1,false);assertEquals(-1,s.directedTarget(2));
+        assertTrue(s.toggleDirectedSwitch(1));
+        s.mergeIntoPrimary(3,0);assertEquals(-1,s.directedTarget(1));
+        assertTrue(s.toggleDirectedSwitch(1));
+        assertTrue(s.detach(3));assertEquals(-1,s.directedTarget(1));
+        assertTrue(s.toggleDirectedSwitch(2));s.remove(2);
+        assertEquals(-1,s.directedTarget(1));
+        s.mergeIntoPrimary(3);assertEquals(-1,s.directedTarget(3));
+    }
+
     @Test public void replaceFocusedMemberKeepsCardGeometryAndSavedRecipe(){
         AppTarget a=new AppTarget("a/.Main"),b=new AppTarget("b/.Main"),c=new AppTarget("c/.Main");
         AppTarget clone=new AppTarget("a/.Main",999);

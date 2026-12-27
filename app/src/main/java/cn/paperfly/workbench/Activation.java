@@ -37,6 +37,8 @@ final class Activation {
     static final String COMMAND = "adb shell \"echo "
             + Base64.getEncoder().encodeToString(USB_BOOTSTRAP_SCRIPT.getBytes(StandardCharsets.UTF_8))
             + " | base64 -d | sh\"";
+    // PowerShell only runs adb from the current platform-tools folder with an explicit path.
+    static final String WINDOWS_COMMAND = ".\\adb.exe" + COMMAND.substring("adb".length());
     private Activation() {}
 
     // Keep the file available to USB launchers shipped before APK assets were supported.

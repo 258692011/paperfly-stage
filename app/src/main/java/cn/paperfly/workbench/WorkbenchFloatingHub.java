@@ -42,6 +42,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
         void onExpandedChanged(boolean expanded);
         default void onExpandInput() {}
         default void onBoundsChanged() {}
+        default void onPillWidthChanged() {}
         default void onCornerDragStart(float rawX, float rawY) {}
         default void onCornerDragMove(float rawX, float rawY) {}
         default boolean onCornerDragEnd(float rawX, float rawY, boolean commit) { return false; }
@@ -69,7 +70,11 @@ final class WorkbenchFloatingHub extends FrameLayout {
     private final int touchSlop;
     private final float density;
     private final int leftBarMarginPx, rightBarMarginPx;
-    private final int expandedReachPx;
+    private boolean preferHorizontal;
+    private int availableWidthPx;
+    private View visiblePill;
+    private int pillWidthPx;
+    private int capsuleWidthPx;
     private final float leftSlidePx, rightSlidePx;
     private int capsuleHeightPx;
     private final int longPressMs;
@@ -84,7 +89,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
 
     private FloatingHubConfig config = FloatingHubConfig.DEFAULT;
     private QuickNavHost quickNavHost;
-    private List<FloatingHubConfig.Action> builtCapsuleActions;
     private boolean railActiveOn;
     private boolean railActiveEditable = true;
     private String railActiveDescription = FloatingHubConfig.Action.RAIL_ACTIVE.label;
@@ -129,7 +133,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
         leftBarMarginPx = dp(StageChromePolicy.sidebarBarMarginDp(android.os.Build.MANUFACTURER, false));
         rightBarMarginPx = dp(StageChromePolicy.sidebarBarMarginDp(android.os.Build.MANUFACTURER, true));
         int capsuleInsetPx = dp(EDGE_HIT_W_DP) + dp(SIDE_MARGIN_DP);
-        expandedReachPx = capsuleInsetPx + dp(CAPSULE_BTN_DP) + 2 * dp(4);
         leftSlidePx = StageChromePolicy.sidebarSlideDistancePx(capsuleInsetPx, leftBarMarginPx, density);
         rightSlidePx = StageChromePolicy.sidebarSlideDistancePx(capsuleInsetPx, rightBarMarginPx, density);
         this.pendingSingleTap = () -> {
@@ -154,7 +157,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
 
         capsule = new LinearLayout(context);
         capsule.setOrientation(LinearLayout.VERTICAL);
-        capsule.setGravity(Gravity.CENTER_HORIZONTAL);
+        capsule.setGravity(Gravity.CENTER);
         capsule.setBackground(WorkbenchUi.glass(context, 22));
         capsule.setElevation(dp(10));
         capsule.setPadding(dp(4), dp(5), dp(4), dp(5));
@@ -199,6 +202,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
         addView(row, new LayoutParams(-2, -2));
         buildRow();
         rebuildCapsuleButtons();
+        updateCapsuleLayout(true);
         syncVisibility();
     }
 
@@ -314,12 +318,15 @@ final class WorkbenchFloatingHub extends FrameLayout {
     }
 
     int cornerDockReserveWidthPx() {
-        int capsuleW = dp(CAPSULE_BTN_DP) + 2 * dp(4) + 2 * dp(SIDE_MARGIN_DP);
-        if (config.idleStyle == FloatingHubConfig.IdleStyle.TRANSLUCENT_CAPSULE) {
-            return capsuleW;
-        }
+        if (restoreOnly) return pillWidthPx;
+        int capsuleW = capsuleWidthPx + 2 * dp(SIDE_MARGIN_DP);
+        return StageChromePolicy.hubRowWidth(capsuleW, handleWidthPx(), pillWidthPx);
+    }
+
+    private int handleWidthPx() {
+        if (config.idleStyle != FloatingHubConfig.IdleStyle.EDGE_BAR) return 0;
         int barSide = config.effectiveDockedRight() ? rightBarMarginPx : leftBarMarginPx;
-        return dp(EDGE_HIT_W_DP) + capsuleW + Math.max(0, barSide - dp(3));
+        return dp(EDGE_HIT_W_DP) + Math.max(0, barSide - dp(3));
     }
 
     private boolean effectiveDockedRight() {
@@ -379,6 +386,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
             collapsing = false;
             resetCapsuleTransforms();
             if (actionsChanged) rebuildCapsuleButtons();
+            if (actionsChanged || styleChanged || sideChanged) updateCapsuleLayout(actionsChanged);
             syncVisibility();
         }
         if (snapImmediately && !dragging && !snapDeferred) snapToConfig(false);
@@ -497,7 +505,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
         int w = dp(StageChromePolicy.EDGE_EXCLUSION_WIDTH_DP);
         int h = dp(StageChromePolicy.EDGE_EXCLUSION_HEIGHT_DP);
         if (isCapsuleInteractive()) {
-            w = expandedReachPx;
+            w = dp(EDGE_HIT_W_DP) + dp(SIDE_MARGIN_DP) + capsuleWidthPx;
             if (config.idleStyle == FloatingHubConfig.IdleStyle.TRANSLUCENT_CAPSULE) w -= dp(EDGE_HIT_W_DP);
             h = Math.max(h, capsuleHeightPx);
         }
@@ -813,24 +821,67 @@ final class WorkbenchFloatingHub extends FrameLayout {
         }
     }
 
+    void setHorizontal(boolean enabled) {
+        if (preferHorizontal == enabled) return;
+        preferHorizontal = enabled;
+        cancelActiveTouch();
+        updateCapsuleLayout(false);
+    }
+
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        // The WRAP_CONTENT hub gets the scene's upper bound before its layout
+        // callback. Resolve a width change now so that callback need not relayout
+        // the row. Never use the measured width of the capsule itself.
+        if (MeasureSpec.getMode(widthSpec) == MeasureSpec.AT_MOST) {
+            setAvailableWidth(MeasureSpec.getSize(widthSpec) - insetLeftPx - insetRightPx);
+        }
+        super.onMeasure(widthSpec, heightSpec);
+    }
+
+    // Also used before reserving Dock space, including while the hub is hidden.
+    void setAvailableWidth(int width) {
+        if (availableWidthPx == width) return;
+        availableWidthPx = width;
+        updateCapsuleLayout(false);
+    }
+
+    private void updateCapsuleLayout(boolean buttonsChanged) {
+        int count = config.actions.size();
+        int button = dp(CAPSULE_BTN_DP);
+        int line = Math.max(1, dp(.75f)), margin = dp(2);
+        int gap = line + 2 * margin;
+        int padding = capsule.getPaddingLeft() + capsule.getPaddingRight();
+        boolean horizontal = StageChromePolicy.horizontalHubFits(preferHorizontal, availableWidthPx,
+                count, button, gap, padding + 2 * dp(SIDE_MARGIN_DP), handleWidthPx(), pillWidthPx);
+        int orientation = horizontal ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
+        if (!buttonsChanged && capsule.getOrientation() == orientation) return;
+        int span = StageChromePolicy.hubActionSpan(count, button, gap);
+        capsuleWidthPx = padding + (horizontal ? span : button);
+        capsuleHeightPx = capsule.getPaddingTop() + capsule.getPaddingBottom() + (horizontal ? button : span);
+        capsule.setOrientation(orientation);
+        // Orientation changes and newly added buttons already request row layout.
+        // Update the existing margins in place and keep the buttons and their focus.
+        for (int i = 1; i < capsule.getChildCount(); i += 2) {
+            View sep = capsule.getChildAt(i);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) sep.getLayoutParams();
+            lp.width = horizontal ? line : dp(18);
+            lp.height = horizontal ? dp(18) : line;
+            lp.leftMargin = lp.rightMargin = horizontal ? margin : 0;
+            lp.topMargin = lp.bottomMargin = horizontal ? 0 : margin;
+        }
+    }
+
     private void rebuildCapsuleButtons() {
         List<FloatingHubConfig.Action> actions = config.verticalOrderedActions();
-        if (builtCapsuleActions != null && builtCapsuleActions.equals(actions)) return;
-        builtCapsuleActions = actions;
         capsule.removeAllViews();
         Context c = getContext();
         int btnSize = dp(CAPSULE_BTN_DP);
-        capsuleHeightPx = capsule.getPaddingTop() + capsule.getPaddingBottom() + btnSize * actions.size();
         for (int i = 0; i < actions.size(); i++) {
             FloatingHubConfig.Action act = actions.get(i);
             if (i > 0) {
                 View sep = new View(c);
                 sep.setBackgroundColor(0x22ffffff);
-                LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(dp(18), Math.max(1, dp(0.75f)));
-                sepLp.topMargin = dp(2);
-                sepLp.bottomMargin = dp(2);
-                capsuleHeightPx += sepLp.height + sepLp.topMargin + sepLp.bottomMargin;
-                capsule.addView(sep, sepLp);
+                capsule.addView(sep, new LinearLayout.LayoutParams(0, 0));
             }
             FrameLayout btn = new FrameLayout(c);
             btn.setTag(act);
@@ -939,7 +990,26 @@ final class WorkbenchFloatingHub extends FrameLayout {
         if (restorePill.getVisibility() != resVis) restorePill.setVisibility(resVis);
         int imeVis = showImeExpandPill ? VISIBLE : GONE;
         if (imeExpandPill.getVisibility() != imeVis) imeExpandPill.setVisibility(imeVis);
+        updatePillWidth(showRestorePill ? restorePill : showImeExpandPill ? imeExpandPill : null);
         edgeBar.invalidate();
+    }
+
+    private void updatePillWidth(View pill) {
+        if (visiblePill == pill) return;
+        visiblePill = pill;
+        int width = 0;
+        if (pill != null) {
+            // Measure only when a different pill appears. A previous row measurement
+            // can already have clipped the label to the remaining horizontal space.
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) pill.getLayoutParams();
+            pill.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+                    MeasureSpec.makeMeasureSpec(lp.height, MeasureSpec.EXACTLY));
+            width = pill.getMeasuredWidth() + lp.leftMargin + lp.rightMargin;
+        }
+        if (width == pillWidthPx) return;
+        pillWidthPx = width;
+        updateCapsuleLayout(false);
+        listener.onPillWidthChanged();
     }
 
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {

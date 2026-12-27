@@ -37,6 +37,7 @@ public final class ExternalCursorOverlay extends View {
     private float scale = 1.35f;
     private boolean visible = true;
     private boolean dragging;
+    private boolean mousePress;
     private boolean pulseActive;
     private boolean secondaryPulse;
     private final Runnable hideIdle = new Runnable() {
@@ -93,12 +94,25 @@ public final class ExternalCursorOverlay extends View {
     }
 
     public void updatePosition(float x, float y, boolean dragging) {
+        updatePosition(x, y, dragging, false);
+    }
+
+    void updatePosition(float x, float y, boolean dragging, boolean mousePress) {
+        this.mousePress = mousePress;
         if (dragging && !this.dragging) hover = hit.at(x, y);
         this.cursorX = x;
         this.cursorY = y;
         this.dragging = dragging;
         this.visible = true;
         scheduleAutoHide();
+        invalidate();
+    }
+
+    void hideForNativeMouse() {
+        if (!visible) return;
+        visible = false;
+        dragging = false;
+        pulseActive = false;
         invalidate();
     }
 
@@ -195,11 +209,11 @@ public final class ExternalCursorOverlay extends View {
             case DIAGONAL_UP: glyph = resize; canvas.rotate(-45); break;
             case DIAGONAL_DOWN: glyph = resize; canvas.rotate(45); break;
             case HAND:
-                glyph = dragging ? fist : hand;
-                if (!dragging) canvas.translate(5, 13);
+                glyph = dragging && !mousePress ? fist : hand;
+                if (glyph == hand) canvas.translate(5, 13);
                 break;
             case GRAB: glyph = dragging ? fist : grab; break;
-            default: glyph = dragging ? fist : arrow; break;
+            default: glyph = dragging && !mousePress ? fist : arrow; break;
         }
         canvas.drawPath(glyph, shadowPaint);
         canvas.drawPath(glyph, fillPaint);
