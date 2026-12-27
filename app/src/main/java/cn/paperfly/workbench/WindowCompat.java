@@ -119,6 +119,14 @@ public final class WindowCompat {
         return Insets.max(system, legacyCutoutInsets(insets));
     }
 
+    @SuppressWarnings("deprecation")
+    static Insets tappableInsets(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return insets.getInsetsIgnoringVisibility(WindowInsets.Type.tappableElement());
+        }
+        return insets.getTappableElementInsets();
+    }
+
     public static Insets displayCutoutInsetsIgnoringVisibility(WindowInsets insets) {
         if (insets == null) return Insets.NONE;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -267,15 +275,22 @@ public final class WindowCompat {
         }
     }
 
-    @SuppressWarnings("deprecation")
     public static void setSystemBarsVisible(Window window, boolean visible) {
+        setSystemBarsVisible(window, visible, false);
+    }
+
+    @SuppressWarnings("deprecation")
+    static void setSystemBarsVisible(Window window, boolean visible, boolean hideGestureBar) {
         if (window == null) return;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
                 controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                if (visible) controller.show(WindowInsets.Type.systemBars());
-                else controller.hide(WindowInsets.Type.systemBars());
+                if (!visible) controller.hide(WindowInsets.Type.systemBars());
+                else if (hideGestureBar) {
+                    controller.show(WindowInsets.Type.statusBars() | WindowInsets.Type.captionBar());
+                    controller.hide(WindowInsets.Type.navigationBars());
+                } else controller.show(WindowInsets.Type.systemBars());
             }
             return;
         }
@@ -284,7 +299,9 @@ public final class WindowCompat {
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
         int current = decor.getSystemUiVisibility();
-        decor.setSystemUiVisibility(visible ? (current & ~immersiveFlags) : (current | immersiveFlags));
+        int next = visible ? (current & ~immersiveFlags) : (current | immersiveFlags);
+        if (hideGestureBar) next |= View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+        decor.setSystemUiVisibility(next);
     }
 
     @SuppressWarnings("deprecation")

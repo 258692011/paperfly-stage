@@ -190,6 +190,7 @@ public final class StageActivity extends Activity {
     private StageEntryStatus entryStatus;
     private FrameLayout scene;
     private InsetBackdropHost backdropHost;
+    private boolean gestureBarHidden;
     private StageExternalPresenter externalPresenter;
     private boolean externalScreenshotFrame;
     private FrameLayout addCard,addBadge;
@@ -1096,9 +1097,11 @@ public final class StageActivity extends Activity {
         registerModeController(desktopController);
         parallelEdgeGesture=new ParallelEdgeGesture(scene,()->setFloatingControlsVisible(true),this::previewParallelEdge);
         scene.setOnApplyWindowInsetsListener((v,insets)->{
+            if(gestureBarHidden!=backdropHost.underGestureBar())syncSystemBars();
             positionRestore(insets);
             FrameLayout.LayoutParams margins=(FrameLayout.LayoutParams)v.getLayoutParams();
             parallelWindowControls.setTopCutout(insets.getDisplayCutout(),margins.leftMargin,margins.topMargin);
+            if(oneStepMode())oneStepController.setHeaderCutout(externalStageActive()?null:insets.getDisplayCutout(),margins);
             return insets;
         });
         scene.setOnTouchListener((v,e)->{
@@ -1231,6 +1234,7 @@ public final class StageActivity extends Activity {
     private void onSceneBoundsSettled(){
         if(ending)return;
         if(!started&&draft!=null&&service!=null&&backdropHost.isSceneReady()){relayout();connect();}
+        else if(started&&parallelLayoutChanged&&layoutDirty)relayout();
     }
     private final Runnable startupTimeout=this::checkStartup;
     private void checkStartup(){
@@ -5611,7 +5615,7 @@ public final class StageActivity extends Activity {
             WindowInsets metricsInsets=backdropHost.getRootWindowInsets();
             if(metricsInsets==null)metricsInsets=WindowCompat.currentWindowInsets(this,backdropHost);
             android.graphics.Insets safe=metricsInsets!=null
-                    ?InsetBackdropHost.safeInsets(metricsInsets,bounds.width(),bounds.height(),uiDensity)
+                    ?backdropHost.safeInsets(metricsInsets,bounds.width(),bounds.height(),uiDensity)
                     :android.graphics.Insets.NONE;
             width=Math.max(1,bounds.width()-safe.left-safe.right);height=Math.max(1,bounds.height()-safe.top-safe.bottom);
         }
@@ -8290,7 +8294,7 @@ public final class StageActivity extends Activity {
             fullscreenInsets=android.graphics.Insets.NONE;
         }else if(insets!=null){
             android.graphics.Rect bounds=WindowCompat.currentWindowBounds(this);
-            fullscreenInsets=InsetBackdropHost.safeInsets(insets,bounds.width(),bounds.height(),getResources().getDisplayMetrics().density);
+            fullscreenInsets=backdropHost.safeInsets(insets,bounds.width(),bounds.height(),getResources().getDisplayMetrics().density);
         }
         updateStageControls();
         configureFullscreenWindow();layoutDirty=true;
@@ -8421,8 +8425,12 @@ public final class StageActivity extends Activity {
         appliedRefreshRate=targetRate;
         getWindow().setAttributes(attributes);
         scheduleRefreshRateRelax(now,activeMotion);
-        WindowCompat.setSystemBarsVisible(getWindow(),!presentation.immersive());
-        backdropHost.fullscreen(presentation.immersive());
+        backdropHost.setPresentation(presentation.immersive(),oneStepMode());
+        syncSystemBars();
+    }
+    private void syncSystemBars(){
+        gestureBarHidden=backdropHost.underGestureBar();
+        WindowCompat.setSystemBarsVisible(getWindow(),!presentation.immersive(),gestureBarHidden);
     }
     private boolean isHostMotionActive(){
         return animating||frameMoving||fullscreenMotion.active()||trackingRail||dockDragging||(canvasController!=null&&canvasController.peekDragging())
@@ -8793,7 +8801,7 @@ public final class StageActivity extends Activity {
     private void focusCurrent(){if(externalPicker||railPresentationBlocked())return;if(activeDialog!=null&&activeDialog.isShowing())focusPicker();else focusInputTarget();}
     private void recoverAfterDialog(){
         if(externalPresenter!=null)externalPresenter.syncDragPriority();
-        if(presentation.immersive())WindowCompat.setSystemBarsVisible(getWindow(),false);
+        if(presentation.immersive()||gestureBarHidden)syncSystemBars();
         updateDockHold();
         syncParallelEdgeGesture();
         if(externalPresenter!=null&&externalPresenter.hasPendingDraft())focusPicker();
@@ -9822,7 +9830,7 @@ public final class StageActivity extends Activity {
         clearLauncherPin();
         if(!started&&draft!=null)connect();
         if(notificationSettings!=null)notificationSettings.refresh();
-        if(presentation.immersive())WindowCompat.setSystemBarsVisible(getWindow(),false);
+        if(presentation.immersive()||gestureBarHidden)syncSystemBars();
         if(desktopMode()&&desktopController!=null)desktopController.setTrayActive(true);
         if(externalDisplay!=null)externalDisplay.setActive(true);
         registerDefaultImeObserver();
@@ -12355,12 +12363,18 @@ public final class StageActivity extends Activity {
         StageChromePolicy.GlobalControl previousControl=globalControl();
         if(previous!=mode)desktopMouse.exit();
         boolean modeChanged=presentation.setWorkspaceMode(mode);
+        boolean oneStepChanged=modeChanged&&(previous==WorkspaceMode.ONE_STEP||oneStepMode());
         if(modeChanged){
             layoutDirty=true;
             if(activeModeController!=null)activeModeController.onExit();
             activeModeController=modeControllers.get(workspaceMode());
             if(activeModeController!=null)activeModeController.onEnter();
+            if(oneStepChanged)normalScene.invalidate();
             if(wasImmersive!=presentation.immersive())configureFullscreenWindow();
+            else if(oneStepChanged){
+                backdropHost.setPresentation(presentation.immersive(),oneStepMode());
+                syncSystemBars();
+            }
             saveMenuPreferences();
             parallelLayoutChanged=true;
             if(splitDivider!=null)splitDivider.cancel();
@@ -12370,7 +12384,8 @@ public final class StageActivity extends Activity {
             liveReflow=true;
         }
         if(value!=style)applyStyle(value);
-        else if(modeChanged)relayout(true);
+        // A changed scene will relayout with its new dimensions. Do not resize live apps twice.
+        else if(modeChanged&&(!oneStepChanged||!backdropHost.isMarginLayoutPending()))relayout(true);
         if(modeChanged&&floatingHub!=null
                 &&StageChromePolicy.handOffAutoCapsule(previousControl,globalControl(),floatingHubConfig)){
             // The embedded bar was open. Carry its pose only in the view, preserving saved free-edge coordinates.

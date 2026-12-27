@@ -275,6 +275,19 @@ final class StageLayout {
         return Math.min(safeTop, Math.max(cutoutTop, cap));
     }
 
+    static boolean extendOneStepEdges(boolean oneStep, int width, int height, float density) {
+        return oneStep && isPhoneLandscape(width, height, density);
+    }
+
+    // Draw under a lateral camera strip, but keep space for actual system buttons.
+    static int oneStepSideInset(int safe, int cutout, int tappable) {
+        return cutout > 0 && safe <= cutout ? tappable : safe;
+    }
+
+    static boolean oneStepGestureBar(int bottom, int cutout, int buttonLeft, int buttonRight, int buttonBottom) {
+        return bottom > cutout && buttonLeft == 0 && buttonRight == 0 && buttonBottom == 0;
+    }
+
     static int fullPrimaryLeft(int width, int height, float density, WorkspaceStyle style) {
         return style.railHidden || style.edgeFor(isPhonePortrait(width, height, density)) != WorkspaceStyle.RailEdge.SIDE ? 0
                 : Math.round(railWidthFor(width, height, density, style)

@@ -89,7 +89,7 @@ final class OneStepLayout {
         this.sideSlotCount = clampSideSlotCount(sideSlotCount, this.formFactor);
         this.dockInsetPx = dockInsetPx;
 
-        // The normal scene already excludes the camera. Keep the full-bleed material
+        // The normal scene already excludes any top camera. Keep the full-bleed material
         // behind the cutout, with both rows of interactive controls below it.
         headerInset = fullscreen ? Math.max(0, Math.min(height, cutoutTop)) : 0;
         int headerH = headerInset + Math.min(height - headerInset, dp(formFactor.headerHeightDp));
@@ -113,6 +113,8 @@ final class OneStepLayout {
         float r = totalSlotH > 0f ? (eachH / totalSlotH) : (1f / Math.max(1, this.sideSlotCount));
         int usableW = Math.max(0, width - gap);
         int sideW = Math.min(usableW, Math.max(0, Math.round(usableW * r / (1f + r))));
+        // Native buffers round down to even pixels. Keep any spare column inside the side rail.
+        if (formFactor == FormFactor.PHONE_LANDSCAPE && (usableW - sideW) % 2 != 0) sideW++;
 
         if (sideLeft) {
             this.sideColumn = new StageLayout.Bounds(0, contentTop, sideW, contentBottom);

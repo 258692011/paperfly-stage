@@ -579,6 +579,19 @@ final class OneStepModeController implements StageModeController {
         return rects;
     }
 
+    void setHeaderCutout(android.view.DisplayCutout cutout, FrameLayout.LayoutParams margins) {
+        // A corner camera can overlap the controls. A centered punch hole costs no header space.
+        int top = margins.topMargin;
+        int bottom = top + dp(OneStepLayout.FormFactor.PHONE_LANDSCAPE.headerHeightDp);
+        int left = 0, right = 0;
+        if (cutout != null) {
+            Rect l = cutout.getBoundingRectLeft(), r = cutout.getBoundingRectRight();
+            if (l.bottom > top && l.top < bottom) left = Math.max(0, cutout.getSafeInsetLeft() - margins.leftMargin);
+            if (r.bottom > top && r.top < bottom) right = Math.max(0, cutout.getSafeInsetRight() - margins.rightMargin);
+        }
+        headerView.setPadding(left, headerView.getPaddingTop(), right, 0);
+    }
+
     void applyChromeLayout() {
         if (!active || host.scene().getWidth() <= 0 || host.scene().getHeight() <= 0) return;
         OneStepLayout l = layout();
