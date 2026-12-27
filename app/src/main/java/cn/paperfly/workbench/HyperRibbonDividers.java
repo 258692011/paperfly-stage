@@ -30,7 +30,7 @@ final class HyperRibbonDividers extends FrameLayout {
         void onResizeEnd(int leftWindowIndex, int rightWindowIndex, float deltaX, float velocityX, boolean commit);
         void onScrollStart();
         void onScrollBy(float deltaScrollX);
-        void onScrollEnd(float velocityX);
+        void onScrollEnd(float velocityX, long releaseTimeMs);
     }
 
     private enum DragMode { NONE, PENDING, RESIZE, PENDING_PAN, PAN }
@@ -206,7 +206,7 @@ final class HyperRibbonDividers extends FrameLayout {
             invalidate();
         } else if (dragMode == DragMode.PAN) {
             dragMode = DragMode.NONE;
-            listener.onScrollEnd(0f);
+            listener.onScrollEnd(0f, 0L);
             invalidate();
         }
     }
@@ -404,7 +404,7 @@ final class HyperRibbonDividers extends FrameLayout {
                 listener.onResizeEnd(left, right, primaryDelta, vel, true);
             } else {
                 dragMode = DragMode.NONE;
-                listener.onScrollEnd(vel);
+                listener.onScrollEnd(vel, event.getEventTime());
             }
             invalidate();
             return true;

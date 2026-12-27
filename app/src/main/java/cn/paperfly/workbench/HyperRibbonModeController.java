@@ -139,8 +139,7 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
     }
 
     private boolean hyperPanning;
-    private float hyperFlingVelX;
-    private long hyperFlingLastNanos;
+    private final HyperRibbonSession.Fling fling = new HyperRibbonSession.Fling();
     private boolean hyperFlingScheduled;
     private final Choreographer.FrameCallback hyperFlingFrame = this::flingFrame;
 
@@ -148,18 +147,17 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
         if (!active
                 || hyperDragStartSnap != null
                 || hyperPanning
-                || Math.abs(hyperFlingVelX) < 40f) {
+                || !fling.running()) {
             hyperFlingScheduled = false;
-            hyperFlingVelX = 0f;
+            fling.stop();
             return;
         }
-        float dt =
-                hyperFlingLastNanos > 0L
-                        ? Math.min(
-                                0.032f, Math.max(0.004f, (timeNanos - hyperFlingLastNanos) * 1e-9f))
-                        : 0.016f;
-        hyperFlingLastNanos = timeNanos;
-        float dx = -hyperFlingVelX * dt;
+        float dx = fling.step(timeNanos);
+        if (dx == 0f) {
+            // The frame may predate ACTION_UP or have too little travel to scroll yet.
+            Choreographer.getInstance().postFrameCallback(hyperFlingFrame);
+            return;
+        }
         boolean moved =
                 hyperSession.scrollBy(
                         dx,
@@ -169,14 +167,13 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
                         presentation.workspaceFullscreen());
         if (moved) {
             host.preview(layout(false));
-            hyperFlingVelX *= (float) Math.pow(0.06, dt);
-            if (Math.abs(hyperFlingVelX) >= 40f) {
+            if (fling.running()) {
                 Choreographer.getInstance().postFrameCallback(this.hyperFlingFrame);
                 return;
             }
         }
         hyperFlingScheduled = false;
-        hyperFlingVelX = 0f;
+        fling.stop();
         host.settle();
     }
 
@@ -248,7 +245,7 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
     }
 
     void stopHyperFling() {
-        hyperFlingVelX = 0f;
+        fling.stop();
         if (!hyperFlingScheduled) return;
         Choreographer.getInstance().removeFrameCallback(hyperFlingFrame);
         hyperFlingScheduled = false;
@@ -312,12 +309,10 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
     }
 
     @Override
-    public void onScrollEnd(float velocityX) {
+    public void onScrollEnd(float velocityX, long releaseTimeMs) {
         if (!hyperPanning) return;
         hyperPanning = false;
-        if (Math.abs(velocityX) >= 220f && active && scene.getWidth() > 0) {
-            hyperFlingVelX = velocityX;
-            hyperFlingLastNanos = 0L;
+        if (active && scene.getWidth() > 0 && fling.start(velocityX, releaseTimeMs)) {
             if (!hyperFlingScheduled) {
                 hyperFlingScheduled = true;
                 Choreographer.getInstance().postFrameCallback(hyperFlingFrame);

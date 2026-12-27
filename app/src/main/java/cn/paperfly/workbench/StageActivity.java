@@ -2344,7 +2344,9 @@ public final class StageActivity extends Activity {
             // TextureView is drawing inside this window. Changing the parent scale here
             // would expose one frame with the old child bounds and the new canvas scale.
             if(!canvasCommits.isEmpty()){
-                if(openCanvasMode()||fullscreenPreviewUpdate!=null&&fullscreenPreviewUpdate.stageFrame!=null)
+                boolean oneStepRotation=oneStepMode()&&!externalStageActive()&&requestedCanvas!=null
+                        &&WindowCanvasPolicy.axesFlipped(canvasWidth,canvasHeight,requestedCanvas.width,requestedCanvas.height);
+                if(oneStepRotation||openCanvasMode()||fullscreenPreviewUpdate!=null&&fullscreenPreviewUpdate.stageFrame!=null)
                     main.post(this::commitCanvasFrame);
                 else commitCanvasFrame(timestamp);
             }
@@ -2485,9 +2487,10 @@ public final class StageActivity extends Activity {
             fullscreenPreviewUpdate=update;
             fullscreenPreviewAfter=0;
         }
-        boolean canPreviewResize(){
+        boolean canPreviewResize(){return canPreviewResize(false);}
+        boolean canPreviewResize(boolean allowRailCrop){
             return ready&&frames>0&&!removed&&!closing&&!activityPaused&&activeSurface!=null
-                    &&railPreview==null&&fullscreenPreview==null&&region==null&&!cropApplied
+                    &&railPreview==null&&fullscreenPreview==null&&region==null&&(!cropApplied||allowRailCrop)
                     &&secureWindow.kind()==SecureWindowPolicy.KIND_NONE&&cover.getVisibility()!=VISIBLE;
         }
         void revealFullscreenFrame(){
@@ -2574,10 +2577,12 @@ public final class StageActivity extends Activity {
                     // bounded fallback in canvasResized if a static app draws no more frames.
                     fullscreenPreviewAfter=Math.max(fullscreenPreviewAfter,
                             System.nanoTime()+TILED_SLOW_RESIZE_SETTLE_MS*1_000_000L);
-                }else if(update.pairResize||update.stageFrame!=null){
+                }else if(update.oneStepPreview!=null||update.pairResize||update.stageFrame!=null){
                     // The first frame after a late resize can still be a transition snapshot.
                     long now=System.nanoTime();
-                    fullscreenPreviewAfter=OpenCanvasResizePreview.pairRevealTime(fullscreenPreviewAfter,now);
+                    fullscreenPreviewAfter=update.oneStepPreview!=null
+                            ?update.oneStepPreview.onFirstFrame(fullscreenPreviewAfter,now,TILED_SLOW_RESIZE_SETTLE_MS)
+                            :OpenCanvasResizePreview.pairRevealTime(fullscreenPreviewAfter,now);
                     main.postDelayed(()->{
                         if(fullscreenPreviewUpdate==update)clearFullscreenPreview();
                     },(fullscreenPreviewAfter-now)/1_000_000L+25L);
@@ -4248,7 +4253,12 @@ public final class StageActivity extends Activity {
             arrange(previous==null||!oneStepVideo.owns(previous.id));
             if(!wasPrimary)finishSplitPreview();
             if(orientationChanged){
-                resizeCanvas(CanvasSize.nativeDisplay(logicalWidth,logicalHeight,density),true,presentation.workspaceFullscreen(),true);
+                // A deferred side canvas may still have the previous orientation. Keep the
+                // existing swap animation and wait for pixels instead of just the resize reply.
+                boolean oneStepRotation=WindowCanvasPolicy.holdOneStepRotation(workspaceMode(),externalStageActive(),orientationChanged);
+                resizeCanvas(CanvasSize.nativeDisplay(logicalWidth,logicalHeight,density),true,
+                        presentation.workspaceFullscreen(),true,null,oneStepRotation);
+                if(oneStepRotation&&w.requestedCanvas!=null)holdPrimaryAspect();
             }
             ensureCardLoading(w,true);
             if(!wasPrimary)prepareOutgoingFrame(previous);
@@ -10325,10 +10335,12 @@ public final class StageActivity extends Activity {
         int sceneW=scene.getWidth(),sceneH=scene.getHeight();
         boolean workspaceFullscreen=presentation.workspaceFullscreen();
         boolean sceneChanged=started&&(sceneW!=lastSceneWidth||sceneH!=lastSceneHeight);
-        boolean stageRotation=sceneChanged&&!applyingFullscreenLayout&&!externalStageActive()
-                &&workspaceMode()==WorkspaceMode.STAGE
+        boolean axesChanged=sceneChanged&&!applyingFullscreenLayout
                 &&WindowCanvasPolicy.axesFlipped(lastSceneWidth,lastSceneHeight,sceneW,sceneH);
-        if(stageRotation)holdPrimaryAspect();
+        boolean stageRotation=axesChanged&&!externalStageActive()&&workspaceMode()==WorkspaceMode.STAGE;
+        // Only Stage pins a fixed preview rectangle. One Step follows the moving pane.
+        boolean holdRotation=stageRotation||WindowCanvasPolicy.holdOneStepRotation(workspaceMode(),externalStageActive(),axesChanged);
+        if(holdRotation)holdPrimaryAspect();
         if(sceneChanged)layoutDirty=true;
         if(layoutDirty&&openCanvasMode()){
             if(openCanvasDragBase!=null)openCanvasOverlay.cancelInteractions();
@@ -10344,7 +10356,7 @@ public final class StageActivity extends Activity {
         }
         if(size.width!=logicalWidth||size.height!=logicalHeight||size.density!=density||layoutDirty){
             layoutDirty=false;presentation.clearPrimaryCanvasRequest();resizeCanvas(size,animate,workspaceFullscreen,false,
-                    null,externalMetrics||stageRotation||sceneChanged&&!workspaceFullscreen&&!floatingControlsMode()&&!applyingFullscreenLayout,
+                    null,externalMetrics||holdRotation||sceneChanged&&!workspaceFullscreen&&!floatingControlsMode()&&!applyingFullscreenLayout,
                     sceneChanged,stageRotation);
         }
         arrange(animate);
@@ -10463,6 +10475,26 @@ public final class StageActivity extends Activity {
         for(AppWindow w:windows)if(w.touching&&slots.primaryCard(w.id))return;
         if(!presentation.takePrimaryCanvasRequest())return;
         resizeCanvas(CanvasSize.nativeDisplay(logicalWidth,logicalHeight,density),true,presentation.workspaceFullscreen(),true);
+    }
+    // WM can composite its old task snapshot into the first buffer of the new orientation.
+    // Keep a bounded, proportional preview over that transition, including a newly selected
+    // side pane. A rail cover transform affects the View only, not the source buffer.
+    private void previewOneStepRotation(CanvasUpdate update){
+        AppWindow w=update.window;
+        if(!update.awaitFrame||w.bufferEdge!=0||!slots.primaryCard(w.id)||!w.isShown()||w.getAlpha()<=0f
+                ||!w.canPreviewResize(true)||!WindowCanvasPolicy.axesFlipped(
+                        w.canvasWidth,w.canvasHeight,update.size.width,update.size.height))return;
+        SurfaceTexture source=w.activeSurface;
+        WindowCanvasPolicy.RotationPreview preview=new WindowCanvasPolicy.RotationPreview(w.secureWindow);
+        hyperResize.capture(source,w.canvasWidth,w.canvasHeight,image->{
+            if(!ending&&!paused&&!stopped&&oneStepMode()&&!externalStageActive()&&!oneStepVideo.active()
+                    &&preview.acceptsCopy(slots.primaryCard(w.id),!update.obsolete&&w.inputResize==update,w.secureWindow)
+                    &&w.display==update.display&&w.canvasRevision==update.revision&&w.activeSurface==source
+                    &&w.canPreviewResize(true)){
+                update.oneStepPreview=preview;
+                w.showResizePreview(update,image,false);
+            }else image.recycle();
+        });
     }
     private void resizeCanvas(CanvasSize size,boolean animate,boolean fullscreenCanvas,boolean primaryOnly){
         resizeCanvas(size,animate,fullscreenCanvas,primaryOnly,null,false);
@@ -10590,6 +10622,9 @@ public final class StageActivity extends Activity {
                 saveState();focusCurrent();finishSplitPreview();scheduleLoads();syncRailActivity();
             });
         };
+        if(sceneResize&&(sceneChanged||primaryOnly)&&oneStepMode()&&!externalStageActive()
+                &&!paused&&!stopped&&!oneStepVideo.active()&&updates.size()==1)
+            previewOneStepRotation(updates.get(0));
         boolean canvasResize=openCanvasMode();
         // An external mode or quality transition may briefly project the old image into a
         // corner of the new buffer. Reuse the bounded, off-thread preview for visible panes.
@@ -10724,7 +10759,7 @@ public final class StageActivity extends Activity {
                     w.commitCanvasFrame();
                     if(w.fullscreenPreviewUpdate==update){
                         w.revealFullscreenFrame();
-                        if(!update.legacyFullscreen&&!update.pairResize&&!update.phoneTrioResize&&update.stageFrame==null){
+                        if(!update.legacyFullscreen&&update.oneStepPreview==null&&!update.pairResize&&!update.phoneTrioResize&&update.stageFrame==null){
                             main.postDelayed(()->{
                                 if(w.fullscreenPreviewUpdate==update&&w.requestedCanvas!=update.size)w.clearFullscreenPreview();
                             },update.previewSettleMs+25L);
@@ -10732,7 +10767,12 @@ public final class StageActivity extends Activity {
                         // Three display changes can be serialized by WM. Prefer a later real frame
                         // over a timer exposing its letterboxed snapshot. Bound the wait for static apps.
                         long grace=update.phoneTrioResize?2*LEGACY_FULLSCREEN_PREVIEW_GRACE_MS:LEGACY_FULLSCREEN_PREVIEW_GRACE_MS;
-                        main.postDelayed(()->{if(w.fullscreenPreviewUpdate==update)w.clearFullscreenPreview();},update.previewSettleMs+grace);
+                        main.postDelayed(()->{
+                            // A late first frame starts its own settle timer in commitCanvasFrame.
+                            if(w.fullscreenPreviewUpdate==update
+                                    &&(update.oneStepPreview==null||update.oneStepPreview.waitingForFrame()))
+                                w.clearFullscreenPreview();
+                        },update.previewSettleMs+grace);
                     }
                     if(w.resizeVeilUpdate==update){
                         w.resizeVeilAfter=(frameAfter>0?frameAfter:System.nanoTime())+update.previewSettleMs*1_000_000L;
@@ -10790,6 +10830,7 @@ public final class StageActivity extends Activity {
         final boolean fromTiles=returningFromTiles;
         final boolean splitResize,awaitFrame,sceneResize,legacyFullscreen,veilResize,deferInteraction,ignoreRestrictions,pairResize,phoneTrioResize;
         final long previewSettleMs;
+        WindowCanvasPolicy.RotationPreview oneStepPreview; // Set only when the old buffer was successfully copied.
         StageLayout.Bounds stageFrame; // UI thread only, never persisted.
         CanvasUpdate(AppWindow w,boolean parallelTransition,boolean fullscreenToggle,boolean sceneResize,boolean keepLive,boolean multiple){
             window=w;display=w.display;effectiveDisplay=w.display;frames=w.frames;
