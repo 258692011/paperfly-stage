@@ -8282,11 +8282,7 @@ public final class StageActivity extends Activity {
     // even on the monitor, so boost it exactly like a local touch, throttled like local MOVE.
     private void noteRefreshInput(boolean discrete){
         if(refreshRatePolicy.maxRefreshRate()<=0f||paused||stopped||ending)return;
-        long now=SystemClock.uptimeMillis();
-        if(!discrete&&now-lastRefreshTouchAt<250L)return;
-        lastRefreshTouchAt=now;
-        refreshRatePolicy.onInteraction(now);
-        syncHostRefreshRate(false);
+        if(refreshRatePolicy.onInput(SystemClock.uptimeMillis(),!discrete))syncHostRefreshRate(false);
     }
     private void scheduleRefreshRateRelax(long now,boolean activeMotion){
         main.removeCallbacks(relaxRefreshRate);

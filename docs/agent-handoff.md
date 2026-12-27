@@ -1,5 +1,7 @@
 # 纸飞工作台 2.0：Agent 开发交接手册
 
+> 2026-12-27 **主力开发分支统一收口至 `dev`，配置升至 47**。已将 `dev-2.0` 与 `origin/dev`（含 Gitee 镜像发版 CI）合拢至唯一主力开发分支 `dev`（旧 `dev-2.0` 归档清理，后续统一从 `dev` 切分支并合回 `dev`，`main` 专用于发版），并集中合入 8 个分支：`fix/bili-bugs-1227`（怀旧服主题持久化/schema 47、首次无线激活提示、壁纸状态栏对比度、唤醒后拖放接收器）、`feat/dual-update-sources`（GitHub + Gitee 双更新源客户端与单测）、`fix/stage-rail-resume`（退回侧栏预览与恢复提示）、`fix/phone-ime-recovery`（手机触控板不抢外屏焦点）、`feat/activation-methods`（无线/USB/Shizuku/Root 四入口同时可见）、`feat/stage-directed-switch`（台前分屏定向切换与顶部三点单窗管理）、`fix/pc-physical-mouse`（外屏 PC 无线鼠标进出应用窗口）及 `fix/external-high-refresh`（首次接屏同分辨率自动试切高刷与外接操作同步提频，整合复用 `StageRefreshRatePolicy.onInput`）。其中 `fix/pc-physical-mouse` 与 `fix/external-high-refresh` 待实机验收与默认策略拍板。
+
 > 2026-12-27 **侧栏分屏拖动预览与磨砂玻璃 UI 优化已合入 `dev-2.0`，配置仍为 46**。从侧栏直接拖入主区时，拖动与松手共用 `SplitDrop.railAt()` 判定，水平穿过中心保留当前方向、避免斜线交叉闪跳；预览层 `RailSplitPreview` 按实际窗格比例展示左右/上下分隔手柄与目标落位，采用与工作台统一的磨砂玻璃渐变、同心内缩圆角、带迷你分屏示意图的暗色胶囊及轻量补间过渡，松手前不调整真实应用画布，取消或分离时同步恢复原分隔条。采纳两轮 Astra 独立审阅建议，将渐变着色器改为构造时按主区范围一次性预建、消除逐帧重建风险，并将分隔手柄置于目标层上方、胶囊下方以保证多应用侧卡拖入清晰可读。
 >
 > Android 16 硬件加速平板模拟器（1920×1350, 240dpi）录屏复验了横竖屏、暗/亮底应用四向拖入、三窗中间插入及双应用侧卡拖入；稳定拖动帧耗时中位数 17.1–17.2 ms、P90 17.6 ms（与改前基线 17.1 ms / 17.7 ms 持平）。松手后的窗口重排阶段偶见既有短暂缩放或黑边，稳定后恢复。实体真机、外屏与全屏 0dp 外圆角实拍待验证。
@@ -102,7 +104,7 @@
 ## 1. 接手顺序与事实来源
 
 1. 先读根目录 [AGENTS.md](../AGENTS.md)，再读本文、[architecture.md](architecture.md) 与 `docs/rules/` 下相关专题规则。
-2. 查看 `git status --short --branch`、[app/build.gradle](../app/build.gradle)、相关源码与测试，确认当前工作基于最新的 `dev-2.0`。
+2. 查看 `git status --short --branch`、[app/build.gradle](../app/build.gradle)、相关源码与测试，确认当前工作基于最新的 `dev`。
 3. 把用户要求定位到具体模块；实现、实机验证、安装和发布分别按当轮任务范围执行。纯文档任务不需要操作设备或更新中心。
 4. 需要操作设备时，先核对本机 `.local/devices.md`（若存在）及 `adb devices -l` 确认设备身份并保存**本轮新快照**，再修改或安装。
 
