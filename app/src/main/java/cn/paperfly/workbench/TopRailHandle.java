@@ -7,9 +7,8 @@ import android.view.MotionEvent;
 import android.view.View;
 
 /**
- * Minimalist bare three-dot menu handle at the top-center of the main app area
- * when Stage uses a horizontal (top or bottom) rail. Shares {@link WindowHandleRenderer}
- * so its visual matches tiled, ribbon, canvas, and spatial window handles.
+ * Main menu at the top-center of Stage with a horizontal rail. On split cards
+ * reserve the three-dot affordance for the individual app menus.
  */
 @SuppressLint("ViewConstructor")
 final class TopRailHandle extends View {
@@ -17,6 +16,8 @@ final class TopRailHandle extends View {
     static final int TOUCH_HEIGHT_DP = 28;
 
     private final WindowHandleRenderer renderer = new WindowHandleRenderer();
+    private final WorkbenchIcon menu = new WorkbenchIcon(WorkbenchIcon.Kind.MENU, 0xdc959ba5);
+    private boolean splitCard;
     private boolean pressed;
 
     TopRailHandle(Context c, Runnable openMenu) {
@@ -26,6 +27,12 @@ final class TopRailHandle extends View {
         setContentDescription(c.getString(R.string.stage_menu_description));
         setTooltipText(c.getString(R.string.stage_menu_description));
         setOnClickListener(v -> openMenu.run());
+    }
+
+    void splitCard(boolean split) {
+        if (splitCard == split) return;
+        splitCard = split;
+        invalidate();
     }
 
     void appName(String name) {
@@ -46,6 +53,13 @@ final class TopRailHandle extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         float density = getResources().getDisplayMetrics().density;
+        if (splitCard) {
+            int half = Math.round((pressed ? 10 : 9) * density);
+            int cx = getWidth() / 2, cy = getHeight() / 2;
+            menu.setBounds(cx - half, cy - half, cx + half, cy + half);
+            menu.draw(canvas);
+            return;
+        }
         renderer.draw(canvas, getWidth() * 0.5f, getHeight() * 0.5f, density, true, pressed, false);
     }
 }

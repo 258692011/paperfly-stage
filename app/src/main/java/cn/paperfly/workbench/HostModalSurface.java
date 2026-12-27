@@ -3,6 +3,7 @@ package cn.paperfly.workbench;
 import android.app.Activity;
 import android.graphics.Insets;
 import android.graphics.Rect;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -41,6 +42,7 @@ final class HostModalSurface {
         overlay.setOnApplyWindowInsetsListener((v,insets)->{if(showing)overlay.post(fit);return insets;});
         panel.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(showing&&(r-l!=or-ol||b-t!=ob-ot))overlay.post(fit);});
     }
+    @android.annotation.SuppressLint("RtlHardcoded")
     void show(){
         if(showing)return;
         if(exiting)finishExit();
@@ -54,7 +56,8 @@ final class HostModalSurface {
         panel.setElevation(WorkbenchUi.dp(panel.getContext(),24));
         // Fade the group once, without multiplying the panel and scrim alpha curves.
         panel.setScaleX(.975f);panel.setScaleY(.975f);panel.setTranslationY(WorkbenchUi.dp(panel.getContext(),5));
-        overlay.addView(panel,new FrameLayout.LayoutParams(1,1));
+        // place() computes a physical left margin even in right-to-left locales.
+        overlay.addView(panel,new FrameLayout.LayoutParams(1,1,Gravity.TOP|Gravity.LEFT));
         overlay.setAlpha(0);host.addView(overlay,new FrameLayout.LayoutParams(-1,-1));panel.requestFocus();
         overlay.animate().alpha(1).setDuration(150).setInterpolator(new DecelerateInterpolator()).start();
         panel.animate().scaleX(1).scaleY(1).translationY(0).setDuration(165).setInterpolator(new DecelerateInterpolator(1.6f)).start();

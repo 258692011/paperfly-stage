@@ -7,11 +7,14 @@ package cn.paperfly.workbench;
  * frame, but only a current request may promote that window.
  */
 final class StageSelection {
-    private enum Phase { RECLAIM, RETRY_SELECT, RETRY_TOUCH, RESUME, OPEN }
+    private enum Phase { RECLAIM, RETRY_SELECT, RETRY_TOUCH, RESUME, OPEN, HANDOFF }
 
     static final class Request {
         final int windowId;
         final Runnable after;
+        // Captured on the rail tap. Cold starts and task recovery must never
+        // silently turn a single-pane exchange into a whole-card selection.
+        final int directedTarget;
         private final Phase phase;
 
         boolean retryingSurface() {
@@ -22,25 +25,34 @@ final class StageSelection {
             return phase == Phase.RETRY_SELECT || phase == Phase.RECLAIM;
         }
 
-        private Request(int windowId, Runnable after, Phase phase) {
+        private Request(int windowId, Runnable after, Phase phase, int directedTarget) {
             this.windowId = windowId;
             this.after = after;
             this.phase = phase;
+            this.directedTarget = directedTarget;
         }
     }
 
     private Request current;
 
     void defer(int windowId, Runnable after) {
-        current = new Request(windowId, after, Phase.RECLAIM);
+        defer(windowId, after, -1);
+    }
+
+    void defer(int windowId, Runnable after, int directedTarget) {
+        current = new Request(windowId, after, Phase.RECLAIM, directedTarget);
     }
 
     void retrySurface(int windowId, Runnable after) {
-        current = new Request(windowId, after, Phase.RETRY_SELECT);
+        retrySurface(windowId, after, -1);
+    }
+
+    void retrySurface(int windowId, Runnable after, int directedTarget) {
+        current = new Request(windowId, after, Phase.RETRY_SELECT, directedTarget);
     }
 
     void retryTouch(int windowId) {
-        current = new Request(windowId, null, Phase.RETRY_TOUCH);
+        current = new Request(windowId, null, Phase.RETRY_TOUCH, -1);
     }
 
     Request takeDeferred() {
@@ -50,11 +62,15 @@ final class StageSelection {
     void onBackground() {
         // An app lock may temporarily send Stage to the background during launch.
         if (!awaitingOpen()) clear();
-        else if (current.after != null) awaitOpen(current.windowId, null);
+        else if (current.after != null) awaitOpen(current.windowId, null, current.directedTarget);
     }
 
     Request beginResume(int windowId, Runnable after) {
-        current = new Request(windowId, after, Phase.RESUME);
+        return beginResume(windowId, after, -1);
+    }
+
+    Request beginResume(int windowId, Runnable after, int directedTarget) {
+        current = new Request(windowId, after, Phase.RESUME, directedTarget);
         return current;
     }
 
@@ -66,13 +82,52 @@ final class StageSelection {
         return true;
     }
 
+    enum FirstFrame { PROCEED, WAIT, RETRY }
+
+    // A display can be ready before its first frame. A second rail tap must
+    // keep the same destination while the existing load or an explicit retry runs.
+    FirstFrame checkFirstFrame(int windowId, Runnable after, int directedTarget, int frames, boolean timedOut) {
+        if (directedTarget < 0 || frames > 0) return FirstFrame.PROCEED;
+        awaitOpen(windowId, after, directedTarget);
+        return timedOut ? FirstFrame.RETRY : FirstFrame.WAIT;
+    }
+
+    // While the old mirror hands off, keep the incoming window awake. A
+    // second tap (even on the same app) owns a different selection.
+    Request beginHandoff(int windowId, Runnable after, int directedTarget) {
+        current = new Request(windowId, after, Phase.HANDOFF, directedTarget);
+        return current;
+    }
+
+    boolean awaitingHandoff() {
+        return in(Phase.HANDOFF);
+    }
+
+    boolean finishHandoff(Request request) {
+        if (current != request || !awaitingHandoff()) return false;
+        current = null;
+        return true;
+    }
+
     // Never replay a drop, paste or other continuation against a new task.
     boolean canRecoverPaused(int windowId) {
         return in(Phase.RESUME) && current.windowId == windowId && current.after == null;
     }
 
     void awaitOpen(int windowId, Runnable after) {
-        current = new Request(windowId, after, Phase.OPEN);
+        awaitOpen(windowId, after, -1);
+    }
+
+    void awaitOpen(int windowId, Runnable after, int directedTarget) {
+        current = new Request(windowId, after, Phase.OPEN, directedTarget);
+    }
+
+    // A paused task can disappear while the shell is resuming it. Retry the
+    // same selection only if the user has not moved on to another window.
+    boolean reopen(int windowId) {
+        if (!in(Phase.RESUME) || current.windowId != windowId) return false;
+        awaitOpen(windowId, null, current.directedTarget);
+        return true;
     }
 
     boolean awaitingOpen() {
@@ -81,6 +136,10 @@ final class StageSelection {
 
     boolean awaitingOpen(int windowId) {
         return awaitingOpen() && current.windowId == windowId;
+    }
+
+    int openingDirectedTarget(int windowId) {
+        return awaitingOpen(windowId) ? current.directedTarget : -1;
     }
 
     int awaitingOpenWindowId() {
@@ -98,7 +157,7 @@ final class StageSelection {
     void openFailed(int windowId, boolean waitingForUnlock) {
         if (!awaitingOpen(windowId)) return;
         // Unlock can retry the window, but must not replay an old interaction.
-        if (waitingForUnlock) awaitOpen(windowId, null);
+        if (waitingForUnlock) awaitOpen(windowId, null, current.directedTarget);
         else clear();
     }
 

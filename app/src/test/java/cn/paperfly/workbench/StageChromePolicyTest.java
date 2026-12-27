@@ -403,10 +403,15 @@ public final class StageChromePolicyTest {
         assertEquals("右侧", stageSplit.secondPositionLabel());
         assertEquals("交换左右", stageSplit.swapLabel());
         assertTrue(DividerActionSpec.supportsDoubleTapSwap(stageSplit.mode));
+        assertTrue(stageSplit.hasPaneMenus());
+        DividerActionSpec enlargedSplit = DividerActionSpec.build(
+                WorkspaceMode.STAGE, false, true, false, PairSync.OFF, false, true, false, true);
+        assertTrue(enlargedSplit.hasPaneMenus());
 
         DividerActionSpec oneStep = DividerActionSpec.build(
                 WorkspaceMode.ONE_STEP, true, true, true, PairSync.OFF, false, true, false, false);
         assertFalse(DividerActionSpec.supportsDoubleTapSwap(oneStep.mode));
+        assertFalse(oneStep.hasPaneMenus());
         assertFalse(oneStep.compactRelationshipOnly);
         assertEquals("分屏布局", oneStep.secondaryCardTitle);
         assertEquals("交换左右", oneStep.swapLabel());
@@ -414,6 +419,7 @@ public final class StageChromePolicyTest {
         DividerActionSpec parallelDivider = DividerActionSpec.build(
                 WorkspaceMode.PARALLEL, false, true, true, PairSync.TAP, true, false, true, false);
         assertTrue(parallelDivider.compactRelationshipOnly);
+        assertTrue(parallelDivider.hasPaneMenus());
         assertTrue(parallelDivider.sync.tap);
         assertFalse(parallelDivider.sync.scroll);
         assertEquals("50/50 均分", parallelDivider.secondaryCardTitle);
@@ -421,6 +427,24 @@ public final class StageChromePolicyTest {
         assertEquals("上方", parallelDivider.firstPositionLabel());
         assertEquals("下方", parallelDivider.secondPositionLabel());
         assertEquals("交换上下", parallelDivider.swapLabel());
+    }
+
+    @Test public void stagePaneMenuActsOnOneWindowAndShowsTheReverseActionWhenDirected() {
+        WindowActionSpec pane = WindowActionSpec.stageSplit(false, false);
+        assertEquals(WorkspaceMode.STAGE, pane.mode);
+        assertFalse(pane.showReplaceTile || pane.showReturnToStage || pane.showSyncScroll || pane.showSwitchLayout);
+        assertEquals(2, pane.quickItems.size());
+        assertEquals(WindowActionSpec.QuickCommand.DIRECTED_SWITCH, pane.quickItems.get(0).command);
+        assertEquals("定向切换", pane.quickItems.get(0).label);
+        assertFalse(pane.quickItems.get(0).active);
+        assertEquals(WindowActionSpec.QuickCommand.ENLARGE, pane.quickItems.get(1).command);
+        WindowActionSpec directed = WindowActionSpec.stageSplit(true, false);
+        assertEquals("恢复整组切换", directed.quickItems.get(0).label);
+        assertTrue(directed.quickItems.get(0).active);
+        assertEquals("定向切换中", directed.statusBadge);
+        WindowActionSpec enlarged = WindowActionSpec.stageSplit(true, true);
+        assertEquals(1, enlarged.quickItems.size());
+        assertEquals(WindowActionSpec.QuickCommand.RESTORE_LAYOUT, enlarged.quickItems.get(0).command);
     }
 
     @Test

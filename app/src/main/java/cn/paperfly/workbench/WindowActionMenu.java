@@ -13,10 +13,11 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
+import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.List;
 
 /**
- * Unified anchored single-window action menu shared across Parallel, Hyper Ribbon,
+ * Unified anchored single-window action menu shared across Stage split, Parallel, Hyper Ribbon,
  * Open Canvas, and Spatial Canvas modes.
  */
 final class WindowActionMenu {
@@ -25,6 +26,8 @@ final class WindowActionMenu {
     private static final int DANGER_STROKE = 0x38ff8a80;
 
     interface Callbacks {
+        default void toggleDirectedSwitch() {}
+        default void detachPane() {}
         default void toggleEnlarge() {}
         default void toggleSlice() {}
         default void togglePin() {}
@@ -151,6 +154,9 @@ final class WindowActionMenu {
 
         // 4. Compact grouped action card
         LinearLayout actionCard = createGroupCard(c);
+        if (spec.mode == WorkspaceMode.STAGE) {
+            addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.SIDEBAR, "移出分屏", "保留在应用栏", false, callbacks::detachPane);
+        }
         if (spec.showOpenCanvasOverview) {
             addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.OPEN_CANVAS, "全景总览", "四指捏合", false, callbacks::openCanvasOverview);
         }
@@ -443,6 +449,7 @@ final class WindowActionMenu {
 
     private static WorkbenchIcon.Kind iconForQuick(WindowActionSpec.QuickCommand cmd) {
         switch (cmd) {
+            case DIRECTED_SWITCH: return WorkbenchIcon.Kind.SWITCH_MODE;
             case ENLARGE: return WorkbenchIcon.Kind.FULLSCREEN;
             case RESTORE_LAYOUT: return WorkbenchIcon.Kind.COLLAPSE;
             case SLICE: return WorkbenchIcon.Kind.CROP_CAPTURE;
@@ -457,6 +464,9 @@ final class WindowActionMenu {
 
     private static void runQuick(WindowActionSpec.QuickCommand cmd, Callbacks callbacks) {
         switch (cmd) {
+            case DIRECTED_SWITCH:
+                callbacks.toggleDirectedSwitch();
+                break;
             case ENLARGE:
             case RESTORE_LAYOUT:
                 callbacks.toggleEnlarge();

@@ -172,4 +172,70 @@ public final class StageSelectionTest {
         assertFalse(selection.finishResume(old));
         assertTrue(selection.finishResume(current));
     }
+
+    @Test public void directedTapKeepsItsPaneThroughReclaimReopenAndUnlock() {
+        selection.defer(2, null, 0);
+        StageSelection.Request deferred = selection.takeDeferred();
+        assertEquals(0, deferred.directedTarget);
+        selection.retrySurface(2, null, deferred.directedTarget);
+        StageSelection.Request retry = selection.takeDeferred();
+        assertEquals(0, retry.directedTarget);
+        selection.beginResume(2, null, retry.directedTarget);
+        assertTrue(selection.canRecoverPaused(2));
+        assertTrue(selection.reopen(2));
+        selection.onBackground();
+        selection.openFailed(2, true);
+        assertEquals(-1, selection.openingDirectedTarget(3));
+        assertEquals(0, selection.openingDirectedTarget(2));
+        assertEquals(0, selection.takeOpened(2).directedTarget);
+    }
+
+    @Test public void laterSelectionDoesNotInheritOrReopenAnEarlierDirectedTap() {
+        selection.awaitOpen(2, null, 0);
+        selection.awaitOpen(2, latest);
+        assertEquals(-1, selection.takeOpened(2).directedTarget);
+        selection.beginResume(2, null, 1);
+        StageSelection.Request newer = selection.beginResume(3, null);
+        assertFalse(selection.reopen(2));
+        assertTrue(selection.finishResume(newer));
+        assertEquals(-1, newer.directedTarget);
+        selection.beginResume(3, null, 0);
+        selection.clear();
+        assertFalse(selection.reopen(3));
+    }
+
+    @Test public void onlyCurrentHandoffMayExchangeAndItCannotReopenTasks() {
+        StageSelection.Request old = selection.beginHandoff(4, null, 0);
+        assertTrue(selection.awaitingHandoff());
+        assertFalse(selection.canRecoverPaused(4));
+        assertFalse(selection.reopen(4));
+        StageSelection.Request current = selection.beginHandoff(4, null, 1);
+        assertFalse(selection.finishHandoff(old));
+        assertTrue(selection.finishHandoff(current));
+        assertFalse(selection.awaitingHandoff());
+        assertFalse(selection.finishHandoff(current));
+        StageSelection.Request paused = selection.beginHandoff(4, null, 0);
+        selection.onBackground();
+        assertFalse(selection.finishHandoff(paused));
+        StageSelection.Request other = selection.beginHandoff(4, null, 0);
+        selection.awaitOpen(5, latest);
+        assertFalse(selection.finishHandoff(other));
+        assertSame(latest, selection.takeOpened(5).after);
+    }
+
+    @Test public void railTapOrWindowRemovalCancelsPendingSplitDetach() {
+        StageSelection.Request detach = selection.beginHandoff(2, null, -1);
+        StageSelection.Request tap = selection.beginResume(3, latest, 2);
+        assertFalse(selection.finishHandoff(detach));
+        assertTrue(selection.finishResume(tap));
+        StageSelection.Request removed = selection.beginHandoff(2, null, -1);
+        selection.cancel(2);
+        assertFalse(selection.finishHandoff(removed));
+        assertFalse(selection.awaitingHandoff());
+    }
+
+    @Test public void normalSelectionDoesNotWaitForDirectedFirstFrame() {
+        assertEquals(StageSelection.FirstFrame.PROCEED, selection.checkFirstFrame(2, null, -1, 0, true));
+        assertFalse(selection.awaitingOpen());
+    }
 }
