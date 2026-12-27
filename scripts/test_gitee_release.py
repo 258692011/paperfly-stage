@@ -108,6 +108,39 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'older'):
             sync.github_release('v2.0.9')
 
+    @patch.dict('gitee_release.os.environ', {'GITEE_TOKEN': 'fixture-token'})
+    @patch('gitee_release.subprocess.check_output', return_value=b'{}\n200')
+    def test_transfer_timeouts(self, check_output):
+        sync.gitee('/latest')
+        api_cmd = check_output.call_args.args[0]
+        self.assertEqual('150', api_cmd[api_cmd.index('--max-time') + 1])
+        self.assertIn('--retry', api_cmd)
+
+        for method in ('POST', 'PATCH'):
+            sync.gitee('/12', method, {'name': 'Release'})
+            write_cmd = check_output.call_args.args[0]
+            self.assertEqual('150', write_cmd[write_cmd.index('--max-time') + 1])
+            self.assertNotIn('--retry', write_cmd)
+            self.assertNotIn('-L', write_cmd)
+            self.assertNotIn('-fL', write_cmd)
+            self.assertNotIn('fixture-token', ' '.join(write_cmd))
+            self.assertIn(b'fixture-token', check_output.call_args.kwargs['input'])
+
+        sync.gitee('/12/attach_files', 'POST', apk=self.apk)
+        upload_cmd = check_output.call_args.args[0]
+        self.assertEqual('600', upload_cmd[upload_cmd.index('--max-time') + 1])
+        self.assertNotIn('--retry', upload_cmd)
+        self.assertNotIn('-L', upload_cmd)
+        self.assertNotIn('-fL', upload_cmd)
+        self.assertNotIn('fixture-token', ' '.join(upload_cmd))
+        self.assertEqual(b'fixture-token', check_output.call_args.kwargs['input'])
+
+        with patch('gitee_release.subprocess.run') as run_cmd, patch('gitee_release.verify'):
+            sync.verify_public('v2.0.3', self.asset, Path(self.tmp.name) / 'download.apk')
+            download_cmd = run_cmd.call_args.args[0]
+            self.assertEqual('300', download_cmd[download_cmd.index('--max-time') + 1])
+            self.assertIn('--retry', download_cmd)
+
 
 if __name__ == '__main__':
     unittest.main()
