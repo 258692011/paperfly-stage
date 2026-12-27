@@ -34,3 +34,9 @@ GitHub 发布正式版后，工作流 [Mirror Android release to Gitee](https://
 手动补发时，从上述工作流选择 Run workflow 和 main。它只处理当前 GitHub Latest。若发布工具使用 GitHub Actions 自带的 GITHUB_TOKEN 创建发行版，请在发布后手动运行该工作流。可在有 GitHub CLI 的完整检出中运行 `python3 scripts/gitee_release.py` 进行只读试跑。
 
 发布凭据由 GitHub 的 `gitee-release` 环境密钥 `GITEE_TOKEN` 提供。环境只允许 main 分支和 v*.*.* 标签。轮换时在码云创建只对 judydragon/paperfly-stage 生效的仓库级令牌，勾选 projects，保留平台必选项。不得把令牌写入代码、命令行参数或日志。
+
+## 管理首页的自动更新提醒
+
+包含提醒功能的公开构建默认在管理入口启动时异步检查正式版，每个本地自然日最多自动检查一次。网络失败时保持安静，用户仍可从「帮助与设置 → 软件更新」手动重试。该页可关闭「每天自动检查更新」。私有 NAS 构建保持手动检查。
+
+直接进入工作台时不弹窗。返回管理首页后，如有更新，显示版本、说明和更新操作。稍后提醒保留红点，当天不再弹出。跳过仅针对对应版本，手动检查仍可查看并安装。点击立即更新进入现有软件更新页重新校验，下载与系统安装继续由用户确认。提醒缓存独立于工作台配置和[文字反馈](../feedback/README.md)。

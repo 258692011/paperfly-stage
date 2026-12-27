@@ -38,6 +38,13 @@ final class HomeScreen extends ScrollView implements AutoCloseable {
     private static final int PAPER_DARK = 0xff0e1116, INK_DARK = 0xfff3f5f8, MUTED_DARK = 0xff98a2b3;
     private static final int HERO_MINT_GLOW = 0x1e8ce2bf, HERO_MINT_TEXT = 0xffbcefd9;
 
+    private View updateDot;
+    private boolean hasUpdate;
+    void updateBadge(boolean available){
+        hasUpdate=available;
+        if(updateDot!=null)updateDot.setVisibility(available?View.VISIBLE:View.GONE);
+    }
+
     interface Actions {
         void resume();
         void recent();
@@ -399,7 +406,15 @@ final class HomeScreen extends ScrollView implements AutoCloseable {
         registerFocusTarget("help", help);
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(dp(48), dp(48));
         hp.setMarginStart(dp(4));
-        header.addView(help, hp);
+        FrameLayout helpBox=new FrameLayout(getContext());
+        helpBox.addView(help,new FrameLayout.LayoutParams(-1,-1));
+        updateDot=new View(getContext());
+        updateDot.setBackground(WorkbenchUi.shape(getContext(),0xffe14a47,5));
+        FrameLayout.LayoutParams dot=new FrameLayout.LayoutParams(dp(9),dp(9),Gravity.END|Gravity.TOP);
+        dot.setMarginEnd(dp(6));dot.topMargin=dp(6);
+        helpBox.addView(updateDot,dot);
+        updateBadge(hasUpdate);
+        header.addView(helpBox, hp);
 
         box.addView(header);
     }
