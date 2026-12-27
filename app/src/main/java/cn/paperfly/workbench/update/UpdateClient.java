@@ -33,19 +33,39 @@ public final class UpdateClient implements AutoCloseable {
         UpdateRelease.require(usesPublicSources() == (choice != UpdateSource.NAS), "更新源与构建不匹配");
         return choice.check(source -> {
             status.accept(source);
-            boolean automatic = choice == UpdateSource.AUTO;
-            if (source == UpdateSource.GITEE) {
-                String body = metadata(GiteeRelease.LATEST, source, automatic);
-                return GiteeRelease.parse(body, BuildConfig.VERSION_NAME, url -> metadata(url, source, automatic));
-            }
-            if (source == UpdateSource.GITHUB) {
-                return GitHubRelease.parse(metadata(GitHubRelease.LATEST, source, automatic), BuildConfig.VERSION_NAME);
-            }
+            if (source != UpdateSource.NAS) return publicRelease(source, choice == UpdateSource.AUTO);
             URI url = URI.create(BASE+"/api/v1/apps/"+UpdateRelease.APP_ID+"/"+UpdateRelease.CHANNEL
                     +"/latest?platform=android&arch=universal&currentVersionCode="+BuildConfig.VERSION_CODE);
             String body = metadata(url, source, false);
             return body == null ? null : UpdateRelease.parse(body, URI.create(BASE), BuildConfig.VERSION_CODE);
         }, this::cancelled);
+    }
+
+    UpdateSource.Result checkDaily() throws Exception {
+        UpdateRelease.require(usesPublicSources(), "私有更新中心不支持自动检查");
+        return DailyRelease.check(BuildConfig.REMINDER_ORIGIN, BuildConfig.VERSION_NAME, this::dailyMetadata,
+                source -> publicRelease(source, true), this::cancelled);
+    }
+
+    private UpdateRelease publicRelease(UpdateSource source, boolean automatic) throws Exception {
+        if (source == UpdateSource.GITEE) {
+            String body = metadata(GiteeRelease.LATEST, source, automatic);
+            return GiteeRelease.parse(body, BuildConfig.VERSION_NAME, url -> metadata(url, source, automatic));
+        }
+        return GitHubRelease.parse(metadata(GitHubRelease.LATEST, source, automatic), BuildConfig.VERSION_NAME);
+    }
+
+    private String dailyMetadata(URI url) throws Exception {
+        HttpURLConnection connection = open(url, "application/json");
+        try {
+            connection.setRequestProperty("User-Agent", "OpenWorkbench");
+            connection.setConnectTimeout(2000);
+            connection.setReadTimeout(4000);
+            if (connection.getResponseCode() != 200) throw new IOException("自动检查更新暂不可用");
+            return readMetadata(connection, 4000);
+        } finally {
+            disconnect(connection);
+        }
     }
 
     private boolean cancelled() { return closed || Thread.currentThread().isInterrupted(); }
@@ -63,12 +83,22 @@ public final class UpdateClient implements AutoCloseable {
             if(source==UpdateSource.NAS&&status==204)return null;
             if(status==403||status==429)throw new IOException(source.label+" 暂时限制了更新检查，请稍后重试。");
             if(status!=200)throw new IOException(source.label+" 更新服务暂不可用（"+status+"）");
-            try(InputStream in=connection.getInputStream();ByteArrayOutputStream bytes=new ByteArrayOutputStream()){
-                byte[] buffer=new byte[4096];int count;long deadline=System.nanoTime()+20_000_000_000L;
-                while((count=in.read(buffer))!=-1){if(closed||System.nanoTime()>deadline)throw new IOException("更新检查超时或已取消");if(bytes.size()+count>128*1024)throw new IOException("更新清单过大");bytes.write(buffer,0,count);}
-                return bytes.toString("UTF-8");
-            }
+            return readMetadata(connection, 20000);
         }finally{disconnect(connection);}
+    }
+
+    private String readMetadata(HttpURLConnection connection, int timeoutMs) throws IOException {
+        try (InputStream in = connection.getInputStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+            int count;
+            while ((count = in.read(buffer)) != -1) {
+                if (closed || System.nanoTime() > deadline) throw new IOException("更新检查超时或已取消");
+                if (bytes.size() + count > 128 * 1024) throw new IOException("更新清单过大");
+                bytes.write(buffer, 0, count);
+            }
+            return bytes.toString("UTF-8");
+        }
     }
 
     public File download(UpdateSource choice, UpdateRelease release, Consumer<UpdateSource> status,

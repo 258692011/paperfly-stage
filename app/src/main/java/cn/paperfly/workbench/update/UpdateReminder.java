@@ -44,7 +44,7 @@ public final class UpdateReminder {
             int request=++generation;
             new Thread(()->{
                 try (UpdateClient client=new UpdateClient(app)) {
-                    UpdateSource.Result result=client.check(UpdateSource.AUTO,ignored->{});
+                    UpdateSource.Result result=client.checkDaily();
                     STORE.execute(()->{ if(request==generation) save(p,result); });
                 } catch(Exception ignored) { /* Manual checks remain available when offline. */ }
             },"release-check").start();

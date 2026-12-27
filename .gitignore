@@ -20,3 +20,5 @@ __pycache__/
 /feedback/.wrangler/
 /feedback/wrangler.jsonc
 /feedback/.dev.vars*
+
+/updates/.wrangler/

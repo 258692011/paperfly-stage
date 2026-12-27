@@ -38,15 +38,18 @@ def shared_dir():
 def config(local):
     try:
         profile = json.loads((local / "official-build.json").read_text(encoding="utf-8"))
+        reminder = (local / "updates" / "origin").read_text(encoding="utf-8").strip()
         origin = (local / "feedback" / "origin").read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError, json.JSONDecodeError):
-        raise ValueError("缺少或无法读取主工作区的 .local/official-build.json 或 .local/feedback/origin") from None
+        raise ValueError("缺少或无法读取主工作区的 .local/official-build.json、.local/updates/origin 或 .local/feedback/origin") from None
     require(isinstance(profile, dict) and all(isinstance(profile.get(key), str) and profile[key]
             for key in ("signer_sha256", "java_home", "android_home", "build_tools")), "本机发布配置字段不完整")
     require(HOST.fullmatch(origin) and len(origin) <= 261, "反馈地址必须是单个 HTTPS 域名")
     require(re.fullmatch(r"[a-fA-F0-9]{64}", profile["signer_sha256"]), "缺少有效的发布证书 SHA-256")
     require(re.fullmatch(r"\d+\.\d+\.\d+", profile["build_tools"]), "请指定已安装的 Android Build Tools 版本")
-    return profile, origin
+    require(HOST.fullmatch(reminder) and len(reminder) <= 261 and reminder.lower() != origin.lower(),
+            "自动查新必须使用独立的 HTTPS 域名")
+    return profile, origin, reminder
 
 
 def check_report(report, expected):
@@ -57,13 +60,13 @@ def check_report(report, expected):
             "本机签名与历史发布证书不符，已停止打包。请检查原签名密钥。")
 
 
-def verify(cert, badging, dex, expected, origin):
+def verify(cert, badging, dex, expected, origin, reminder):
     signers = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]+)$", cert, re.M)
     require(len(signers) == 1 and signers[0].lower() == expected.lower(), "APK 实际签名不符")
     identity = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging, re.M)
     require(identity and identity[1] == PACKAGE and int(identity[2]) > 144 and VERSION.fullmatch(identity[3]),
             "APK 包名或版本不符合公开稳定版规则")
-    for field, value in (("FEEDBACK_ORIGIN", origin), ("UPDATE_ORIGIN", ""), ("VERSION_NAME", identity[3])):
+    for field, value in (("FEEDBACK_ORIGIN", origin), ("REMINDER_ORIGIN", reminder), ("UPDATE_ORIGIN", ""), ("VERSION_NAME", identity[3])):
         values = re.findall(r'^\.field public static final ' + field + r':Ljava/lang/String; = "([^"]*)"$', dex, re.M)
         require(values == [value], f"APK 内 {field} 缺失或不符合官方配置")
     return identity[3], int(identity[2])
@@ -104,7 +107,7 @@ def export(apk, target, expected_head=None):
 
 
 def build(mode):
-    profile, origin = config(shared_dir())
+    profile, origin, reminder = config(shared_dir())
     sdk = Path(profile["android_home"])
     tools = sdk / "build-tools" / profile["build_tools"]
     analyzer = sdk / "cmdline-tools/latest/bin/apkanalyzer"
@@ -117,9 +120,10 @@ def build(mode):
                PATH=str(java / "bin") + os.pathsep + os.environ["PATH"])
     head = release_head() if mode == "package" else None
     # Explicit project properties take precedence over per-worktree test settings.
-    gradle = ["./gradlew", "-q", "-PworkbenchFeedbackOrigin=" + origin, "-PworkbenchUpdateOrigin="]
+    gradle = ["./gradlew", "-q", "-PworkbenchFeedbackOrigin=" + origin,
+              "-PworkbenchReminderOrigin=" + reminder, "-PworkbenchUpdateOrigin="]
     check_report(run(*gradle, ":app:signingReport", env=env), expected)
-    print("本机工具、反馈配置和历史签名证书预检通过。", flush=True)
+    print("本机工具、反馈与查新配置和历史签名证书预检通过。", flush=True)
     if mode == "check":
         return
     run(*gradle, ":app:assembleDebug", env=env)
@@ -131,14 +135,14 @@ def build(mode):
         version, code = verify(run(tools / "apksigner", "verify", "--print-certs", apk, env=env),
                                run(tools / "aapt", "dump", "badging", apk, env=env),
                                run(analyzer, "dex", "code", "--class", PACKAGE + ".BuildConfig", apk, env=env),
-                               expected, origin)
+                               expected, origin, reminder)
         if mode == "package":
             target = base / ("v" + version) / f"OpenWorkbench-{version}-public-debug.apk"
         else:
             target = Path(tempfile.mkdtemp(dir=base, prefix="check-")) / f"candidate-{version}-{code}.apk"
         target.parent.mkdir(exist_ok=True)
         export(apk, target, head)
-        print("已校验签名、包名、版本、反馈地址及公共更新源。未上传。")
+        print("已校验签名、包名、版本、反馈与查新地址及公共更新源。未上传。")
         print(target.relative_to(ROOT))
 
 

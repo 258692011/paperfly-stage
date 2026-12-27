@@ -53,6 +53,12 @@ public final class SoftwareUpdateActivity extends Activity {
             automatic.setTextColor(INK);
             automatic.setEnabled(false);
             box.addView(automatic);space(12);
+            if (!BuildConfig.REMINDER_ORIGIN.isEmpty()) {
+                TextView privacy = WorkbenchUi.text(this,
+                        "自动查新通过 Cloudflare 获取公开版本信息。我们只看请求总量，不发送设备标识。关闭后仍可手动检查。", 13, MUTED);
+                privacy.setLineSpacing(dp(2), 1f);
+                box.addView(privacy);space(12);
+            }
             UpdateReminder.readEnabled(this,enabled->{
                 if(closed)return;
                 automatic.setChecked(enabled);

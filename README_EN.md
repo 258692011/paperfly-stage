@@ -211,6 +211,8 @@ On Xiaomi and Redmi devices, check **USB debugging (Security settings)** if the 
 
 App behavior varies by device, Android version and app. Some protected video and secure screens may remain blank. On supported builds, use **帮助与设置 → 软件更新** to check for updates. [Report a problem](https://github.com/businiaoyo/paperfly-stage/issues/new/choose) with your device, system version, workspace mode and steps to reproduce.
 
+Official builds with daily update reminders use Cloudflare to fetch public release metadata, with direct fallback to the release hosts. We use aggregate request counts only. We do not generate tracking IDs, store IP addresses for analytics or send separate analytics requests. Disable daily checks under **帮助与设置 → 软件更新**. [Update privacy details (Chinese)](docs/github-update.md#自动查新与隐私).
+
 ## Building from Source & Project Structure
 
 Stable releases are tagged on `main`. Use `dev` for ongoing development. See the [architecture](docs/architecture.md) and [contributor guide](AGENTS.md).

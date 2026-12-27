@@ -13,11 +13,13 @@ import build_official as gate
 
 PIN = "a1" * 32
 URL = "https://feedback.example.org"
+REMINDER = "https://updates.example.org"
 REPORT = "Variant: debug\nSHA-256: " + ":".join(["A1"] * 32) + "\n----------\nVariant: release"
 SIGNER = "Signer #1 certificate SHA-256 digest: " + PIN
 BADGING = "package: name='cn.paperfly.workbench' versionCode='146' versionName='2.0.4'"
 DEX = f"""
 .field public static final FEEDBACK_ORIGIN:Ljava/lang/String; = "{URL}"
+.field public static final REMINDER_ORIGIN:Ljava/lang/String; = "{REMINDER}"
 .field public static final UPDATE_ORIGIN:Ljava/lang/String; = ""
 .field public static final VERSION_NAME:Ljava/lang/String; = "2.0.4"
 """
@@ -46,12 +48,20 @@ class OfficialBuildTest(unittest.TestCase):
         profile.write_text(json.dumps(self.profile))
         with self.assertRaises(ValueError):
             gate.config(local)
+        (local / "updates").mkdir()
+        (local / "updates/origin").write_text(REMINDER)
         for url in ("", "http://example.org", URL + "/path", URL + "?auth=bad", "https://key@example.org"):
             (local / "feedback/origin").write_text(url)
             with self.assertRaises(ValueError):
                 gate.config(local)
         (local / "feedback/origin").write_text(URL + "\n")
-        self.assertEqual((self.profile, URL), gate.config(local))
+        self.assertEqual((self.profile, URL, REMINDER), gate.config(local))
+        for endpoint in ("", URL, "https://FEEDBACK.EXAMPLE.ORG", URL.upper(),
+                         "http://example.org", REMINDER + "?x=1"):
+            (local / "updates/origin").write_text(endpoint)
+            with self.subTest(endpoint=endpoint), self.assertRaises(ValueError):
+                gate.config(local)
+        (local / "updates/origin").write_text(REMINDER)
         profile.write_text(json.dumps(dict(self.profile, signer_sha256="")))
         with self.assertRaises(ValueError):
             gate.config(local)
@@ -63,7 +73,7 @@ class OfficialBuildTest(unittest.TestCase):
                 gate.check_report(report, PIN)
 
     def test_artifact_identity_and_channel(self):
-        self.assertEqual(("2.0.4", 146), gate.verify(SIGNER, BADGING, DEX, PIN, URL))
+        self.assertEqual(("2.0.4", 146), gate.verify(SIGNER, BADGING, DEX, PIN, URL, REMINDER))
         for cert, badging, dex in (
             (SIGNER.replace(PIN, "f"*64), BADGING, DEX),
             (SIGNER+"\n"+SIGNER.replace("#1", "#2"), BADGING, DEX),
@@ -73,14 +83,16 @@ class OfficialBuildTest(unittest.TestCase):
             (SIGNER, BADGING, DEX.replace(URL, "")),
             (SIGNER, BADGING, DEX.replace('= ""', '= "https://other.example.org"')),
             (SIGNER, BADGING, DEX.replace(URL, "https://another.example.org")),
+            (SIGNER, BADGING, DEX.replace(REMINDER, URL)),
+            (SIGNER, BADGING, DEX.replace(REMINDER, "")),
             (SIGNER, BADGING, ""),
         ):
             with self.assertRaises(ValueError):
-                gate.verify(cert, badging, dex, PIN, URL)
+                gate.verify(cert, badging, dex, PIN, URL, REMINDER)
 
     def test_packaging_does_not_run_on_feature_branch_or_dirty_main(self):
         for branch, dirty in (("dev", ""), ("main", " M tracked")):
-            with patch.object(gate, "shared_dir"), patch.object(gate, "config", return_value=(self.profile, URL)), \
+            with patch.object(gate, "shared_dir"), patch.object(gate, "config", return_value=(self.profile, URL, REMINDER)), \
                  patch.object(Path, "is_file", return_value=True), patch.object(gate.os, "access", return_value=True), \
                  patch.object(gate, "run", side_effect=[branch, dirty]):
                 with self.assertRaises(ValueError):

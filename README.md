@@ -228,6 +228,8 @@ Windows 也可以在解压后的 `platform-tools` 文件夹内打开 PowerShell�
 
 不同系统和应用对输入法、旋转和窗口尺寸的支持有差异，受保护的画面可能无法显示。支持应用内更新的版本可以在「帮助与设置 → 软件更新」查新。[反馈问题](https://github.com/businiaoyo/paperfly-stage/issues/new/choose)时请附上设备型号、系统版本、工作台模式和复现步骤。
 
+支持每日提醒的官方版可在「帮助与设置 → 软件更新」关闭自动检查。自动查新通过 Cloudflare 获取公开版本信息，失败时直连更新源。项目仅查看汇总请求量，不为统计生成设备标识、保存 IP 或另发统计请求。详见[自动查新与隐私](docs/github-update.md#自动查新与隐私)。
+
 ## 从源码构建与项目结构
 
 正式版从 `main` 打标签，日常开发在 `dev` 集成。参阅[架构设计](docs/architecture.md)、[开发约定](AGENTS.md)和[更新说明](docs/github-update.md)。
