@@ -1,5 +1,6 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.MenuPreferences;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -14,9 +15,9 @@ import java.util.List;
  * - Continuous openProgress (0 = collapsed fullscreen primary with side-edge handle, 1 = full OneStep view).
  */
 final class OneStepLayout {
-    static final int MIN_SIDE_SLOTS = 3;
-    static final int MAX_SIDE_SLOTS = 5;
-    static final int DEFAULT_SIDE_SLOTS = 3;
+    static final int MIN_SIDE_SLOTS = MenuPreferences.MIN_ONE_STEP_SLOTS;
+    static final int MAX_SIDE_SLOTS = MenuPreferences.MAX_ONE_STEP_SLOTS;
+    static final int DEFAULT_SIDE_SLOTS = MIN_SIDE_SLOTS;
     static final int SLOT_GAP_DP = 2;
 
     enum FormFactor {

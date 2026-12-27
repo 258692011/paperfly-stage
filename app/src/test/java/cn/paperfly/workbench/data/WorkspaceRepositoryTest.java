@@ -2687,6 +2687,49 @@ public class WorkspaceRepositoryTest {
         }
         rejectWithoutWriting(new JSONObject(disk.document).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1));
     }
+    @Test public void oneStepSlotsSurviveMigrationWriteRetryAndRecipeChanges() throws Exception {
+        Disk disk = new Disk();
+        String legacy = disk.document = developmentFixture(45).toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(legacy, disk.document);
+        disk.fail = false;
+        WorkspaceLibrary seed = repo.load();
+        assertEquals(3, seed.menuPreferences.oneStepSideSlots);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        MenuPreferences five = seed.menuPreferences.withOneStepSideSlots(5);
+        String previous = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(five));
+        assertSame(seed, repo.load());
+        assertEquals(previous, disk.document);
+        disk.fail = false;
+        repo.setMenuPreferences(five);
+        WorkspaceRepository restarted = new WorkspaceRepository(disk);
+        assertEquals(five, restarted.load().menuPreferences);
+        restarted.setMenuPreferences(five.withWorkspaceMode(WorkspaceMode.STAGE)
+                .withWorkspaceFullscreen(true).withHyperLandscapeVertical(true).withWorkspaceMode(WorkspaceMode.ONE_STEP));
+        restarted.saveCurrent(codec.migrateLegacy("[]").current);
+        restarted.activate("preset");
+        WorkspaceLibrary restored = new WorkspaceRepository(disk).load();
+        assertEquals(5, restored.menuPreferences.oneStepSideSlots);
+        assertEquals("split", restored.current.cards.get(0).id);
+        assertEquals(2, restored.saved.get(0).cards.get(0).apps.size());
+        assertEquals("preset", restored.saved.get(0).id);
+    }
+
+    @Test public void damagedOneStepSlotCountCannotOverwriteStorage() throws Exception {
+        for (Object bad : Arrays.asList(2, 6, 4.5, "5", JSONObject.NULL, true, null)) {
+            JSONObject root = new JSONObject(codec.encode(codec.migrateLegacy("[]")));
+            root.getJSONObject("menuPreferences").put("oneStepSideSlots", bad);
+            rejectWithoutWriting(root);
+        }
+        JSONObject legacy = developmentFixture(45);
+        legacy.getJSONObject("menuPreferences").put("oneStepSideSlots", 5);
+        rejectWithoutWriting(legacy);
+    }
+
     @Test public void desktopShortcutsMigrateAndSurviveDraftRecipeAndWriteFailure() throws Exception {
         Disk disk = new Disk();
         disk.document = developmentFixture(43).toString();
@@ -2763,7 +2806,7 @@ public class WorkspaceRepositoryTest {
             disk.fail = false;
             WorkspaceLibrary migrated = repo.load();
             assertEquals(1, disk.writes);
-            assertEquals(45, new JSONObject(disk.document).getInt("schemaVersion"));
+            assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
             assertEquals(!desktopPreview, migrated.menuPreferences.deepPressDrag.twoFingerDrag);
             assertEquals(900, migrated.menuPreferences.deepPressDrag.holdDurationMs);
             assertEquals(desktopPreview ? 1 : 0, migrated.desktopShortcuts.pins.size());

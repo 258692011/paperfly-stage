@@ -154,8 +154,12 @@ final class WorkspaceManager {
     private void options(WorkspaceDefinition definition){
         WorkbenchDialog dialog=new WorkbenchDialog(activity,definition.name,WorkspaceLabels.summary(activity,definition),400);
         dialog.row(WorkbenchIcon.Kind.APPS,"打开组合",null,false,false,()->store.activate(definition.id,open,this::toast));
-        dialog.row(WorkbenchIcon.Kind.RENAME,"重命名",null,true,false,()->name("重命名",definition.name,name->store.rename(definition.id,name,()->{WorkspaceShortcuts.rename(activity,new WorkspaceDefinition(definition.id,name,definition.cards,definition.style));display();},this::toast)));
-        dialog.row(WorkbenchIcon.Kind.SAVE,"用当前工作台覆盖",null,true,false,()->confirm("覆盖组合","将当前应用、分屏配置及样式保存到「"+definition.name+"」。","覆盖",false,()->store.overwrite(definition.id,current,()->{toast("已覆盖保存");display();},this::toast)));
+        dialog.row(WorkbenchIcon.Kind.RENAME,"重命名",null,true,false,()->name("重命名",definition.name,name->store.rename(definition.id,name,()->{WorkspaceShortcuts.refresh(activity,definition.named(definition.id,name));display();},this::toast)));
+        dialog.row(WorkbenchIcon.Kind.SAVE,"用当前工作台覆盖",null,true,false,()->confirm("覆盖组合","将当前应用、分屏配置及样式保存到「"+definition.name+"」。","覆盖",false,()->store.overwrite(definition.id,current,()->{
+            WorkspaceShortcuts.refresh(activity,current.named(definition.id,definition.name));
+            toast("已覆盖保存");
+            display();
+        },this::toast)));
         dialog.row(WorkbenchIcon.Kind.SHORTCUT,"添加桌面快捷方式",null,false,false,()->WorkspaceShortcuts.pin(activity,definition));dialog.divider();
         dialog.row(WorkbenchIcon.Kind.TRASH,"删除组合",null,false,true,()->confirm("删除组合","删除「"+definition.name+"」？当前正在使用的工作台会保留。","删除",true,()->store.delete(definition.id,()->{WorkspaceShortcuts.disable(activity,definition.id);display();},this::toast)));
         show.accept(dialog);

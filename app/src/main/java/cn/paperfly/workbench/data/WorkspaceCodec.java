@@ -58,7 +58,8 @@ public final class WorkspaceCodec {
     private static final int FLOATING_HUB_ENLARGE_ACTION = 43;
     private static final int TWO_FINGER_DRAG = 44;
     private static final int DESKTOP_SHORTCUTS = 45;
-    public static final int SCHEMA_VERSION = DESKTOP_SHORTCUTS;
+    private static final int ONE_STEP_SIDE_SLOTS = 46;
+    public static final int SCHEMA_VERSION = ONE_STEP_SIDE_SLOTS;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -445,6 +446,8 @@ public final class WorkspaceCodec {
             throw new IllegalArgumentException("Unexpected deepPressDrag format");
         if ((version >= HYPER_LANDSCAPE_VERTICAL) != value.has("hyperLandscapeVertical"))
             throw new IllegalArgumentException("Unexpected hyperLandscapeVertical format");
+        if ((version >= ONE_STEP_SIDE_SLOTS) != value.has("oneStepSideSlots"))
+            throw new IllegalArgumentException("Unexpected oneStepSideSlots format");
         FloatingHubConfig floatingHub = hasHub
                 ? readFloatingHub(value.getJSONObject("floatingHub"), version)
                 : FloatingHubConfig.DEFAULT;
@@ -475,7 +478,9 @@ public final class WorkspaceCodec {
                 appPicker,
                 defaultWorkspaceMode,
                 deepPressDrag,
-                hyperLandscapeVertical);
+                hyperLandscapeVertical,
+                version >= ONE_STEP_SIDE_SLOTS ? requiredInt(value, "oneStepSideSlots")
+                        : MenuPreferences.DEFAULT.oneStepSideSlots);
     }
 
     private DeepPressDragConfig readDeepPressDrag(JSONObject obj, int version) throws JSONException {
@@ -667,7 +672,8 @@ public final class WorkspaceCodec {
                         .put("enabled", preferences.deepPressDrag.enabled)
                         .put("holdDurationMs", preferences.deepPressDrag.holdDurationMs)
                         .put("twoFingerDrag", preferences.deepPressDrag.twoFingerDrag))
-                .put("hyperLandscapeVertical", preferences.hyperLandscapeVertical);
+                .put("hyperLandscapeVertical", preferences.hyperLandscapeVertical)
+                .put("oneStepSideSlots", preferences.oneStepSideSlots);
     }
 
     private boolean requiredBoolean(JSONObject value, String key) throws JSONException {

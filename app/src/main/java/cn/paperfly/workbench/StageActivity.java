@@ -431,7 +431,6 @@ public final class StageActivity extends Activity {
     private long lastDockInteractAt;
     private final StageRefreshRatePolicy refreshRatePolicy=new StageRefreshRatePolicy();
     private float appliedRefreshRate=-1f;
-    private long lastRefreshTouchAt;
     private final Runnable relaxRefreshRate=()->syncHostRefreshRate(false);
     private boolean screenOffPaused;
     private ScreenOffPolicy screenOffCycle;
@@ -3377,11 +3376,10 @@ public final class StageActivity extends Activity {
             if(activeDialog instanceof SliceEditor)activeDialog.dismiss();
             clearOneStepVideo();
         }
-        // The local stage can make the Dock visible directly. Enter PC mode with only its
-        // taskbar, even on a second extension where the floating reveal target is already false.
-        if(previous==WorkspaceMode.PARALLEL||current==WorkspaceMode.PARALLEL
-                ||current==WorkspaceMode.PC_DESKTOP)dock.resetReveal();
-        else if(previous==WorkspaceMode.OPEN_CANVAS||current==WorkspaceMode.OPEN_CANVAS)dock.syncRevealOnModeChange();
+        // Stage sets visibility directly. Match the new mode's initially closed floating Dock
+        // even when the previous reveal target was already false.
+        dock.resetReveal();
+        dock.setRevealDirection(false,false,false);
         if(previous==WorkspaceMode.WORKBENCH_WINDOWS||current==WorkspaceMode.WORKBENCH_WINDOWS){
             for(AppWindow w:windows)w.cover.setSplitStyle(current==WorkspaceMode.WORKBENCH_WINDOWS);
         }
@@ -5632,7 +5630,7 @@ public final class StageActivity extends Activity {
             boolean coverCropEligible=!w.portraitCanvas&&!card.effectiveFreeform();
             boolean allowCoverCrop=!previewing(w)&&!iconCard&&!railHiddenSide
                     &&((side&&(oneStep||horizontalRailMode)&&(w.canvasStale||coverCropEligible))
-                       ||(!side&&(w.canvasStale||(coverCropEligible&&(card.apps.size()==1||w.cropApplied)))&&!presentation.workspaceFullscreen()));
+                       ||(!side&&oneStepProgress>=1f&&(w.canvasStale||(coverCropEligible&&(card.apps.size()==1||w.cropApplied)))&&!presentation.workspaceFullscreen()));
             if(w.railPreview!=null)w.railPreview.fillOneStepPane(oneStep&&!oneStepVideo.owns(w.id)
                     &&(oneStepVideo.active()||side&&coverCropEligible));
             w.syncContentCrop(allowCoverCrop,width,height);
@@ -6881,11 +6879,7 @@ public final class StageActivity extends Activity {
         if(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
             long now=SystemClock.uptimeMillis();
             if(action==MotionEvent.ACTION_DOWN)activityProbe.markActive(now);
-            if(action!=MotionEvent.ACTION_MOVE||now-lastRefreshTouchAt>=250L){
-                lastRefreshTouchAt=now;
-                refreshRatePolicy.onInteraction(now);
-                shouldSyncRefreshRate=true;
-            }
+            shouldSyncRefreshRate=refreshRatePolicy.onInput(now,action==MotionEvent.ACTION_MOVE);
             if(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_MOVE){
                 loads.interaction(now);
                 if(!floatingControlsMode()&&(action==MotionEvent.ACTION_DOWN||now-lastDockInteractAt>=120L)){
@@ -10421,6 +10415,8 @@ public final class StageActivity extends Activity {
                     w.activityPaused=false;w.pauseEscapeGuard.onResumedOrReset();railActivityFailed=false;
                     w.portraitLayout.reset();w.portraitSourceValid=false;w.portraitImeKnown=false;
                     w.portraitImeVisible=false;w.portraitProbedAt=0;
+                    // A replacement display needs its own native file drag receiver.
+                    syncTransferCatchers();
                 }
             }
             boolean resumed=resized.getBoolean("resumed");
@@ -11014,6 +11010,10 @@ public final class StageActivity extends Activity {
                 :memberBounds(w,slotTarget);
         if(previewingMember(w))return w.portraitCanvas
                 ?StageLayout.fitPortraitCanvas(pane,w.canvasWidth,w.canvasHeight,nativePixelCanvas(w)):pane;
+        // Collapsing the rail does not resize the live app. Preserve the entire buffer,
+        // including bottom actions, when the available rectangle changes aspect ratio.
+        if(oneStep&&oneStepController.openProgress()<1f&&slots.primaryCard(w.id)&&!card.effectiveFreeform())
+            return presentCanvas(pane,w,false);
         // cardTarget has already resolved geometry for the current stage.
         boolean sideCoverCrop=(oneStep||geometry.horizontalRail())&&!slots.primaryCard(w.id)&&!w.portraitCanvas
                 &&!card.effectiveFreeform()&&card.apps.size()==1
@@ -13556,8 +13556,14 @@ public final class StageActivity extends Activity {
     private boolean genericMotion(AppWindow w,MotionEvent e){
         if(!acceptsGenericMotion(w))return false;
         if(w.slice!=null&&!w.slice.contains(e.getX(),e.getY()))return true;
-        if(e.getActionMasked()==MotionEvent.ACTION_SCROLL&&externalPresenter!=null
-                &&externalPresenter.acquireTouchScroll(w,w.packageName,w.canvasDensity,e))return true;
+        if(e.getActionMasked()==MotionEvent.ACTION_SCROLL){
+            // A host panel may leave the pointer outside its scrollable bounds. The wheel
+            // still belongs to the panel, never to an app underneath the dimming layer.
+            if(activeDialog!=null||(dockPopover!=null&&dockPopover.isShowing()))return true;
+            if(desktopMode()&&refreshRatePolicy.maxRefreshRate()>0f
+                    &&refreshRatePolicy.onInput(SystemClock.uptimeMillis(),true))syncHostRefreshRate(false);
+            if(externalPresenter!=null&&externalPresenter.acquireTouchScroll(w,w.packageName,w.canvasDensity,e))return true;
+        }
         return sendLocalMotion(w,e);
     }
     private boolean sendLocalMotion(AppWindow w,MotionEvent e){
@@ -13579,6 +13585,7 @@ public final class StageActivity extends Activity {
         defaultWorkspaceMode=WorkspaceModeSpec.resolveAvailableOrNull(preferences.defaultWorkspaceMode);
         deepPressDragConfig=preferences.deepPressDrag;
         hyperLandscapeVertical=preferences.hyperLandscapeVertical;
+        oneStepController.restoreSideSlots(preferences.oneStepSideSlots);
         if(transferController!=null)transferController.setDeepPressConfig(deepPressDragConfig);
         WorkspaceMode initialRequested=restoredSessionWorkspaceMode!=null
                 ?restoredSessionWorkspaceMode
@@ -13635,7 +13642,8 @@ public final class StageActivity extends Activity {
                 externalPresenter!=null?externalPresenter.persistedWorkspaceMode(workspaceMode()):workspaceMode(),
                 touchGesturesEnabled,
                 screenOnMode,
-                powerOverlayEnabled,parallelDockPosition,presentation.parallelMenusPinned(),menuSlots,notificationTargets,floatingHubConfig,appPickerPreferences,defaultWorkspaceMode,deepPressDragConfig,hyperLandscapeVertical);
+                powerOverlayEnabled,parallelDockPosition,presentation.parallelMenusPinned(),menuSlots,notificationTargets,floatingHubConfig,appPickerPreferences,defaultWorkspaceMode,deepPressDragConfig,hyperLandscapeVertical,
+                oneStepController.preferredSideSlots());
         if(snapshot.equals(lastQueuedMenuPreferences))return;
         lastQueuedMenuPreferences=snapshot;
         persistence.setMenuPreferences(snapshot,library->{},this::saveMenuPreferencesFailed);
@@ -13856,9 +13864,10 @@ public final class StageActivity extends Activity {
             @Override public void onSwitchMode(View anchor){showModePicker(anchor);}
             @Override public void onOpenMenu(View anchor){windowMenu();}
             @Override public void onBackHome(){leave();}
-            @Override public void onLayoutChanged(boolean resizeCanvas){
-                if(resizeCanvas){layoutDirty=true;relayout(true);}
-                else{arrange(true);enqueueDeferredWindows();}
+            @Override public void onSideSlotCountChanged(){
+                saveMenuPreferences();
+                layoutDirty=true;
+                relayout(true);
             }
             @Override public void onOpenProgressChanged(boolean animate){
                 arrange(animate);
