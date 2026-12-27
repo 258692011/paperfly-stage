@@ -6049,37 +6049,34 @@ public final class StageActivity extends Activity {
     private RailSplitPreview railSplitPreview;
     private void clearRailSplitPreview(){
         railSplitDrop=null;
-        if(railSplitPreview!=null)railSplitPreview.show(null,null);
-        railSplitPreview=null;
+        if(railSplitPreview!=null){
+            railSplitPreview.show(null);
+            scene.removeView(railSplitPreview);
+            railSplitPreview=null;
+        }
     }
     private boolean insideRailDrop(StageLayout geometry,float x,float y){
         if(geometry==null)return false;
         return geometry.horizontalRail()?geometry.insideMainFromRail(y)
                 :style.railRight?x<geometry.railLeft():x>geometry.railRight();
     }
-    private void prepareRailSplitPreview(){
-        clearRailSplitPreview();
-        if(workspaceMode()!=WorkspaceMode.STAGE)return;
-        WorkspaceCard current=slots.card(slots.primary()),incoming=slots.card(touchedSide.id);
-        if(current==null||incoming==null||current.freeform)return;
-        boolean fill=presentation.workspaceFullscreen();
-        StageLayout.Bounds reference=canvasLayout(fill,false).canvasTarget(0,0),target=target(0);
-        StageLayout.Bounds area=fill?StageLayout.mapMemberFill(target,reference,reference)
-                :StageLayout.mapMember(target,reference,reference);
-        railSplitPreview=new RailSplitPreview(scene,area,current.apps.size(),incoming.apps.size(),
-                dp(4)*area.width()/reference.width(),dp(4)*area.height()/reference.height(),stageDensity());
-        scene.getLocationOnScreen(railOrigin);
-    }
     private void beginRailDrag(boolean direct){
         beginRailDrag(direct,true);
     }
     private void beginRailDrag(boolean direct,boolean longPressHaptic){
         if(!trackingRail||touchedSide==null||railDragArmed)return;
-        prepareRailSplitPreview();
+        clearRailSplitPreview();
         railDragArmed=true;railDragDirect=direct;main.removeCallbacks(armRailDrag);
         railReorderSlot=!direct&&railReorderEnabled()?slots.slotOf(touchedSide.id):-1;
         WorkspaceCard source=slots.card(touchedSide.id);
         railSplitDrop=source==null?null:planSplitDrop(source);
+        if(railSplitDrop!=null){
+            railSplitPreview=new RailSplitPreview(this,railSplitDrop,splitDivider,stageDensity());
+            // Above the main card (40 dp), below the moving rail card (44 dp).
+            railSplitPreview.setTranslationZ(dp(42));
+            scene.addView(railSplitPreview,new FrameLayout.LayoutParams(-1,-1));
+            scene.getLocationOnScreen(railOrigin);
+        }
         for(AppWindow member:cardMembers(touchedSide))member.railDragging=true;
         touchedSide.performHapticFeedback(longPressHaptic
                 ?android.view.HapticFeedbackConstants.LONG_PRESS
@@ -6442,9 +6439,7 @@ public final class StageActivity extends Activity {
                 }
                 if(railSplitPreview!=null){
                     float x=event.getRawX()-railOrigin[0],y=event.getRawY()-railOrigin[1];
-                    if(insideRailDrop(railLayout,x,y))railSplitPreview.show(railSplitPreview.at(x,y),
-                            railSplitDrop==null?null:railSplitDrop.middleAt(x,y));
-                    else railSplitPreview.show(null,null);
+                    railSplitPreview.show(insideRailDrop(railLayout,x,y)?railSplitDrop.railAt(x,y):null);
                 }
                 updateRailDismissFeedback(horizontalRailMode);
                 applyFrame();return true;
@@ -6482,7 +6477,6 @@ public final class StageActivity extends Activity {
             float flingVelocity=dp(260);
             if(railDragArmed){
                 SplitDrop plan=railSplitDrop;
-                RailSplitPreview preview=railSplitPreview;
                 clearRailSplitPreview();
                 AppWindow dragged=touchedSide;boolean direct=railDragDirect;boolean reordered=railReordering;boolean reorderChanged=railReorderChanged;
                 railDragArmed=false;railDragDirect=false;railReordering=false;railReorderChanged=false;railReorderSlot=-1;trackingRail=false;touchedSide=null;touchedAddCard=false;
@@ -6503,16 +6497,16 @@ public final class StageActivity extends Activity {
                             :railGesture.dismiss(gestureWidth,dp(32),gestureWindowLeft,gestureWindowRight,flingVelocity));
                     WorkspaceCard source=drop?slots.card(dragged.id):null;
                     if(drop&&source!=null&&(plan==null||plan.matchesRailCards(source,slots.card(slots.primary())))){
-                        SplitDrop.Slot middle=plan==null?null:plan.middleAt(x,y);
-                        RailSplitDrop side=preview==null?null:preview.at(x,y);
+                        SplitDrop.Slot choice=plan==null?null:plan.railAt(x,y);
                         resumeRailCard(dragged,()->{
                             for(AppWindow member:members){member.sweep.target(0);member.sweepY.target(0);}
                             if(ending||paused)return;
                             if(dragged.removed||dragged.closing||slots.card(dragged.id)!=source
                                     ||plan!=null&&slots.card(slots.primary())!=plan.target){arrange(true);return;}
                             liveReflow=true;
-                            if(middle!=null)slots.mergeIntoPrimary(dragged.id,middle.index());
-                            else slots.mergeIntoPrimary(dragged.id,side);
+                            if(choice==null)slots.mergeIntoPrimary(dragged.id);
+                            else if(choice.side()==null)slots.mergeIntoPrimary(dragged.id,choice.index());
+                            else slots.mergeIntoPrimary(dragged.id,choice.side());
                             groupChanged();
                         },()->{for(AppWindow member:members){member.sweep.target(0);member.sweepY.target(0);}arrange(true);});
                     }else if(!drop&&dismiss){
