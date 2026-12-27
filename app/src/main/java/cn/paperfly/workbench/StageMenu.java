@@ -53,6 +53,7 @@ final class StageMenu {
         default boolean isStageEnlarged() { return false; }
         default void toggleStageEnlarge() {}
         default boolean isDockVisible() { return true; }
+        default boolean isPersistentDockActive() { return isDockVisible(); }
         default void toggleDockVisible() {}
         default boolean isPowerOverlay() { return false; }
         default MenuSlots menuSlots() { return MenuSlots.DEFAULT; }
@@ -541,7 +542,8 @@ final class StageMenu {
         StageMenuPresentation presentation = new StageMenuPresentation(
                 hasApp, multiMember, fullscreen, railActive, android.os.Build.VERSION.SDK_INT, cardCommands,
                 resolved, showPairAxis, screenOnMode, powerOverlay, actions.parallelMenusPinned(), style, supportsTopRail,
-                actions.menuSlots(), actions.isDockVisible(), actions.isStageEnlarged(), layout);
+                actions.menuSlots(), actions.isDockVisible(), actions.isStageEnlarged(), layout,
+                actions.isPersistentDockActive());
 
         boolean twoColumn = StageMenuPresentation.useTwoColumnLayout(usableWidthDp, usableHeightDp);
         StageMenuPresentation.DirectTab initialDrawer = StageMenuPresentation.shouldAutoExpandDirectControls(usableHeightDp, twoColumn)
@@ -974,14 +976,24 @@ final class StageMenu {
             boolean canLongPress = row.slotIndex >= 0;
 
             if (row.command == StageMenuPresentation.Command.DOCK_VISIBLE) {
+                int slotIndex = row.slotIndex;
+                Runnable syncDockHero = () -> {
+                    StageMenuPresentation.Row next = actions.isPersistentDockActive()
+                            ? StageMenuPresentation.persistentDockHeroRow().withSlotIndex(slotIndex)
+                            : StageMenuPresentation.floatingDockRow(actions.isDockVisible(), slotIndex);
+                    views.bind(c, iconKind, next, canLongPress);
+                };
                 card.setOnClickListener(v -> {
-                    if (!actions.isFullscreen() && !actions.isStageEnlarged()) actions.toggleDockVisible();
-                    views.bind(c, iconKind,
-                            StageMenuPresentation.dockVisibleRow(actions.isDockVisible(),
-                                            actions.isFullscreen(), actions.isStageEnlarged())
-                                    .withSlotIndex(row.slotIndex), canLongPress);
-                    if (onFullscreenToggled != null) onFullscreenToggled.run();
+                    if (actions.isPersistentDockActive()) {
+                        actions.toggleDockVisible();
+                        syncDockHero.run();
+                        if (onFullscreenToggled != null) onFullscreenToggled.run();
+                    } else {
+                        boolean target = !actions.isDockVisible();
+                        d.runAfterDismiss(() -> actions.setFloatingDockVisible(target));
+                    }
                 });
+                fullscreenSyncs.add(syncDockHero);
             } else if (row.command == StageMenuPresentation.Command.WORKSPACE_FULLSCREEN) {
                 // In-place fullscreen toggle (no menu dismissal), syncing dependent tiles & sliders immediately.
                 card.setOnClickListener(v -> {
@@ -1028,12 +1040,6 @@ final class StageMenu {
 
             if (row.isFloatingDock()) {
                 trackFloatingDock(d, card, row.slotIndex, actions, latest -> views.bind(c, iconKind, latest, canLongPress));
-            } else if (row.command == StageMenuPresentation.Command.DOCK_VISIBLE) {
-                int slotIndex = row.slotIndex;
-                fullscreenSyncs.add(() -> views.bind(c, iconKind,
-                        StageMenuPresentation.dockVisibleRow(actions.isDockVisible(),
-                                        actions.isFullscreen(), actions.isStageEnlarged())
-                                .withSlotIndex(slotIndex), canLongPress));
             } else if (row.command == StageMenuPresentation.Command.WORKSPACE_FULLSCREEN) {
                 int slotIndex = row.slotIndex;
                 fullscreenSyncs.add(() -> views.bind(c, iconKind,

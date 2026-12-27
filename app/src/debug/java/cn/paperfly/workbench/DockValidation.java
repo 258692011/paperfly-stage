@@ -249,7 +249,6 @@ final class DockValidation {
     private void modes()throws Exception{
         call("setFullscreen",true);ready(()->{
             require(dock().getVisibility()==View.GONE,"Workspace fullscreen hides Dock");
-            require(((View)field(activity,"dockReveal")).getVisibility()==View.GONE,"Workspace fullscreen hides Dock reveal");
             require(((View)field(activity,"toolbar")).getVisibility()==View.VISIBLE
                     ||((View)field(activity,"floatingHub")).getVisibility()==View.VISIBLE,
                     "Workspace fullscreen keeps unified control capsule visible");
@@ -295,7 +294,7 @@ final class DockValidation {
     }
     private void exitFullscreen()throws Exception{
         call("setFullscreen",false);
-        ready(()->{boolean expected=((DockAutoHide)field(activity,"dockVisibility")).visible();require(dock().getVisibility()==(expected?View.VISIBLE:View.GONE),"Fullscreen exit restores Dock preference");same("Fullscreen exit");switchWindow();});
+        ready(()->{boolean expected=(Boolean)field(activity,"dockShown");require(dock().getVisibility()==(expected?View.VISIBLE:View.GONE),"Fullscreen exit restores Dock preference");same("Fullscreen exit");switchWindow();});
     }
     private void switchWindow()throws Exception{
         CardSession slots=(CardSession)field(activity,"slots");
@@ -468,9 +467,9 @@ final class DockValidation {
                         &&((View)field(first,"name")).getGlobalVisibleRect(new Rect()),
                 "The first app tile is attached, labeled and tappable after GridView measurement");
         panel.dismiss();later(400,()->{
-            same("Picker dismissal");call("updateOptions",baseline.options.autoHide(true));later(2900,()->{
-                require(dock().getVisibility()==View.GONE,"Auto-hide still hides Dock");DockAutoHide visibility=(DockAutoHide)field(activity,"dockVisibility");visibility.reveal();later(200,()->{
-                    require(dock().getVisibility()==View.VISIBLE,"Auto-hide reveal restores Dock");same("Auto-hide and reveal");restore();ready(()->{bounds(dock(),"Restored Dock");require(draft().snapshot().cards.get(0).id.equals(baseline.cards.get(0).id),"Original primary card restored");result.put("phase","complete");save();});
+            same("Picker dismissal");call("updateOptions",baseline.options.dockDisplayMode(WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE));later(350,()->{
+                require(dock().getVisibility()==View.GONE,"Follow-capsule mode hides Dock");call("setFloatingControlsVisible",true);later(250,()->{
+                    require(dock().getVisibility()==View.VISIBLE,"Floating reveal restores Dock");same("Follow-capsule and reveal");restore();ready(()->{bounds(dock(),"Restored Dock");require(draft().snapshot().cards.get(0).id.equals(baseline.cards.get(0).id),"Original primary card restored");result.put("phase","complete");save();});
                 });
             });
         });

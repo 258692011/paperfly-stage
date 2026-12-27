@@ -31,6 +31,7 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
     private final Host host;
     private boolean active;
     private float densityOverride;
+    private int bottomInsetPx;
     private final Runnable wheelSettle = this::settleWheel;
 
     private void settleWheel() {
@@ -47,6 +48,14 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
 
     void setDisplayDensity(float density) {
         densityOverride = density > 0f ? density : 0f;
+    }
+
+    void setBottomInset(int insetPx) {
+        bottomInsetPx = Math.max(0, insetPx);
+    }
+
+    private int layoutHeight() {
+        return Math.max(1, scene.getHeight() - bottomInsetPx);
     }
 
     private float effectiveDensity() {
@@ -72,7 +81,7 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
         if (delta == 0f) return false;
         stopHyperFling();
         float d = effectiveDensity();
-        if (hyperSession.scrollBy(delta * 72f * d, scene.getWidth(), scene.getHeight(), d,
+        if (hyperSession.scrollBy(delta * 72f * d, scene.getWidth(), layoutHeight(), d,
                 presentation.workspaceFullscreen())) {
             host.preview(layout(false));
             scene.removeCallbacks(wheelSettle);
@@ -105,7 +114,7 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
     }
 
     boolean restoreLayout() {
-        return hyperSession.restore(scene.getWidth(), scene.getHeight(),
+        return hyperSession.restore(scene.getWidth(), layoutHeight(),
                 effectiveDensity(), presentation.workspaceFullscreen());
     }
 
@@ -162,7 +171,7 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
                 hyperSession.scrollBy(
                         dx,
                         scene.getWidth(),
-                        scene.getHeight(),
+                        layoutHeight(),
                         effectiveDensity(),
                         presentation.workspaceFullscreen());
         if (moved) {
@@ -178,7 +187,7 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
     }
 
     HyperRibbonSession.LayoutSnapshot layout(boolean preview) {
-        int w = Math.max(1, scene.getWidth()), h = Math.max(1, scene.getHeight());
+        int w = Math.max(1, scene.getWidth()), h = layoutHeight();
         float d = effectiveDensity();
         if (preview && hyperDragResolution != null) {
             return hyperSession.layoutWithPreview(
@@ -281,7 +290,7 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
                 result.snappedTier.fraction, startSnap) : -1;
         boolean changed = snap && hyperSession.commitResizedWidth(
                 result.windowIndex, result.fromLeftEdge, result.snappedTier.fraction, startSnap,
-                scene.getWidth(), scene.getHeight(), effectiveDensity(),
+                scene.getWidth(), layoutHeight(), effectiveDensity(),
                 presentation.workspaceFullscreen());
         String fillId = changed && fill >= 0 ? startSnap.order.get(fill) : null;
         host.finishResize(targetId, fillId, changed);
@@ -301,7 +310,7 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
         if (hyperSession.scrollBy(
                 deltaScrollX,
                 scene.getWidth(),
-                scene.getHeight(),
+                layoutHeight(),
                 effectiveDensity(),
                 presentation.workspaceFullscreen())) {
             host.preview(layout(false));
@@ -340,7 +349,7 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
         if (hyperSession.setScrollX(
                 targetScrollX,
                 scene.getWidth(),
-                scene.getHeight(),
+                layoutHeight(),
                 effectiveDensity(),
                 presentation.workspaceFullscreen())) {
             host.preview(layout(false));
@@ -355,7 +364,7 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
             if (hyperSession.setScrollX(
                     hyperScrubStartScrollX,
                     scene.getWidth(),
-                    scene.getHeight(),
+                    layoutHeight(),
                     effectiveDensity(),
                     presentation.workspaceFullscreen())) {
                 host.preview(layout(false));

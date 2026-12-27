@@ -40,6 +40,7 @@ final class OpenCanvasModeController implements StageModeController {
     private OpenCanvasLayout peekOrigin;
     private boolean openCanvasPeekDragging;
     private float densityOverride;
+    private int bottomInsetPx;
     private float wheelAccum;
     private long lastWheelEventMs;
     private long lastWheelSwitchMs;
@@ -122,6 +123,22 @@ final class OpenCanvasModeController implements StageModeController {
         densityOverride = density > 0f ? density : 0f;
     }
 
+    void setBottomInset(int insetPx) {
+        bottomInsetPx = Math.max(0, insetPx);
+    }
+
+    int viewportWidth() {
+        return scene.getWidth();
+    }
+
+    int viewportHeight() {
+        return Math.max(1, scene.getHeight() - bottomInsetPx);
+    }
+
+    boolean isCompactPhone() {
+        return OpenCanvasLayout.isCompactPhone(viewportWidth(), viewportHeight(), effectiveDensity());
+    }
+
     private float effectiveDensity() {
         return densityOverride > 0f ? densityOverride : scene.getResources().getDisplayMetrics().density;
     }
@@ -157,7 +174,7 @@ final class OpenCanvasModeController implements StageModeController {
     }
 
     OpenCanvasLayout layout() {
-        return openCanvas.layout(scene.getWidth(), scene.getHeight(), effectiveDensity());
+        return openCanvas.layout(viewportWidth(), viewportHeight(), effectiveDensity());
     }
 
     void cancelPeek() {

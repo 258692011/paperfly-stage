@@ -10,6 +10,7 @@ import cn.paperfly.workbench.model.WorkspaceCard;
 import cn.paperfly.workbench.model.WorkspaceDefinition;
 import cn.paperfly.workbench.model.WorkspaceDraft;
 import cn.paperfly.workbench.model.WorkspaceMode;
+import cn.paperfly.workbench.model.WorkspaceOptions;
 import cn.paperfly.workbench.model.WorkspaceStyle;
 import java.util.Arrays;
 import java.util.Collections;
@@ -83,7 +84,8 @@ public final class StageChromePolicyTest {
     public void floatingHubVisibilityAndRestorePillRules() {
         assertTrue(StageChromePolicy.showsFloatingHub(
                 StageChromePolicy.GlobalControl.FLOATING_HUB, true, false, false, false));
-        assertFalse(StageChromePolicy.showsFloatingHub(
+        // Floating hub remains visible alongside the floating Dock so edge capsule and Dock expand together.
+        assertTrue(StageChromePolicy.showsFloatingHub(
                 StageChromePolicy.GlobalControl.FLOATING_HUB, true, true, false, false));
         assertFalse(StageChromePolicy.showsFloatingHub(
                 StageChromePolicy.GlobalControl.FLOATING_HUB, true, false, true, false));
@@ -103,6 +105,37 @@ public final class StageChromePolicyTest {
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.OPEN_CANVAS, false, false, false, true, false));
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.SPATIAL_CANVAS, false, false, false, false, true));
         assertFalse(StageChromePolicy.showsRestorePill(WorkspaceMode.ONE_STEP, true, true, true, true, true));
+    }
+
+    @Test
+    public void capsuleToFloatingDockLinkageRespectsModeIdleStyleAndPersistence() {
+        FloatingHubConfig edgeBar = FloatingHubConfig.DEFAULT;
+        FloatingHubConfig translucent = edgeBar.withIdleStyle(IdleStyle.TRANSLUCENT_CAPSULE);
+        StageChromePolicy.GlobalControl hub = StageChromePolicy.GlobalControl.FLOATING_HUB;
+
+        // Unified-Dock modes link edge bar to floating Dock in FOLLOW_CAPSULE and when ALWAYS is suppressed (e.g. fullscreen).
+        for (WorkspaceMode mode : new WorkspaceMode[]{
+                WorkspaceMode.STAGE, WorkspaceMode.PARALLEL, WorkspaceMode.WORKBENCH_WINDOWS,
+                WorkspaceMode.OPEN_CANVAS, WorkspaceMode.SPATIAL_CANVAS}) {
+            assertTrue(mode.name(), StageChromePolicy.linksCapsuleToFloatingDock(
+                    mode, hub, edgeBar, WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
+            assertTrue(mode.name(), StageChromePolicy.linksCapsuleToFloatingDock(
+                    mode, hub, edgeBar, WorkspaceOptions.DockDisplayMode.ALWAYS, false));
+            assertFalse(mode.name(), StageChromePolicy.linksCapsuleToFloatingDock(
+                    mode, hub, edgeBar, WorkspaceOptions.DockDisplayMode.ALWAYS, true));
+            assertFalse(mode.name(), StageChromePolicy.linksCapsuleToFloatingDock(
+                    mode, hub, edgeBar, WorkspaceOptions.DockDisplayMode.OFF, false));
+            assertFalse(mode.name(), StageChromePolicy.linksCapsuleToFloatingDock(
+                    mode, hub, translucent, WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
+            assertFalse(mode.name(), StageChromePolicy.linksCapsuleToFloatingDock(
+                    mode, StageChromePolicy.GlobalControl.STAGE_BAR, edgeBar, WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
+        }
+
+        // OneStep (top header) and PC Desktop (taskbar) never link to the floating bottom Dock.
+        assertFalse(StageChromePolicy.linksCapsuleToFloatingDock(
+                WorkspaceMode.ONE_STEP, hub, edgeBar, WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
+        assertFalse(StageChromePolicy.linksCapsuleToFloatingDock(
+                WorkspaceMode.PC_DESKTOP, hub, edgeBar, WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
     }
 
     @Test
@@ -281,12 +314,12 @@ public final class StageChromePolicyTest {
 
         assertThrows(NullPointerException.class, () -> def.withSwitchModeBehavior(null));
 
-        // Mode switch and rail-active toggle keep the expanded floating hub open; other actions collapse it.
+        // Mode switch, rail-active, and Dock action let StageActivity own collapse/toggle directly.
         assertFalse(StageChromePolicy.shouldCollapseHubOnAction(Action.SWITCH_MODE));
         assertFalse(StageChromePolicy.shouldCollapseHubOnAction(Action.RAIL_ACTIVE));
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.MENU));
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.ADD_APP));
-        assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.DOCK));
+        assertFalse(StageChromePolicy.shouldCollapseHubOnAction(Action.DOCK));
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.FULLSCREEN));
         assertTrue(StageChromePolicy.shouldCollapseHubOnAction(Action.ENLARGE));
 

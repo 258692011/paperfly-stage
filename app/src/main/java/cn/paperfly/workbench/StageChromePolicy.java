@@ -2,6 +2,7 @@ package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.model.FloatingHubConfig;
 import cn.paperfly.workbench.model.WorkspaceMode;
+import cn.paperfly.workbench.model.WorkspaceOptions;
 
 /**
  * Pure-Java single source of truth for exposed Stage chrome visibility, global anchor ownership,
@@ -225,17 +226,41 @@ final class StageChromePolicy {
 
     /**
      * Floating hub is shown whenever it owns global controls (or when Stage split is temporarily
-     * enlarged and needs the restore pill), unless suppressed by an active drag/picker or revealed floating Dock.
+     * enlarged and needs the restore pill), unless suppressed by an active drag/picker.
+     * It stays visible alongside a revealed floating Dock so the edge capsule and Dock can expand together.
      */
     static boolean showsFloatingHub(GlobalControl control, boolean floatingControlsMode,
                                     boolean floatingDockOpen, boolean interactionBusy,
                                     boolean restorePillActive) {
         if (control == GlobalControl.NONE || interactionBusy) return false;
         if (control == GlobalControl.FLOATING_HUB) {
-            return !floatingControlsMode || !floatingDockOpen;
+            return true;
         }
         // In Stage normal/top-handle mode with a temporarily enlarged split pane, show the restore pill only.
         return (control == GlobalControl.STAGE_BAR || control == GlobalControl.TOP_HANDLE) && restorePillActive;
+    }
+
+    /**
+     * True when expanding/collapsing the edge slim-bar capsule should automatically reveal/hide
+     * the floating Dock in sync:
+     * - Applies to all 5 unified-Dock modes (excluding OneStep and PC Desktop).
+     * - Requires the edge-bar floating hub (never permanently pins a floating Dock to a translucent capsule).
+     * - Active in FOLLOW_CAPSULE mode, and in ALWAYS mode while persistent Dock is temporarily suppressed
+     *   (e.g. workspace/immersive fullscreen or Stage temporary enlarge).
+     * - Never auto-pops Dock in OFF mode.
+     */
+    static boolean linksCapsuleToFloatingDock(WorkspaceMode mode,
+                                              GlobalControl control,
+                                              FloatingHubConfig config,
+                                              WorkspaceOptions.DockDisplayMode dockMode,
+                                              boolean persistentDockActive) {
+        WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
+        if (resolved == WorkspaceMode.ONE_STEP || resolved == WorkspaceMode.PC_DESKTOP) return false;
+        if (control != GlobalControl.FLOATING_HUB || config == null) return false;
+        if (config.idleStyle != FloatingHubConfig.IdleStyle.EDGE_BAR) return false;
+        if (persistentDockActive) return false;
+        return dockMode == WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE
+                || dockMode == WorkspaceOptions.DockDisplayMode.ALWAYS;
     }
 
     static boolean showsRestorePill(WorkspaceMode mode, boolean stageSplitEnlarged,
@@ -376,10 +401,11 @@ final class StageChromePolicy {
         return Math.max(margin + handleHeight * 0.5f, safeInset + menuHeight * 0.5f);
     }
 
-    /** Keep the expanded sidebar capsule open after mode switch or rail-active toggle for immediate feedback. */
+    /** Keep the expanded sidebar capsule open after mode switch, rail-active, or Dock toggle so StageActivity owns its transition. */
     static boolean shouldCollapseHubOnAction(FloatingHubConfig.Action action) {
         return action != FloatingHubConfig.Action.SWITCH_MODE
-                && action != FloatingHubConfig.Action.RAIL_ACTIVE;
+                && action != FloatingHubConfig.Action.RAIL_ACTIVE
+                && action != FloatingHubConfig.Action.DOCK;
     }
 
     /** Side-rail active shortcut is editable only in modes with a rail activity toggle on Android 11+. */

@@ -308,8 +308,8 @@ final class StageLayout {
     boolean phonePortraitSideRail() { return isPhonePortraitSideRail(width, height, density, style); }
     boolean phoneLandscape() { return isPhoneLandscape(width, height, density); }
     boolean reservesDockCanvas(boolean dockVisible, boolean dockAutoHide) {
-        if (fullscreen || enlarged || !dockVisible) return false;
-        return !(dockAutoHide && (phonePortrait() || phoneLandscape()));
+        if (fullscreen || enlarged || !dockVisible || dockAutoHide) return false;
+        return true;
     }
     float dockInsetDp() {
         return horizontalRail() || phoneLandscape() || phonePortraitSideRail()

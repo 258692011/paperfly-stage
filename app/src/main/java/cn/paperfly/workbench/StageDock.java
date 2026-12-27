@@ -130,8 +130,15 @@ final class StageDock extends LinearLayout {
         setTranslationX(0f);
         setTranslationY(0f);
     }
+    void applyTransition(boolean visible,float alpha,float translationY){
+        animate().cancel();
+        revealed=visible;
+        setAlpha(alpha);
+        setTranslationY(translationY);
+        setVisibility(visible?VISIBLE:GONE);
+    }
     void setRevealed(boolean visible){
-        if(revealed==visible&&(!visible||getVisibility()==VISIBLE))return;
+        if(revealed==visible&&(visible?getVisibility()==VISIBLE&&getAlpha()>=0.999f&&Math.abs(getTranslationY())<0.5f:getVisibility()==GONE))return;
         animate().cancel();
         revealed=visible;
         if(visible){
