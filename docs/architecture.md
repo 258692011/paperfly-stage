@@ -538,6 +538,12 @@ flowchart TD
 0.14 的 iQOO 原生对照、联想任务接续与横竖屏验证见 原子工作台对标记录。系统 Dock、全局入口与系统级自由窗口尚无同等能力，不以工作台内的局部对齐宣称全面等同。
 
 
+## 激活方式选择
+
+`ActivationMethodPicker` 固定展示无线调试、USB、Shizuku 和 Root。选择只切换说明和操作，系统版本、主用户、管理器与服务状态仍由原有激活层校验。Android 10 默认展开 USB，已连接的 Shizuku 或 Root 优先展开对应方式，旋转保留手动选择。无线与 USB 共用 shell 服务，已连接时不猜测传输来源。公共连接区的断开操作确认后复核当前 Binder 身份，沿用原有任务交还与退出流程。只有页面可见、选中无线调试且系统支持无线配对并未连接时，页面才请求端口发现。已发起的配对由前台服务独立持有发现请求，切换方式不会中断配对。
+
+Shizuku 管理器检测覆盖官方包、Stellar 和其他已送达有效服务的兼容管理器。未收到服务且无法确认安装时保留手动复查、启动提示和官方下载入口，不据此断言未安装。仅在原有状态刷新和主动复查时更新，不轮询。
+
 ## 内置无线激活
 
 `activation/` 独立负责客户端引导，不接管窗口调度。`LocalAdbDiscovery` 用系统 NSD 发现本机的配对与连接端口，过滤其他设备；所有实际套接字固定连接 `127.0.0.1`。`PairingInput` 对端口、六位配对码和通知回复格式做有界校验，禁止主机或命令输入。发现失败可手动填写端口。
@@ -570,7 +576,7 @@ Root helper 使用系统 Context，向桥接 Provider 发送 `root` attribution�
 
 ## 可选 Shizuku 激活
 
-`activation/ShizukuActivation` 监听 Shizuku 13+ 的管理 Binder、授权回调和 UserService 绑定。在应用进程内保留连接，服务使用 `daemon(false)` 关联宿主进程生命周期。Home 暂离复用现有 Stage、任务与显示器。SDK 通过 APK 版本匹配 UserService，App 只发布描述符匹配、仍响应且属于当次请求的 Binder。`WorkbenchShizukuProvider` 只从 shell/Root 接收官方握手，自动 Sui 初始化关闭。
+`activation/ShizukuActivation` 监听 Shizuku 13+ 的管理 Binder、授权回调和 UserService 绑定。在应用进程内保留连接，服务使用 `daemon(false)` 关联宿主进程生命周期。Home 暂离复用现有 Stage、任务与显示器。SDK 通过 APK 版本匹配 UserService，App 只发布描述符匹配、仍响应且属于当次请求的 Binder。`WorkbenchShizukuProvider` 只从 shell/Root 接收官方握手，仅在 Android 14 及以上的主用户中允许 Sui 自动初始化。
 
 `ShizukuWorkbenchService` 与独立辅助进程共用 `PrivilegedServiceContext` 的系统归属规则，直接承载相同的实时窗口 service。只有工作台所属 UID 可执行窗口操作，Shizuku 管理端使用既有销毁事务。服务在退出前走原任务交还与显示器释放，宿主的会话 Binder 死亡继续触发清理。
 
