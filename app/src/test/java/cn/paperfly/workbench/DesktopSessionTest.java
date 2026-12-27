@@ -1,6 +1,7 @@
 package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.DesktopSession.Window;
+import cn.paperfly.workbench.model.WindowPreferences;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -8,6 +9,55 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class DesktopSessionTest {
+    @Test public void resizeSnapAndUnsnapUpdatePreferenceWhilePlainMoveDoesNot() {
+        desk.setAspect(a, 9f / 16);
+        desk.toggleLock(a);
+        // Locked resize updates remembered area fraction while keeping the exact aspect.
+        desk.begin(a, true, 0, 0);
+        assertTrue(desk.commit(-30, -50));
+        assertNotNull(a.ratio());
+        assertEquals(9f / 16, a.ratio().aspect(), .0001f);
+        assertTrue(a.ratio().locked());
+        assertTrue(a.ratio().hasArea());
+
+        // Temporary tiling clears in-session constraints; plain move does not commit a new preference.
+        assertTrue(desk.arrange(true));
+        desk.begin(a, false, a.left + 20, a.top - 10);
+        assertFalse(desk.commit(a.left + 40, a.top - 10));
+
+        // Free resize after tiling commits the new explicit ratio and area.
+        desk.begin(a, true, 0, 0);
+        assertTrue(desk.commit(-30, -50));
+        assertNotNull(a.ratio());
+        assertEquals(a.width / a.height, a.ratio().aspect(), .0001f);
+        assertFalse(a.ratio().locked());
+        assertTrue(a.ratio().hasArea());
+        assertEquals(WindowPreferences.Form.FREE, a.ratio().form());
+
+        // Dragging to top edge commits FULL form; dragging back to center commits FREE form.
+        desk.begin(a, false, a.left + 40, a.top - 10);
+        assertTrue(desk.commit(400, 4));
+        assertEquals(WindowPreferences.Form.FULL, a.ratio().form());
+        desk.begin(a, false, 400, 10);
+        assertTrue(desk.commit(450, 200));
+        assertEquals(WindowPreferences.Form.FREE, a.ratio().form());
+
+        // Committing without an active gesture returns false.
+        assertFalse(desk.commit(-30, -50));
+    }
+
+    @Test public void compactTitleKeepsContentRatioAndTopEdge() {
+        desk.setAspect(a, 4f / 3);
+        float edge = a.top - desk.titleHeight();
+        desk.viewport(1280, 844, 1, false, true);
+        assertEquals(28, desk.titleHeight(), 0);
+        assertEquals(edge, a.top - desk.titleHeight(), 1);
+        assertEquals(4f / 3, a.width / a.height, .003);
+        desk.viewport(1280, 844, 1, false, false);
+        assertEquals(36, desk.titleHeight(), 0);
+        assertEquals(edge, a.top - desk.titleHeight(), 1);
+    }
+
     private final DesktopSession desk = new DesktopSession();
     private Window a, b, c;
 
@@ -16,6 +66,192 @@ public final class DesktopSessionTest {
         a = desk.add("a");
         b = desk.add("b");
         c = desk.add("c");
+    }
+
+    @Test public void freeResizeAreaLockAndFormsReturnOnReopenAndAcrossRotation() {
+        // Free drag resize remembers exact content aspect and size on the same screen.
+        desk.begin(a, DesktopSession.EDGE_RIGHT | DesktopSession.EDGE_BOTTOM, 0, 0);
+        assertTrue(desk.commit(-220, -120));
+        float resizedW = a.width, resizedH = a.height;
+        WindowPreferences.Ratio freeChoice = a.ratio();
+        assertNotNull(freeChoice);
+        assertEquals(resizedW / resizedH, freeChoice.aspect(), .001f);
+        assertFalse(freeChoice.locked());
+        assertTrue(freeChoice.hasArea());
+        assertEquals(WindowPreferences.Form.FREE, freeChoice.form());
+
+        desk.remove(a.id);
+        Window sameScreen = desk.add("a", freeChoice);
+        assertEquals(resizedW, sameScreen.width, 1.5f);
+        assertEquals(resizedH, sameScreen.height, 1.5f);
+        assertFalse(sameScreen.locked());
+        assertFalse(sameScreen.canRestoreSize());
+
+        // Maximizing preserves both FULL form and the underlying custom free ratio/size.
+        desk.toggleMax(sameScreen);
+        WindowPreferences.Ratio maxChoice = sameScreen.ratio();
+        assertEquals(WindowPreferences.Form.FULL, maxChoice.form());
+        assertEquals(freeChoice.aspect(), maxChoice.aspect(), .001f);
+        assertEquals(freeChoice.areaFraction(), maxChoice.areaFraction(), .001f);
+
+        desk.remove(sameScreen.id);
+        Window reopenedMax = desk.add("a", maxChoice);
+        assertTrue(reopenedMax.maximized());
+        assertFalse(reopenedMax.canRestoreSize());
+        desk.toggleMax(reopenedMax);
+        assertFalse(reopenedMax.maximized());
+        assertEquals(resizedW, reopenedMax.width, 1.5f);
+        assertEquals(resizedH, reopenedMax.height, 1.5f);
+
+        // Left/right snap on a default window remembers only the form and restores default on unsnap.
+        desk.snap(b, DesktopSession.Snap.LEFT);
+        WindowPreferences.Ratio leftOnly = b.ratio();
+        assertNotNull(leftOnly);
+        assertFalse(leftOnly.hasAspect());
+        assertFalse(leftOnly.hasArea());
+        assertEquals(WindowPreferences.Form.LEFT, leftOnly.form());
+        desk.remove(b.id);
+        Window reopenedLeft = desk.add("b", leftOnly);
+        assertTrue(reopenedLeft.left <= 8f && reopenedLeft.width < 700f);
+        desk.snap(reopenedLeft, DesktopSession.Snap.LEFT);
+        assertNull(reopenedLeft.ratio());
+
+        // Locked preset with custom size returns across screen rotation without overflowing.
+        desk.setAspect(reopenedMax, 9f / 16);
+        desk.toggleLock(reopenedMax);
+        desk.begin(reopenedMax, true, 0, 0);
+        assertTrue(desk.commit(40, 80));
+        WindowPreferences.Ratio lockedChoice = reopenedMax.ratio();
+        desk.remove(reopenedMax.id);
+        desk.viewport(660, 1100, 1.4f);
+        Window rotated = desk.add("a", lockedChoice);
+        assertEquals(9f / 16, rotated.width / rotated.height, .005f);
+        assertTrue(rotated.locked());
+        assertFalse(rotated.maximized());
+        assertTrue(rotated.top + rotated.height <= 1100);
+        assertSame(rotated, desk.add("a", freeChoice));
+
+        // Reset clears aspect, area, lock, and form completely.
+        desk.toggleMax(rotated);
+        assertTrue(rotated.hasPreference());
+        desk.resetRatio(rotated);
+        assertNull(rotated.ratio());
+        assertFalse(rotated.hasPreference());
+        assertFalse(rotated.maximized());
+        assertFalse(rotated.canRestoreSize());
+    }
+
+    @Test public void initialPreferenceAddedBeforeViewportAppliesOnceViewportIsKnown() {
+        DesktopSession freshDesk = new DesktopSession();
+        WindowPreferences.Ratio pref = new WindowPreferences.Ratio(9f / 16, true, .28f, WindowPreferences.Form.RIGHT);
+        Window win = freshDesk.add("early", pref);
+        freshDesk.viewport(1280, 844, 1);
+        assertTrue(win.left > 640f);
+        assertTrue(win.locked());
+        freshDesk.snap(win, DesktopSession.Snap.RIGHT);
+        assertEquals(9f / 16, win.width / win.height, .005f);
+        float expectedArea = .28f * (1280 - 12) * (844 - DesktopSession.TASKBAR_DP - 12 - DesktopSession.TITLE_DP);
+        assertEquals(expectedArea, win.width * win.height, expectedArea * .02f);
+    }
+
+    @Test public void temporaryArrangePreservesRememberedFreePreferenceAcrossFormChanges() {
+        desk.setAspect(a, 9f / 16);
+        desk.toggleLock(a);
+        desk.begin(a, true, 0, 0);
+        assertTrue(desk.commit(-40, -60));
+        WindowPreferences.Ratio original = a.ratio();
+        assertNotNull(original);
+
+        // Tile then cascade, then maximize: underlying custom ratio, area and lock stay intact.
+        assertTrue(desk.arrange(true));
+        assertTrue(desk.arrange(false));
+        desk.toggleMax(a);
+        WindowPreferences.Ratio maxed = a.ratio();
+        assertEquals(WindowPreferences.Form.FULL, maxed.form());
+        assertEquals(original.aspect(), maxed.aspect(), .0001f);
+        assertEquals(original.areaFraction(), maxed.areaFraction(), .0001f);
+        assertTrue(maxed.locked());
+
+        // Reopen with that preference and unmaximize: restores original custom ratio, lock and size.
+        desk.remove(a.id);
+        Window reopened = desk.add("a", maxed);
+        assertTrue(reopened.maximized());
+        desk.toggleMax(reopened);
+        assertEquals(9f / 16, reopened.width / reopened.height, .005f);
+        assertTrue(reopened.locked());
+        float expectedArea = original.areaFraction()
+                * (1280 - 12) * (844 - DesktopSession.TASKBAR_DP - 12 - DesktopSession.TITLE_DP);
+        assertEquals(expectedArea, reopened.width * reopened.height, expectedArea * .02f);
+
+        // Tiling then left-snapping also keeps the underlying free preference.
+        assertTrue(desk.arrange(true));
+        assertTrue(desk.snap(reopened, DesktopSession.Snap.LEFT));
+        WindowPreferences.Ratio snapped = reopened.ratio();
+        assertEquals(WindowPreferences.Form.LEFT, snapped.form());
+        assertEquals(original.aspect(), snapped.aspect(), .0001f);
+        assertEquals(original.areaFraction(), snapped.areaFraction(), .0001f);
+        assertTrue(snapped.locked());
+    }
+
+    @Test public void narrowReopenRotatedToWideScreenRestoresSavedAreaFraction() {
+        WindowPreferences.Ratio wideMax = new WindowPreferences.Ratio(2f, false, .40f, WindowPreferences.Form.FULL);
+        desk.remove(a.id);
+        desk.viewport(660, 1100, 1);
+        Window reopened = desk.add("a", wideMax);
+        assertTrue(reopened.maximized());
+
+        // Rotate to wide landscape where 2:1 at 40% area easily fits, then unmaximize.
+        desk.viewport(1280, 844, 1);
+        desk.toggleMax(reopened);
+        assertFalse(reopened.maximized());
+        assertEquals(2f, reopened.width / reopened.height, .01f);
+        float expectedArea = .40f * (1280 - 12) * (844 - DesktopSession.TASKBAR_DP - 12 - DesktopSession.TITLE_DP);
+        assertEquals(expectedArea, reopened.width * reopened.height, expectedArea * .02f);
+    }
+
+    @Test public void noOpResizeOnSnappedWindowPreservesSnapForm() {
+        assertTrue(desk.snap(b, DesktopSession.Snap.LEFT));
+        assertEquals(WindowPreferences.Form.LEFT, b.ratio().form());
+
+        // Dragging the left edge further past the screen boundary produces no size change.
+        desk.begin(b, DesktopSession.EDGE_LEFT, b.left, b.top + 80);
+        assertFalse(desk.commit(b.left - 80, b.top + 80));
+        assertEquals(WindowPreferences.Form.LEFT, b.ratio().form());
+
+        // Dragging the right edge inward then returning to the starting width also preserves LEFT snap.
+        float rightEdge = b.left + b.width;
+        desk.begin(b, DesktopSession.EDGE_RIGHT, rightEdge, b.top + 80);
+        desk.drag(rightEdge - 90, b.top + 80);
+        assertFalse(desk.commit(rightEdge, b.top + 80));
+        assertEquals(WindowPreferences.Form.LEFT, b.ratio().form());
+
+        // Free window after a taskbar toggle keeps its exact pixel bounds on a no-op resize.
+        desk.setAspect(a, 4f / 3);
+        desk.begin(a, true, 0, 0);
+        assertTrue(desk.commit(-120, -90));
+        desk.viewport(1280, 844, 1, true);
+        StageLayout.Bounds beforeNoOp = a.content();
+        desk.begin(a, DesktopSession.EDGE_RIGHT, a.left + a.width, a.top + 60);
+        desk.drag(a.left + a.width - 50, a.top + 60);
+        assertFalse(desk.commit(a.left + a.width + 50, a.top + 60));
+        same(beforeNoOp, a);
+    }
+
+    @Test public void fixedCanvasIsCenteredWithoutStretchOrClickThrough() {
+        desk.setAspect(a, 9f / 16);
+        StageLayout.Bounds fit = a.fittedContent(2400, 1080);
+        assertEquals(2400f / 1080, fit.width() / fit.height(), .001f);
+        assertEquals(a.width, fit.width(), .01f);
+        assertTrue(a.inMargin(a.left + 24, a.top + 5));
+        assertFalse(a.inMargin(a.left + 24, fit.top + 5));
+        assertEquals(a.top + a.height / 2, (fit.top + fit.bottom) / 2, .01f);
+        desk.toggleMax(a);
+        fit = a.fittedContent(1080, 2400);
+        assertEquals(.45f, fit.width() / fit.height(), .001f);
+        assertTrue(a.inMargin(a.left + 1, a.top + 64));
+        assertFalse(a.inMargin(fit.left + 1, a.top + 64));
+        a.fitCanvas((int) a.width, (int) a.height);
+        assertFalse(a.inMargin(a.left + 1, a.top + 1));
     }
 
     private static void same(StageLayout.Bounds before, Window after) {

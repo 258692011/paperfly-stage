@@ -12,6 +12,13 @@ final class LiveFocusPolicy {
         return sdk==37&&"xiaomi".equalsIgnoreCase(manufacturer)&&"dali".equalsIgnoreCase(device);
     }
 
+    // An interrupted handoff can leave a reused root unable to resume. This only
+    // permits focus again on a missed first frame. It never selects an input target.
+    static boolean repairMissedFrameFocusability(int sdk, boolean reused, boolean focused,
+                                                boolean hasToken, boolean hasActivity) {
+        return sdk >= 36 && reused && !focused && hasToken && hasActivity;
+    }
+
     /**
      * Only invalidate a cached focused display from an async layout probe when that display
      * was already focused at probe start and neither the window identity nor the focus

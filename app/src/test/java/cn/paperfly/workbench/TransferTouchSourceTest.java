@@ -10,6 +10,20 @@ import static cn.paperfly.workbench.TransferTouchSource.NativeDrag.*;
 import static org.junit.Assert.*;
 
 public final class TransferTouchSourceTest {
+    @Test public void appOverrideProtectsSingleHoldAndKeepsFileAndPairGestures() {
+        source.begin(DeepPressDragConfig.DEFAULT, true, false, true);
+        assertFalse(source.probeEnabled());
+        assertEquals(SINGLE, source.nativeDrag("app", 1));
+        source.begin(pair, true, false, true);
+        assertTrue(source.probeEnabled());
+        assertTrue(source.pairRequired());
+        assertEquals(WAIT_FOR_SECOND, source.nativeDrag("app", 1));
+        source.begin(pair, false, false, true);
+        assertFalse(source.probeEnabled());
+        source.begin(DeepPressDragConfig.DEFAULT, true, false, false);
+        assertTrue(source.probeEnabled());
+    }
+
     private final DeepPressDragConfig pair = DeepPressDragConfig.DEFAULT.withTwoFingerDrag(true);
     private final List<String> events = new ArrayList<>();
     private final TransferTouchSource<String> source = new TransferTouchSource<>(e -> events.add("recycle " + e));

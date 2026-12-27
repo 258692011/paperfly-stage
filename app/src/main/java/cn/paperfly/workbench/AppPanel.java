@@ -794,7 +794,7 @@ final class AppPanel extends Dialog {
                         .addOnGlobalLayoutListener(legacyHostLayoutListener);
             }
             observed = true;
-            catalog.observe(observer);
+            catalog.observe(observer, host.supportsClones());
             if ((activeListOrder() == AppListOrder.Mode.RECENT || showCustomSections()) && recentSource == null) {
                 loadLegacyRecents();
             }

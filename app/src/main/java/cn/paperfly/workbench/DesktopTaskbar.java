@@ -57,6 +57,7 @@ final class DesktopTaskbar extends FrameLayout {
 
     interface Actions {
         void onStart();
+        void onWorkspaceMenu();
         void onAdd();
         void onArrange();
         void onSelectTask(String id);
@@ -121,7 +122,7 @@ final class DesktopTaskbar extends FrameLayout {
         leftZone.setBackground(WorkbenchUi.touch(context, 0, 7));
         leftZone.setFocusable(true);
         leftZone.setContentDescription("PC 模式状态，点击打开菜单");
-        leftZone.setOnClickListener(v -> actions.onStart());
+        leftZone.setOnClickListener(v -> actions.onWorkspaceMenu());
 
         View statusDot = new View(context);
         statusDot.setBackground(WorkbenchUi.shape(context, WorkbenchUi.SUCCESS, 4));
@@ -152,6 +153,8 @@ final class DesktopTaskbar extends FrameLayout {
 
         startButton = new StartButton(context);
         startButton.setOnClickListener(v -> actions.onStart());
+        startButton.setOnLongClickListener(v -> { actions.onWorkspaceMenu(); return true; });
+        startButton.setOnContextClickListener(v -> { actions.onWorkspaceMenu(); return true; });
         centerZone.addView(startButton, marginParams(dp(40), dp(SLOT_H_DP), dp(1)));
 
         addButton = actionButton(WorkbenchIcon.Kind.PLUS, "添加应用", actions::onAdd);
@@ -673,7 +676,7 @@ final class DesktopTaskbar extends FrameLayout {
             setBackground(WorkbenchUi.touch(context, 0, 7));
             setFocusable(true);
             setContentDescription("开始菜单");
-            setTooltipText("开始 / 工作台菜单");
+            setTooltipText("开始 · 长按打开工作台菜单");
         }
 
         @Override protected void onDraw(Canvas canvas) {

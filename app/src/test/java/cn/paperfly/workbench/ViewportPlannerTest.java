@@ -7,6 +7,26 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ViewportPlannerTest {
+    @Test public void explicitLandscapeFitsPortraitAndTinyPanesButDefersToNativeAndFreeform() {
+        AppDisplayProfile profile = AppDisplayProfile.DEFAULT.withMode(AppDisplayProfile.Mode.LANDSCAPE);
+        for (int width : new int[]{240, 900, 1680}) {
+            ViewportPlanner.Plan plan = ViewportPlanner.plan(width, 1200, width, 1200, 1680, 2400, 360,
+                    true, false, "generic", "phone", 36, LOCKED_PHONE_APP, profile, null);
+            assertEquals(ViewportPlanner.Shape.LANDSCAPE_16_9, plan.shape());
+            assertTrue(plan.canvas().height >= 320);
+            assertEquals(16f / 9, (float) plan.canvas().width / plan.canvas().height, .005f);
+        }
+        assertEquals(ViewportPlanner.Shape.FULL_PANE, ViewportPlanner.plan(600, 1100, 600, 1100,
+                1200, 2400, 360, true, true, "generic", "phone", 36, ADAPTIVE_APP, profile, null).shape());
+        AppCapabilitySignals wechat = new AppCapabilitySignals("com.tencent.mm", "com.tencent.mm/.ui.LauncherUI",
+                true, false, true, false, false, 34, 0f);
+        ViewportPlanner.Plan special = ViewportPlanner.plan(700, 1300, 700, 1300, 2800, 1840, 420,
+                true, false, "HONOR", "YLP-W00", 35, wechat, profile, null);
+        assertEquals(AppCapabilityProfiler.Tier.SPECIAL_NATIVE, special.tier());
+        assertEquals(2800, special.canvas().width);
+        assertEquals(1840, special.canvas().height);
+    }
+
     private static final AppCapabilitySignals LOCKED_PHONE_APP = new AppCapabilitySignals(
             "com.eg.android.AlipayGphone", "com.eg.android.AlipayGphone/.AlipayLogin",
             true, false, true, false, false, 34, 0f);

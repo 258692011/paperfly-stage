@@ -54,6 +54,7 @@ public final class TrackpadEngine {
     private float downCursorX, downCursorY;
     private long lastTap = -1L, secondaryDue, dropDue;
     private float tapX, tapY;
+    private final MousePointer mouse = new MousePointer();
     private final TrackpadPointer pointer;
     private final TrackpadScroll scroll;
     private boolean scrollOpen;
@@ -94,6 +95,7 @@ public final class TrackpadEngine {
             cancelAll();
             cursorX = clamp(cursorX / displayWidth * width, 0f, width - 1f);
             cursorY = clamp(cursorY / displayHeight * height, 0f, height - 1f);
+            mouse.reset();
             displayWidth = width;
             displayHeight = height;
             updateReach();
@@ -102,6 +104,7 @@ public final class TrackpadEngine {
     }
 
     private void updateReach() {
+        mouse.configure(displayWidth, displayHeight, sensitivity);
         pointer.configure(displayWidth, displayHeight, padWidth, padHeight);
         // Keep the lower reach limit for dragging and the three-finger regrip.
         reach = padWidth > 0 && padHeight > 0
@@ -109,7 +112,10 @@ public final class TrackpadEngine {
                         0.8f, 2.1f) : 1f;
     }
 
-    public void setSensitivity(float value) { sensitivity = clamp(value, 0.5f, 2.2f); }
+    public void setSensitivity(float value) {
+        sensitivity = clamp(value, 0.5f, 2.2f);
+        mouse.configure(displayWidth, displayHeight, sensitivity);
+    }
     public float sensitivity() { return sensitivity; }
     public void setNaturalScroll(boolean natural) {
         if (natural != naturalScroll) stopScroll();
@@ -149,6 +155,21 @@ public final class TrackpadEngine {
         lastTap = -1L;
         return true;
     }
+
+    MousePointer beginMouse(int deviceId) {
+        if (gesture != Gesture.IDLE || isDragging()) return null;
+        mouse.start(deviceId, cursorX, cursorY);
+        return mouse;
+    }
+
+    void finishMouse() {
+        cursorX = mouse.x;
+        cursorY = mouse.y;
+        lastTap = -1L;
+        secondaryDue = 0;
+    }
+
+    void resetMouse() { mouse.reset(); }
 
     public boolean isDragging() { return drag != Drag.NONE; }
     boolean interruptedThreeFingerDrag() {

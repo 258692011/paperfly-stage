@@ -86,6 +86,36 @@ public final class SecureWindowPolicyTest {
         assertTrue(tracker.shouldShow());
     }
 
+    @Test public void queuedPreviewCannotSurviveEvenBriefProtectionOrSecureIme() {
+        SecureWindowPolicy.Tracker tracker = new SecureWindowPolicy.Tracker();
+        for (int kind : new int[] { SecureWindowPolicy.KIND_APP_WINDOW, SecureWindowPolicy.KIND_SECURE_IME }) {
+            long queued = tracker.previewTicket();
+            tracker.observe(SecureWindowPolicy.KIND_NONE, "ordinary");
+            assertTrue(tracker.permitsPreview(queued));
+            tracker.observe(kind, "protected");
+            assertFalse(tracker.permitsPreview(queued));
+            long blocked = tracker.previewTicket();
+            assertFalse(tracker.permitsPreview(blocked));
+            tracker.observe(SecureWindowPolicy.KIND_NONE, "ordinary");
+            assertFalse(tracker.permitsPreview(queued));
+            assertFalse(tracker.permitsPreview(blocked));
+            assertTrue(tracker.permitsPreview(tracker.previewTicket()));
+        }
+    }
+
+    @Test public void queuedPreviewStaysInvalidAcrossHandoffReclaimAndReset() {
+        SecureWindowPolicy.Tracker tracker = new SecureWindowPolicy.Tracker();
+        long queued = tracker.previewTicket();
+        tracker.onHandoffTriggered();
+        assertFalse(tracker.permitsPreview(queued));
+        queued = tracker.previewTicket();
+        tracker.onReclaimed();
+        assertFalse(tracker.permitsPreview(queued));
+        queued = tracker.previewTicket();
+        tracker.reset();
+        assertFalse(tracker.permitsPreview(queued));
+    }
+
     @Test public void trackerClearsStateOnHandoffAndReclaim() {
         SecureWindowPolicy.Tracker tracker = new SecureWindowPolicy.Tracker();
         tracker.observe(SecureWindowPolicy.KIND_SECURE_IME, "com.dragon.read/.VerifyCodeActivity");

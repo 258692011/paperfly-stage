@@ -23,10 +23,18 @@ final class SplitDivider extends FrameLayout {
         void releaseTap();
         void edit(WorkspaceCard card,int boundary,boolean horizontal,View anchor);
         void swap(WorkspaceCard card,int boundary);
+        void paneMenu(WorkspaceCard card,String windowId,View anchor);
+        String paneName(String windowId);
     }
     private final Actions actions;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final List<Handle> handles=new ArrayList<>();
+    private final List<PaneButton> paneButtons=new ArrayList<>();
+    private StageLayout.SplitArea menuArea;
+    private WorkspaceCard menuCard;
+    private String menuTarget;
+    private float globalLeft,globalRight,globalBottom;
+    private int safeTop;
     private StageLayout.Bounds bounds;
     private WorkspaceCard card;
     private List<Float> preview;
@@ -53,9 +61,12 @@ final class SplitDivider extends FrameLayout {
 
     SplitDivider(Context context,Actions actions){
         super(context);this.actions=actions;slop=ViewConfiguration.get(context).getScaledTouchSlop();setWillNotDraw(false);setClipChildren(false);setClipToPadding(false);
+        // Handle and pane positions are absolute scene coordinates from the left.
+        setLayoutDirection(LAYOUT_DIRECTION_LTR);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
     void configure(WorkspaceCard value,StageLayout.Bounds area,boolean across,float spacing,WorkspaceMode mode){
+        if(mode!=WorkspaceMode.STAGE||resizing())hidePaneMenus();
         boolean allowDoubleTap=DividerActionSpec.supportsDoubleTapSwap(mode);
         if(allowDoubleTap!=doubleTapEnabled){
             cancel();
@@ -66,8 +77,78 @@ final class SplitDivider extends FrameLayout {
                 ||across!=horizontal||gap!=spacing||bounds.left!=area.left||bounds.top!=area.top||bounds.right!=area.right||bounds.bottom!=area.bottom))cancel();
         card=value;bounds=area;horizontal=across;gap=spacing;if(!dragging())preview=value.weights;
         while(handles.size()>value.apps.size()-1)removeView(handles.remove(handles.size()-1));
-        while(handles.size()<value.apps.size()-1){Handle handle=new Handle(getContext(),handles.size());handles.add(handle);addView(handle,new LayoutParams(1,1));}
+        while(handles.size()<value.apps.size()-1){Handle handle=new Handle(getContext(),handles.size());handles.add(handle);addView(handle,handles.size()-1,new LayoutParams(1,1));}
         position();
+    }
+    private void hidePaneMenus(){
+        if(menuCard==null)return;
+        menuCard=null;
+        for(PaneButton button:paneButtons)button.setVisibility(GONE);
+    }
+    void showPaneMenus(StageLayout.SplitArea area,String target,int topInset,View global){
+        if(resizing())return;
+        boolean reserve=global!=null&&global.getVisibility()==VISIBLE;
+        float left=reserve?global.getTranslationX():0;
+        float right=reserve?left+global.getLayoutParams().width:0;
+        float bottom=reserve?global.getTranslationY()+global.getLayoutParams().height:0;
+        if(menuCard==card&&area.sameGeometry(menuArea)&&Objects.equals(menuTarget,target)
+                &&safeTop==topInset&&globalLeft==left&&globalRight==right&&globalBottom==bottom)return;
+        menuArea=area;menuCard=card;menuTarget=target;safeTop=topInset;
+        globalLeft=left;globalRight=right;globalBottom=bottom;
+        float density=getResources().getDisplayMetrics().density;
+        for(int i=0;i<card.apps.size();i++){
+            if(i==paneButtons.size()){
+                PaneButton button=new PaneButton(getContext());
+                paneButtons.add(button);
+                // As in Open Canvas, dots take precedence over invisible divider
+                // padding in a stacked layout, but never over the divider itself.
+                addView(button,new LayoutParams(1,1));
+            }
+            PaneButton button=paneButtons.get(i);
+            String id=card.apps.get(i).id;
+            StageLayout.Bounds box=area.menuTarget(card.weights,i,density,safeTop,left,right,bottom);
+            button.bind(id,i,id.equals(target),box);
+        }
+        for(int i=card.apps.size();i<paneButtons.size();i++)paneButtons.get(i).setVisibility(GONE);
+    }
+    private final class PaneButton extends View {
+        private final WindowHandleRenderer dots=new WindowHandleRenderer();
+        private String windowId;
+        private int position=-1;
+        PaneButton(Context context){
+            super(context);
+            setFocusable(true);
+            setOnClickListener(v->{
+                if(!dragging()&&isShown()&&menuCard==card){
+                    cancelPendingTap();
+                    actions.paneMenu(card,windowId,this);
+                }
+            });
+        }
+        void bind(String id,int index,boolean directed,StageLayout.Bounds box){
+            if(!id.equals(windowId)||position!=index||directed!=isSelected()){
+                cancelPendingInputEvents();
+                setPressed(false);
+                position=index;windowId=id;setSelected(directed);
+                String hint="第 "+(index+1)+" 窗 · "+actions.paneName(id)+(directed?" · 定向切换已开启":"");
+                setContentDescription(hint+"，打开窗口菜单");
+                setTooltipText(hint);
+                invalidate();
+            }
+            if(box==null){setVisibility(GONE);return;}
+            int width=Math.round(box.width()),height=Math.round(box.height());
+            LayoutParams lp=(LayoutParams)getLayoutParams();
+            if(lp.width!=width||lp.height!=height){
+                lp.width=width;lp.height=height;setLayoutParams(lp);
+            }
+            setTranslationX(box.left);setTranslationY(box.top);
+            setVisibility(VISIBLE);
+        }
+        @Override protected void onDraw(Canvas canvas){
+            float density=getResources().getDisplayMetrics().density;
+            dots.draw(canvas,getWidth()/2f,Math.min(8*density,getHeight()/2f),density,
+                    true,isPressed(),false,isSelected()?StageScrollLink.HIGHLIGHT:0);
+        }
     }
     boolean dragging(){return active>=0;}
     boolean resizing(){return active>=0&&moved;}

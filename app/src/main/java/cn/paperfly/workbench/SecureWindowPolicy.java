@@ -205,9 +205,21 @@ final class SecureWindowPolicy {
         private String component = "";
         private boolean dismissed;
         private String dismissedComponent = "";
+        // Only the UI thread issues tickets or changes protection. A worker may
+        // check its ticket without reading the rest of this UI-owned tracker.
+        private volatile long previewGeneration;
+
+        long previewTicket() {
+            return isProtected(kind) ? -1L : previewGeneration;
+        }
+
+        boolean permitsPreview(long ticket) {
+            return ticket >= 0 && ticket == previewGeneration;
+        }
 
         void observe(int observedKind, String observedComponent) {
             int normalizedKind = isProtected(observedKind) ? observedKind : KIND_NONE;
+            if (normalizedKind != kind) previewGeneration++;
             String normalizedComponent = observedComponent == null ? "" : observedComponent;
             if (normalizedKind == KIND_NONE) {
                 kind = KIND_NONE;
@@ -232,18 +244,21 @@ final class SecureWindowPolicy {
         }
 
         void onHandoffTriggered() {
+            previewGeneration++;
             kind = KIND_NONE;
             dismissed = false;
             dismissedComponent = "";
         }
 
         void onReclaimed() {
+            previewGeneration++;
             kind = KIND_NONE;
             dismissed = false;
             dismissedComponent = "";
         }
 
         void reset() {
+            previewGeneration++;
             kind = KIND_NONE;
             component = "";
             dismissed = false;

@@ -32,7 +32,7 @@ import rikka.shizuku.Shizuku;
 public final class ShizukuActivation {
 
     public enum State {
-        NOT_INSTALLED, NOT_RUNNING, UNSUPPORTED, NEEDS_PERMISSION, PERMISSION_DENIED,
+        NOT_DETECTED, NOT_RUNNING, UNSUPPORTED, NEEDS_PERMISSION, PERMISSION_DENIED,
         READY, CONNECTING, CONNECTED, FAILED, IN_USE
     }
 
@@ -109,9 +109,8 @@ public final class ShizukuActivation {
     public State state() {
         if (binding != null || stopping != null) return State.CONNECTING;
         if (ActivationHost.shizukuReady()) return State.CONNECTED;
-        State available = availability();
-        if (available == State.NOT_INSTALLED) return available;
         if (ActivationHost.ready()) return State.IN_USE;
+        State available = availability();
         if (failure == State.FAILED && available == State.READY) return failure;
         return available;
     }
@@ -119,7 +118,8 @@ public final class ShizukuActivation {
     private State availability() {
         boolean alive = binderAlive();
         // Compatible managers (for example Stellar) deliver the same binder through our provider.
-        if (!ShizukuAccess.visible(!installedManagers(context).isEmpty(), alive)) return State.NOT_INSTALLED;
+        boolean knownManager = !alive && !installedManagers(context).isEmpty();
+        if (!ShizukuAccess.detected(knownManager, alive)) return State.NOT_DETECTED;
         if (!primaryUser()) return State.UNSUPPORTED;
         try {
             if (!alive) return State.NOT_RUNNING;
@@ -151,8 +151,8 @@ public final class ShizukuActivation {
             try {
                 packages.getPackageInfo(name, 0);
                 installed.add(name);
-            } catch (PackageManager.NameNotFoundException absent) {
-                // Try the next compatible manager.
+            } catch (PackageManager.NameNotFoundException | SecurityException unavailable) {
+                // An invisible or restricted package does not rule out a compatible service.
             }
         }
         return installed;

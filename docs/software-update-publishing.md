@@ -6,7 +6,7 @@
 
 工作台左上角返回首页 → 帮助与设置 → 软件更新。页面检查新版本、展示说明，下载并验证后打开系统安装器。首次使用按提示允许纸飞工作台安装应用。安装完成重新打开 App，使用已配对的无线激活；组合和设置保留。未发现更高版本、更新源不可达、安装取消和校验失败均有状态及重试入口。
 
-公开构建默认使用 [GitHub 应用内更新](github-update.md)（`workbenchUpdateOrigin` 为空，仅允许 HTTPS）。构建私有/内网更新包时，在命令行显式传入更新中心地址：
+公开构建默认使用 [码云与 GitHub 双源更新](github-update.md)（`workbenchUpdateOrigin` 为空，仅允许 HTTPS）。构建私有/内网更新包时，在命令行显式传入更新中心地址：
 
 ```sh
 ./gradlew :app:assembleDebug -PworkbenchUpdateOrigin=<UPDATE_CENTER_URL>

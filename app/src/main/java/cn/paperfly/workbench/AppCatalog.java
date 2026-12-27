@@ -83,6 +83,53 @@ final class AppCatalog {
             this.state = state;
             this.indexing = indexing;
         }
+
+        Snapshot withoutClones() {
+            List<Entry> kept = new ArrayList<>(entries);
+            kept.removeIf(entry -> entry.userId > 0);
+            return new Snapshot(Collections.unmodifiableList(kept), State.LOADING, false);
+        }
+    }
+
+    // Only the main thread advances the generation. Workers read it to abandon stale work.
+    static final class DirectoryQueries {
+        private volatile int generation;
+        private Object serviceToken;
+        private boolean checkingClones;
+
+        int generation() { return generation; }
+
+        Snapshot profileRemoved(Snapshot current) {
+            generation++;
+            checkingClones = false;
+            return current.withoutClones();
+        }
+
+        Snapshot reload(Snapshot current, Object binder) {
+            generation++;
+            checkingClones = false;
+            boolean changed = serviceToken != binder;
+            serviceToken = binder;
+            return changed ? current.withoutClones() : new Snapshot(current.entries, State.LOADING, false);
+        }
+
+        boolean beginCloneRefresh(Snapshot current, boolean supportsClones) {
+            if (!supportsClones || serviceToken == null || current.state != State.READY || checkingClones) return false;
+            checkingClones = true;
+            return true;
+        }
+
+        Snapshot finishCloneRefresh(int version, Snapshot current, List<Entry> changed) {
+            if (version != generation || !checkingClones) return null;
+            checkingClones = false;
+            if (changed == null) return null;
+            // The full directory's index may have finished while this request was queued.
+            List<Entry> merged = new ArrayList<>(current.entries);
+            merged.removeIf(entry -> entry.userId > 0);
+            merged.addAll(changed);
+            generation++;
+            return new Snapshot(Collections.unmodifiableList(merged), State.READY, false);
+        }
     }
 
     enum IconState { LOADING, READY, MISSING }
@@ -158,13 +205,12 @@ final class AppCatalog {
         @Override protected int sizeOf(String key, Icon value) { return value.sizeKb; }
     };
     private final Map<String, Integer> pendingIcons = new HashMap<>();
-    private volatile int generation;
+    private final DirectoryQueries queries = new DirectoryQueries();
     private volatile int iconGeneration;
     private int iconVersion;
     private int iconTaskSequence;
     private Snapshot snapshot = new Snapshot(Collections.emptyList(), State.LOADING, false);
     private String locale;
-    private android.os.IBinder launchService;
     private boolean started;
     private boolean dirty;
     private boolean readingInstalls;
@@ -178,25 +224,35 @@ final class AppCatalog {
         packages = context.getPackageManager();
         // Both observers live for the process so editors outside Stage share the same cache.
         new PackageEvents(context, this::invalidatePackage);
-        BroadcastReceiver localeChanges = new BroadcastReceiver() {
-            @Override public void onReceive(Context ignored, Intent intent) { invalidateAll(); }
+        BroadcastReceiver directoryChanges = new BroadcastReceiver() {
+            @Override public void onReceive(Context ignored, Intent intent) {
+                if (Build.VERSION.SDK_INT >= 34 && Intent.ACTION_PROFILE_REMOVED.equals(intent.getAction())) {
+                    // A deferred reload or a failed query must not restore a deleted profile.
+                    snapshot = queries.profileRemoved(snapshot);
+                }
+                invalidateAll();
+            }
         };
         IntentFilter filter = new IntentFilter(Intent.ACTION_LOCALE_CHANGED);
-        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(localeChanges, filter, Context.RECEIVER_NOT_EXPORTED);
-        else context.registerReceiver(localeChanges, filter);
+        if (Build.VERSION.SDK_INT >= 34) {
+            filter.addAction(Intent.ACTION_PROFILE_ADDED);
+            filter.addAction(Intent.ACTION_PROFILE_REMOVED);
+        }
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(directoryChanges, filter, Context.RECEIVER_NOT_EXPORTED);
+        else context.registerReceiver(directoryChanges, filter);
     }
 
     Snapshot current() { return snapshot; }
 
-    void prewarm() {
+    IWorkbenchService prewarm() {
         String currentLocale = resources.getConfiguration().getLocales().toLanguageTags();
         IWorkbenchService service = BridgeState.service();
         android.os.IBinder binder = service == null ? null : service.asBinder();
-        if (started && !dirty && currentLocale.equals(locale) && launchService == binder) return;
+        if (started && !dirty && currentLocale.equals(locale) && queries.serviceToken == binder) return service;
         locale = currentLocale;
-        launchService = binder;
         dirty = false;
-        reload();
+        reload(service);
+        return service;
     }
 
     int iconVersion() { return iconVersion; }
@@ -256,33 +312,43 @@ final class AppCatalog {
 
     void retry() { reload(); }
 
-    void observe(Observer observer) {
+    void observe(Observer observer) { observe(observer, false); }
+
+    void observe(Observer observer, boolean supportsClones) {
         observers.add(observer);
         observer.directoryChanged(snapshot);
-        prewarm();
-        if (snapshot.state == State.FAILED || snapshot.state == State.READY && snapshot.entries.isEmpty()) reload();
+        IWorkbenchService service = prewarm();
+        if (snapshot.state == State.FAILED || snapshot.state == State.READY && snapshot.entries.isEmpty()) {
+            reload(service);
+        } else if (queries.beginCloneRefresh(snapshot, supportsClones)) {
+            refreshClones(service);
+        }
     }
 
     void removeObserver(Observer observer) { observers.remove(observer); }
 
-    private void reload() {
+    private void reload() { reload(BridgeState.service()); }
+
+    private void reload(IWorkbenchService service) {
         started = true;
-        int version = ++generation;
+        Snapshot loading = queries.reload(snapshot, service == null ? null : service.asBinder());
+        int version = queries.generation();
+        List<Entry> previous = loading.entries;
         installDates = Collections.emptyMap();
         hasInstallDates = false;
         readingInstalls = false;
-        publish(new Snapshot(snapshot.entries, State.LOADING, false));
-        directoryWorker.execute(() -> loadDirectory(version));
+        publish(loading);
+        directoryWorker.execute(() -> loadDirectory(version, service, previous));
     }
 
-    private void loadDirectory(int version) {
-        if (version != generation) return;
+    private void loadDirectory(int version, IWorkbenchService service, List<Entry> previous) {
+        if (version != queries.generation()) return;
         List<Entry> entries = new ArrayList<>();
         try {
             Intent launchers = AppLaunchEntries.launcherIntent();
             Set<String> seen = new HashSet<>();
             for (ResolveInfo result : packages.queryIntentActivities(launchers, 0)) {
-                if (version != generation) return;
+                if (version != queries.generation()) return;
                 ActivityInfo activity = result.activityInfo;
                 if (!AppLaunchEntries.isPublicEntry(activity)
                         || ownPackage.equals(activity.packageName)
@@ -297,52 +363,99 @@ final class AppCatalog {
                 }
                 appendDistinct(entries, seen, new Entry(name, component, activity.packageName, name));
             }
-            loadClones(version, entries, seen);
+            List<Integer> failed = loadClones(version, service, entries, seen);
+            if (version != queries.generation()) return;
+            restoreUnavailableClones(entries, previous, failed);
         } catch (RuntimeException error) {
             Log.w("AppCatalog", "Launcher query failed", error);
             main.post(() -> {
-                if (version == generation) publish(new Snapshot(snapshot.entries, State.FAILED, false));
+                if (version == queries.generation()) publish(new Snapshot(snapshot.entries, State.FAILED, false));
             });
             return;
         }
         List<Entry> labels = Collections.unmodifiableList(entries);
         main.post(() -> {
-            if (version == generation) publish(new Snapshot(labels, State.READY, !labels.isEmpty()));
+            if (version == queries.generation()) publish(new Snapshot(labels, State.READY, !labels.isEmpty()));
         });
-        if (labels.isEmpty() || version != generation) return;
+        if (labels.isEmpty() || version != queries.generation()) return;
+        List<Entry> indexed = index(version, labels);
+        main.post(() -> {
+            if (version == queries.generation()) publish(new Snapshot(indexed, State.READY, false));
+        });
+    }
+
+    private List<Entry> index(int version, List<Entry> entries) {
         List<Entry> indexed = new ArrayList<>(entries.size());
         try {
             if (latin == null) latin = Transliterator.getInstance("Han-Latin; Latin-ASCII");
             for (Entry entry : entries) {
-                if (version != generation) return;
+                if (version != queries.generation()) return Collections.emptyList();
                 indexed.add(new Entry(entry.name, entry.component, entry.packageName,
                         latin.transliterate(AppSearchIndex.prepareForTransliteration(entry.name)), entry.userId));
             }
         } catch (RuntimeException error) {
             Log.w("AppCatalog", "Pinyin index unavailable", error);
-            indexed.clear();
-            indexed.addAll(labels);
+            return Collections.unmodifiableList(entries);
         }
-        main.post(() -> {
-            if (version == generation)
-                publish(new Snapshot(Collections.unmodifiableList(indexed), State.READY, false));
+        return Collections.unmodifiableList(indexed);
+    }
+
+    // PROFILE_ADDED can precede the first cloned install. The owner doesn't necessarily get
+    // package broadcasts for that user. Recheck just that directory on picker open.
+    private void refreshClones(IWorkbenchService service) {
+        int version = queries.generation();
+        List<Entry> previous = snapshot.entries;
+        directoryWorker.execute(() -> {
+            if (version != queries.generation()) return;
+            List<Entry> clones = new ArrayList<>();
+            List<Integer> failed = loadClones(version, service, clones, new HashSet<>());
+            if (version != queries.generation()) return;
+            restoreUnavailableClones(clones, previous, failed);
+            List<Entry> changed = sameClones(previous, clones) ? null : index(version, clones);
+            main.post(() -> {
+                Snapshot updated = queries.finishCloneRefresh(version, snapshot, changed);
+                if (updated == null) return;
+                installDates = Collections.emptyMap();
+                hasInstallDates = readingInstalls = false;
+                publish(updated);
+            });
         });
     }
 
-    private void loadClones(int version, List<Entry> entries, Set<String> seen) {
+    static boolean sameClones(List<Entry> previous, List<Entry> clones) {
+        int i = 0;
+        for (Entry entry : previous) {
+            if (entry.userId == 0) continue;
+            if (i >= clones.size()) return false;
+            Entry other = clones.get(i++);
+            if (!entry.key.equals(other.key) || !entry.name.equals(other.name)) return false;
+        }
+        return i == clones.size();
+    }
+
+    // Null means the entire clone query failed. A successful empty result is authoritative.
+    // Only reuse display entries from this service. Opening a window still revalidates the target.
+    static void restoreUnavailableClones(List<Entry> entries, List<Entry> previous, List<Integer> failed) {
+        if (failed != null && failed.isEmpty()) return;
+        entries.removeIf(entry -> entry.userId > 0 && (failed == null || failed.contains(entry.userId)));
+        for (Entry entry : previous) {
+            if (entry.userId > 0 && (failed == null || failed.contains(entry.userId))) entries.add(entry);
+        }
+    }
+
+    private List<Integer> loadClones(int version, IWorkbenchService service, List<Entry> entries, Set<String> seen) {
+        if (service == null) return Collections.emptyList();
         try {
-            IWorkbenchService service = BridgeState.service();
-            if (service == null) return;
             android.os.Bundle result = service.cloneApplications();
-            if (!result.getBoolean("success")) return;
+            if (result == null || !result.getBoolean("success")) return null;
             List<String> components = result.getStringArrayList("components"), labels = result.getStringArrayList("labels");
             List<String> profiles = result.getStringArrayList("profiles");
             List<Integer> users = result.getIntegerArrayList("users");
             if (components == null || labels == null || profiles == null || users == null
                     || components.size() != labels.size() || components.size() != profiles.size()
-                    || components.size() != users.size()) return;
+                    || components.size() != users.size()) return null;
             for (int i = 0; i < components.size(); i++) {
-                if (version != generation) return;
+                if (version != queries.generation()) return null;
                 ComponentName name = ComponentName.unflattenFromString(components.get(i));
                 int userId = users.get(i);
                 if (name == null || userId <= 0 || ownPackage.equals(name.getPackageName())
@@ -351,8 +464,12 @@ final class AppCatalog {
                 appendDistinct(entries, seen, new Entry(label + " · " + profile,
                         name.flattenToString(), name.getPackageName(), label, userId));
             }
+            // Older services return only the successful directory arrays.
+            List<Integer> failed = result.getIntegerArrayList("failedUsers");
+            return failed == null ? Collections.emptyList() : failed;
         } catch (Exception error) {
             Log.w("AppCatalog", "Clone launcher query failed", error);
+            return null;
         }
     }
 
@@ -450,13 +567,13 @@ final class AppCatalog {
 
     void loadInstallDates() {
         if (snapshot.state != State.READY || snapshot.entries.isEmpty() || hasInstallDates || readingInstalls) return;
-        int version = generation;
+        int version = queries.generation();
         List<Entry> entries = snapshot.entries;
         readingInstalls = true;
         directoryWorker.execute(() -> {
             Map<String, Long> dates = new HashMap<>();
             for (Entry entry : entries) {
-                if (version != generation) return;
+                if (version != queries.generation()) return;
                 try {
                     dates.put(entry.packageName, packages.getPackageInfo(entry.packageName, 0).firstInstallTime);
                 } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
@@ -464,7 +581,7 @@ final class AppCatalog {
                 }
             }
             main.post(() -> {
-                if (version != generation) return;
+                if (version != queries.generation()) return;
                 installDates = Collections.unmodifiableMap(dates);
                 readingInstalls = false;
                 hasInstallDates = true;

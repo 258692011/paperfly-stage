@@ -659,10 +659,46 @@ final class HyperRibbonSession {
         return changed;
     }
 
+    private static final float MIN_SCROLL_PX = 0.25f;
+
+    /** Integrate from the last consumed touch position, on the uptime clock shared by input and vsync. */
+    static final class Fling {
+        private static final long MAX_RELEASE_LEAD_NANOS = 50_000_000L;
+        private long lastNanos;
+        private float velocity;
+
+        boolean start(float releaseVelocity, long releaseTimeMs) {
+            lastNanos = releaseTimeMs * 1_000_000L;
+            velocity = Math.abs(releaseVelocity) >= 220f ? releaseVelocity : 0f;
+            return running();
+        }
+
+        boolean running() { return Math.abs(velocity) >= 40f; }
+
+        void stop() { velocity = 0f; }
+
+        float step(long frameNanos) {
+            if (!running()) return 0f;
+            if (frameNanos <= lastNanos) {
+                // ACTION_UP can legitimately follow this vsync. A far-future timestamp
+                // must not keep posting idle frames until the event clock catches up.
+                if (lastNanos - frameNanos > MAX_RELEASE_LEAD_NANOS) lastNanos = frameNanos;
+                return 0f;
+            }
+            float dt = Math.min(0.032f, (frameNanos - lastNanos) * 1e-9f);
+            float dx = -velocity * dt;
+            // Leave the time unconsumed so tiny steps accumulate instead of simulating an edge.
+            if (Math.abs(dx) < MIN_SCROLL_PX) return 0f;
+            lastNanos = frameNanos;
+            velocity *= (float) Math.pow(0.06, dt);
+            return dx;
+        }
+    }
+
     boolean setScrollX(float value, float viewportWidth, float viewportHeight, float density, boolean immersive) {
         LayoutSnapshot snap = layout(viewportWidth, viewportHeight, density, immersive);
         float clamped = clamp(value, 0f, snap.maxScroll);
-        if (Math.abs(clamped - scrollX) < 0.25f) return false;
+        if (Math.abs(clamped - scrollX) < MIN_SCROLL_PX) return false;
         scrollX = clamped;
         return true;
     }

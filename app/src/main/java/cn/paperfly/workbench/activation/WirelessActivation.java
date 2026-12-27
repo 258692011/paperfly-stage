@@ -62,7 +62,8 @@ public final class WirelessActivation {
         if(discoveryOwners.isEmpty())discovery.stop();else discovery.start();
     }
     private boolean paired(){return context.getSharedPreferences("wireless_activation",Context.MODE_PRIVATE).getBoolean("paired",false);}
-    public Snapshot snapshot(){return new Snapshot(message,busy,paired(),pairingPort,connectPort,wirelessOff);}
+    public Snapshot snapshot(){return snapshot(paired());}
+    private Snapshot snapshot(boolean paired){return new Snapshot(message,busy,paired,pairingPort,connectPort,wirelessOff);}
     void recheckWirelessOff(){
         if(busy||!wirelessOff)return;
         int token=generation;
@@ -276,11 +277,12 @@ public final class WirelessActivation {
             }catch(Throwable ignored){}
         }finally{publish();}});}
     private void publish(){
+        boolean paired=paired();
         if(wirelessOff&&(pairingPort!=0||connectPort!=0)){
             wirelessOff=false;
-            if(!busy)message=pairingPort!=0?"已发现配对端口，请在通知中输入配对码。":"已发现连接端口，可以直接连接。";
+            if(!busy)message=ActivationPresentation.discoveredHint(pairingPort!=0,paired);
         }
-        Snapshot snapshot=snapshot();
+        Snapshot snapshot=snapshot(paired);
         for(Listener listener:new ArrayList<>(listeners))listener.changed(snapshot);
     }
 }

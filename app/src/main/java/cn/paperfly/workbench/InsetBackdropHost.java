@@ -10,12 +10,16 @@ import android.widget.FrameLayout;
 /** One edge-to-edge background; only the live scene is inset around visible system controls. */
 final class InsetBackdropHost extends FrameLayout {
     final StageScene scene;
-    private boolean fullscreen,avoidIme,externalDisplay,insetsApplied,marginLayoutPending;
+    private boolean fullscreen,oneStep,avoidIme,externalDisplay,insetsApplied,marginLayoutPending;
+    private boolean underGestureBar;
     private Runnable onSceneLayoutSettled;
     private Insets normalBars, normalCutout;
-    private Runnable onNormalInsetsChanged;
+    interface NormalInsetsListener {
+        void onChanged(boolean localCutoutTopChanged);
+    }
+    private NormalInsetsListener onNormalInsetsChanged;
 
-    void setOnNormalInsetsChanged(Runnable listener){onNormalInsetsChanged=listener;}
+    void setOnNormalInsetsChanged(NormalInsetsListener listener){onNormalInsetsChanged=listener;}
 
     InsetBackdropHost(Context context){
         super(context);scene=new StageScene(context);
@@ -28,23 +32,39 @@ final class InsetBackdropHost extends FrameLayout {
             Insets bars=WindowCompat.systemBarsAndCutoutInsetsIgnoringVisibility(effective);
             Insets cutout=WindowCompat.displayCutoutInsetsIgnoringVisibility(effective);
             if(!bars.equals(normalBars)||!cutout.equals(normalCutout)){
+                int oldTop=localCutoutTop();
                 normalBars=bars;
                 normalCutout=cutout;
-                if(onNormalInsetsChanged!=null)onNormalInsetsChanged.run();
+                if(onNormalInsetsChanged!=null)onNormalInsetsChanged.onChanged(oldTop!=localCutoutTop());
             }
             positionScene(effective);
             return insets;
         });
     }
 
-    static Insets safeInsets(WindowInsets insets, int width, int height, float density) {
-        Insets safe = WindowCompat.systemBarsAndCutoutInsetsIgnoringVisibility(insets);
+    Insets safeInsets(WindowInsets insets, int width, int height, float density) {
+        return safeInsets(insets, width, height, density, WindowCompat.systemBarsAndCutoutInsetsIgnoringVisibility(insets));
+    }
+
+    private Insets safeInsets(WindowInsets insets, int width, int height, float density, Insets safe) {
         Insets cutout = WindowCompat.displayCutoutInsetsIgnoringVisibility(insets);
         int top = StageLayout.sceneTopInset(width, height, density, safe.top, cutout.top);
+        if (StageLayout.extendOneStepEdges(oneStep, width, height, density)) {
+            Insets buttons = WindowCompat.tappableInsets(insets);
+            boolean gesture = StageLayout.oneStepGestureBar(safe.bottom, cutout.bottom,
+                    buttons.left, buttons.right, buttons.bottom);
+            return Insets.of(StageLayout.oneStepSideInset(safe.left, cutout.left, buttons.left), top,
+                    StageLayout.oneStepSideInset(safe.right, cutout.right, buttons.right),
+                    gesture ? cutout.bottom : safe.bottom);
+        }
         return top == safe.top ? safe : Insets.of(safe.left, top, safe.right, safe.bottom);
     }
 
     void setOnSceneLayoutSettled(Runnable listener){onSceneLayoutSettled=listener;}
+
+    int localCutoutTop(){return externalDisplay||normalCutout==null?0:normalCutout.top;}
+
+    boolean underGestureBar(){return !externalDisplay&&underGestureBar;}
 
     boolean isMarginLayoutPending(){return marginLayoutPending;}
 
@@ -73,7 +93,8 @@ final class InsetBackdropHost extends FrameLayout {
         requestApplyInsets();
     }
 
-    void fullscreen(boolean value){
+    void setPresentation(boolean value,boolean oneStep){
+        this.oneStep=oneStep;
         fullscreen=value;
         if(externalDisplay)return;
         if(value&&!avoidIme){
@@ -96,6 +117,7 @@ final class InsetBackdropHost extends FrameLayout {
     }
 
     private void positionScene(WindowInsets insets){
+        underGestureBar=false;
         Insets safe;
         if(fullscreen||externalDisplay){
             safe=Insets.NONE;
@@ -104,7 +126,9 @@ final class InsetBackdropHost extends FrameLayout {
             Rect bounds=WindowCompat.currentWindowBounds(getContext());
             int w=bounds.width()>0?bounds.width():getWidth();
             int h=bounds.height()>0?bounds.height():getHeight();
-            safe=safeInsets(insets,w,h,getResources().getDisplayMetrics().density);
+            Insets bars=WindowCompat.systemBarsAndCutoutInsetsIgnoringVisibility(insets);
+            safe=safeInsets(insets,w,h,getResources().getDisplayMetrics().density,bars);
+            underGestureBar=safe.bottom<bars.bottom;
         }
         if(avoidIme&&insets!=null)safe=Insets.max(safe,WindowCompat.imeInsets(insets));
         insetsApplied=true;

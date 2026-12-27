@@ -18,7 +18,7 @@ import android.widget.TextView;
  * - Top: symmetrical pair header with a labeled swap button.
  * - Middle: 2-column core cards (Sync Scroll with cyan highlight + Reset 50/50 or Split Layout).
  * - Bottom: compact 2-pill close bar on modes with top 3-dot handles, or symmetric 2-column
- *   pane action cards (Enlarge / Close) on Stage split where top handles stay absent.
+ *   pane action cards (Enlarge / Close) on One Step.
  */
 final class DividerActionMenu {
     static final class Pane {
@@ -118,8 +118,8 @@ final class DividerActionMenu {
                     false, false, callbacks::restoreLayout);
         }
 
-        // 3. Bottom section: compact close pair (when windows have top dots) OR symmetric dual pane cards (Stage split)
-        if (spec.compactRelationshipOnly) {
+        // 3. Bottom section: compact close pair (when windows have top dots) OR symmetric dual pane cards (One Step)
+        if (spec.hasPaneMenus()) {
             View hairline = new View(c);
             hairline.setBackgroundColor(WorkbenchUi.LINE);
             LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(c, 1)));
@@ -142,7 +142,8 @@ final class DividerActionMenu {
             rightLp.leftMargin = dp(c, 8);
             paneRow.addView(paneCard(dialog, second, spec.secondPositionLabel(), spec.enlarged), rightLp);
             dialog.body.addView(paneRow);
-
+        }
+        if (!spec.compactRelationshipOnly) {
             String hint = DividerActionSpec.supportsDoubleTapSwap(spec.mode)
                     ? "双击分隔条" + spec.swapLabel() + " · 拖动调比例" : "拖动调比例";
             if (spec.showReturnToRailHint) hint += "\n长按 Dock 图标可移出分屏组";

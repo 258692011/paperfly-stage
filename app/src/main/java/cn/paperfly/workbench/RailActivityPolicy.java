@@ -29,6 +29,20 @@ final class RailActivityPolicy {
         int[] displays(){return displays.clone();}
         int[] readyDisplays(){return readyDisplays.clone();}
     }
+    /** Main-thread callbacks and the deadline race to dispatch one whole-card pause. */
+    static final class CopyGate {
+        static final long TIMEOUT_MS=250L;
+        private int remaining;
+        private volatile boolean finished;
+        void add(){remaining++;}
+        boolean received(){return !finished&&--remaining==0;}
+        boolean finished(){return finished;}
+        boolean finish(){
+            if(finished)return false;
+            finished=true;
+            return true;
+        }
+    }
     /** One wake per preview. A timeout releases only the overlay, never a canvas commit. */
     static final class PreviewGate {
         static final long GRACE_MS=600L;
@@ -202,8 +216,13 @@ final class RailActivityPolicy {
         }
         boolean active(){return active;}
         int[] displays(){return displays.clone();}
+        int singleDisplay(){return displays.length==1?displays[0]:-1;}
     }
     private final Set<Integer> paused=new HashSet<>(),pausing=new HashSet<>(),resumeRequired=new HashSet<>();
+    // A rejected pause has an unknown outcome until the display is explicitly resumed.
+    // Keep its card out of automatic retries without starving unrelated side cards.
+    private final Set<Integer> rejectedPauses=new HashSet<>();
+    private final Set<String> reportedPauses=new HashSet<>();
     private final Map<String,CardOverride> cardOverrides=new HashMap<>();
     private boolean keepActive=false,interactive,supported=true,viewportOnly;
     private long generation;
@@ -216,7 +235,7 @@ final class RailActivityPolicy {
     }
     // Spatial activity follows the current viewport. Leave the user's regular rail settings intact.
     void setViewportOnly(boolean value){if(viewportOnly!=value){viewportOnly=value;generation++;}}
-    void setKeepActive(boolean value){if(keepActive!=value){keepActive=value;generation++;}}
+    void setKeepActive(boolean value){if(keepActive!=value){keepActive=value;reportedPauses.clear();generation++;}}
     void setInteractive(boolean value){if(interactive!=value){interactive=value;generation++;}}
     void setSupported(boolean value){if(supported!=value){supported=value;generation++;}}
     CardOverride cardOverride(String cardId){
@@ -229,6 +248,7 @@ final class RailActivityPolicy {
         CardOverride next=value==null?CardOverride.DEFAULT:value;
         CardOverride previous=cardOverride(cardId);
         if(previous==next)return false;
+        reportedPauses.remove(cardId);
         if(next==CardOverride.DEFAULT)cardOverrides.remove(cardId);
         else cardOverrides.put(cardId,next);
         generation++;
@@ -258,10 +278,12 @@ final class RailActivityPolicy {
         return true;
     }
     void forgetCard(String cardId){
+        reportedPauses.remove(cardId);
         if(cardId!=null&&cardOverrides.remove(cardId)!=null)generation++;
     }
     // A failed handoff restores the old windows, sometimes on new displays.
     void finishDefinitionSwitch(boolean completed){
+        if(completed)reportedPauses.clear();
         if(!completed||cardOverrides.isEmpty())return;
         cardOverrides.clear();
         generation++;
@@ -276,6 +298,7 @@ final class RailActivityPolicy {
             next.append(';');
         }
         paused.retainAll(known);pausing.retainAll(known);resumeRequired.retainAll(known);
+        if(!rejectedPauses.isEmpty())rejectedPauses.retainAll(known);
         String value=next.toString();if(!signature.equals(value)){signature=value;generation++;}
         for(Card card:cards)if(card.primary&&resumable(card)&&needsResume(card))return resumeRequest(card);
         if(!settled&&!interactive)return null;
@@ -298,17 +321,25 @@ final class RailActivityPolicy {
     }
     Completion finish(Request request,boolean success){
         if(request==null)return new Completion(false,false);
+        if(success&&!request.active)reportedPauses.remove(request.cardId);
         for(int display:request.displays){
             pausing.remove(display);
             if(success){
+                rejectedPauses.remove(display);
                 resumeRequired.remove(display);
                 if(request.active)paused.remove(display);else paused.add(display);
             }else{
                 resumeRequired.add(display);
-                if(!request.active)paused.remove(display);
+                if(!request.active){
+                    rejectedPauses.add(display);
+                    paused.remove(display);
+                }
             }
         }
         return new Completion(request.generation==generation,success);
+    }
+    boolean reportFailure(Request request){
+        return request.active||reportedPauses.add(request.cardId);
     }
     boolean complete(Request request,boolean success){return finish(request,success).current();}
     boolean pendingPause(Request request,int display){
@@ -329,16 +360,23 @@ final class RailActivityPolicy {
             if(resumeRequired.add(display))generation++;
         }
     }
-    void resumed(int display){if(paused.remove(display)|pausing.remove(display)|resumeRequired.remove(display))generation++;}
-    void forget(int display){if(paused.remove(display)|pausing.remove(display)|resumeRequired.remove(display))generation++;}
+    void resumed(int display){if(paused.remove(display)|pausing.remove(display)|resumeRequired.remove(display)|rejectedPauses.remove(display))generation++;}
+    void forget(int display){if(paused.remove(display)|pausing.remove(display)|resumeRequired.remove(display)|rejectedPauses.remove(display))generation++;}
     /** Clears stale/missing display state without invalidating a newer in-flight card selection. */
-    void forgetQuietly(int display){paused.remove(display);pausing.remove(display);resumeRequired.remove(display);}
+    void forgetQuietly(int display){paused.remove(display);pausing.remove(display);resumeRequired.remove(display);rejectedPauses.remove(display);}
     private boolean eligible(Card card){return card!=null&&card.ready&&card.displays.length>0;}
     private boolean resumable(Card card){return card!=null&&resumableDisplays(card).length>0;}
     private int[] resumableDisplays(Card card){return card.ready?card.displays:card.readyDisplays;}
     private boolean anyInactive(int[] displays){for(int display:displays)if(inactive(display))return true;return false;}
     boolean needsResume(Card card){return card!=null&&anyInactive(resumableDisplays(card));}
-    private boolean needsPause(Card card){for(int display:card.displays)if(!inactive(display))return true;return false;}
+    private boolean needsPause(Card card){
+        boolean needed=false;
+        for(int display:card.displays){
+            if(!rejectedPauses.isEmpty()&&rejectedPauses.contains(display))return false;
+            if(!inactive(display))needed=true;
+        }
+        return needed;
+    }
     private Request resumeRequest(Card card){
         return new Request(++generation,card.id,true,resumableDisplays(card));
     }

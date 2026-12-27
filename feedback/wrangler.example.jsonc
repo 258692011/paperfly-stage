@@ -1,0 +1,14 @@
+{
+  "name": "feedback",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-03-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "paperfly-feedback", "database_id": "REPLACE_LOCALLY" }
+  ],
+  "ratelimits": [
+    { "name": "LIMITER", "namespace_id": "1042", "simple": { "limit": 20, "period": 60 } }
+  ]
+}

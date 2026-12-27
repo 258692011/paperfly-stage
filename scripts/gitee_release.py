@@ -18,7 +18,10 @@ UPSTREAM = 'businiaoyo/paperfly-stage'
 MIRROR = 'judydragon/paperfly-stage'
 WEB = f'https://gitee.com/{MIRROR}'
 API = f'https://gitee.com/api/v5/repos/{MIRROR}/releases'
-CURL = ['curl', '-q', '-sS', '--proto', '=https', '--connect-timeout', '15', '--max-time', '150']
+CURL_BASE = ['curl', '-q', '-sS', '--proto', '=https', '--connect-timeout', '15']
+CURL = CURL_BASE + ['--max-time', '150']
+UPLOAD_CURL = CURL_BASE + ['--max-time', '600']
+DOWNLOAD_CURL = CURL_BASE + ['--max-time', '300']
 
 
 def version(tag):
@@ -68,7 +71,7 @@ def github_release(expected):
 
 def gitee(path, method='GET', fields=None, apk=None):
     # Pass credentials through stdin only. Never follow redirects on writes.
-    args = CURL + ['-X', method, '-w', '\n%{http_code}']
+    args = (UPLOAD_CURL if apk else CURL) + ['-X', method, '-w', '\n%{http_code}']
     payload = None
     if method == 'GET':
         args += ['--retry', '3']
@@ -155,18 +158,45 @@ def snapshot(repo, tag, publish):
 
 def verify_public(tag, asset, dest):
     url = f"{WEB}/releases/download/{tag}/{asset['name']}"
-    subprocess.run(CURL + ['-fL', '--retry', '3', '--retry-all-errors', '-o', str(dest), url], check=True)
+    subprocess.run(DOWNLOAD_CURL + ['-fL', '--retry', '3', '--retry-all-errors', '-o', str(dest), url], check=True)
     verify(dest, asset)
     print('Verified', url, asset['digest'])
 
 
-def check_details(current, details):
-    def normalized(body):
-        return (body or '').replace('\r\n', '\n').rstrip()
+def normalized_body(body):
+    return (body or '').replace('\r\n', '\n').rstrip()
 
+
+def check_details(current, details):
     if (current.get('tag_name') != details['tag_name'] or current.get('name') != details['name']
-            or normalized(current.get('body')) != normalized(details['body'])):
+            or normalized_body(current.get('body')) != normalized_body(details['body'])):
         raise ValueError('Conflicting Gitee release title, tag or notes')
+
+
+def valid_release_assets(release):
+    assets = release.get('assets')
+    return (isinstance(assets, list)
+            and all(isinstance(a, dict) and isinstance(a.get('name'), str) and bool(a['name'])
+                    for a in assets))
+
+
+def can_refresh_empty_prerelease(current, details):
+    # Only allow refreshing the trailing APK SHA-256 on an unpublished prerelease with no APK attached.
+    if current.get('prerelease') is not True or not valid_release_assets(current):
+        return False
+    if any(a['name'].lower().endswith('.apk') for a in current['assets']):
+        return False
+    if current.get('tag_name') != details['tag_name'] or current.get('name') != details['name']:
+        return False
+    current_text = normalized_body(current.get('body'))
+    expected_text = normalized_body(details['body'])
+    if current_text == expected_text:
+        return False
+    marker = '\n\nAPK SHA-256  \n`'
+    if marker not in expected_text:
+        return False
+    prefix = expected_text.rsplit(marker, 1)[0]
+    return re.fullmatch(re.escape(prefix + marker) + r'[0-9a-f]{64}`', current_text) is not None
 
 
 def confirm_latest(details, release_id, filename):
@@ -188,6 +218,22 @@ def publish_release(release, apk, asset, commit):
     current = gitee('/tags/' + tag)
     if current is None:
         current = gitee('', 'POST', dict(details, target_commitish=commit, prerelease=True))
+    elif can_refresh_empty_prerelease(current, details):
+        release_id = int(current['id'])
+        # Gitee v5 PATCH lacks conditional-write headers; re-check immediately before writing.
+        before = gitee('/tags/' + tag)
+        if (not before or before.get('id') != release_id
+                or normalized_body(before.get('body')) != normalized_body(current.get('body'))
+                or not can_refresh_empty_prerelease(before, details)):
+            raise ValueError('Gitee prerelease changed before refresh')
+        gitee('/' + str(release_id), 'PATCH', dict(details, prerelease=True))
+        refreshed = gitee('/tags/' + tag)
+        if (not refreshed or refreshed.get('id') != release_id
+                or refreshed.get('prerelease') is not True
+                or not valid_release_assets(refreshed)
+                or any(a['name'].lower().endswith('.apk') for a in refreshed['assets'])):
+            raise ValueError('Gitee prerelease changed during refresh')
+        current = refreshed
     check_details(current, details)
     path = '/' + str(int(current['id']))
     filenames = [a['name'] for a in current.get('assets', []) if a['name'].endswith('.apk')]

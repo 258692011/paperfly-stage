@@ -16,6 +16,11 @@ final class CardSession {
     }
     private final Map<String,WindowSlot> windowSlots=new LinkedHashMap<>();
     private final List<WorkspaceCard> activeCache=new ArrayList<>();
+    /** The selected position survives a whole-card switch, but not a different group under the same ID. */
+    private record DirectedPane(int index,List<AppTarget> members) {
+        String windowId(){return members.get(index).id;}
+    }
+    private final Map<String,DirectedPane> directedPanes=new HashMap<>();
     private int primaryId=-1;
     private void ensure(){
         WorkspaceDefinition value=draft==null?null:draft.snapshot();if(value==cached&&revision==cachedRevision)return;
@@ -40,13 +45,20 @@ final class CardSession {
             }
             if(first!=null)activeCache.add(card);
         }
+        if(!directedPanes.isEmpty())directedPanes.entrySet().removeIf(entry->{
+            DirectedPane pane=entry.getValue();
+            WindowSlot target=windowSlots.get(pane.windowId());
+            if(target==null||target.slot<0)return true;
+            WorkspaceCard card=activeCache.get(target.slot);
+            return card.freeform||!entry.getKey().equals(card.id)||!pane.members.equals(card.apps);
+        });
         if(activeCache.isEmpty())return;
         WindowSlot focused=windowSlots.get(activeCache.get(0).focusedWindowId);
         if(focused!=null)primaryId=focused.id;
         // Missing focus falls back in binding order. The rail representative uses card order.
         else for(WindowSlot window:windowSlots.values())if(window.slot==0){primaryId=window.id;break;}
     }
-    void bind(WorkspaceDraft draft){this.draft=draft;bindings.clear();revision++;}
+    void bind(WorkspaceDraft draft){this.draft=draft;bindings.clear();directedPanes.clear();revision++;}
     void add(int id,String component){bindings.put(id,component.contains("/")?new AppTarget(component).id:component);revision++;}
     void add(int id,AppTarget target){bindings.put(id,target.id);revision++;}
     WorkspaceCard card(int id){int slot=slotOf(id);return slot<0?null:activeCache.get(slot);}
@@ -99,6 +111,42 @@ final class CardSession {
         draft.replace(current.withCards(cards));return true;
     }
     void remove(int id){String component=bindings.remove(id);revision++;if(component!=null)draft.removeWindow(component);}
+    boolean toggleDirectedSwitch(int memberId){
+        WorkspaceCard main=card(memberId);
+        if(main==null||!primaryCard(memberId)||main.apps.size()<2||main.freeform)return false;
+        for(int i=0;i<main.apps.size();i++){
+            WindowSlot member=windowSlots.get(main.apps.get(i).id);
+            if(member==null||member.id!=memberId)continue;
+            DirectedPane pane=directedPanes.get(main.id);
+            if(pane!=null&&pane.index==i)directedPanes.remove(main.id);
+            else directedPanes.put(main.id,new DirectedPane(i,main.apps));
+            return true;
+        }
+        return false;
+    }
+    int directedTarget(int memberId){
+        if(directedPanes.isEmpty())return -1;
+        WorkspaceCard card=card(memberId);
+        DirectedPane pane=card==null?null:directedPanes.get(card.id);
+        return pane==null?-1:windowSlots.get(pane.windowId()).id;
+    }
+    /** Recheck both sides after the rail app wakes. Keep the bindings and card order intact. */
+    boolean exchangeDirected(int incomingId,int expectedTargetId){
+        if(expectedTargetId<0||!primaryCard(expectedTargetId)||directedTarget(expectedTargetId)!=expectedTargetId
+                ||slotOf(incomingId)<=0||representative(incomingId)!=incomingId)return false;
+        WorkspaceCard main=card(expectedTargetId),side=card(incomingId);
+        if(side.apps.size()!=1)return false;
+        int index=directedPanes.get(main.id).index;
+        AppTarget outgoing=main.apps.get(index),incoming=side.apps.get(0);
+        WorkspaceCard updated=replaceMember(main,outgoing.id,incoming,incoming.id);
+        WorkspaceDefinition current=draft.snapshot();
+        List<WorkspaceCard> cards=new ArrayList<>(current.cards);
+        cards.set(cards.indexOf(main),updated);
+        cards.set(cards.indexOf(side),replaceMember(side,incoming.id,outgoing,outgoing.id));
+        draft.replace(current.withCards(cards));
+        directedPanes.put(main.id,new DirectedPane(index,updated.apps));
+        return true;
+    }
     boolean canReplaceWindow(int previous,AppTarget target){
         if(card(previous)==null)return false;
         for(WorkspaceCard other:draft.snapshot().cards)for(AppTarget app:other.apps){
@@ -111,17 +159,20 @@ final class CardSession {
         if(bindings.containsKey(incoming)||!canReplaceWindow(previous,target))return false;
         WorkspaceCard card=card(previous);
         String old=bindings.get(previous);
+        String focus=card.focusedWindowId.equals(old)?target.id:card.focusedWindowId;
+        replace(card,replaceMember(card,old,target,focus));
+        bindings.remove(previous);
+        add(incoming,target);
+        return true;
+    }
+    private static WorkspaceCard replaceMember(WorkspaceCard card,String old,AppTarget target,String focus){
         List<AppTarget> apps=new ArrayList<>(card.apps);
         for(int i=0;i<apps.size();i++)if(apps.get(i).id.equals(old)){apps.set(i,target);break;}
         Map<String,Float> weights=new LinkedHashMap<>(card.paneWeights);
         Map<String,WindowPlacement> placements=new LinkedHashMap<>(card.placements);
         weights.put(target.id,weights.remove(old));
         placements.put(target.id,placements.remove(old));
-        String focus=card.focusedWindowId.equals(old)?target.id:card.focusedWindowId;
-        replace(card,new WorkspaceCard(card.id,apps,focus,weights,card.axis,card.freeform,placements));
-        bindings.remove(previous);
-        add(incoming,target);
-        return true;
+        return new WorkspaceCard(card.id,apps,focus,weights,card.axis,card.freeform,placements);
     }
     boolean moveSide(int id,int delta){
         WorkspaceCard card=card(id);if(card==null||Math.abs(delta)!=1)return false;
@@ -193,7 +244,10 @@ final class CardSession {
         Collections.swap(reordered,firstIndex,secondIndex);
         List<Float> swappedWeights=new ArrayList<>(card.weights);
         Collections.swap(swappedWeights,firstIndex,secondIndex);
-        replace(card,card.withApps(reordered,card.focusedWindowId,SplitWeights.ordered(reordered,swappedWeights)));
+        WorkspaceCard swapped=card.withApps(reordered,card.focusedWindowId,SplitWeights.ordered(reordered,swappedWeights));
+        replace(card,swapped);
+        DirectedPane pane=directedPanes.get(card.id);
+        if(pane!=null)directedPanes.put(card.id,new DirectedPane(pane.index,swapped.apps));
         return true;
     }
 

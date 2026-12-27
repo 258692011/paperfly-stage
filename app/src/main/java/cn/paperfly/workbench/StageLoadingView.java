@@ -58,6 +58,10 @@ final class StageLoadingView extends View {
         setContentDescription(name+"，"+value);
         setAlpha(1f);setVisibility(VISIBLE);invalidate();
     }
+    void revealImmediately(){
+        generation++;animate().cancel();revealing=false;
+        setVisibility(GONE);
+    }
     void reveal(){reveal(null);}
     void reveal(Runnable onHidden){
         if(getVisibility()!=VISIBLE||revealing)return;

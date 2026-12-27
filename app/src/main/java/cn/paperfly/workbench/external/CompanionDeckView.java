@@ -13,8 +13,9 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
-import android.view.MotionEvent;
 import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
@@ -58,9 +59,11 @@ public final class CompanionDeckView extends FrameLayout {
         void onTutorialSeen();
         void onCancelSyntheticInput();
         void onMouseWheel(float x, float y, float horizontal, float vertical);
+        void onDesktopMouse(MotionEvent event, float x, float y);
         void onDragInterrupted();
         void onTrackpadSettings();
         void onTouchpadVisibilityChanged();
+        void onFingerDown();
         void onPinch(float x, float y, float scale, int phase);
         void onSmartZoom(float x, float y);
         void onShortcutSwipe(SwipeDirection direction);
@@ -146,6 +149,8 @@ public final class CompanionDeckView extends FrameLayout {
     private ExternalDisplayPolicy.DeckTab activeTab = ExternalDisplayPolicy.DeckTab.TOUCHPAD;
     private WorkspaceMode activeWorkspaceMode = WorkspaceMode.PC_DESKTOP;
     private ExternalDisplayPolicy.DisplayScale activeDisplayScale = ExternalDisplayPolicy.DisplayScale.STANDARD;
+    private TextView scaleHeading;
+    private boolean fullHdScale;
     private ExternalDisplayPolicy.AppScalePreset activeAppScale = ExternalDisplayPolicy.AppScalePreset.AUTO;
     private boolean privacyCurtainActive;
     private boolean blackoutActive;
@@ -295,6 +300,7 @@ public final class CompanionDeckView extends FrameLayout {
         int w = MeasureSpec.getSize(widthSpec), h = MeasureSpec.getSize(heightSpec);
         // Switch before measuring children: a newly visible toggle has no previous width.
         if (w > 0 && h > 0 && landscape != (w > h)) {
+            trackpad.resetMouse();
             landscape = w > h;
             consoleOpen = false;
             cancelInput();
@@ -319,62 +325,110 @@ public final class CompanionDeckView extends FrameLayout {
         actions.onTouchpadVisibilityChanged();
     }
 
-    private boolean mousePressed;
+    private static final int NO_MOUSE = Integer.MIN_VALUE;
+    private int pressedMouse = NO_MOUSE;
+    private PointerIcon hiddenPointer;
+    private int mouseLeft, mouseTop, mouseRight, mouseBottom;
 
     private boolean localMouse(MotionEvent event) {
+        if (activeWorkspaceMode == WorkspaceMode.PC_DESKTOP) return ExternalPointerTarget.isMouse(event) && touchpadVisible();
         return event.isFromSource(InputDevice.SOURCE_MOUSE)
                 && event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE && touchpadVisible();
     }
 
+    @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+        if (activeWorkspaceMode != WorkspaceMode.PC_DESKTOP || !localMouse(event) || privacyCurtainActive)
+            return super.onResolvePointerIcon(event, pointerIndex);
+        if (hiddenPointer == null) hiddenPointer = PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_NULL);
+        return hiddenPointer;
+    }
+
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
         if (!localMouse(event)) return super.dispatchGenericMotionEvent(event);
+        if (privacyCurtainActive) return true;
         int action = event.getActionMasked();
-        if (privacyCurtainActive || mousePressed || (action != MotionEvent.ACTION_HOVER_MOVE
-                && action != MotionEvent.ACTION_HOVER_ENTER && action != MotionEvent.ACTION_SCROLL)) return true;
-        if (!trackpad.positionMouse(event.getX(), event.getY(), getWidth(), getHeight())) return true;
-        stopScroll();
-        float x = trackpad.cursorX(), y = trackpad.cursorY();
-        if (action == MotionEvent.ACTION_SCROLL) {
-            actions.onMouseWheel(x, y, event.getAxisValue(MotionEvent.AXIS_HSCROLL),
-                    event.getAxisValue(MotionEvent.AXIS_VSCROLL));
-        } else actions.onCursorMove(x, y, false);
+        boolean desktop = activeWorkspaceMode == WorkspaceMode.PC_DESKTOP;
+        if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) {
+            if (desktop && pressedMouse == event.getDeviceId()) {
+                actions.onDesktopMouse(event, trackpad.cursorX(), trackpad.cursorY());
+            }
+        } else if (desktop && action == MotionEvent.ACTION_HOVER_EXIT && pressedMouse == NO_MOUSE) {
+            actions.onDesktopMouse(event, trackpad.cursorX(), trackpad.cursorY());
+        } else if (pressedMouse == NO_MOUSE && (action == MotionEvent.ACTION_HOVER_MOVE
+                || action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_SCROLL)) {
+            if (positionMouse(event)) {
+                stopScroll();
+                float x = trackpad.cursorX(), y = trackpad.cursorY();
+                if (desktop) actions.onDesktopMouse(event, x, y);
+                else if (action == MotionEvent.ACTION_SCROLL) {
+                    actions.onMouseWheel(x, y, event.getAxisValue(MotionEvent.AXIS_HSCROLL),
+                            event.getAxisValue(MotionEvent.AXIS_VSCROLL));
+                } else actions.onCursorMove(x, y, false);
+            }
+        }
+        return true;
+    }
+
+    private boolean positionMouse(MotionEvent event) {
+        if (activeWorkspaceMode != WorkspaceMode.PC_DESKTOP) {
+            return trackpad.positionMouse(event.getX(), event.getY(), getWidth(), getHeight());
+        }
+        int width = getWidth() - mouseLeft - mouseRight, height = getHeight() - mouseTop - mouseBottom;
+        if (width < 2 || height < 2) return false;
+        int device = event.getDeviceId();
+        MousePointer pointer = trackpad.beginMouse(device);
+        if (pointer == null) return false;
+        int action = event.getActionMasked();
+        float x = event.getX() - mouseLeft, y = event.getY() - mouseTop;
+        if (pointer.duplicateHover(action, event.getEventTime(), x, y)) return false;
+        // Process batched samples, but only publish the final cursor position.
+        for (int h = 0; h < event.getHistorySize(); h++) {
+            pointer.sample(device, event.getHistoricalX(h) - mouseLeft, event.getHistoricalY(h) - mouseTop,
+                    event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_X, h),
+                    event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_Y, h), width, height, action);
+        }
+        pointer.sample(device, x, y,
+                event.getAxisValue(MotionEvent.AXIS_RELATIVE_X), event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y),
+                width, height, action);
+        trackpad.finishMouse();
         return true;
     }
 
     private void mouseTouch(MotionEvent event) {
         int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_CANCEL || privacyCurtainActive
-                || (action == MotionEvent.ACTION_UP && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0)) {
-            if (mousePressed) cancelInput();
-            return;
-        }
-        if (action == MotionEvent.ACTION_DOWN) cancelInput();
-        else if (!mousePressed) return;
-        if (!trackpad.positionMouse(event.getX(), event.getY(), getWidth(), getHeight())) {
-            if (mousePressed) cancelInput();
-            return;
-        }
-        float x = trackpad.cursorX(), y = trackpad.cursorY();
         if (action == MotionEvent.ACTION_DOWN) {
-            if (event.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) actions.onSecondaryClick(x, y);
-            else if (event.isButtonPressed(MotionEvent.BUTTON_PRIMARY) || event.getButtonState() == 0) {
-                mousePressed = true;
-                // Device zero is reserved for a pad drag that already crossed slop.
-                actions.onPrimaryDragStart(x, y, true, event.getDeviceId() == 0 ? -1 : event.getDeviceId());
-            }
-        } else if (action == MotionEvent.ACTION_MOVE) actions.onPrimaryDragMove(x, y);
-        else if (action == MotionEvent.ACTION_UP) {
-            mousePressed = false;
-            actions.onPrimaryDragEnd(x, y, false);
+            cancelInput();
+            pressedMouse = event.getDeviceId();
+        } else if (pressedMouse != event.getDeviceId()) return;
+        if (action == MotionEvent.ACTION_CANCEL
+                || (action == MotionEvent.ACTION_UP && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0)
+                || !positionMouse(event)) {
+            cancelInput();
+            return;
         }
+        if (action == MotionEvent.ACTION_UP) pressedMouse = NO_MOUSE;
+        float x = trackpad.cursorX(), y = trackpad.cursorY();
+        if (activeWorkspaceMode == WorkspaceMode.PC_DESKTOP) {
+            actions.onDesktopMouse(event, x, y);
+        } else if (action == MotionEvent.ACTION_DOWN) {
+            // Other modes use the existing drag stream and a complete secondary click on DOWN.
+            if (event.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) {
+                pressedMouse = NO_MOUSE;
+                actions.onSecondaryClick(x, y);
+            } else if (event.isButtonPressed(MotionEvent.BUTTON_PRIMARY) || event.getButtonState() == 0) {
+                actions.onPrimaryDragStart(x, y, true, ExternalPointerTarget.mouseDeviceId(event.getDeviceId()));
+            } else pressedMouse = NO_MOUSE;
+        } else if (action == MotionEvent.ACTION_MOVE) actions.onPrimaryDragMove(x, y);
+        else if (action == MotionEvent.ACTION_UP) actions.onPrimaryDragEnd(x, y, false);
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         if (localMouse(event)) {
-            mouseTouch(event);
+            if (!privacyCurtainActive) mouseTouch(event);
             return true;
         }
-        if (mousePressed) cancelInput();
+        if (pressedMouse != NO_MOUSE) cancelInput();
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) trackpad.resetMouse();
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             removeCallbacks(dim);
@@ -410,7 +464,7 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     public void cancelInput() {
-        mousePressed = false;
+        pressedMouse = NO_MOUSE;
         trackpad.cancelAll();
         actions.onCancelSyntheticInput();
         if (frameRequested) removeCallbacks(frame);
@@ -496,6 +550,17 @@ public final class CompanionDeckView extends FrameLayout {
             right = insets.getSystemWindowInsetRight();
             bottom = insets.getSystemWindowInsetBottom();
         }
+        android.graphics.Insets visible = Build.VERSION.SDK_INT >= 30
+                ? insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime())
+                : insets.getSystemWindowInsets();
+        if (mouseLeft != visible.left || mouseTop != visible.top
+                || mouseRight != visible.right || mouseBottom != visible.bottom) {
+            mouseLeft = visible.left;
+            mouseTop = visible.top;
+            mouseRight = visible.right;
+            mouseBottom = visible.bottom;
+            trackpad.resetMouse();
+        }
         mainColumn.setPadding(left, top, right, bottom);
         if (guide != null) guide.setPadding(left, top, right, bottom);
         // Keep the toolbar clear of cutouts without shrinking the usable touch surface.
@@ -511,6 +576,14 @@ public final class CompanionDeckView extends FrameLayout {
         if (info != null) {
             displayBadge.setText(info.signalLabel());
             trackpad.setDisplaySize(info.width, info.height);
+            boolean fullHd = ExternalDisplayPolicy.isFullHdViewport(info.width, info.height);
+            if (fullHdScale != fullHd) {
+                fullHdScale = fullHd;
+                scaleHeading.setText(fullHd ? "外屏桌面缩放（DPI）" : "外屏桌面缩放（实时铺满）");
+                for (Map.Entry<ExternalDisplayPolicy.DisplayScale, TextView> entry : scaleButtons.entrySet()) {
+                    entry.getValue().setText(entry.getKey().optionLabel(fullHd));
+                }
+            }
         }
         trackpad.setSensitivity(sensitivity);
         trackpad.setNaturalScroll(naturalScroll);
@@ -534,7 +607,11 @@ public final class CompanionDeckView extends FrameLayout {
 
     public void updateWorkspaceMode(WorkspaceMode mode) {
         if (mode == null) return;
-        if (mode != activeWorkspaceMode) stopScroll();
+        if (mode != activeWorkspaceMode) {
+            if (pressedMouse != NO_MOUSE) cancelInput();
+            else stopScroll();
+            trackpad.resetMouse();
+        }
         // Horizontal wheel events are discrete window switches in panoramic mode.
         trackpad.setHorizontalMomentum(mode != WorkspaceMode.OPEN_CANVAS);
         activeWorkspaceMode = mode;
@@ -1024,11 +1101,12 @@ public final class CompanionDeckView extends FrameLayout {
                 tileSpec("切换下一个", "切到下一张应用卡片", () -> actions.onCycleWindow(false)),
                 tileSpec("隐私遮屏", "一键隐藏/恢复外屏画面", actions::onTogglePrivacyCurtain)));
 
-        column.addView(sectionHeading("外屏桌面缩放（实时铺满）"));
+        scaleHeading = sectionHeading("外屏桌面缩放（实时铺满）");
+        column.addView(scaleHeading);
         LinearLayout scaleRow = new LinearLayout(context);
         scaleRow.setOrientation(LinearLayout.HORIZONTAL);
         for (ExternalDisplayPolicy.DisplayScale scale : ExternalDisplayPolicy.DisplayScale.values()) {
-            TextView chip = mouseButton(scale.label + " (" + Math.round(scale.factor * 100) + "%)",
+            TextView chip = mouseButton(scale.optionLabel(false),
                     BG_TILE, INK, () -> actions.onChangeScale(scale));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
             if (scaleRow.getChildCount() > 0) lp.leftMargin = dp(6);
@@ -1376,6 +1454,7 @@ public final class CompanionDeckView extends FrameLayout {
                 case MotionEvent.ACTION_DOWN:
                     requestUnbufferedDispatch(event);
                     trackpad.setPadSize(getWidth(), getHeight());
+                    actions.onFingerDown();
                     trackpad.onDown(event.getX(0), event.getY(0), 1, time);
                     return true;
                 case MotionEvent.ACTION_POINTER_DOWN: {

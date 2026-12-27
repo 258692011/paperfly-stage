@@ -1,5 +1,7 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.WorkspaceMode;
+
 /** Per-app display compatibility, independent of card geometry, storage and shell privileges. */
 final class WindowCanvasPolicy {
     private WindowCanvasPolicy(){}
@@ -8,6 +10,36 @@ final class WindowCanvasPolicy {
     static boolean axesFlipped(int oldWidth,int oldHeight,int width,int height){
         return oldWidth>0&&oldHeight>0&&width>0&&height>0
                 &&(oldWidth<oldHeight&&width>height||oldWidth>oldHeight&&width<height);
+    }
+
+    // The same handoff is needed when a side app first becomes primary after rotation.
+    static boolean holdOneStepRotation(WorkspaceMode mode,boolean external,boolean orientationChanged){
+        return mode==WorkspaceMode.ONE_STEP&&!external&&orientationChanged;
+    }
+
+    // The device can stay portrait while switching from a wide Stage pane to a tall
+    // One Step pane. Set the buffer size before resizing the display in both cases.
+    static boolean holdOneStepLayout(WorkspaceMode mode,boolean external,boolean axesChanged,
+                                     boolean modeChanged,boolean videoPinned){
+        return holdOneStepRotation(mode,external,axesChanged||modeChanged&&!videoPinned);
+    }
+
+    /** One local rotation. The no-frame timeout owns the preview only until the first commit. */
+    static final class RotationPreview {
+        private final long ticket;
+        private boolean committed;
+
+        RotationPreview(SecureWindowPolicy.Tracker protection){
+            ticket=protection.previewTicket();
+        }
+        boolean acceptsCopy(boolean primary,boolean currentRequest,SecureWindowPolicy.Tracker protection){
+            return primary&&currentRequest&&protection.permitsPreview(ticket);
+        }
+        long onFirstFrame(long scheduledNanos,long firstFrameNanos,long settleMs){
+            committed=true;
+            return Math.max(scheduledNanos,firstFrameNanos+settleMs*1_000_000L);
+        }
+        boolean waitingForFrame(){return !committed;}
     }
 
     // An app opening in fullscreen can start at its eventual primary size. An existing rail

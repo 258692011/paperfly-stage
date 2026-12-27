@@ -7,10 +7,11 @@ import java.util.List;
 
 /**
  * Pure-Java presentation specification for the unified per-window action menu ({@link WindowActionMenu})
- * shared across Parallel, Hyper Ribbon, Open Canvas, and Spatial Canvas modes.
+ * shared across Stage split, Parallel, Hyper Ribbon, Open Canvas, and Spatial Canvas modes.
  */
 final class WindowActionSpec {
     enum QuickCommand {
+        DIRECTED_SWITCH,
         ENLARGE,
         RESTORE_LAYOUT,
         SLICE,
@@ -64,6 +65,18 @@ final class WindowActionSpec {
         this.showSyncScroll = showSyncScroll;
         this.sync = sync;
         this.showReturnToStage = showReturnToStage;
+    }
+
+    static WindowActionSpec stageSplit(boolean directed, boolean enlarged) {
+        List<QuickItem> quick = new ArrayList<>(2);
+        if (enlarged) {
+            quick.add(new QuickItem(QuickCommand.RESTORE_LAYOUT, "回到原布局", true));
+        } else {
+            quick.add(new QuickItem(QuickCommand.DIRECTED_SWITCH, directed ? "恢复整组切换" : "定向切换", directed));
+            quick.add(new QuickItem(QuickCommand.ENLARGE, "临时放大", false));
+        }
+        return new WindowActionSpec(WorkspaceMode.STAGE, directed ? "定向切换中" : null, directed,
+                quick, false, false, false, false, false, false, PairSync.OFF, false);
     }
 
     static WindowActionSpec build(WorkspaceMode mode, boolean focused, boolean pinned,

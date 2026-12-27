@@ -11,6 +11,7 @@ public final class AppDisplayProfile {
         AUTO,
         FILL,
         PORTRAIT,
+        LANDSCAPE,
         MODERATE
     }
 

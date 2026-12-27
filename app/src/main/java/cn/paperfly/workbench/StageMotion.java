@@ -18,6 +18,12 @@ final class StageMotion {
     double value,velocity,target;
     StageMotion(double value){snap(value);}
     void snap(double value){this.value=value;target=value;velocity=0;}
+    /** Exchange occupants without moving either slot or restarting a moving layout. */
+    void swapWith(StageMotion other){
+        double position=value,speed=velocity,goal=target;
+        value=other.value;velocity=other.velocity;target=other.target;
+        other.value=position;other.velocity=speed;other.target=goal;
+    }
     void target(double value){target=value;}
     boolean moving(){return value!=target||velocity!=0;}
     private static double clamp(double seconds){return Math.max(0,Math.min(.05,seconds));}

@@ -275,6 +275,19 @@ final class StageLayout {
         return Math.min(safeTop, Math.max(cutoutTop, cap));
     }
 
+    static boolean extendOneStepEdges(boolean oneStep, int width, int height, float density) {
+        return oneStep && isPhoneLandscape(width, height, density);
+    }
+
+    // Draw under a lateral camera strip, but keep space for actual system buttons.
+    static int oneStepSideInset(int safe, int cutout, int tappable) {
+        return cutout > 0 && safe <= cutout ? tappable : safe;
+    }
+
+    static boolean oneStepGestureBar(int bottom, int cutout, int buttonLeft, int buttonRight, int buttonBottom) {
+        return bottom > cutout && buttonLeft == 0 && buttonRight == 0 && buttonBottom == 0;
+    }
+
     static int fullPrimaryLeft(int width, int height, float density, WorkspaceStyle style) {
         return style.railHidden || style.edgeFor(isPhonePortrait(width, height, density)) != WorkspaceStyle.RailEdge.SIDE ? 0
                 : Math.round(railWidthFor(width, height, density, style)
@@ -295,8 +308,8 @@ final class StageLayout {
     boolean phonePortraitSideRail() { return isPhonePortraitSideRail(width, height, density, style); }
     boolean phoneLandscape() { return isPhoneLandscape(width, height, density); }
     boolean reservesDockCanvas(boolean dockVisible, boolean dockAutoHide) {
-        if (fullscreen || enlarged || !dockVisible) return false;
-        return !(dockAutoHide && (phonePortrait() || phoneLandscape()));
+        if (fullscreen || enlarged || !dockVisible || dockAutoHide) return false;
+        return true;
     }
     float dockInsetDp() {
         return horizontalRail() || phoneLandscape() || phonePortraitSideRail()
@@ -372,7 +385,17 @@ final class StageLayout {
     float railHeight() { return horizontalRail() ? horizontalRailHeight() : Math.max(dp(100), railBottom() - railTop()); }
     float railViewport() { return horizontalRail() ? Math.max(dp(100), railRight() - railLeft()) : railHeight(); }
     float railWidth() { return enlarged ? 0f : railWidthFor(width, height, density, style); }
-    int railEntries() { return Math.max(1, windowCount); } // N - 1 side cards and one Add card.
+    private boolean showRailAdd = true;
+    // Keep an entry when the rail is empty or the Dock is unavailable. A hidden
+    // add tile occupies neither a hit target nor a scroll or centering slot.
+    void configureRailAdd(boolean hideWhenPossible, boolean dockAvailable) {
+        showRailAdd = !hideWhenPossible || requiresRailAdd(windowCount, fullscreen, dockAvailable);
+    }
+    static boolean requiresRailAdd(int windowCount, boolean fullscreen, boolean dockAvailable) {
+        return windowCount <= 1 || fullscreen || !dockAvailable;
+    }
+    boolean showsRailAdd() { return showRailAdd; }
+    int railEntries() { return Math.max(1, windowCount) - (showRailAdd ? 0 : 1); }
     float railGap() {
         if (style.cardMode == WorkspaceStyle.CARDS_CUSTOM) return dp(CUSTOM_CARD_GAP_DP);
         return dp(style.compactCards ? COMPACT_GAP_DP : 12);
@@ -491,13 +514,44 @@ final class StageLayout {
     private boolean horizontalSplit(int axis) {
         return axis == 1 || (axis == 0 && !portrait());
     }
-    record SplitArea(Bounds bounds, boolean horizontal, float gap) {}
+    record SplitArea(Bounds bounds, boolean horizontal, float gapX, float gapY) {
+        SplitArea(Bounds bounds, boolean horizontal, float gap) {
+            this(bounds, horizontal, gap, gap);
+        }
+
+        float gap() { return horizontal ? gapX : gapY; }
+
+        boolean sameGeometry(SplitArea other) {
+            return other != null && horizontal == other.horizontal
+                    && gapX == other.gapX && gapY == other.gapY
+                    && bounds.left == other.bounds.left && bounds.top == other.bounds.top
+                    && bounds.right == other.bounds.right && bounds.bottom == other.bounds.bottom;
+        }
+
+        // Keep each button inside its pane and leave the actual seam draggable.
+        // A global menu can already occupy the top center with a horizontal rail.
+        Bounds menuTarget(java.util.List<Float> weights, int index, float density, int safeTop,
+                          float globalLeft, float globalRight, float globalBottom) {
+            Bounds pane = PaneLayout.member(bounds, index, weights, horizontal ? 1 : 2, gap());
+            float width = Math.min(56 * density, pane.width());
+            float left = (pane.left + pane.right - width) / 2;
+            float top = Math.max(safeTop, pane.top + (!horizontal && index > 0 ? 4 * density : 0));
+            if (top < globalBottom && left < globalRight && left + width > globalLeft) {
+                float pad = 6 * density;
+                if (globalRight + pad + width <= pane.right) left = globalRight + pad;
+                else if (globalLeft - pad - width >= pane.left) left = globalLeft - pad - width;
+                else top = globalBottom;
+            }
+            float height = Math.min(22 * density, pane.bottom - top);
+            if (width < 20 * density || height < 12 * density) return null;
+            return new Bounds(left, top, left + width, top + height);
+        }
+    }
     SplitArea splitArea(Bounds target, int axis) {
         Bounds reference = canvasTarget(0, 0);
         Bounds area = fullscreen || enlarged ? target : mapMember(target, reference, reference);
-        boolean horizontal = horizontalSplit(axis);
-        float scale = horizontal ? area.width() / reference.width() : area.height() / reference.height();
-        return new SplitArea(area, horizontal, dp(4) * scale);
+        return new SplitArea(area, horizontalSplit(axis),
+                dp(4) * area.width() / reference.width(), dp(4) * area.height() / reference.height());
     }
     Bounds member(Bounds card, int index, int count, float firstWeight, int axis) {
         return PaneLayout.member(card, index, count, firstWeight, horizontalSplit(axis) ? 1 : 2, dp(4));
@@ -560,8 +614,12 @@ final class StageLayout {
     }
 
     /** Fit the existing canvas without stretching, cropping or changing application configuration. */
+    static float fitScale(float width, float height, int canvasWidth, int canvasHeight) {
+        return Math.min(width / canvasWidth, height / canvasHeight);
+    }
+
     static Bounds fitCanvas(Bounds pane, int canvasWidth, int canvasHeight) {
-        float scale = Math.min(pane.width() / canvasWidth, pane.height() / canvasHeight);
+        float scale = fitScale(pane.width(), pane.height(), canvasWidth, canvasHeight);
         float width = canvasWidth * scale, height = canvasHeight * scale;
         float x = pane.left + (pane.width() - width) / 2, y = pane.top + (pane.height() - height) / 2;
         return new Bounds(x, y, x + width, y + height);

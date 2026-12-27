@@ -71,19 +71,25 @@ public final class ExternalDisplayPolicy {
     }
 
     public enum DisplayScale {
-        COMPACT("compact", "小", 0.85f),
-        STANDARD("standard", "标准", 1.0f),
-        COMFORTABLE("comfortable", "大", 1.25f),
-        LARGE("large", "超大", 1.5f);
+        COMPACT("compact", "小", 0.85f, 160),
+        STANDARD("standard", "标准", 1.0f, 181),
+        COMFORTABLE("comfortable", "大", 1.25f, 266),
+        LARGE("large", "超大", 1.5f, 320);
 
         public final String key;
         public final String label;
-        public final float factor;
+        private final float factor;
+        private final int fullHdDpi;
 
-        DisplayScale(String key, String label, float factor) {
+        DisplayScale(String key, String label, float factor, int fullHdDpi) {
             this.key = key;
             this.label = label;
             this.factor = factor;
+            this.fullHdDpi = fullHdDpi;
+        }
+
+        public String optionLabel(boolean fullHd) {
+            return label + " " + (fullHd ? Integer.toString(fullHdDpi) : Math.round(factor * 100) + "%");
         }
 
         public static DisplayScale fromKey(String key) {
@@ -610,12 +616,15 @@ public final class ExternalDisplayPolicy {
         return best;
     }
 
-    /**
-     * Computes a comfortable desktop-viewing density DPI for an external monitor so the stage
-     * fills 100% edge-to-edge without tiny 160 dpi desktop elements or oversized phone scaling.
-     */
+    public static boolean isFullHdViewport(int width, int height) {
+        return Math.max(width, height) == 1920 && Math.min(width, height) == 1080;
+    }
+
+    /** Use the corrected stage dimensions, including for rotated external displays. */
     public static int effectiveDensityDpi(int width, int height, int nativeDensityDpi, DisplayScale scale) {
         DisplayScale chosen = scale == null ? DisplayScale.STANDARD : scale;
+        // Full HD has independently tuned steps. Keep its two larger presets at their old densities.
+        if (isFullHdViewport(width, height)) return chosen.fullHdDpi;
         int maxEdge = Math.max(Math.max(1, width), Math.max(1, height));
         int minEdge = Math.min(Math.max(1, width), Math.max(1, height));
         int baseDpi;

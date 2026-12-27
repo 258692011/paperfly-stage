@@ -19,4 +19,17 @@ public class SplitEmphasisTest {
         assertFalse(temp.applies(group.withApps(Arrays.asList(a,b),a.id)));
         assertFalse(temp.applies(group.withSplit(.3f,1)));
     }
+
+    @Test public void directedExchangeKeepsZoomAndRestoresFocusByPosition() {
+        AppTarget a=new AppTarget("a/.A"), b=new AppTarget("b/.B"), c=new AppTarget("c/.C");
+        WorkspaceCard group = new WorkspaceCard("group",Arrays.asList(a,b),a.id,.4f,1);
+        SplitEmphasis temp = new SplitEmphasis(group,1);
+        WorkspaceCard replaced = new WorkspaceCard("group",Arrays.asList(c,b),c.id,.4f,1);
+        SplitEmphasis remapped = temp.afterExchange(replaced);
+        assertTrue(remapped.applies(replaced));
+        assertEquals(temp.enlarged.weights,remapped.enlarged.weights);
+        assertEquals(c.id,remapped.returnFocus);
+        assertEquals(replaced.apps,remapped.enlarged.apps);
+        assertEquals(b.id,new SplitEmphasis(group.withFocus(b.id),1).afterExchange(replaced).returnFocus);
+    }
 }

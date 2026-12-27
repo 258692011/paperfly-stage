@@ -187,12 +187,14 @@ final class ContentGrabPolicy {
             "(?:省|市|区|县|镇|街道|路|大道|巷|弄|号|广场|大厦|中心|大楼|园区|小区|花园|机场|火车站|高铁站|地铁站|医院|大学|酒店|宾馆)");
     private static final Pattern SENTENCE_SPLIT = Pattern.compile("[\\r\\n]+|(?<=[。！？!?；;])\\s*");
 
-    private static final String[] VOICE_KEYWORDS = {
-            "按住说话", "按住 说话", "松开结束", "松开发送", "按住拍", "按住录制", "按住录音",
+    private static final String[] HOLD_KEYWORDS = {
+            "按住说话", "松开结束", "松开发送", "按住拍", "按住录制", "按住录音",
+            "按住讲话", "按住发语音", "松手发送", "上滑取消发送", "长按倍速", "倍速播放中", "长按加速",
             "hold to talk", "push to talk", "hold to record", "record voice", "voice message button"
     };
     private static final String[] VOICE_ID_HINTS = {
-            "voice_btn", "voice_record", "record_btn", "chatting_voice", "ptt_", "audio_record", "hold_talk"
+            "voice_btn", "voice_record", "record_btn", "chatting_voice", "ptt_", "audio_record", "hold_talk",
+            "btn_voice_record", "hold_to_talk", "push_to_talk", "press_to_talk"
     };
     private static final String[] VIDEO_OR_GAME_CLASSES = {
             "SurfaceView", "GLSurfaceView", "VideoView", "PlayerView", "StyledPlayerView",
@@ -359,7 +361,7 @@ final class ContentGrabPolicy {
         for (int i = 0; i < checked; i++) {
             NodeSnapshot node = hits.get(i);
             if (node == null) continue;
-            if (isVoiceRecordControl(node)) return true;
+            if (isHoldControl(node)) return true;
         }
 
         NodeSnapshot deepest = hits.get(0);
@@ -389,16 +391,37 @@ final class ContentGrabPolicy {
         return false;
     }
 
-    private static boolean isVoiceRecordControl(NodeSnapshot node) {
+    private static boolean isHoldControl(NodeSnapshot node) {
         String lowerId = node.viewId.toLowerCase(Locale.ROOT);
         for (String hint : VOICE_ID_HINTS) {
             if (lowerId.contains(hint)) return true;
         }
-        String combined = (node.text + " " + node.contentDesc).toLowerCase(Locale.ROOT);
-        for (String kw : VOICE_KEYWORDS) {
-            if (combined.contains(kw)) return true;
+        boolean button = node.className.endsWith("Button");
+        return holdLabel(node.text, button) || holdLabel(node.contentDesc, button);
+    }
+
+    private static boolean holdLabel(String label, boolean button) {
+        // Providers often separate characters on recording buttons. Articles mentioning
+        // a gesture are still selectable text, even if the article is long-clickable.
+        if (label.isEmpty() || (!button && label.length() > 60)) return false;
+        String lower = label.toLowerCase(Locale.ROOT).replace('　', ' ').trim();
+        if (button && !lower.isEmpty() && lower.charAt(0) > 127) lower = lower.replace(" ", "");
+        for (String kw : HOLD_KEYWORDS) {
+            if (button ? lower.contains(kw) : holdPrefix(lower, kw)) return true;
         }
         return false;
+    }
+
+    // Skip spacing between Chinese characters, but keep the boundary before the next hint.
+    private static boolean holdPrefix(String label, String keyword) {
+        boolean spaced = keyword.charAt(0) > 127;
+        int end = 0;
+        for (int i = 0; i < keyword.length(); i++) {
+            while (spaced && end < label.length() && label.charAt(end) == ' ') end++;
+            if (end == label.length() || label.charAt(end) != keyword.charAt(i)) return false;
+            end++;
+        }
+        return end == label.length() || "，,。· ".indexOf(label.charAt(end)) >= 0;
     }
 
     static boolean isVideoOrGameClassName(String className) {
@@ -410,7 +433,11 @@ final class ContentGrabPolicy {
     }
 
     private static boolean isVideoOrGameSurface(NodeSnapshot node) {
-        return node != null && isVideoOrGameClassName(node.className);
+        if (node == null) return false;
+        if (isVideoOrGameClassName(node.className)) return true;
+        if (!node.className.endsWith("TextureView")) return false;
+        String id = node.viewId.toLowerCase(Locale.ROOT);
+        return id.contains("video") || id.contains("player") || id.contains("danmaku");
     }
 
     static boolean isImageHint(String className, String viewId) {
@@ -479,13 +506,13 @@ final class ContentGrabPolicy {
     private static NodeSnapshot findBestTextNode(List<NodeSnapshot> hits, long canvasArea) {
         // First pass: prefer explicit active text selection or real text() on deepest nodes.
         for (NodeSnapshot node : hits) {
-            if (node == null || isVoiceRecordControl(node) || isScrimOrBackdrop(node, canvasArea)) continue;
+            if (node == null || isHoldControl(node) || isScrimOrBackdrop(node, canvasArea)) continue;
             if (node.hasSelectedText()) return node;
             if (node.hasText() && isMeaningfulText(node.text, node)) return node;
         }
         // Second pass: fall back to rich contentDescription (skipping scrims & huge container labels).
         for (NodeSnapshot node : hits) {
-            if (node == null || isVoiceRecordControl(node) || isScrimOrBackdrop(node, canvasArea)) continue;
+            if (node == null || isHoldControl(node) || isScrimOrBackdrop(node, canvasArea)) continue;
             if (canvasArea > 0 && node.bounds.area() >= canvasArea * 0.55 && node.contentDesc.length() <= 24) {
                 continue;
             }
@@ -501,7 +528,7 @@ final class ContentGrabPolicy {
         for (NodeSnapshot node : nodes) {
             // Only skip explicit scrims here so legitimate full-screen PhotoView/ImageView with
             // short contentDescription like "图片"/"第1张" is never falsely excluded.
-            if (node == null || isVoiceRecordControl(node) || isVideoOrGameSurface(node)
+            if (node == null || isHoldControl(node) || isVideoOrGameSurface(node)
                     || isExplicitScrim(node)) continue;
             if (isCandidateImage(node, canvasArea, d)) {
                 return node;
@@ -513,7 +540,7 @@ final class ContentGrabPolicy {
         int limit = Math.min(3, nodes.size());
         for (int i = 0; i < limit; i++) {
             NodeSnapshot node = nodes.get(i);
-            if (node == null || isVoiceRecordControl(node) || isVideoOrGameSurface(node)
+            if (node == null || isHoldControl(node) || isVideoOrGameSurface(node)
                     || isScrimOrBackdrop(node, canvasArea)) continue;
             if (isVisualMediaLeaf(node, canvasArea, d)) {
                 return node;

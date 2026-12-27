@@ -35,6 +35,14 @@ final class ShortcutsPanel {
     static void show(Activity activity, View anchor, boolean gesturesEnabled, Consumer<Boolean> setGestures,
                      DeepPressDragConfig deepPressConfig, Consumer<DeepPressDragConfig> setDeepPress,
                      Consumer<android.app.Dialog> show, Runnable onBack, String backLabel) {
+        show(activity, anchor, gesturesEnabled, setGestures, deepPressConfig, setDeepPress, show, onBack, backLabel,
+                null, false, null);
+    }
+
+    static void show(Activity activity, View anchor, boolean gesturesEnabled, Consumer<Boolean> setGestures,
+                     DeepPressDragConfig deepPressConfig, Consumer<DeepPressDragConfig> setDeepPress,
+                     Consumer<android.app.Dialog> show, Runnable onBack, String backLabel,
+                     String app, boolean preserveSingle, Consumer<Boolean> preserveLongPress) {
         String parentTitle = (backLabel == null || backLabel.isEmpty()) ? "全部设置" : backLabel;
         DeepPressDragConfig initialGrab = deepPressConfig == null ? DeepPressDragConfig.DEFAULT : deepPressConfig;
         final DeepPressDragConfig[] grabState = {initialGrab};
@@ -45,15 +53,20 @@ final class ShortcutsPanel {
         Context c = dialog.getContext();
 
         LinearLayout grabGroup = dialog.settingsGroup("跨窗拖放", "触屏操作");
+        if (app != null && preserveLongPress != null) {
+            dialog.switchRowLive(grabGroup, WorkbenchIcon.Kind.TAP, "保留「" + app + "」的单指长按",
+                    "仅在此应用停用单指抓取，避免干扰视频加速或按住说话。双指拖移和原生文件拖放仍可用。",
+                    preserveSingle, true, preserveLongPress);
+        }
         dialog.switchRowLive(grabGroup, WorkbenchIcon.Kind.SHORTCUT, "双指拖移",
-                "第一指按住文件或图片，第二指在旁边按住。出现提示后用第一指拖动，松开任一指放下。关闭后用单指拖移。",
+                "开启后在同一窗口内按住文件或图片，再按住第二指。提示出现后用第一指拖动，松开任一指放下。拖原文件需来源应用支持，并允许工作台显示悬浮窗。",
                 grabState[0].twoFingerDrag, true, checked -> {
                     grabState[0] = grabState[0].withTwoFingerDrag(checked);
                     if (setDeepPress != null) setDeepPress.accept(grabState[0]);
                 });
         final LinearLayout[] durationBoxHolder = new LinearLayout[1];
         dialog.switchRowLive(grabGroup, WorkbenchIcon.Kind.SPLIT, "二段长按抓取文字与图片",
-                "长按出现抓取框后，拖到其他窗口，或原地松手选择内容。支持原生拖放的文件不受此开关影响。",
+                "关闭后所有应用停止抓取文字和图片。支持原生拖放的文件不受此开关影响。",
                 grabState[0].enabled, true, checked -> {
                     grabState[0] = grabState[0].withEnabled(checked);
                     if (durationBoxHolder[0] != null) {
@@ -124,11 +137,16 @@ final class ShortcutsPanel {
 
         LinearLayout gestures = dialog.settingsGroup("触控与控件手势", "按屏幕区域");
         gestureRow(c, gestures, "文件与图片 · 跨窗拖放", "拖到目标窗口或顶部中央暂存。拖原文件需来源应用支持并允许工作台显示悬浮窗，也可用系统分享。", true);
+        gestureRow(c, gestures, "三横线 · 轻点", "打开工作台菜单，点当前模式可切换模式。长按松手编辑胶囊按钮。", true);
+        gestureRow(c, gestures, "全景屏 · 四指捏合 / 张开", "捏合查看全景布局，张开回到当前窗口", true);
+        gestureRow(c, gestures, "无限屏 · 右上角", "轻点小地图下方的模式名称，可重排窗口或切回台前调度", true);
+        gestureRow(c, gestures, "PC 多窗口 · 开始键", "轻点访问应用与固定区，长按打开工作台菜单。长按桌面空白处调整外观。", true);
         gestureRow(c, gestures, "贴边银条 · 轻点 / 向内轻滑", "展开悬浮胶囊，向边缘推回收起", true);
         gestureRow(c, gestures, "银条或按钮 · 长按", "拖动调高度或换边，原地松手编辑按钮", true);
         gestureRow(c, gestures, "连排分屏 · 轻点银条再按住", "横向滑动快速切窗", true);
-        gestureRow(c, gestures, "窗口顶边三点 · 轻点", "打开当前单窗菜单；拖动可调换或移窗", true);
+        gestureRow(c, gestures, "窗口顶边三点 · 轻点", "打开该窗口的菜单。多任务平铺和连排分屏还可拖动三点换位。", true);
         gestureRow(c, gestures, "分隔条 · 轻点 / 双击 / 拖动", "轻点管理相邻双窗，拖动调比例。台前调度中双击可交换两窗位置", true);
+        gestureRow(c, gestures, "台前调度 · 定向切换", "轻点分屏窗口顶部三点，开启定向切换。点应用栏的单个应用只换这一窗，点分屏卡片仍整组切换。", true);
         gestureRow(c, gestures, "台前调度 · 拖入分屏", "从应用栏或 Dock 拖到主窗，高亮处就是松手后的位置", true);
         gestureRow(c, gestures, "Dock 图标 · 长按 / 向上拖", "管理应用或拖入分屏与替换格位", true);
         gestureRow(c, gestures, "四指 / 五指横滑与捏合", "切换相邻应用窗口或回到系统桌面", false);

@@ -34,6 +34,7 @@ final class ViewportPlanner {
     enum Shape {
         FULL_PANE,
         PORTRAIT_9_16,
+        LANDSCAPE_16_9,
         MODERATE_3_4
     }
 
@@ -79,6 +80,16 @@ final class ViewportPlanner {
             CanvasSize resolved = WindowCanvasPolicy.resolve(
                     manufacturer, safeSignals.component(), base, deviceWidth, deviceHeight, displayDensity);
             return new Plan(resolved, Shape.FULL_PANE, tier, false);
+        }
+
+        if (!freeformCard && safeProfile.mode == AppDisplayProfile.Mode.LANDSCAPE) {
+            // A portrait display can still host a landscape app. Respect the service's
+            // 320px short edge without clamping one axis of a small split independently.
+            int shortEdge = Math.max(320, Math.min(paneHeight, Math.round(paneWidth * PORTRAIT_ASPECT)));
+            int longEdge = Math.round(shortEdge / PORTRAIT_ASPECT);
+            CanvasSize landscape = planFullCanvas(longEdge, shortEdge, longEdge, shortEdge,
+                    deviceWidth, deviceHeight, displayDensity, nativePixels, safeSignals, safeProfile, nativeEdge);
+            return new Plan(landscape, Shape.LANDSCAPE_16_9, tier, ignoreRestrictions);
         }
 
         Shape shape = selectShape(
