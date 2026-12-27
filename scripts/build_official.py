@@ -6,14 +6,18 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "cn.paperfly.workbench"
 VERSION = re.compile(r"2\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")
 HOST = re.compile(r"https://(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}")
+MAX_INTER_ENTRY_GAP = 16 * 1024
+MAX_SIGNING_BLOCK_GAP = 256 * 1024
 
 
 def require(ok, message):
@@ -72,6 +76,59 @@ def verify(cert, badging, dex, expected, origin, reminder):
     return identity[3], int(identity[2])
 
 
+def check_apk_layout(apk):
+    # Reject incremental Zipflinger virtual empty-entry holes that bloat debug APKs.
+    apk = Path(apk)
+    try:
+        file_size = apk.stat().st_size
+        with apk.open("rb") as raw, zipfile.ZipFile(raw) as archive:
+            infos = sorted(archive.infolist(), key=lambda info: info.header_offset)
+            require(bool(infos), "APK 内缺少有效条目")
+            prev_end = 0
+            inter_entry_gaps = 0
+            for info in infos:
+                require(info.header_offset < 0xFFFFFFFF and info.compress_size < 0xFFFFFFFF
+                        and info.file_size < 0xFFFFFFFF, "APK 不支持 ZIP64 条目")
+                raw.seek(info.header_offset)
+                header = raw.read(30)
+                require(len(header) == 30, "APK 条目头不完整")
+                sig, _, _, _, _, _, _, _, _, name_len, extra_len = struct.unpack("<IHHHHHIIIHH", header)
+                require(sig == 0x04034B50, "APK 条目头签名异常")
+                gap = info.header_offset - prev_end
+                require(gap >= 0, "APK 条目偏移重叠或异常")
+                inter_entry_gaps += gap
+                end = info.header_offset + 30 + name_len + extra_len + info.compress_size
+                if info.flag_bits & 0x08:
+                    raw.seek(end)
+                    descriptor = raw.read(16)
+                    expected = struct.pack("<III", info.CRC, info.compress_size, info.file_size)
+                    if descriptor == b"PK\x07\x08" + expected:
+                        end += 16
+                    elif descriptor[:12] == expected:
+                        end += 12
+                    else:
+                        raise ValueError("APK 数据描述符异常")
+                require(end <= file_size, "APK 条目超出文件长度")
+                prev_end = end
+            comment_len = len(archive.comment)
+            eocd_offset = file_size - 22 - comment_len
+            require(eocd_offset >= prev_end, "APK 目录尾偏移异常")
+            raw.seek(eocd_offset)
+            eocd = raw.read(22)
+            require(len(eocd) == 22, "APK 目录尾不完整")
+            eocd_sig, _, _, _, _, cd_size, cd_offset, eocd_comment_len = struct.unpack("<IHHHHIIH", eocd)
+            require(eocd_sig == 0x06054B50 and eocd_comment_len == comment_len and cd_offset != 0xFFFFFFFF,
+                    "APK 目录尾结构异常")
+            require(cd_offset >= prev_end and cd_offset + cd_size == eocd_offset, "APK 中央目录偏移异常")
+            signing_gap = cd_offset - prev_end
+    except (zipfile.BadZipFile, struct.error):
+        raise ValueError("APK ZIP 结构无效") from None
+    require(inter_entry_gaps <= MAX_INTER_ENTRY_GAP,
+            f"APK 存在异常 ZIP 空洞（{inter_entry_gaps} 字节），请清理构建目录后重新打包")
+    require(signing_gap <= MAX_SIGNING_BLOCK_GAP,
+            f"APK 签名区间隙异常过大（{signing_gap} 字节），请清理构建目录后重新打包")
+
+
 def release_head():
     require(run("git", "branch", "--show-current") == "main", "正式打包仅允许 main，联调请使用 candidate")
     require(not run("git", "status", "--porcelain", "--untracked-files=all"), "正式打包要求干净的工作区")
@@ -126,12 +183,13 @@ def build(mode):
     print("本机工具、反馈与查新配置和历史签名证书预检通过。", flush=True)
     if mode == "check":
         return
-    run(*gradle, ":app:assembleDebug", env=env)
+    run(*gradle, ":app:clean", ":app:assembleDebug", env=env)
     base = ROOT / ("dist" if mode == "package" else ".runtime/official-candidates")
     base.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         apk = Path(tmp) / "candidate.apk"
         shutil.copyfile(ROOT / "app/build/outputs/apk/debug/app-debug.apk", apk)
+        check_apk_layout(apk)
         version, code = verify(run(tools / "apksigner", "verify", "--print-certs", apk, env=env),
                                run(tools / "aapt", "dump", "badging", apk, env=env),
                                run(analyzer, "dex", "code", "--class", PACKAGE + ".BuildConfig", apk, env=env),
