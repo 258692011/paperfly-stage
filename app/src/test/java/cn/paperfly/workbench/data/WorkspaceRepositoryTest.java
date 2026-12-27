@@ -10,6 +10,31 @@ import java.util.Collections;
 import static org.junit.Assert.*;
 
 public class WorkspaceRepositoryTest {
+    @Test public void legacyComponentDoesNotRequireAValidWindowPreferenceKey() throws Exception {
+        Disk disk = new Disk();
+        disk.legacy = "[\"bad-package/.Main\",\"missing.app/.Main\"]";
+        WorkspaceLibrary legacy = new WorkspaceRepository(disk).load();
+        AppTarget invalid = legacy.current.cards.get(0).apps.get(0);
+        assertEquals("bad-package/bad-package.Main", invalid.component);
+        assertNull(WindowPreferences.AppKey.forTarget(invalid));
+        assertThrows(IllegalArgumentException.class, () -> new WindowPreferences.AppKey("bad-package", 0));
+        AppTarget valid = legacy.current.cards.get(1).apps.get(0);
+        AppTarget clone = new AppTarget(valid.component, 999);
+        WorkspaceCard group = new WorkspaceCard("group", Arrays.asList(invalid, valid, clone), valid.id);
+        WorkspaceDefinition draft = new WorkspaceDefinition(legacy.current.id, "draft",
+                Collections.singletonList(group), legacy.current.style);
+        disk.document = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(
+                new JSONObject(codec.encode(new WorkspaceLibrary(draft, Collections.emptyList()))), 47).toString();
+        WorkspaceLibrary upgraded = new WorkspaceRepository(disk).load();
+        for (WorkspaceLibrary copy : Arrays.asList(upgraded, new WorkspaceRepository(disk).load())) {
+            java.util.List<AppTarget> apps = copy.current.cards.get(0).apps;
+            assertEquals(Arrays.asList(invalid, valid, clone), apps);
+            assertNull(WindowPreferences.AppKey.forTarget(apps.get(0)));
+            assertEquals(new WindowPreferences.AppKey("missing.app", 0), WindowPreferences.AppKey.forTarget(apps.get(1)));
+            assertEquals(new WindowPreferences.AppKey("missing.app", 999), WindowPreferences.AppKey.forTarget(apps.get(2)));
+        }
+    }
+
     private static final class Disk implements WorkspaceStorage {
         String document,legacy="[\"a/.Main\",\"b/.Main\"]";int writes;boolean fail;
         public String read(){return document;}
@@ -519,6 +544,8 @@ public class WorkspaceRepositoryTest {
         WorkspaceDefinition initial = repo.load().current;
         WorkspaceDefinition saved = repo.saveAs(initial, "固定组合");
 
+        repo.setDisplayProfile("example.player",
+                new AppDisplayProfile(AppDisplayProfile.Mode.LANDSCAPE, AppDisplayProfile.Scale.STANDARD));
         repo.setDisplayProfile("com.sankuai.meituan",
                 new AppDisplayProfile(AppDisplayProfile.Mode.MODERATE, AppDisplayProfile.Scale.LARGE));
         repo.setDisplayProfile("cn.wps.moffice_eng",
@@ -532,6 +559,7 @@ public class WorkspaceRepositoryTest {
         repo.rename(saved.id, "重命名组合");
 
         WorkspaceLibrary reopened = new WorkspaceRepository(disk).load();
+        assertEquals(AppDisplayProfile.Mode.LANDSCAPE, reopened.displayProfile("example.player").mode);
         assertEquals(new AppDisplayProfile(AppDisplayProfile.Mode.MODERATE, AppDisplayProfile.Scale.LARGE),
                 reopened.displayProfile("com.sankuai.meituan"));
         assertEquals(WorkspaceLibrary.PortraitChoice.PORTRAIT,
@@ -2717,6 +2745,90 @@ public class WorkspaceRepositoryTest {
         assertEquals("split", restored.current.cards.get(0).id);
         assertEquals(2, restored.saved.get(0).cards.get(0).apps.size());
         assertEquals("preset", restored.saved.get(0).id);
+    }
+
+    @Test public void windowChoicesMigrateRetryAndRemainSeparateFromSavedGroups() throws Exception {
+        Disk disk = new Disk();
+        String original = disk.document = developmentFixture(47).toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(original, disk.document);
+        disk.fail = false;
+        WorkspaceLibrary seed = repo.load();
+        assertEquals(WindowPreferences.DEFAULT, seed.menuPreferences.windows);
+        WindowPreferences.AppKey owner = new WindowPreferences.AppKey("missing", 0);
+        WindowPreferences.AppKey clone = new WindowPreferences.AppKey("missing", 999);
+        WindowPreferences settings = WindowPreferences.DEFAULT
+                .withRatio(owner, new WindowPreferences.Ratio(9f / 16, true))
+                .withRatio(clone, new WindowPreferences.Ratio(1.33325f, false))
+                .withPreservedLongPress(clone, true)
+                .withIconSize(WindowPreferences.IconSize.SMALL);
+        for (WindowPreferences.Option option : WindowPreferences.Option.values()) settings = settings.with(option, true);
+        MenuPreferences next = seed.menuPreferences.withWindows(settings)
+                .withOneStepTheme(MenuPreferences.OneStepTheme.SAGE_GREEN)
+                .withOneStepSideSlots(5).withWorkspaceMode(WorkspaceMode.PC_DESKTOP)
+                .withRailKeepActive(true).withWorkspaceFullscreen(true);
+        String migrated = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(next));
+        assertSame(seed, repo.load());
+        assertEquals(migrated, disk.document);
+        disk.fail = false;
+        repo.setMenuPreferences(next);
+        repo.activate("preset");
+        WorkspaceLibrary restored = new WorkspaceRepository(disk).load();
+        assertEquals(settings, restored.menuPreferences.windows);
+        assertEquals("split", restored.current.cards.get(0).id);
+        assertEquals(2, restored.saved.get(0).cards.get(0).apps.size());
+        assertEquals("missing/missing.Main", restored.saved.get(0).cards.get(0).apps.get(0).id);
+        assertTrue(settings.desktopRatios.get(owner).locked());
+        assertTrue(restored.menuPreferences.windows.preserveLongPress.contains(clone));
+        assertFalse(restored.menuPreferences.windows.preserveLongPress.contains(owner));
+        assertTrue(settings.withPreservedLongPress(clone, false).preserveLongPress.isEmpty());
+        assertThrows(UnsupportedOperationException.class, () -> restored.menuPreferences.windows.preserveLongPress.clear());
+        WindowPreferences cleared = settings.withRatio(owner, null);
+        assertFalse(cleared.desktopRatios.containsKey(owner));
+        assertEquals(settings.desktopRatios.get(clone), cleared.desktopRatios.get(clone));
+        assertThrows(UnsupportedOperationException.class, () -> cleared.options.clear());
+        assertThrows(UnsupportedOperationException.class, () -> cleared.desktopRatios.clear());
+    }
+
+    @Test public void corruptedAndFutureWindowSettingsAreNeverOverwritten() throws Exception {
+        JSONObject older = developmentFixture(47);
+        older.getJSONObject("menuPreferences").put("windows", new JSONObject());
+        rejectWithoutWriting(older);
+        JSONObject missing = developmentFixture(48);
+        missing.getJSONObject("menuPreferences").remove("windows");
+        rejectWithoutWriting(missing);
+        JSONObject unknown = developmentFixture(48);
+        unknown.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("options").put("UNKNOWN");
+        rejectWithoutWriting(unknown);
+        JSONObject future = developmentFixture(48).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1);
+        rejectWithoutWriting(future);
+        JSONObject app = new JSONObject().put("package", "example.app").put("userId", 0)
+                .put("aspect", .5625).put("locked", true);
+        for (Object aspect : Arrays.asList(0, -1, 1000, "0.5", JSONObject.NULL, null)) {
+            JSONObject invalid = developmentFixture(48);
+            invalid.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("desktopRatios")
+                    .put(new JSONObject(app.toString()).put("aspect", aspect));
+            rejectWithoutWriting(invalid);
+        }
+        JSONObject earlyLandscape = developmentFixture(47);
+        earlyLandscape.getJSONObject("displayProfiles").put("example.player",
+                new JSONObject().put("mode", "LANDSCAPE").put("scale", "STANDARD"));
+        rejectWithoutWriting(earlyLandscape);
+        JSONObject missingPress = developmentFixture(48);
+        missingPress.getJSONObject("menuPreferences").getJSONObject("windows").remove("preserveLongPress");
+        rejectWithoutWriting(missingPress);
+        JSONObject duplicatePress = developmentFixture(48);
+        duplicatePress.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("preserveLongPress")
+                .put(app).put(app);
+        rejectWithoutWriting(duplicatePress);
+        JSONObject duplicate = developmentFixture(48);
+        duplicate.getJSONObject("menuPreferences").getJSONObject("windows").getJSONArray("desktopRatios")
+                .put(app).put(app);
+        rejectWithoutWriting(duplicate);
     }
 
     @Test public void oneStepThemeSurvivesMigrationOtherPreferencesAndFailedWrites() throws Exception {

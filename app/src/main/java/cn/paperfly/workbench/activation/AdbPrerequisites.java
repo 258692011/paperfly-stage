@@ -35,6 +35,8 @@ final class AdbPrerequisites {
         }
         if(exitCode==43||text.contains("app_process is unavailable"))
             return "当前系统缺少 app_process 运行环境，无法启动本机工作台服务。";
+        if(exitCode==44)
+            return "工作台助手未能持续运行。请保持设备解锁，在工作台首页重试连接，或改用电脑 USB 激活。";
         return null;
     }
 }

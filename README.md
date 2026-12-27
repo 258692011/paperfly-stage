@@ -69,6 +69,8 @@
 
 **外接显示器**　设备支持时，连接显示器后选择「扩展大屏」，就可以用手机或平板当触控板和键盘。可选分辨率和刷新率取决于设备、线材和显示器。
 
+**开发分支预览**　PC 桌面设置与比例记忆、单应用横向窗口和长按保护、横向胶囊、应用栏精简以及无限屏三列重排，详见[操作指南的开发版说明](docs/workspace-guide.md#开发版新增操作)。这些变更尚未发布到 2.0.3。
+
 [查看 2.0 操作指南](docs/workspace-guide.md) · 下方截图沿用 1.x 的布局示例，2.0 的部分控件位置有所调整。
 
 **怀旧服主题**　在怀旧服设置中选择经典胡桃木、一步经典绿或 T1 经典黑。下次进入会沿用上次选的主题，启动时加载哪些应用仍按原设置执行。
@@ -201,11 +203,22 @@ Dock 可按需隐藏或自动收起，所有常用开关（「侧栏保持活跃
 
 ## 3 步快速上手
 
-1. 在 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) 下载并安装最新的 `OpenWorkbench-*-public-debug.apk`。
+1. 在 [码云发行版](https://gitee.com/judydragon/paperfly-stage/releases/latest) 的附件或 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) 的 Assets 中，选择 `OpenWorkbench-*-public-debug.apk`。2.0.3 的文件名是 `OpenWorkbench-2.0.3-public-debug.apk`。
 2. **Android 11 及以上**可在激活页点「开始首次配对」，进入「开发者选项 → 无线调试 → 使用配对码配对设备」，在配对通知中输入 6 位配对码。**Android 10** 请使用 USB 或 Shizuku。
 3. 连接成功后，添加应用或打开已保存的组合。更新应用、重启设备后，按提示重新激活。
 
+**找不到 APK 或提示解析失败**
+
+- 下载页的 Source code（ZIP、tar.gz）是源码，不能直接安装。若下载页返回 404、文件不完整或下载到网页，请从上方另一个发布页重新下载。不要把压缩包直接改名为 APK。
+- 需要 Android 10 及以上的 Android 应用环境。无法运行 Android 应用的系统不能直接安装。更新时请保留原应用，避免丢失本地组合。签名冲突时先核对安装来源和包名，别急着卸载。
+
+**无线配对不方便分屏**
+
+保持系统配对码弹窗打开，下拉通知栏，直接回复工作台的配对通知。若发现不了端口，输入弹窗内的配对端口、一个空格和六位配对码。无线调试主页显示的是连接端口。部分系统没有无线调试入口，可用下面的 USB 方式。成功激活后一般可以断开 Wi-Fi，重启、更新或服务被系统终止后再连接。
+
 **其他激活方式**　电脑安装 ADB 后，可运行 [macOS 脚本](scripts/activate-usb.command)。Windows 请把 [启动脚本](scripts/activate-usb.bat) 和 [PowerShell 脚本](scripts/activate-usb.ps1) 放在同一目录。主用户也可以用 ADB 启动的 Shizuku 13+ 激活。已有 Root 管理器的 Android 14 及以上设备还可在主用户下选择 Root 激活。
+
+Windows 也可以在解压后的 `platform-tools` 文件夹内打开 PowerShell，使用激活页的「复制 Windows PowerShell 命令」。命令以 `.\adb.exe` 开头。请只连接要激活的设备，并在设备上核对调试授权。
 
 小米或 Redmi 设备上若能显示但无法触摸，请检查「USB 调试（安全设置）」。荣耀或华为设备可检查「仅充电模式下允许 ADB 调试」。
 

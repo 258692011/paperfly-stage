@@ -172,9 +172,9 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
 
     void onWindowTouchDown(int displayId, String windowId, String packageName,
                            float sceneX, float sceneY, int canvasX, int canvasY, MotionEvent event,
-                           boolean local, boolean scrollLinked) {
+                           boolean local, boolean scrollLinked, boolean preserveSingle) {
         touchSource.begin(deepPressConfig, local && deepPressConfig.twoFingerDrag
-                && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER, scrollLinked);
+                && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER, scrollLinked, preserveSingle);
         if (destroyed || (!touchSource.probeEnabled() && !touchSource.pairRequired()) || state != TransferPolicy.State.IDLE
                 || displayId <= 0 || windowId == null) {
             return;

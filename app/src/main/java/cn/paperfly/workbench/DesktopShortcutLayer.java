@@ -19,6 +19,8 @@ import android.widget.TextView;
 import cn.paperfly.workbench.data.WorkspacePersistence;
 import cn.paperfly.workbench.model.AppTarget;
 import cn.paperfly.workbench.model.DesktopShortcuts;
+import cn.paperfly.workbench.model.WindowPreferences;
+import cn.paperfly.workbench.model.WindowPreferences.IconSize;
 import cn.paperfly.workbench.model.DesktopShortcuts.Pin;
 
 import java.util.List;
@@ -42,11 +44,20 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
     private Tile pressed;
     private float downX, downY;
     private boolean dragging;
+    private IconSize iconSize = IconSize.STANDARD;
+    private boolean showAdd = true;
+    private final java.util.function.Function<String, String> pinLabel;
+    private final Consumer<String> togglePin;
 
     DesktopShortcutLayer(Activity activity, DesktopShortcuts initial, Consumer<AppPanel> picker,
-                         Consumer<AppTarget> launch, Consumer<WorkbenchDialog> menu, Consumer<String> notice) {
+                         Consumer<AppTarget> launch, Consumer<WorkbenchDialog> menu, Consumer<String> notice,
+                         Runnable settings, java.util.function.Function<String, String> pinLabel, Consumer<String> togglePin) {
         super(activity);
         this.activity = activity;
+        this.pinLabel = pinLabel;
+        this.togglePin = togglePin;
+        setOnLongClickListener(v -> { settings.run(); return true; });
+        setOnContextClickListener(v -> { settings.run(); return true; });
         this.picker = picker;
         this.launch = launch;
         this.menu = menu;
@@ -67,6 +78,27 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
     @Override public boolean onInterceptTouchEvent(MotionEvent event) {
         // Let ViewGroup cancel the pressed child, including the add and page buttons.
         return event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN || super.onInterceptTouchEvent(event);
+    }
+
+    void showPicker() {
+        if (isShown() && !activity.isDestroyed())
+            picker.accept(AppPanel.desktopShortcuts(activity, shortcuts, this::add));
+    }
+
+    void configure(WindowPreferences preferences) {
+        boolean add = !preferences.enabled(WindowPreferences.Option.HIDE_DESKTOP_ADD);
+        if (iconSize == preferences.iconSize && showAdd == add) return;
+        iconSize = preferences.iconSize;
+        showAdd = add;
+        invalidateGrid();
+    }
+
+    private int iconDp() {
+        return switch (iconSize) {
+            case SMALL -> 34;
+            case STANDARD -> 44;
+            case LARGE -> 56;
+        };
     }
 
     void setDensity(float value) {
@@ -133,7 +165,7 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
         if (grid == null || getVisibility() != VISIBLE) return;
         DesktopShortcuts next = grid.add(apps);
         if (next == shortcuts) return;
-        DesktopShortcuts.Grid after = next.new Grid(grid.columns, grid.rows);
+        DesktopShortcuts.Grid after = next.new Grid(grid.columns, grid.rows, showAdd);
         Pin added = next.pins.get(shortcuts.pins.size());
         for (int i = 0; i < after.pageSize * after.pageCount; i++) {
             if (after.at(i) == added) {
@@ -150,13 +182,15 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
         int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight() - px(24);
         int height = MeasureSpec.getSize(heightSpec) - getPaddingTop() - getPaddingBottom()
                 - px(DesktopTaskbar.HEIGHT_DP + 20);
-        int columns = Math.max(1, width / Math.max(1, px(86)));
-        int rows = Math.max(1, height / Math.max(1, px(84)));
+        int columns = Math.max(1, width / Math.max(1, px(iconDp() + 42)));
+        int rows = Math.max(1, height / Math.max(1, px(iconDp() + 40)));
         if (columns * rows < 3) rows = (3 + columns - 1) / columns;
         if (dirty || grid == null || grid.columns != columns || grid.rows != rows) {
             cancelDrag();
-            grid = shortcuts.new Grid(columns, rows);
+            grid = shortcuts.new Grid(columns, rows, showAdd);
             page = Math.min(page, grid.pageCount - 1);
+            cellWidth = Math.max(1, Math.min(px(iconDp() + 42), width / columns));
+            cellHeight = Math.max(1, Math.min(px(iconDp() + 40), height / rows));
             dirty = false;
             buildPage();
         }
@@ -165,14 +199,12 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
 
     private void buildPage() {
         removeAllViews();
-        cellWidth = px(86);
-        cellHeight = px(84);
         startX = px(12);
         startY = px(10);
         for (int i = 0; i < grid.pageSize; i++) {
             int index = page * grid.pageSize + i;
             Pin pin = grid.at(index);
-            if (pin != null || index == grid.addCell) addTile(new Tile(pin, index), i);
+            if (pin != null || (showAdd && index == grid.addCell)) addTile(new Tile(pin, index), i);
         }
         if (grid.pageCount > 1) addTile(new Tile(null, -1), grid.pageSize);
     }
@@ -225,6 +257,11 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
             Pin pin = shortcuts.find(target);
             if (pin != null && isShown() && !activity.isDestroyed()) open(entryFor(pin.app, catalog.current()));
         });
+        if (target.userId == 0) {
+            dialog.row(WorkbenchIcon.Kind.PIN, pinLabel.apply(target.component), "与 Dock 固定区同步", false, false, () -> {
+                if (shortcuts.find(target) != null && isShown()) togglePin.accept(target.component);
+            });
+        }
         dialog.row(WorkbenchIcon.Kind.REMOVE, "从桌面移除", "保留应用和已打开的窗口", false, false, () -> {
             Pin pin = shortcuts.find(target);
             if (pin != null && isShown()) save(shortcuts.remove(pin));
@@ -249,7 +286,8 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
             setBackground(WorkbenchUi.touch(activity, Color.TRANSPARENT, 12));
             icon = new ImageView(activity);
             AppPanel.applyIconClip(icon);
-            addView(icon, new LinearLayout.LayoutParams(px(44), px(44)));
+            int side = Math.max(1, Math.min(px(iconDp()), Math.min(cellWidth, cellHeight - px(26))));
+            addView(icon, new LinearLayout.LayoutParams(side, side));
             label = new TextView(activity);
             label.setGravity(Gravity.CENTER);
             label.setSingleLine();
@@ -278,7 +316,7 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
                     if (next) {
                         page = (page + 1) % grid.pageCount;
                         invalidateGrid();
-                    } else picker.accept(AppPanel.desktopShortcuts(activity, shortcuts, DesktopShortcutLayer.this::add));
+                    } else showPicker();
                 });
             } else {
                 bind(catalog.current());

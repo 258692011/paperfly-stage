@@ -11,6 +11,7 @@ import java.util.function.Consumer;
 /** System-composited home wallpaper, without wallpaper file access or a shell theme API. */
 final class WallpaperBackdrop implements AutoCloseable {
     static final int LIGHT_SCRIM=0x75202b3b, HEAVY_SCRIM=0xc0202b3b, LEGACY_SCRIM=0xb0202b3b;
+    static final int SUBTLE_SCRIM=0x26202b3b;
     private Window window;
     private WindowManager manager;
     private Consumer<Boolean> listener;
@@ -19,19 +20,24 @@ final class WallpaperBackdrop implements AutoCloseable {
     }
     static boolean darkStatusIcons(int scrim,boolean lightWallpaper){
         // A heavy scrim darkens even a white system wallpaper.
-        return scrim==LIGHT_SCRIM&&lightWallpaper;
+        return (scrim==LIGHT_SCRIM||scrim==SUBTLE_SCRIM)&&lightWallpaper;
     }
-    void applyWorkspace(Window target,WindowManager wm,View scene,boolean lightWallpaper){
-        apply(target,wm,scene,false,lightWallpaper);
+    void applyWorkspace(Window target,WindowManager wm,View scene,boolean lightWallpaper,boolean lighter){
+        apply(target,wm,scene,false,lightWallpaper,lighter);
     }
     void apply(Window target,WindowManager wm,View scene,boolean picker){
-        apply(target,wm,scene,picker,false);
+        apply(target,wm,scene,picker,false,false);
     }
-    private void apply(Window target,WindowManager wm,View scene,boolean picker,boolean lightWallpaper){
+    private void apply(Window target,WindowManager wm,View scene,boolean picker,boolean lightWallpaper,boolean lighter){
         close();window=target;manager=wm;
         target.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         target.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
         target.getDecorView().setBackgroundColor(Color.TRANSPARENT);
+        if(lighter&&!picker){
+            // Preserve a light text scrim. This fixed choice needs no blur listener.
+            applyScrim(target,scene,SUBTLE_SCRIM,lightWallpaper);
+            return;
+        }
         if(Build.VERSION.SDK_INT>=31){
             int radius=blurBehindRadius(scene.getResources().getDisplayMetrics().density,picker);
             if(radius>0)target.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);

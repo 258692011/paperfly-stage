@@ -17,6 +17,13 @@ import java.util.List;
 import org.junit.Test;
 
 public final class StageChromePolicyTest {
+    @Test public void horizontalHubHonorsAvailableSpaceAndHandle() {
+        assertFalse(StageChromePolicy.horizontalHubFits(false, 800, 4, 36, 6, 12, 28));
+        assertFalse(StageChromePolicy.horizontalHubFits(true, 201, 4, 36, 6, 12, 28));
+        assertTrue(StageChromePolicy.horizontalHubFits(true, 202, 4, 36, 6, 12, 28));
+        assertFalse(StageChromePolicy.horizontalHubFits(true, 202, 0, 36, 6, 12, 28));
+    }
+
     @Test
     public void onlyAutomaticEmbeddedCapsuleHandsOffToFloatingHub() {
         FloatingHubConfig saved = FloatingHubConfig.DEFAULT.withPosition(true, 0.85f);

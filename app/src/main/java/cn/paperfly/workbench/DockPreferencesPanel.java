@@ -188,7 +188,9 @@ final class DockPreferencesPanel {
         display();
     }
 
-    private void pick() {
+    private void pick() { pickPins(this::display); }
+
+    void pickPins(Runnable afterClose) {
         AppPanel panel = new AppPanel(activity, new AppPanel.Host() {
             @Override public List<AppPanel.Item> selected() {
                 List<String> pins = options.get().pinnedApps;
@@ -221,7 +223,7 @@ final class DockPreferencesPanel {
                 }
             }
             @Override public void select(int id) {}
-        }).forPins().onClose(this::display);
+        }).forPins().onClose(afterClose);
         show.accept(panel);
     }
 }

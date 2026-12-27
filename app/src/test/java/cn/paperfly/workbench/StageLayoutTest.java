@@ -7,6 +7,24 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StageLayoutTest {
+    @Test public void optionalAddDoesNotLeaveGhostSlotOrRemoveOnlyEntry() {
+        for (boolean full : new boolean[]{false, true}) {
+            for (int count : new int[]{1, 2, 9}) {
+                StageLayout layout = new StageLayout(1600, 1000, 1.25f, full, count, WorkspaceStyle.DEFAULT);
+                assertEquals(count, layout.railEntries());
+                layout.configureRailAdd(true, true);
+                boolean forced = full || count == 1;
+                assertEquals(forced, layout.showsRailAdd());
+                assertEquals(forced ? count : count - 1, layout.railEntries());
+                layout.configureRailAdd(true, false);
+                assertTrue(layout.showsRailAdd());
+                assertEquals(count, layout.railEntries());
+                layout.configureRailAdd(false, true);
+                assertTrue(layout.showsRailAdd());
+            }
+        }
+    }
+
     @Test public void splitMenusFollowTheActualUnevenPaneBoundsWithoutCoveringTheSeam(){
         List<Float> weights=Arrays.asList(.25f,.4f,.35f);
         StageLayout.Bounds bounds=new StageLayout.Bounds(80,40,1300,820);

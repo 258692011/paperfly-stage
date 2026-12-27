@@ -54,7 +54,7 @@ final class AppCapabilityProfiler {
                 || effective.mode == AppDisplayProfile.Mode.MODERATE) {
             return false;
         }
-        if (effective.mode == AppDisplayProfile.Mode.FILL) {
+        if (effective.mode == AppDisplayProfile.Mode.FILL || effective.mode == AppDisplayProfile.Mode.LANDSCAPE) {
             return !signals.isGame();
         }
         // Option A default: only unlock orientation restrictions automatically for verified

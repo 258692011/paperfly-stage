@@ -6,6 +6,29 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OneStepLayoutTest {
+    @Test public void retainedSidePreviewKeepsEveryEdgeWhenRotationChangesItsSlot() {
+        StageLayout.CoverCrop result = new StageLayout.CoverCrop();
+        for (int count = 3; count <= 5; count++) {
+            for (boolean left : new boolean[]{true, false}) {
+                for (int width : new int[]{1600, 1000}) {
+                    OneStepLayout layout = new OneStepLayout(width, 2600 - width, 1.25f, false, left, count, 0);
+                    StageLayout.Bounds slot = layout.sideSlotBounds(count - 1);
+                    int cw = width == 1600 ? 800 : 1280;
+                    int ch = width == 1600 ? 1380 : 840;
+                    OneStepLayout.fitSidePreview(slot.width(), slot.height(), cw, ch, result);
+                    assertFalse(result.opaque);
+                    assertEquals(slot.width() * result.scaleX / cw, slot.height() * result.scaleY / ch, .0001f);
+                    assertTrue(result.translateX >= 0 && result.translateY >= 0);
+                    assertEquals(cw, 2 * result.translateX + cw * result.scaleX, .001f);
+                    assertEquals(ch, 2 * result.translateY + ch * result.scaleY, .001f);
+                    assertEquals(layout.primaryBounds().bottom, slot.bottom, .001f);
+                }
+            }
+        }
+        OneStepLayout.fitSidePreview(400, 250, 1600, 1000, result);
+        assertTrue(result.isIdentity());
+    }
+
     @Test public void allCraftThemesHaveAnUnambiguousStoredName() {
         for (OneStepCraftUi.Theme theme : OneStepCraftUi.Theme.values())
             assertSame(theme, OneStepCraftUi.Theme.valueOf(OneStepTheme.valueOf(theme.name()).name()));

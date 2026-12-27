@@ -55,6 +55,11 @@ public final class SoftwareUpdateActivity extends Activity {
                 :"连接到 NAS 所在网络即可更新。更新后按提示重新激活，应用组合和工作台设置会保留。";
         box.addView(WorkbenchUi.text(this,hint,12,MUTED));
         if(publicBuild){
+            space(10);
+            TextView files=WorkbenchUi.text(this,
+                    "手动安装请选发布页附件中以 .apk 结尾的文件。Source code 是源码压缩包。页面打不开或下载不完整时，可换另一个发布页重新下载。",12,MUTED);
+            files.setLineSpacing(dp(2),1f);
+            box.addView(files);
             space(16);
             LinearLayout links=new LinearLayout(this);
             box.addView(links,new LinearLayout.LayoutParams(-1,-2));

@@ -67,7 +67,9 @@ final class DesktopModeController implements StageModeController {
         void arrange();
         void add();
         default void desktopMenu(Window window, View anchor) {}
+        default void clearRatio(Window window) {}
         default void startMenu() {}
+        default void workspaceMenu() {}
         default void taskbarSelect(String id) { select(id); }
         default void taskMenu(String id, StageDock.Item shortcut, View anchor) {}
         default void openShortcut(StageDock.Item shortcut) {}
@@ -106,6 +108,14 @@ final class DesktopModeController implements StageModeController {
         scene.addView(layer, 0, new FrameLayout.LayoutParams(-1, -1));
     }
 
+    void configureShortcuts(cn.paperfly.workbench.model.WindowPreferences preferences) {
+        if (shortcuts != null) shortcuts.configure(preferences);
+    }
+
+    void addShortcuts() {
+        if (shortcuts != null) shortcuts.showPicker();
+    }
+
     void setDisplayDensity(float density) {
         densityOverride = density > 0f ? density : 0f;
         if (bar != null && dp != effectiveDensity()) createTaskbar();
@@ -128,6 +138,7 @@ final class DesktopModeController implements StageModeController {
         DesktopTaskbar previous = bar;
         bar = new DesktopTaskbar(context, new DesktopTaskbar.Actions() {
             @Override public void onStart() { host.startMenu(); }
+            @Override public void onWorkspaceMenu() { host.workspaceMenu(); }
             @Override public void onAdd() { host.add(); }
             @Override public void onArrange() { host.arrange(); }
             @Override public void onSelectTask(String id) { host.taskbarSelect(id); }
@@ -428,7 +439,7 @@ final class DesktopModeController implements StageModeController {
         return Math.max(start + half, Math.min(left + activityHandleCenter(width, buttonWidth, dp), end - half));
     }
 
-    private enum Hit { NONE, MOVE, MENU, RESIZE, MINIMIZE, MAXIMIZE, CLOSE }
+    private enum Hit { NONE, MARGIN, MOVE, MENU, RESIZE, MINIMIZE, MAXIMIZE, CLOSE }
 
     @SuppressLint("ViewConstructor")
     private final class Frame extends View implements ExternalPointerTarget, HostModalSurface.MenuAnchor {
@@ -499,7 +510,7 @@ final class DesktopModeController implements StageModeController {
             if (window.minimized || x < window.left || x >= right || y >= bottom || y < titleTop) return Hit.NONE;
             int mask = resizeMaskAt(x, y);
             if (mask != DesktopSession.EDGE_NONE) return Hit.RESIZE;
-            if (y >= window.top) return Hit.NONE;
+            if (y >= window.top) return window.inMargin(x, y) ? Hit.MARGIN : Hit.NONE;
             float unit = buttonWidth();
             if (x >= right - unit) return Hit.CLOSE;
             if (x >= right - unit * 2) return Hit.MAXIMIZE;
@@ -597,7 +608,7 @@ final class DesktopModeController implements StageModeController {
                 startX = x;
                 startY = y;
                 slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
-                if (!focused && (hit == Hit.MOVE || hit == Hit.MENU || hit == Hit.RESIZE)) host.select(window.id);
+                if (!focused && (hit == Hit.MOVE || hit == Hit.MENU || hit == Hit.RESIZE || hit == Hit.MARGIN)) host.select(window.id);
                 invalidate();
                 return true;
             }
@@ -627,7 +638,7 @@ final class DesktopModeController implements StageModeController {
                 pressed = null;
                 invalidate();
                 if (desktop.moving()) {
-                    desktop.commit(x, y);
+                    if (desktop.commit(x, y)) host.clearRatio(window);
                     host.changed(window.id, startWidth != window.width || startHeight != window.height);
                 } else if (target == hit(x, y)) {
                     if (target == Hit.MOVE) {
@@ -736,6 +747,17 @@ final class DesktopModeController implements StageModeController {
             c.drawPath(framePath, paint);
             paint.setShader(null);
 
+            if (window.insetX > 0 || window.insetY > 0) {
+                paint.setColor(0xff14171e);
+                if (window.insetX > 0) {
+                    c.drawRect(l, window.top, l + window.insetX, b, paint);
+                    c.drawRect(r - window.insetX, window.top, r, b, paint);
+                } else {
+                    c.drawRect(l, window.top, r, window.top + window.insetY, paint);
+                    c.drawRect(l, b - window.insetY, r, b, paint);
+                }
+            }
+
             if (veilAlpha > 0.005f && window.width > 2f && window.height > 2f) {
                 drawVeil(c, l, window.top, r, b, botR);
             }
@@ -767,7 +789,7 @@ final class DesktopModeController implements StageModeController {
             textPaint.setTextSize(textSize);
             textPaint.setColor(ink);
             float availTextW = Math.max(0f, textEnd - textStart);
-            if (availTextW > 4 * dp && !label.isEmpty()) {
+            if (!desktop.compactTitle() && availTextW > 4 * dp && !label.isEmpty()) {
                 boolean sizeChanged = Math.abs(textSize - ellipsizedTextSize) > .25f;
                 if (sizeChanged || fullTitleWidth < 0f) {
                     fullTitleWidth = textPaint.measureText(label);

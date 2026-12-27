@@ -160,7 +160,7 @@ public final class WirelessActivationActivity extends Activity implements Wirele
         if(wirelessPairingSupported){
             manual=column();
             advanced.addView(manual);
-            add(manual,text("仅在自动发现不可用时填写端口。手动配对时请分屏显示系统设置和本页，并保持配对弹窗打开。",13,MUTED,false),8);
+            add(manual,text("配对端口在配对码弹窗内，连接端口在无线调试主页。不能分屏时请保持弹窗打开，从通知栏输入「配对端口 空格 配对码」。",13,MUTED,false),8);
             pairingPort=field(manual,"配对端口（通常自动发现）",false);
             code=field(manual,"6 位配对码",true);code.setSaveEnabled(false);
             code.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -216,6 +216,7 @@ public final class WirelessActivationActivity extends Activity implements Wirele
         }
         connectDetail=text("",14,MUTED,false);
         add(panel,connectDetail,8);
+        add(panel,text("配对和连接时需连上 Wi-Fi。显示「连接已就绪」后通常可断开 Wi-Fi。重启、更新或系统停止服务后，再点「连接并继续」。",13,MUTED,false),6);
         connectCard=column();
         add(panel,connectCard,0);
         automaticConnect=button("连接并继续",true);
@@ -226,7 +227,7 @@ public final class WirelessActivationActivity extends Activity implements Wirele
         guide.setPadding(dp(16),dp(14),dp(16),dp(14));
         guide.addView(text("首次配对步骤",16,INK,true));
         add(guide,text("1. 先启用开发者选项，再开启「无线调试」\n2. 点「使用配对码配对设备」，保持弹窗打开\n3. 下拉通知栏，在激活通知中输入 6 位配对码",14,INK,false),8);
-        add(guide,text("看不到通知？可分屏打开本页，在「高级选项」中手动配对。",13,MUTED,false),8);
+        add(guide,text("不用分屏或切回本页。若未发现端口，在通知里先填弹窗内的端口，再空一格填配对码。看不到通知时请允许「无线激活」通知，或分屏使用「高级选项」。",13,MUTED,false),8);
         if(AdbPrerequisites.needsChargingGuide(android.os.Build.MANUFACTURER))
             add(guide,text("荣耀 / 华为还需开启「仅充电模式下允许 ADB 调试」，避免拔线后调试服务停止。",14,INK,false),12);
         addSecurityHint(guide);
@@ -244,15 +245,21 @@ public final class WirelessActivationActivity extends Activity implements Wirele
         Button settings=button("打开开发者选项",true);
         settings.setOnClickListener(v->openDeveloperSettings());
         add(panel,settings,16);
-        Button copy=button("复制激活命令",false);
-        copy.setOnClickListener(v->{
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("USB 激活",ActivationHost.usbCommand()));
-            Toast.makeText(this,"已复制 USB 激活命令",Toast.LENGTH_SHORT).show();
-        });
+        Button copy=button("复制通用 ADB 命令",false);
+        copy.setOnClickListener(v->copyUsbCommand(ActivationHost.usbCommand()));
         add(panel,copy,10);
+        Button windows=button("复制 Windows PowerShell 命令",false);
+        windows.setOnClickListener(v->copyUsbCommand(ActivationHost.windowsUsbCommand()));
+        add(panel,windows,10);
+        add(panel,text("Windows 提示找不到 adb 时，在解压后的 platform-tools 文件夹内打开 PowerShell，粘贴 Windows 命令。请只连接要激活的设备。",13,MUTED,false),8);
         add(panel,text("设备重启、更新应用或服务停止后，需要重新激活。",13,MUTED,false),12);
         return panel;
     }
+    private void copyUsbCommand(String command){
+        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("USB 激活",command));
+        Toast.makeText(this,"已复制 USB 激活命令",Toast.LENGTH_SHORT).show();
+    }
+
     private LinearLayout makeShizukuCard() {
         LinearLayout shizukuCard=methodCard(getString(ShizukuActivation.usingSui()?R.string.activation_sui_title:R.string.activation_shizuku_title));
         shizukuStatus=text("",14,MUTED,false);

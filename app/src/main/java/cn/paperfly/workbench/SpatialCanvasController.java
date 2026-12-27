@@ -129,7 +129,7 @@ final class SpatialCanvasController extends View implements StageModeController 
         updateMapRect(w, h);
         if (mapW <= 0f || mapH <= 0f) return false;
         out.set(Math.max(0, Math.round(mapX)), Math.max(0, Math.round(mapY)),
-                w, Math.min(h, Math.round(mapY + mapH)));
+                w, Math.min(h, Math.round(mapY + mapH + 32 * dp)));
         return !out.isEmpty();
     }
 
@@ -163,6 +163,11 @@ final class SpatialCanvasController extends View implements StageModeController 
         navigating = board.restoreView(true);
         startSpring();
     }
+    void arrangeGrid() {
+        board.arrangeGrid();
+        fitBoard();
+    }
+
     void fitBoard() {
         navigating = true;
         board.fitBoard();
@@ -298,7 +303,7 @@ final class SpatialCanvasController extends View implements StageModeController 
     }
 
     private boolean hitsTileContent(float x, float y) {
-        if (!compact && x >= mapX && x <= mapX + mapW && y >= mapY && y < mapY + mapH + 34 * dp) return false;
+        if (x >= mapX && x <= mapX + mapW && y >= mapY && y < mapY + mapH + 32 * dp) return false;
         for (int i = board.size() - 1; i >= 0; i--) {
             Tile t = board.at(i);
             if (!t.visible) continue;
@@ -348,7 +353,7 @@ final class SpatialCanvasController extends View implements StageModeController 
     }
 
     private Hit pick(float x, float y) {
-        if (x >= mapX && x <= mapX + mapW && y >= mapY && y < mapY + mapH + 34 * dp)
+        if (x >= mapX && x <= mapX + mapW && y >= mapY && y < mapY + mapH + 32 * dp)
             return y >= mapY + mapH ? Hit.SETTINGS : Hit.MAP;
         for (int i = board.size() - 1; i >= 0; i--) {
             Tile t = board.at(i);

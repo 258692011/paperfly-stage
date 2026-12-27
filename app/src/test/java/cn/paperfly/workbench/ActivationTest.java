@@ -188,6 +188,11 @@ public final class ActivationTest {
         }
     }
 
+    @Test public void localPowerShellCommandUsesSameQuotedPayload(){
+        assertTrue(Activation.WINDOWS_COMMAND.startsWith(".\\adb.exe shell \"echo "));
+        assertEquals(Activation.COMMAND.substring(3), Activation.WINDOWS_COMMAND.substring(".\\adb.exe".length()));
+    }
+
     @Test public void usbScriptChecksShellIdentityBeforeTouchingShellFiles() throws Exception {
         String script = new String(Files.readAllBytes(Paths.get("src/main/assets/activate.sh")), StandardCharsets.UTF_8);
         int shellCheck = script.indexOf("[ \"$(id -u)\" = 2000 ]");

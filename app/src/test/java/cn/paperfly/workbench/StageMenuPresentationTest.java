@@ -13,6 +13,23 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class StageMenuPresentationTest {
+    @Test public void loadingDesktopKeepsModeRowStableWithoutEnablingWindowOperations() {
+        for (int sdk : new int[]{29, 30, 36}) {
+            StageMenuPresentation[] menus = new StageMenuPresentation[2];
+            for (int i = 0; i < menus.length; i++) {
+                menus[i] = new StageMenuPresentation(i == 1, false, false, false, sdk,
+                        false, WorkspaceMode.PC_DESKTOP, false, ScreenOnMode.PRIMARY, false, false,
+                        WorkspaceStyle.DEFAULT, false, MenuSlots.DEFAULT, true, false,
+                        new StageMenuPresentation.LayoutInfo(5, true, false));
+            }
+            assertEquals(commands(menus[1].heroRows()), commands(menus[0].heroRows()));
+            assertEquals(commands(menus[1].windowActionRows()), commands(menus[0].windowActionRows()));
+            for (StageMenuPresentation.Row row : menus[0].heroRows()) assertFalse(row.enabled);
+            for (StageMenuPresentation.Row row : menus[0].windowActionRows()) assertFalse(row.enabled);
+            assertTrue(menus[0].modeRow().enabled);
+        }
+    }
+
     @Test public void notificationSettingsRequireAnActivityIntentCheckAndStayInMore() {
         for (int sdk : new int[]{29, 30, 31, 36}) {
             for (WorkspaceMode mode : WorkspaceMode.values()) {
