@@ -655,6 +655,10 @@ public final class StageActivity extends Activity {
             @Override public void onBoundsChanged(){
                 if(!fullscreenMotion.active())syncSystemGestureExclusion();
             }
+            @Override public void onPillWidthChanged(){
+                syncFloatingHubAndDockBounds();
+                positionPowerOverlay();
+            }
             @Override public void onCornerDragStart(float rawX,float rawY){
                 beginCapsuleCornerDrag(rawX,rawY);
             }
@@ -4552,7 +4556,7 @@ public final class StageActivity extends Activity {
     }
     private void showDesktopAppearance(){
         if(!desktopMenuReady())return;
-        showWorkbenchDialog(DesktopPanels.settings(this,windowPreferences,desktopController::addShortcuts,
+        showWorkbenchDialog(DesktopPanels.settings(this,()->windowPreferences,desktopController::addShortcuts,
                 this::showTaskbarPins,()->editStyle(null,this::showDesktopAppearance,"桌面设置"),next->{
                     if(!desktopMenuReady())return;
                     boolean chrome=next.enabled(Option.COMPACT_DESKTOP_TITLE)!=desktop.compactTitle();
@@ -8510,6 +8514,7 @@ public final class StageActivity extends Activity {
         int dockInsetPx=cur!=null?Math.round(cur.dockInset):dp(StageLayout.DOCK_INSET_DP);
         boolean phonePort=cur!=null?cur.phonePortrait():isPhonePortraitNow();
         float sideRailW=cur!=null?cur.railWidth():0f;
+        if(floatingHub!=null)floatingHub.setAvailableWidth(sceneW-(presentation.immersive()?menuCutoutLeft+menuCutoutRight:0));
         StageChromePolicy.BottomDockAvoidance dockAvoid=sceneW>0
                 ?computeBottomDockAvoidance(ctrl,sceneW,phonePort,sideRailW,dockInsetPx)
                 :dockAvoidanceScratch.set(dp(24),0,false);
@@ -10823,7 +10828,7 @@ public final class StageActivity extends Activity {
                         for(CanvasUpdate update:updates)if(update.window.requestedCanvas==update.size)update.window.requestedCanvas=null;
                         if(wholeScene)for(AppWindow w:windows)if(w.bufferEdge==0)resizeSurface(w,false,false);
                     }
-                    Toast.makeText(this,fullscreenToggle?"部分应用未能调整窗口尺寸":"应用方向调整失败，请退出后重新进入",Toast.LENGTH_LONG).show();
+                    Toast.makeText(this,fullscreenToggle?"部分应用未能调整窗口尺寸":"应用方向调整失败。若画面异常，请重新进入工作台",Toast.LENGTH_LONG).show();
                 }
 
                 for(AppWindow w:windows)w.showFrame();

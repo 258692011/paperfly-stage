@@ -40,7 +40,8 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
     private DesktopShortcuts.Grid grid;
     private boolean observing, dirty = true;
     private float density;
-    private int cellWidth, cellHeight, startX, startY, page;
+    private GridSize size;
+    private int startX, startY, page;
     private Tile pressed;
     private float downX, downY;
     private boolean dragging;
@@ -178,19 +179,34 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
 
     private int px(float dp) { return Math.round(dp * density); }
 
+    record GridSize(int columns, int rows, int cellWidth, int cellHeight) {
+        static GridSize measure(GridSize previous, int width, int height, int maxWidth, int maxHeight) {
+            if (width <= 0 || height <= 0 || maxWidth <= 0 || maxHeight <= 0) return null;
+            int columns = Math.max(1, width / maxWidth);
+            int rows = Math.max(1, height / maxHeight);
+            if (columns * rows < 3) rows = (3 + columns - 1) / columns;
+            int cellWidth = Math.min(maxWidth, width / columns);
+            int cellHeight = Math.max(1, Math.min(maxHeight, height / rows));
+            if (previous != null && previous.columns == columns && previous.rows == rows
+                    && previous.cellWidth == cellWidth && previous.cellHeight == cellHeight) return previous;
+            return new GridSize(columns, rows, cellWidth, cellHeight);
+        }
+    }
+
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight() - px(24);
         int height = MeasureSpec.getSize(heightSpec) - getPaddingTop() - getPaddingBottom()
                 - px(DesktopTaskbar.HEIGHT_DP + 20);
-        int columns = Math.max(1, width / Math.max(1, px(iconDp() + 42)));
-        int rows = Math.max(1, height / Math.max(1, px(iconDp() + 40)));
-        if (columns * rows < 3) rows = (3 + columns - 1) / columns;
-        if (dirty || grid == null || grid.columns != columns || grid.rows != rows) {
+        GridSize next = GridSize.measure(size, width, height, px(iconDp() + 42), px(iconDp() + 40));
+        if (next == null) {
             cancelDrag();
-            grid = shortcuts.new Grid(columns, rows, showAdd);
+            if (getChildCount() > 0) removeAllViews();
+            dirty = true;
+        } else if (dirty || size != next) {
+            cancelDrag();
+            size = next;
+            grid = shortcuts.new Grid(size.columns, size.rows, showAdd);
             page = Math.min(page, grid.pageCount - 1);
-            cellWidth = Math.max(1, Math.min(px(iconDp() + 42), width / columns));
-            cellHeight = Math.max(1, Math.min(px(iconDp() + 40), height / rows));
             dirty = false;
             buildPage();
         }
@@ -210,9 +226,9 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
     }
 
     private void addTile(Tile tile, int localIndex) {
-        LayoutParams lp = new LayoutParams(cellWidth, cellHeight, Gravity.START | Gravity.TOP);
-        lp.setMarginStart(startX + localIndex / grid.rows * cellWidth);
-        lp.topMargin = startY + localIndex % grid.rows * cellHeight;
+        LayoutParams lp = new LayoutParams(size.cellWidth, size.cellHeight, Gravity.START | Gravity.TOP);
+        lp.setMarginStart(startX + localIndex / grid.rows * size.cellWidth);
+        lp.topMargin = startY + localIndex % grid.rows * size.cellHeight;
         addView(tile, lp);
     }
 
@@ -286,7 +302,7 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
             setBackground(WorkbenchUi.touch(activity, Color.TRANSPARENT, 12));
             icon = new ImageView(activity);
             AppPanel.applyIconClip(icon);
-            int side = Math.max(1, Math.min(px(iconDp()), Math.min(cellWidth, cellHeight - px(26))));
+            int side = Math.max(1, Math.min(px(iconDp()), Math.min(size.cellWidth, size.cellHeight - px(26))));
             addView(icon, new LinearLayout.LayoutParams(side, side));
             label = new TextView(activity);
             label.setGravity(Gravity.CENTER);
@@ -395,8 +411,8 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
             } else if (action == MotionEvent.ACTION_UP) {
                 if (dragging) {
                     int local = index % grid.pageSize;
-                    int column = local / grid.rows + Math.round((getLayoutDirection() == LAYOUT_DIRECTION_RTL ? -dx : dx) / cellWidth);
-                    int row = local % grid.rows + Math.round(dy / cellHeight);
+                    int column = local / grid.rows + Math.round((getLayoutDirection() == LAYOUT_DIRECTION_RTL ? -dx : dx) / size.cellWidth);
+                    int row = local % grid.rows + Math.round(dy / size.cellHeight);
                     int dest = column * grid.rows + row;
                     cancelDrag();
                     if (column >= 0 && row >= 0 && row < grid.rows && dest < grid.pageSize)

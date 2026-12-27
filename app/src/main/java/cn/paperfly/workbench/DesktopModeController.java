@@ -439,7 +439,20 @@ final class DesktopModeController implements StageModeController {
         return Math.max(start + half, Math.min(left + activityHandleCenter(width, buttonWidth, dp), end - half));
     }
 
-    private enum Hit { NONE, MARGIN, MOVE, MENU, RESIZE, MINIMIZE, MAXIMIZE, CLOSE }
+    enum Hit {
+        NONE, MARGIN, MOVE, MENU, RESIZE, MINIMIZE, MAXIMIZE, CLOSE;
+
+        Shape pointer(int resizeMask) {
+            return switch (this) {
+                case NONE -> null;
+                // Null would let a lower window receive a pinch through this opaque area.
+                case MARGIN -> Shape.ARROW;
+                case MOVE -> Shape.GRAB;
+                case RESIZE -> resizePointer(resizeMask);
+                default -> Shape.HAND;
+            };
+        }
+    }
 
     @SuppressLint("ViewConstructor")
     private final class Frame extends View implements ExternalPointerTarget, HostModalSurface.MenuAnchor {
@@ -496,12 +509,8 @@ final class DesktopModeController implements StageModeController {
         }
 
         @Override public Shape pointerShape(float x, float y) {
-            switch (hit(x, y)) {
-                case NONE: return null;
-                case MOVE: return Shape.GRAB;
-                case RESIZE: return resizePointer(resizeMaskAt(x, y));
-                default: return Shape.HAND;
-            }
+            Hit target = hit(x, y);
+            return target.pointer(target == Hit.RESIZE ? resizeMaskAt(x, y) : DesktopSession.EDGE_NONE);
         }
 
         private Hit hit(float x, float y) {
@@ -750,7 +759,14 @@ final class DesktopModeController implements StageModeController {
 
             if (window.insetX > 0 || window.insetY > 0) {
                 paint.setColor(0xff14171e);
-                if (window.insetX > 0) {
+                if (botR > 0f) {
+                    // Opposite contours leave the fitted app exposed, including its own rounded base.
+                    framePath.rewind();
+                    addContentOutline(l, window.top, r, b, botR, Path.Direction.CW);
+                    addContentOutline(l + window.insetX, window.top + window.insetY,
+                            r - window.insetX, b - window.insetY, botR, Path.Direction.CCW);
+                    c.drawPath(framePath, paint);
+                } else if (window.insetX > 0) {
                     c.drawRect(l, window.top, l + window.insetX, b, paint);
                     c.drawRect(r - window.insetX, window.top, r, b, paint);
                 } else {
@@ -872,16 +888,20 @@ final class DesktopModeController implements StageModeController {
             }
         }
 
+        private void addContentOutline(float l, float top, float r, float b, float botR, Path.Direction direction) {
+            frameRadii[0] = frameRadii[1] = frameRadii[2] = frameRadii[3] = 0f;
+            frameRadii[4] = frameRadii[5] = frameRadii[6] = frameRadii[7] = botR;
+            frameRect.set(l, top, r, b);
+            framePath.addRoundRect(frameRect, frameRadii, direction);
+        }
+
         private void drawVeil(Canvas c, float l, float top, float r, float b, float botR) {
             float a = veilAlpha * (2f - veilAlpha);
             paint.setShader(null);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor((Math.round(255 * a) << 24) | 0xf5f6f8);
-            frameRadii[0] = frameRadii[1] = frameRadii[2] = frameRadii[3] = 0f;
-            frameRadii[4] = frameRadii[5] = frameRadii[6] = frameRadii[7] = botR;
-            frameRect.set(l, top, r, b);
             framePath.rewind();
-            framePath.addRoundRect(frameRect, frameRadii, Path.Direction.CW);
+            addContentOutline(l, top, r, b, botR, Path.Direction.CW);
             c.drawPath(framePath, paint);
 
             float w = r - l, h = b - top;

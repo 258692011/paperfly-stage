@@ -663,6 +663,7 @@ final class HyperRibbonSession {
 
     /** Integrate from the last consumed touch position, on the uptime clock shared by input and vsync. */
     static final class Fling {
+        private static final long MAX_RELEASE_LEAD_NANOS = 50_000_000L;
         private long lastNanos;
         private float velocity;
 
@@ -677,7 +678,13 @@ final class HyperRibbonSession {
         void stop() { velocity = 0f; }
 
         float step(long frameNanos) {
-            if (!running() || frameNanos <= lastNanos) return 0f;
+            if (!running()) return 0f;
+            if (frameNanos <= lastNanos) {
+                // ACTION_UP can legitimately follow this vsync. A far-future timestamp
+                // must not keep posting idle frames until the event clock catches up.
+                if (lastNanos - frameNanos > MAX_RELEASE_LEAD_NANOS) lastNanos = frameNanos;
+                return 0f;
+            }
             float dt = Math.min(0.032f, (frameNanos - lastNanos) * 1e-9f);
             float dx = -velocity * dt;
             // Leave the time unconsumed so tiny steps accumulate instead of simulating an edge.

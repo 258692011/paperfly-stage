@@ -15,6 +15,7 @@ import cn.paperfly.workbench.model.WindowPreferences.Option;
 
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import static cn.paperfly.workbench.WorkbenchUi.dp;
 
@@ -68,8 +69,9 @@ final class DesktopPanels {
         return menu;
     }
 
-    static WorkbenchDialog settings(Activity activity, WindowPreferences current, Runnable addShortcut,
+    static WorkbenchDialog settings(Activity activity, Supplier<WindowPreferences> preferences, Runnable addShortcut,
                                     Runnable pins, Runnable background, Consumer<WindowPreferences> apply) {
+        WindowPreferences current = preferences.get();
         WorkbenchDialog panel = new WorkbenchDialog(activity, "桌面设置", "长按或右键点击桌面空白处可打开", 380)
                 .panelSurface();
         Context c = panel.getContext();
@@ -97,12 +99,16 @@ final class DesktopPanels {
         panel.settingsRow(appearance, WorkbenchIcon.Kind.IMAGE, "壁纸与亮度", "选择背景或减轻壁纸遮罩",
                 null, false, true, false, true, background);
         panel.action("取消", false, panel::dismiss);
-        panel.action("应用", true, () -> {
-            WindowPreferences next = current.withIconSize(WindowPreferences.IconSize.values()[choices.selected()])
-                    .with(Option.HIDE_DESKTOP_ADD, !add.isChecked())
-                    .with(Option.COMPACT_DESKTOP_TITLE, compact.isChecked());
-            panel.runAfterDismiss(() -> apply.accept(next));
-        });
+        panel.action("应用", true, () -> panel.runAfterDismiss(applyAppearance(preferences,
+                WindowPreferences.IconSize.values()[choices.selected()], !add.isChecked(), compact.isChecked(), apply)));
         return panel;
+    }
+
+    // Capture the controls now, but merge them into the latest preferences after dismissal.
+    static Runnable applyAppearance(Supplier<WindowPreferences> preferences, WindowPreferences.IconSize size,
+                                    boolean hideAdd, boolean compact, Consumer<WindowPreferences> apply) {
+        return () -> apply.accept(preferences.get().withIconSize(size)
+                .with(Option.HIDE_DESKTOP_ADD, hideAdd)
+                .with(Option.COMPACT_DESKTOP_TITLE, compact));
     }
 }
