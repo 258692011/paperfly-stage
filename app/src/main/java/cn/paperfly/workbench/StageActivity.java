@@ -1019,7 +1019,7 @@ public final class StageActivity extends Activity {
                         ()->withDockWindow(w.id,StageActivity.this::remove)));
                 presentDockMenu(anchor,w==null?shortcut.name:w.name,w==null?shortcut.icon:w.badge.icon.getDrawable(),actions);
             }
-            public void clearRatio(DesktopSession.Window target){
+            public void rememberRatio(DesktopSession.Window target){
                 AppWindow w=byWindowId(target.id);
                 if(w!=null&&desktop.get(target.id)==target)rememberDesktopRatio(w,target);
             }
@@ -15366,13 +15366,13 @@ public final class StageActivity extends Activity {
             if(closeKey){
                 remove(focused);
             }else if(key==KeyEvent.KEYCODE_DPAD_LEFT){
-                if(desktop.snap(win,DesktopSession.Snap.LEFT))commitDesktopChange(win.id,true);
+                if(desktop.snap(win,DesktopSession.Snap.LEFT)){rememberDesktopRatio(focused,win);commitDesktopChange(win.id,true);}
             }else if(key==KeyEvent.KEYCODE_DPAD_RIGHT){
-                if(desktop.snap(win,DesktopSession.Snap.RIGHT))commitDesktopChange(win.id,true);
+                if(desktop.snap(win,DesktopSession.Snap.RIGHT)){rememberDesktopRatio(focused,win);commitDesktopChange(win.id,true);}
             }else if(key==KeyEvent.KEYCODE_DPAD_UP){
-                desktop.toggleMax(win);commitDesktopChange(win.id,true);
+                desktop.toggleMax(win);rememberDesktopRatio(focused,win);commitDesktopChange(win.id,true);
             }else if(key==KeyEvent.KEYCODE_DPAD_DOWN){
-                if(win.maximized()){desktop.toggleMax(win);commitDesktopChange(win.id,true);}
+                if(win.maximized()){desktop.toggleMax(win);rememberDesktopRatio(focused,win);commitDesktopChange(win.id,true);}
                 else{desktop.minimize(win);commitDesktopChange(win.id,false);}
             }
         }

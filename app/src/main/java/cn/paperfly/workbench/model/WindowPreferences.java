@@ -33,12 +33,33 @@ public final class WindowPreferences {
         }
     }
 
-    /** Aspect of the free content area, excluding the title and any temporary snap bounds. */
-    public record Ratio(float aspect, boolean locked) {
-        public Ratio {
-            if (!Float.isFinite(aspect) || aspect < .01f || aspect > 100f)
-                throw new IllegalArgumentException("Invalid desktop aspect");
+    public enum Form { FREE, LEFT, RIGHT, FULL }
+
+    /** Remembered PC window form and free-window content geometry, excluding title bar and position. */
+    public record Ratio(float aspect, boolean locked, float areaFraction, Form form) {
+        public static final float UNSET_AREA = 0f;
+
+        public Ratio(float aspect, boolean locked) {
+            this(aspect, locked, UNSET_AREA, Form.FREE);
         }
+
+        public Ratio {
+            Objects.requireNonNull(form, "Invalid desktop form");
+            if (!Float.isFinite(aspect)) throw new IllegalArgumentException("Invalid desktop aspect");
+            if (!Float.isFinite(areaFraction) || areaFraction < 0f || areaFraction > 1f)
+                throw new IllegalArgumentException("Invalid desktop area");
+            if (aspect == 0f) aspect = 0f;
+            if (areaFraction == 0f) areaFraction = 0f;
+            if (aspect == 0f) {
+                if (form == Form.FREE || locked || areaFraction != 0f)
+                    throw new IllegalArgumentException("Invalid desktop aspect");
+            } else if (aspect < .01f || aspect > 100f) {
+                throw new IllegalArgumentException("Invalid desktop aspect");
+            }
+        }
+
+        public boolean hasAspect() { return aspect > 0f; }
+        public boolean hasArea() { return areaFraction > 0f; }
     }
 
     public static final WindowPreferences DEFAULT = new WindowPreferences(

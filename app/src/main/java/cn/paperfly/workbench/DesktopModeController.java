@@ -67,7 +67,7 @@ final class DesktopModeController implements StageModeController {
         void arrange();
         void add();
         default void desktopMenu(Window window, View anchor) {}
-        default void clearRatio(Window window) {}
+        default void rememberRatio(Window window) {}
         default void startMenu() {}
         default void workspaceMenu() {}
         default void taskbarSelect(String id) { select(id); }
@@ -638,7 +638,7 @@ final class DesktopModeController implements StageModeController {
                 pressed = null;
                 invalidate();
                 if (desktop.moving()) {
-                    if (desktop.commit(x, y)) host.clearRatio(window);
+                    if (desktop.commit(x, y)) host.rememberRatio(window);
                     host.changed(window.id, startWidth != window.width || startHeight != window.height);
                 } else if (target == hit(x, y)) {
                     if (target == Hit.MOVE) {
@@ -682,6 +682,7 @@ final class DesktopModeController implements StageModeController {
                     break;
                 case MAXIMIZE:
                     desktop.toggleMax(window);
+                    host.rememberRatio(window);
                     host.changed(window.id, true);
                     break;
                 case MENU:
