@@ -4,6 +4,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class StageRefreshRatePolicyTest {
+    @Test public void wheelAndMoveShareShortBoostAndReleaseItAfterIdle() {
+        StageRefreshRatePolicy policy = new StageRefreshRatePolicy();
+        policy.setMaxRefreshRate(120f);
+        assertTrue(policy.onInput(0, true));
+        assertFalse(policy.onInput(249, true));
+        assertTrue(policy.onInput(250, true));
+        assertEquals(120f, policy.targetRefreshRate(2049, false), 0f);
+        assertEquals(0f, policy.targetRefreshRate(2050, false), 0f);
+        assertTrue(policy.onInput(2100, false));
+        assertTrue(policy.onInput(2101, false));
+        assertFalse(policy.onInput(2102, true));
+        policy.reset();
+        assertTrue(policy.onInput(2103, true));
+    }
+
     @Test public void hiddenContentCannotRenewBoostAndVisibleSamplesStartFresh() {
         StageRefreshRatePolicy policy = new StageRefreshRatePolicy();
         policy.setMaxRefreshRate(120);

@@ -1,5 +1,6 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.MenuPreferences;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -14,9 +15,9 @@ import java.util.List;
  * - Continuous openProgress (0 = collapsed fullscreen primary with side-edge handle, 1 = full OneStep view).
  */
 final class OneStepLayout {
-    static final int MIN_SIDE_SLOTS = 3;
-    static final int MAX_SIDE_SLOTS = 5;
-    static final int DEFAULT_SIDE_SLOTS = 3;
+    static final int MIN_SIDE_SLOTS = MenuPreferences.MIN_ONE_STEP_SLOTS;
+    static final int MAX_SIDE_SLOTS = MenuPreferences.MAX_ONE_STEP_SLOTS;
+    static final int DEFAULT_SIDE_SLOTS = MIN_SIDE_SLOTS;
     static final int SLOT_GAP_DP = 2;
 
     enum FormFactor {
@@ -53,6 +54,7 @@ final class OneStepLayout {
     private final float dockInsetPx;
     private final FormFactor formFactor;
 
+    private final int headerInset;
     private final StageLayout.Bounds header;
     private final StageLayout.Bounds video;
     private final int videoInset;
@@ -70,6 +72,11 @@ final class OneStepLayout {
 
     OneStepLayout(int width, int height, float density, boolean fullscreen, boolean sideLeft,
             int sideSlotCount, float dockInsetPx, float videoRatio) {
+        this(width, height, density, fullscreen, sideLeft, sideSlotCount, dockInsetPx, videoRatio, 0);
+    }
+
+    OneStepLayout(int width, int height, float density, boolean fullscreen, boolean sideLeft,
+            int sideSlotCount, float dockInsetPx, float videoRatio, int cutoutTop) {
         if (width < 0 || height < 0 || density <= 0 || !Float.isFinite(density)) {
             throw new IllegalArgumentException("Invalid scene dimensions");
         }
@@ -82,7 +89,10 @@ final class OneStepLayout {
         this.sideSlotCount = clampSideSlotCount(sideSlotCount, this.formFactor);
         this.dockInsetPx = dockInsetPx;
 
-        int headerH = Math.min(height, dp(formFactor.headerHeightDp));
+        // The normal scene already excludes the camera. Keep the full-bleed material
+        // behind the cutout, with both rows of interactive controls below it.
+        headerInset = fullscreen ? Math.max(0, Math.min(height, cutoutTop)) : 0;
+        int headerH = headerInset + Math.min(height - headerInset, dp(formFactor.headerHeightDp));
         this.header = new StageLayout.Bounds(0, 0, width, headerH);
 
         float dock = fullscreen || !Float.isFinite(dockInsetPx) ? 0 : Math.max(0, dockInsetPx);
@@ -187,14 +197,16 @@ final class OneStepLayout {
     int launcherIconSizePx() { return dp(formFactor.launcherIconSizeDp); }
 
     boolean matches(int width, int height, float density, boolean fullscreen, boolean sideLeft,
-            int sideSlotCount, float dockInsetPx) {
+            int sideSlotCount, float dockInsetPx, int cutoutTop) {
         FormFactor nextForm = resolveFormFactor(width, height, density);
         return this.width == width && this.height == height && this.density == density
                 && this.fullscreen == fullscreen && this.sideLeft == sideLeft
+                && headerInset == (fullscreen ? Math.max(0, Math.min(height, cutoutTop)) : 0)
                 && this.sideSlotCount == clampSideSlotCount(sideSlotCount, nextForm)
                 && Float.compare(this.dockInsetPx, dockInsetPx) == 0;
     }
 
+    int headerInset() { return headerInset; }
     StageLayout.Bounds headerBounds() { return header; }
     StageLayout.Bounds videoBounds(float progress) {
         if (progress >= 1f) return video;

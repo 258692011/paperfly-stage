@@ -64,6 +64,7 @@ final class OneStepModeController implements StageModeController {
         FrameLayout scene();
         boolean sideLeft();
         boolean fullscreen();
+        int headerCutoutTop();
         boolean isRailActive();
         int openCardCount();
         OneStepVideo video();
@@ -84,7 +85,7 @@ final class OneStepModeController implements StageModeController {
         void onSwitchMode(View anchor);
         void onOpenMenu(View anchor);
         void onBackHome();
-        void onLayoutChanged(boolean resizeCanvas);
+        void onSideSlotCountChanged();
         void onOpenProgressChanged(boolean animate);
         void onChromeInteraction();
         void onNotice(String message);
@@ -323,6 +324,15 @@ final class OneStepModeController implements StageModeController {
         return openProgress;
     }
 
+    void restoreSideSlots(int preferred) {
+        preferredSideSlots = preferred;
+        cachedLayout = null;
+    }
+
+    int preferredSideSlots() {
+        return preferredSideSlots;
+    }
+
     int sideSlotCount() {
         return layout().sideSlotCount();
     }
@@ -522,14 +532,17 @@ final class OneStepModeController implements StageModeController {
         float density = activity.getResources().getDisplayMetrics().density;
         boolean fullscreen = host.fullscreen();
         boolean sideLeft = host.sideLeft();
-        if (cachedLayout == null || !cachedLayout.matches(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f)) {
-            cachedLayout = new OneStepLayout(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f, host.video().heightRatio());
+        int top = fullscreen ? host.headerCutoutTop() : 0;
+        if (cachedLayout == null || !cachedLayout.matches(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f, top)) {
+            cachedLayout = new OneStepLayout(w, h, density, fullscreen, sideLeft, preferredSideSlots, 0f,
+                    host.video().heightRatio(), top);
         }
         return cachedLayout;
     }
 
     OneStepLayout canvasLayout(int width, int height, float density, boolean fullscreen) {
-        return new OneStepLayout(width, height, density, fullscreen, host.sideLeft(), preferredSideSlots, 0f, host.video().canvasRatio());
+        return new OneStepLayout(width, height, density, fullscreen, host.sideLeft(), preferredSideSlots, 0f,
+                host.video().canvasRatio(), fullscreen ? host.headerCutoutTop() : 0);
     }
 
     StageLayout.Bounds presentedPrimaryBounds() {
@@ -562,6 +575,9 @@ final class OneStepModeController implements StageModeController {
     void applyChromeLayout() {
         if (!active || host.scene().getWidth() <= 0 || host.scene().getHeight() <= 0) return;
         OneStepLayout l = layout();
+        // A density change also changes the Z of the live primary window.
+        edgeHandleOverlay.setTranslationZ(dp(48));
+        headerView.setTranslationZ(dp(58));
         headerView.applyLayout(l);
         headerView.applyOpenProgress(l, openProgress);
         headerView.setShelfCount(host.transferShelfCount());
@@ -723,7 +739,7 @@ final class OneStepModeController implements StageModeController {
                     preferredSideSlots = target;
                     cachedLayout = null;
                     applyChromeLayout();
-                    host.onLayoutChanged(true);
+                    host.onSideSlotCountChanged();
                     sub.setText(layoutSubtitle(target));
                     for (int i = 0; i < slotCaps.size(); i++) {
                         styleSegmentCap(c, slotCaps.get(i), OneStepLayout.MIN_SIDE_SLOTS + i == target);

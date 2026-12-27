@@ -46,7 +46,7 @@ final class ShortcutsPanel {
 
         LinearLayout grabGroup = dialog.settingsGroup("跨窗拖放", "触屏操作");
         dialog.switchRowLive(grabGroup, WorkbenchIcon.Kind.SHORTCUT, "双指拖移",
-                "第一指按住文件或图片，第二指在旁边按住。出现提示后用第一指拖动，松开任一指放下。关闭后用单指拖移。",
+                "开启后在同一窗口内按住文件或图片，再按住第二指。提示出现后用第一指拖动，松开任一指放下。拖原文件需来源应用支持，并允许工作台显示悬浮窗。",
                 grabState[0].twoFingerDrag, true, checked -> {
                     grabState[0] = grabState[0].withTwoFingerDrag(checked);
                     if (setDeepPress != null) setDeepPress.accept(grabState[0]);

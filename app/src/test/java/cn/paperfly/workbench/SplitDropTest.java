@@ -15,7 +15,7 @@ public class SplitDropTest {
     private final WorkspaceDraft draft = new WorkspaceDraft(saved.named("current","Current"));
     private final CardSession session = new CardSession();
     private final StageLayout.Bounds area = new StageLayout.Bounds(300,50,1310,860);
-    private final StageLayout.SplitArea across = new StageLayout.SplitArea(area,true,10);
+    private final StageLayout.SplitArea across = new StageLayout.SplitArea(area,true,10,10);
 
     public SplitDropTest() {
         session.bind(draft);
@@ -50,12 +50,83 @@ public class SplitDropTest {
         assertNull(row.middleAt(1005,810));
         assertNull(row.middleAt(340,455));
         assertNull(row.middleAt(1260,455));
-        SplitDrop column = new SplitDrop(side,side.weights,main,new StageLayout.SplitArea(area,false,10));
+        SplitDrop column = new SplitDrop(side,side.weights,main,new StageLayout.SplitArea(area,false,10,10));
         assertSame(column.at(805,335),column.middleAt(805,335));
         assertNull(column.middleAt(340,335));
         assertNull(column.middleAt(1260,335));
         WorkspaceCard single = WorkspaceCard.single("one",a);
         assertNull(new SplitDrop(single,single.weights,side,across).middleAt(805,455));
+    }
+
+    @Test public void draggingOneAppAcrossDiagonalsChangesBothCueAndDivider() {
+        WorkspaceCard one = WorkspaceCard.single("one", a);
+        WorkspaceCard other = WorkspaceCard.single("other", c);
+        SplitDrop plan = new SplitDrop(one, one.weights, other, new StageLayout.SplitArea(area, true, 10, 6));
+        SplitDrop.Slot left = plan.railAt(320, 455), top = plan.railAt(805, 70);
+        SplitDrop.Slot right = plan.railAt(1290, 455), bottom = plan.railAt(805, 840);
+        assertSame(left, plan.railAt(500, 450));
+        assertEquals("左右分屏 · 放在左侧", left.railLabel());
+        assertEquals("上下分屏 · 放在上方", top.railLabel());
+        assertEquals("左右分屏 · 放在右侧", right.railLabel());
+        assertEquals("上下分屏 · 放在下方", bottom.railLabel());
+        assertEquals(800, left.bounds().right, .001);
+        assertEquals(810, right.bounds().left, .001);
+        assertEquals(452, top.bounds().bottom, .001);
+        assertEquals(458, bottom.bounds().top, .001);
+        float[] divider = new float[1];
+        for (SplitDrop.Slot slot : List.of(left, top, right, bottom)) {
+            plan.railDividers(slot, divider);
+            assertEquals(slot.side().before ? 0 : 1, slot.index());
+            assertEquals(slot.side().axis == 1, slot.horizontal());
+            assertEquals(slot.horizontal() ? 805 : 455, divider[0], .001);
+        }
+    }
+
+    @Test public void slightOffsetWhenCrossingCenterDoesNotFlashTheOtherAxis() {
+        WorkspaceCard one = WorkspaceCard.single("one", a);
+        SplitDrop plan = new SplitDrop(one, one.weights, side, across);
+        assertEquals(RailSplitDrop.LEFT, plan.railAt(330, 455).side());
+        assertEquals(RailSplitDrop.LEFT, plan.railAt(800, 470).side());
+        assertEquals(RailSplitDrop.RIGHT, plan.railAt(809, 470).side());
+        assertEquals(RailSplitDrop.BOTTOM, plan.railAt(809, 530).side());
+        assertEquals(RailSplitDrop.BOTTOM, plan.railAt(785, 460).side());
+        assertEquals(RailSplitDrop.TOP, plan.railAt(785, 450).side());
+        assertEquals(RailSplitDrop.LEFT, plan.railAt(710, 450).side());
+    }
+
+    @Test public void railGuidesMatchFinalUnequalPanesAtAllEdgesAndBetweenWindows() {
+        StageLayout.SplitArea split = new StageLayout.SplitArea(area, true, 10, 6);
+        SplitDrop plan = new SplitDrop(main, List.of(.2f,.8f), side, split);
+        SplitDrop.Slot middle = plan.railAt(620, 455);
+        assertNull(middle.side());
+        assertEquals("左右分屏 · 插入中间", middle.railLabel());
+        float[] positions = new float[3];
+        for (SplitDrop.Slot slot : List.of(plan.railAt(305,455), plan.railAt(1300,455),
+                plan.railAt(805,60), plan.railAt(805,850), middle)) {
+            plan.railDividers(slot, positions);
+            CardSession merged = new CardSession();
+            merged.bind(new WorkspaceDraft(saved));
+            merged.add(1,a); merged.add(2,b); merged.add(3,c); merged.add(4,d);
+            if (slot.side() == null) merged.mergeIntoPrimary(3, slot.index());
+            else merged.mergeIntoPrimary(3, slot.side());
+            WorkspaceCard result = merged.card(1);
+            assertEquals(slot.index(), result.apps.indexOf(c));
+            assertEquals(slot.horizontal(), result.axis == 1);
+            float gap = slot.horizontal() ? split.gapX() : split.gapY();
+            for (int i = 0; i < positions.length; i++) {
+                assertEquals(PaneLayout.divider(area, result.weights, i, slot.horizontal(), gap), positions[i], .001);
+            }
+        }
+    }
+
+    @Test public void middleInsertionKeepsVerticalAxisEvenWhenPointerIsCloserToLeft() {
+        SplitDrop plan = new SplitDrop(side, side.weights, main, new StageLayout.SplitArea(area, false, 10, 6));
+        assertEquals(RailSplitDrop.LEFT, RailSplitDrop.at(area, 530, 455));
+        SplitDrop.Slot slot = plan.railAt(530, 455);
+        assertFalse(slot.horizontal());
+        assertNull(slot.side());
+        assertEquals("上下分屏 · 插入中间", slot.railLabel());
+        assertEquals(1, slot.index());
     }
 
     @Test public void wholeCardInsertsAtDividerAndPreviewSpansBothNewPanes() throws Exception {

@@ -491,13 +491,14 @@ final class StageLayout {
     private boolean horizontalSplit(int axis) {
         return axis == 1 || (axis == 0 && !portrait());
     }
-    record SplitArea(Bounds bounds, boolean horizontal, float gap) {}
+    record SplitArea(Bounds bounds, boolean horizontal, float gapX, float gapY) {
+        float gap() { return horizontal ? gapX : gapY; }
+    }
     SplitArea splitArea(Bounds target, int axis) {
         Bounds reference = canvasTarget(0, 0);
         Bounds area = fullscreen || enlarged ? target : mapMember(target, reference, reference);
-        boolean horizontal = horizontalSplit(axis);
-        float scale = horizontal ? area.width() / reference.width() : area.height() / reference.height();
-        return new SplitArea(area, horizontal, dp(4) * scale);
+        return new SplitArea(area, horizontalSplit(axis),
+                dp(4) * area.width() / reference.width(), dp(4) * area.height() / reference.height());
     }
     Bounds member(Bounds card, int index, int count, float firstWeight, int axis) {
         return PaneLayout.member(card, index, count, firstWeight, horizontalSplit(axis) ? 1 : 2, dp(4));

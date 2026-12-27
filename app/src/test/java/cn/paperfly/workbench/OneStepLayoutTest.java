@@ -87,7 +87,7 @@ public final class OneStepLayoutTest {
 
         OneStepLayout clampedPhone = new OneStepLayout(1080, 2400, 2.5f, false, false, 5, 0);
         assertEquals(4, clampedPhone.sideSlotCount());
-        assertTrue(clampedPhone.matches(1080, 2400, 2.5f, false, false, 5, 0));
+        assertTrue(clampedPhone.matches(1080, 2400, 2.5f, false, false, 5, 0, 0));
     }
 
     @Test public void openProgressAndCollapsedEdgeHandleStayWithinBounds() {
@@ -163,15 +163,39 @@ public final class OneStepLayoutTest {
         assertEquals("83:17", OneStepLayout.ratioSummary(5));
     }
 
+    @Test public void fullscreenCameraClearanceMovesControlsAndPanesTogether() {
+        for (boolean left : new boolean[]{false, true}) {
+            OneStepLayout open = new OneStepLayout(1280, 2772, 3.25f, true, left, 4, 0, 0, 152);
+            assertEquals(152, open.headerInset());
+            assertBounds(open.headerBounds(), 0, 0, 1280, 406);
+            assertEquals(406, open.primaryCanvasBounds().top, 0f);
+            assertEquals(406, open.sideSlotBounds(0).top, 0f);
+            assertEquals(2772, open.sideSlotBounds(3).bottom, 0f);
+            assertBounds(open.primaryBounds(0), 0, 0, 1280, 2772);
+            assertTrue(open.matches(1280, 2772, 3.25f, true, left, 4, 0, 152));
+            assertFalse(open.matches(1280, 2772, 3.25f, true, left, 4, 0, 0));
+            OneStepLayout pinned = new OneStepLayout(1280, 2772, 3.25f, true, left, 4, 0, .5f, 152);
+            assertEquals(406, pinned.videoBounds(1).top, 0f);
+            assertTrue(pinned.primaryBounds().top > pinned.videoBounds(1).bottom);
+        }
+    }
+
+    @Test public void normalSceneDoesNotCountCameraInsetTwice() {
+        OneStepLayout normal = new OneStepLayout(1280, 2554, 3.25f, false, false, 4, 0, 0, 152);
+        assertEquals(0, normal.headerInset());
+        assertEquals(254, normal.primaryBounds().top, 0f);
+        assertTrue(normal.matches(1280, 2554, 3.25f, false, false, 4, 0, 152));
+    }
+
     @Test public void rejectsInvalidDimensionsAndMatchesChecksAllFields() {
         assertThrows(IllegalArgumentException.class,
                 () -> new OneStepLayout(-1, 800, 2f, false, false, 3, 0));
         assertThrows(IllegalArgumentException.class,
                 () -> new OneStepLayout(1000, 800, 0f, false, false, 3, 0));
         OneStepLayout layout = new OneStepLayout(2400, 1600, 2f, false, false, 3, 0);
-        assertTrue(layout.matches(2400, 1600, 2f, false, false, 3, 0));
-        assertFalse(layout.matches(2400, 1600, 2f, false, true, 3, 0));
-        assertFalse(layout.matches(2400, 1600, 2f, false, false, 4, 0));
+        assertTrue(layout.matches(2400, 1600, 2f, false, false, 3, 0, 0));
+        assertFalse(layout.matches(2400, 1600, 2f, false, true, 3, 0, 0));
+        assertFalse(layout.matches(2400, 1600, 2f, false, false, 4, 0, 0));
     }
 
     private static boolean overlaps(StageLayout.Bounds first, StageLayout.Bounds second) {

@@ -13,6 +13,8 @@ final class StageRefreshRatePolicy {
     private static final float VIDEO_REFRESH_HZ = 60f;
     static final float MIN_HIGH_REFRESH_HZ = 65f;
 
+    private static final long INPUT_SAMPLE_MS = 250L;
+    private long lastInputMs = -INPUT_SAMPLE_MS;
     private float maxRefreshRate;
     private long highRefreshUntilMs;
     private long videoUntilMs;
@@ -59,9 +61,18 @@ final class StageRefreshRatePolicy {
     }
 
     void reset() {
+        lastInputMs = -INPUT_SAMPLE_MS;
         highRefreshUntilMs = 0L;
         videoUntilMs = 0L;
         generation++;
+    }
+
+    /** Coalesce consecutive moves and wheel ticks. Always honor gesture boundaries. */
+    boolean onInput(long nowMs, boolean continuous) {
+        if (continuous && nowMs - lastInputMs < INPUT_SAMPLE_MS) return false;
+        lastInputMs = nowMs;
+        onInteraction(nowMs);
+        return true;
     }
 
     void onInteraction(long nowMs) {
