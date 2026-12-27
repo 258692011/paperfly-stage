@@ -1,10 +1,17 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.MenuPreferences.OneStepTheme;
 import java.util.List;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OneStepLayoutTest {
+    @Test public void allCraftThemesHaveAnUnambiguousStoredName() {
+        for (OneStepCraftUi.Theme theme : OneStepCraftUi.Theme.values())
+            assertSame(theme, OneStepCraftUi.Theme.valueOf(OneStepTheme.valueOf(theme.name()).name()));
+        assertEquals(OneStepCraftUi.Theme.values().length, OneStepTheme.values().length);
+    }
+
     @Test public void splitHandleIsCenteredInThePresentedGapAcrossBothOrientations() {
         for (int width : new int[]{1800, 2560}) for (boolean left : new boolean[]{true, false}) {
             OneStepLayout layout = new OneStepLayout(width, 4360 - width, 2, false, left, 3, 0);

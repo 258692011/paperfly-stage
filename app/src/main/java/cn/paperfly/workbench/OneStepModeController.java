@@ -16,6 +16,7 @@ import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
 import cn.paperfly.workbench.model.WorkspaceMode;
+import cn.paperfly.workbench.model.MenuPreferences.OneStepTheme;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -86,6 +87,7 @@ final class OneStepModeController implements StageModeController {
         void onOpenMenu(View anchor);
         void onBackHome();
         void onSideSlotCountChanged();
+        void onThemeChanged();
         void onOpenProgressChanged(boolean animate);
         void onChromeInteraction();
         void onNotice(String message);
@@ -324,9 +326,14 @@ final class OneStepModeController implements StageModeController {
         return openProgress;
     }
 
-    void restoreSideSlots(int preferred) {
+    void restorePreferences(int preferred, OneStepTheme savedTheme) {
+        setTheme(OneStepCraftUi.Theme.valueOf(savedTheme.name()));
         preferredSideSlots = preferred;
         cachedLayout = null;
+    }
+
+    OneStepTheme preferredTheme() {
+        return OneStepTheme.valueOf(theme.name());
     }
 
     int preferredSideSlots() {
@@ -869,6 +876,7 @@ final class OneStepModeController implements StageModeController {
             themeCaps.get(i).setOnClickListener(v -> {
                 if (theme != targetTheme) {
                     setTheme(targetTheme);
+                    host.onThemeChanged();
                     restyleDialog.run();
                 }
             });

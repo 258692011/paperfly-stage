@@ -2719,6 +2719,52 @@ public class WorkspaceRepositoryTest {
         assertEquals("preset", restored.saved.get(0).id);
     }
 
+    @Test public void oneStepThemeSurvivesMigrationOtherPreferencesAndFailedWrites() throws Exception {
+        Disk disk = new Disk();
+        JSONObject old = developmentFixture(46);
+        old.getJSONObject("menuPreferences").put("oneStepSideSlots", 5);
+        String previous = disk.document = old.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(previous, disk.document);
+        disk.fail = false;
+        WorkspaceLibrary seed = repo.load();
+        assertEquals(MenuPreferences.OneStepTheme.WALNUT, seed.menuPreferences.oneStepTheme);
+        assertEquals(5, seed.menuPreferences.oneStepSideSlots);
+        MenuPreferences green = seed.menuPreferences.withOneStepTheme(MenuPreferences.OneStepTheme.SAGE_GREEN);
+        assertNotEquals(seed.menuPreferences, green);
+        previous = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(green));
+        assertSame(seed, repo.load());
+        assertEquals(previous, disk.document);
+        disk.fail = false;
+        repo.setMenuPreferences(green);
+        assertEquals(green, new WorkspaceRepository(disk).load().menuPreferences);
+        MenuPreferences black = green.withOneStepTheme(MenuPreferences.OneStepTheme.CLASSIC_BLACK)
+                .withOneStepSideSlots(4).withWorkspaceFullscreen(true).withWorkspaceMode(WorkspaceMode.ONE_STEP);
+        repo.setMenuPreferences(black);
+        repo.activate("preset");
+        WorkspaceLibrary restored = new WorkspaceRepository(disk).load();
+        assertEquals(MenuPreferences.OneStepTheme.CLASSIC_BLACK, restored.menuPreferences.oneStepTheme);
+        assertEquals(4, restored.menuPreferences.oneStepSideSlots);
+        assertEquals("split", restored.current.cards.get(0).id);
+        assertEquals(2, restored.saved.get(0).cards.get(0).apps.size());
+        assertEquals("preset", restored.saved.get(0).id);
+    }
+
+    @Test public void damagedOneStepThemeDoesNotOverwriteStorage() throws Exception {
+        for (Object bad : Arrays.asList("BLACK", "", 1, true, JSONObject.NULL, null)) {
+            JSONObject root = developmentFixture(47);
+            root.getJSONObject("menuPreferences").put("oneStepTheme", bad);
+            rejectWithoutWriting(root);
+        }
+        JSONObject legacy = developmentFixture(46);
+        legacy.getJSONObject("menuPreferences").put("oneStepTheme", "WALNUT");
+        rejectWithoutWriting(legacy);
+    }
+
     @Test public void damagedOneStepSlotCountCannotOverwriteStorage() throws Exception {
         for (Object bad : Arrays.asList(2, 6, 4.5, "5", JSONObject.NULL, true, null)) {
             JSONObject root = new JSONObject(codec.encode(codec.migrateLegacy("[]")));

@@ -35,8 +35,7 @@ final class WorkspaceBackground implements AutoCloseable {
         int[] colors=style.backgroundColors();
         scene.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,colors));
         if(style.wallpaperBackground){
-            wallpaper.apply(activity.getWindow(),activity.getWindowManager(),scene);
-            applyStatusBarAppearance(activity,isSystemWallpaperLight(activity));
+            wallpaper.applyWorkspace(activity.getWindow(),activity.getWindowManager(),scene,isSystemWallpaperLight(activity));
             return;
         }
         activity.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
@@ -62,13 +61,11 @@ final class WorkspaceBackground implements AutoCloseable {
         WindowCompat.setLightStatusBar(activity.getWindow(),lightBackground);
     }
     private static boolean isSystemWallpaperLight(Activity activity){
+        // Older releases always use the heavy wallpaper scrim.
+        if(Build.VERSION.SDK_INT<Build.VERSION_CODES.S)return false;
         try{
             WallpaperColors colors=WallpaperManager.getInstance(activity).getWallpaperColors(WallpaperManager.FLAG_SYSTEM);
-            if(colors==null)return false;
-            if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.S){
-                return (colors.getColorHints()&WallpaperColors.HINT_SUPPORTS_DARK_TEXT)!=0;
-            }
-            return luminance(colors.getPrimaryColor().toArgb())>LIGHT_STATUS_BAR_THRESHOLD;
+            return colors!=null&&(colors.getColorHints()&WallpaperColors.HINT_SUPPORTS_DARK_TEXT)!=0;
         }catch(Exception ignored){return false;}
     }
     private static boolean isGradientLight(int[] colors){

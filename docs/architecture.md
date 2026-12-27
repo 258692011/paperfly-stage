@@ -445,6 +445,8 @@ flowchart TD
 
 2.0.3 沿用 1.x 的安装身份。两条开发线曾各自使用 schema 31 至 33。`WorkspaceCodec.SchemaFormat` 只在 `scenes` 和 `menuPreferences.workspaceMode` 同时缺失时尝试读取对应的 1.x 格式，并从 `parallelMode` 恢复模式。1.x 的 31 无菜单定制和自定义侧栏尺寸，32 的两个预览版各含一项，33 同时含两项。所有草稿和组合必须符合同一格式。混入 2.x 通知或悬浮球字段、字段残缺或版本超出支持范围时保留原文件。迁移沿用仓库原子写入路径，写入成功后才发布缓存。没有新增持久化字段。
 
+配置版本 47 增加全局偏好 `menuPreferences.oneStepTheme`。怀旧服使用固定主题标识保存用户选择，旧版升级默认使用经典胡桃木。切换主题时沿用菜单偏好的异步保存队列，加载时只恢复外观，不改草稿、组合和启动策略。
+
 配置版本 46 增加全局偏好 `menuPreferences.oneStepSideSlots`。怀旧服按用户选择保存 3 至 5 个侧窗，旧版本迁移为 3。手机最多显示 4 个，只限制当前显示，不覆盖用户在平板选的 5 窗。当前草稿和已保存组合不记录侧窗数量。收起侧窗时，主窗按原画布比例完整显示。
 
 配置版本 45 同时保存根级 `desktopShortcuts` 和 `menuPreferences.deepPressDrag.twoFingerDrag`。前者按用户和应用记录图标所在的行列，独立于草稿、已保存组合和 Dock。后者默认关闭。版本 43 及更早的配置迁移时使用空桌面和单指拖移。
