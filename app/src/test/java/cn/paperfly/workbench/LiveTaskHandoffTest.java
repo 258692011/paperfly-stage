@@ -1172,6 +1172,26 @@ public final class LiveTaskHandoffTest {
         assertEquals(719, matchedActiveFallback.id);
     }
 
+    @Test public void samePackageRelayDoesNotReplaceOriginalIdentity() throws Exception {
+        ScriptedTaskManager manager = new ScriptedTaskManager();
+        FakeToken original = new FakeToken("original");
+        FakeToken relay = new FakeToken("relay");
+        manager.enqueue(root(32, 12, 0, relay, "example.inbox"), root(31, 12, 0, original, "example.inbox"));
+        manager.enqueue(root(31, 12, 0, original, "example.inbox"));
+        LiveTaskCompat compat = new LiveTaskCompat(manager, 34);
+        List<LiveTaskCompat.Root> afterMove = compat.roots();
+        LiveTaskCompat.Root arrived = afterMove.get(0);
+        assertSame(relay, arrived.token);
+        LiveTaskCompat.Root resident = LiveWindowEngine.matchOwnedRoot(
+                12, 0, "example.inbox", 31, original, false, afterMove, fakePackageResolver());
+        LiveTaskCompat.Root tracked = LiveWindowEngine.selectHandoffRoot(resident, arrived);
+        assertSame(original, tracked.token);
+        assertSame(resident, LiveWindowEngine.selectHandoffRoot(resident, null));
+        assertSame(arrived, LiveWindowEngine.selectHandoffRoot(null, arrived));
+        assertSame(original, LiveWindowEngine.matchOwnedRoot(
+                12, 0, "example.inbox", tracked.id, tracked.token, true, compat.roots(), fakePackageResolver()).token);
+    }
+
     @Test public void visiblePipNeedsTransitionAndClearsItsBoundsAtTheSameTime() throws Exception {
         RecordingLogger logger = new RecordingLogger();
         FakeToken token = new FakeToken("app");

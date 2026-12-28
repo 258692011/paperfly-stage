@@ -1013,7 +1013,7 @@ final class LiveWindowEngine {
                 if (targetComponent == null) return null;
                 targetArea = target.area;
                 targetUser = target.user;
-                needsRestoreFocus = plan.targetWasPaused || !target.inputTokens.isEmpty();
+                needsRestoreFocus = !plan.targetWasPaused && !target.inputTokens.isEmpty();
             }
             boolean keepVisible = expected != null && !plan.targetWasPaused && targetArea == null
                     && requireToken && !LiveCanvasPolicy.lenovoY700Gen4OnApi36(
@@ -1032,7 +1032,8 @@ final class LiveWindowEngine {
             }
             if (!moved) return null;
             LiveTaskCompat.Root arrivedRoot = null;
-            for (LiveTaskCompat.Root root : tasks.rootsOnDisplay(plan.targetDisplayId)) {
+            List<LiveTaskCompat.Root> targetRoots = tasks.rootsOnDisplay(plan.targetDisplayId);
+            for (LiveTaskCompat.Root root : targetRoots) {
                 if (root.id == plan.taskId
                         && root.userId == targetUser
                         && root.baseActivity != null
@@ -1049,31 +1050,51 @@ final class LiveWindowEngine {
                 catch (Exception | LinkageError ignored) {}
             }
             final String targetWindowId;
+            final boolean resumedFromPause;
+            LiveTaskCompat.Root tracked;
             synchronized (this) {
                 if (windows.get(plan.targetDisplayId) != target) return null;
                 if (expected != null && !canReturnFocusedTask(sourceDisplayId, snapshotWindow,
                         target, expected, expectedEpoch)) return null;
-                if (arrivedRoot != null) rememberTask(target, arrivedRoot);
-                if (needsRestoreFocus) target.active = true;
+                if (!stagePresented || !target.availableForTaskReturn()) return null;
+                tracked = selectHandoffRoot(ownedRoot(target, targetRoots, false), arrivedRoot);
+                if (tracked != null) rememberTask(target, tracked);
+                // Match changeActive: wake the destination before its reveal transition.
                 if (power != null) power.focus(plan.targetDisplayId);
+                boolean paused = !target.active;
+                if (paused) {
+                    LiveWindowActivity.Result resumed = LiveWindowActivity.resumeAfterHandoff(
+                            target, arrivedRoot == null ? null : arrivedRoot.token,
+                            new LiveTaskVisibility(null, targetRoots));
+                    if (!resumed.success) Log.w("WorkbenchLive", "Cross-app resume failed: " + resumed.detail);
+                }
+                // If the relay vanished mid-transaction and compensation failed, leave
+                // the rail paused so host selection retries with a fresh root snapshot.
+                resumedFromPause = (paused || plan.targetWasPaused) && target.active;
                 if (focusedDisplay == sourceDisplayId || focusedDisplay == plan.targetDisplayId) {
                     focusedDisplay = -1;
                     focusGeneration++;
                 }
                 targetWindowId = target.windowId;
             }
-            syncWindowStatusBarInset(target, arrivedRoot);
+            syncWindowStatusBarInset(target, tracked);
             Bundle result = new Bundle();
             result.putBoolean("handoff", true);
             result.putString("handoffWindowId", targetWindowId);
             result.putInt("handoffDisplayId", plan.targetDisplayId);
-            result.putBoolean("handoffResumed", plan.targetWasPaused);
+            result.putBoolean("handoffResumed", resumedFromPause);
             result.putLong("handoffFrameAfterNanos", System.nanoTime());
             Log.i("WorkbenchLive", "CROSS_APP_HANDOFF from=" + sourceDisplayId
                     + " to=" + plan.targetDisplayId + " window=" + targetWindowId
-                    + " task=" + plan.taskId + " resumed=" + plan.targetWasPaused + " visible=" + keepVisible);
+                    + " task=" + plan.taskId + " resumed=" + resumedFromPause + " visible=" + keepVisible);
             return result;
         }
+    }
+
+    // A same-package relay may finish immediately. Prefer the verified resident root,
+    // falling back to the verified arrival when no resident can be identified.
+    static LiveTaskCompat.Root selectHandoffRoot(LiveTaskCompat.Root owned, LiveTaskCompat.Root arrived) {
+        return owned != null ? owned : arrived;
     }
 
     private void reclaimDisplacedTasksBeforeResume(int[] displayIds) {

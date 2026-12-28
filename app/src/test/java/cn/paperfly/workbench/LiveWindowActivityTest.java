@@ -86,6 +86,62 @@ public class LiveWindowActivityTest {
         return result;
     }
 
+    @Test public void pausedOriginalSurvivesRelayFinishBeforeOrAfterHandoffSnapshot() throws Exception {
+        for (boolean alreadyFinished : new boolean[]{false, true}) {
+            Window target = new Window(12, 0);
+            LiveWindowActivity.Task original = task(31, 12, 0, true);
+            target.remembered = original;
+            Fake pause = new Fake(original);
+            assertTrue(change(List.of(target), new int[]{12}, false, pause).success);
+            assertFalse(pause.calls.get(0).active);
+            assertTrue(pause.calls.get(0).tokens.contains(original.token));
+
+            LiveWindowActivity.Task hidden = new LiveWindowActivity.Task(
+                    31, 12, 0, original.token, false, true, false);
+            LiveWindowActivity.Task relay = task(32, 12, 0, true);
+            Fake moved = alreadyFinished ? new Fake(hidden) : new Fake(relay, hidden);
+            assertTrue(LiveWindowActivity.resumeAfterHandoff(target,
+                    alreadyFinished ? null : relay.token, moved).success);
+            Call reveal = moved.calls.get(0);
+            assertTrue(reveal.active);
+            assertTrue(reveal.tasks.contains(hidden));
+            assertTrue(reveal.tokens.contains(original.token));
+            assertEquals(!alreadyFinished, reveal.tokens.contains(relay.token));
+            assertFalse(target.tokens.contains(relay.token));
+
+            Fake remaining = new Fake(original);
+            assertTrue(LiveWindowActivity.resume(List.of(target), new int[]{12}, remaining,
+                    () -> fail("original must still be tracked")).success);
+            assertTrue(remaining.calls.isEmpty());
+            assertTrue(LiveWindowActivity.runInputIfActive(
+                    java.util.Map.of(12, target), 12, () -> {}));
+        }
+    }
+
+    @Test public void activeFlagCannotMaskInvisibleRootBehindVisibleRelay() {
+        Window target = new Window(12, 0);
+        LiveWindowActivity.Task hidden = new LiveWindowActivity.Task(
+                31, 12, 0, new Object(), false, true, false);
+        target.tokens.add(hidden.token);
+        Fake backend = new Fake(task(32, 12, 0, true), hidden);
+        LiveWindowActivity.Result result = change(List.of(target), new int[]{12}, true, backend);
+        assertTrue(result.success);
+        assertFalse(result.stateChanged);
+        assertEquals(List.of(32, 31), backend.calls.get(0).ids());
+        assertTrue(backend.calls.get(0).tokens.contains(hidden.token));
+    }
+
+    @Test public void failedHandoffRevealLeavesPausedWindowRetryable() {
+        Window target = new Window(12, 0, false);
+        LiveWindowActivity.Task original = task(31, 12, 0);
+        Fake backend = new Fake(original);
+        backend.failures = 2;
+        assertFalse(LiveWindowActivity.resumeAfterHandoff(target, null, backend).success);
+        assertFalse(target.active);
+        assertTrue(change(List.of(target), new int[]{12}, true, backend).success);
+        assertTrue(target.active);
+    }
+
     @Test public void nullDisplayListIsRejectedWithoutReadingTasks(){
         Fake fake=new Fake(task(1,10,0));Window window=new Window(10,0);
         LiveWindowActivity.Result result=change(List.of(window),null,false,fake);

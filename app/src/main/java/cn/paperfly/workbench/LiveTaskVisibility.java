@@ -10,6 +10,7 @@ import java.util.Set;
 @SuppressLint({"PrivateApi","BlockedPrivateApi"})
 final class LiveTaskVisibility implements LiveWindowActivity.Backend {
     private final LiveTaskCompat tasks;
+    private final List<LiveTaskCompat.Root> handoffRoots;
     private final LiveTaskTransaction transactions;
     private final Object reclaimedToken;
 
@@ -18,16 +19,21 @@ final class LiveTaskVisibility implements LiveWindowActivity.Backend {
     }
 
     LiveTaskVisibility(Object reclaimedToken)throws Exception{
+        this(reclaimedToken, null);
+    }
+
+    LiveTaskVisibility(Object reclaimedToken, List<LiveTaskCompat.Root> handoffRoots)throws Exception{
+        this.handoffRoots = handoffRoots;
         this.reclaimedToken = reclaimedToken;
-        tasks = LiveTaskCompat.connect();
+        tasks = handoffRoots == null ? LiveTaskCompat.connect() : null;
         transactions = new LiveTaskTransaction();
     }
 
     @Override public List<LiveWindowActivity.Task> snapshot()throws Exception{
         List<LiveWindowActivity.Task> result=new ArrayList<>();
-        for (LiveTaskCompat.Root root : tasks.roots(true)) {
+        for (LiveTaskCompat.Root root : handoffRoots != null ? handoffRoots : tasks.roots(true)) {
             result.add(new LiveWindowActivity.Task(
-                    root.id, root.displayId, root.userId, root.token, root.focused, root.topActivity != null));
+                    root.id, root.displayId, root.userId, root.token, root.focused, root.topActivity != null, root.visible));
         }
         return result;
     }
