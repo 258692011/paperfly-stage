@@ -5,6 +5,7 @@ import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.view.WindowManager;
 import java.util.Collections;
@@ -20,6 +21,7 @@ final class HostTouchLayer implements AutoCloseable {
     interface Target {
         boolean dispatchTouch(MotionEvent event);
         boolean dispatchGenericMotion(MotionEvent event);
+        PointerIcon companionPointerIcon(MotionEvent event);
     }
 
     private final View decor;
@@ -179,6 +181,13 @@ final class HostTouchLayer implements AutoCloseable {
 
         @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
             return forward(event, true);
+        }
+
+        @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+            // Android asks the window receiving hover, even when its input is
+            // forwarded to the touchpad in the underlying activity.
+            PointerIcon icon = interactive && !closed ? target.companionPointerIcon(event) : null;
+            return icon != null ? icon : super.onResolvePointerIcon(event, pointerIndex);
         }
     }
 }

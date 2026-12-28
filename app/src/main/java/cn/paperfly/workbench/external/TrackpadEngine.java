@@ -146,12 +146,12 @@ public final class TrackpadEngine {
     public boolean naturalScroll() { return naturalScroll; }
     public float cursorX() { return cursorX; }
     public float cursorY() { return cursorY; }
-    // A physical mouse confined to the phone reports absolute coordinates. Share the
-    // cursor with finger input so the next tap lands exactly where the mouse left it.
-    boolean positionMouse(float x, float y, int width, int height) {
+    // Only the part outside system bars and IME can deliver mouse events to the pad.
+    // Map its two endpoints exactly, keeping the same cursor for the next finger tap.
+    boolean positionMouse(float x, float y, int left, int top, int width, int height) {
         if (width < 2 || height < 2 || gesture != Gesture.IDLE || isDragging()) return false;
-        cursorX = clamp(x / (width - 1) * (displayWidth - 1), 0f, displayWidth - 1);
-        cursorY = clamp(y / (height - 1) * (displayHeight - 1), 0f, displayHeight - 1);
+        cursorX = clamp((x - left) / (width - 1) * (displayWidth - 1), 0f, displayWidth - 1);
+        cursorY = clamp((y - top) / (height - 1) * (displayHeight - 1), 0f, displayHeight - 1);
         lastTap = -1L;
         return true;
     }

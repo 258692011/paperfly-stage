@@ -14,6 +14,9 @@ final class EntryRoute {
     boolean fallbackReady(){return fallbackReady;}
     boolean pending(){return pending;}
     void stayHome(){pending=false;}
+    void managementOpened(boolean explicitTarget){
+        if(!explicitTarget)stayHome();
+    }
     boolean take(boolean active,boolean authorized,boolean loaded,boolean busy,boolean shortcut){
         if(!pending||!active||!authorized||!loaded||busy||shortcut)return false;
         pending=false;return true;

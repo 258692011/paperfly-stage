@@ -13,7 +13,8 @@ final class PortraitLayoutHint extends LinearLayout {
     enum Mode {
         SUGGEST_PORTRAIT,
         SUGGEST_FULLSCREEN,
-        SUGGEST_FILL
+        SUGGEST_FILL,
+        WAIT_FOR_IME
     }
 
     private static final int MIN_WIDTH_DP = 150;
@@ -136,7 +137,12 @@ final class PortraitLayoutHint extends LinearLayout {
     private void setLabels(Mode mode) {
         if (activeMode == mode) return;
         activeMode = mode;
+        primary.setVisibility(mode == Mode.WAIT_FOR_IME ? GONE : VISIBLE);
+        secondary.setVisibility(mode == Mode.WAIT_FOR_IME ? GONE : VISIBLE);
         switch (mode) {
+            case WAIT_FOR_IME:
+                notice.setText(R.string.portrait_hint_wait_for_ime);
+                break;
             case SUGGEST_FULLSCREEN:
                 notice.setText(R.string.portrait_hint_small);
                 primary.setText(R.string.portrait_hint_fullscreen);

@@ -19,6 +19,19 @@ public class AppSearchIndexTest {
         assertEquals("WPS Office PC", AppSearchIndex.prepareForTransliteration("WPS Office PC"));
     }
 
+    @Test public void findsBilibiliByChineseNameWhenTheLauncherLabelIsEnglishOrUnavailable() {
+        for (String pkg : new String[]{"tv.danmaku.bili", "tv.danmaku.bilibilihd", "com.bilibili.app.in"}) {
+            for (String label : new String[]{"bilibili", pkg}) {
+                String key = AppSearchIndex.buildSearchKey(label, pkg, label);
+                assertTrue(AppSearchIndex.matches(key, "哔"));
+                assertTrue(AppSearchIndex.matches(key, "哔哩哔哩"));
+                assertTrue(AppSearchIndex.matches(key, "blbl"));
+            }
+        }
+        assertFalse(AppSearchIndex.matches(AppSearchIndex.buildSearchKey(
+                "Video", "other.video", "Video"), "哔"));
+    }
+
     @Test public void matchesBilibiliByNicknamePinyinAndInitials() {
         AppCatalog.Entry bili = new AppCatalog.Entry(
                 "哔哩哔哩", "tv.danmaku.bili/.MainActivityV2", "tv.danmaku.bili", "Bi Li Bi Li");

@@ -84,11 +84,29 @@ public class WindowCanvasPolicyTest {
         assertTrue(WindowCanvasPolicy.useFullscreenCanvas(true,true,false,7,true,true));
         assertFalse(WindowCanvasPolicy.useFullscreenCanvas(false,true,false,7,true,true));
     }
+    @Test public void panelSwitchWaitsForDismissalAndResetsWhenReturningToTheOriginalPanel(){
+        WindowCanvasPolicy.ImeResize pane=new WindowCanvasPolicy.ImeResize();
+        pane.defer(1080,1080);
+        pane.defer(0,2112);
+        assertFalse(pane.panelChanged());
+        pane.defer(1080,2112);
+        pane.defer(1080,0);
+        assertTrue(pane.panelChanged());
+        assertFalse(pane.ready(true,true));
+        assertTrue(pane.ready(true,false));
+        pane.defer(1080,1080);
+        assertFalse(pane.panelChanged());
+        pane.defer(2112,1080);
+        assertTrue(pane.panelChanged());
+        pane.clear();
+        assertFalse(pane.panelChanged());
+    }
+
     @Test public void deferredResizeRequiresConfirmedDismissalAndIsPerWindow(){
         WindowCanvasPolicy.ImeResize first=new WindowCanvasPolicy.ImeResize();
         WindowCanvasPolicy.ImeResize second=new WindowCanvasPolicy.ImeResize();
-        first.defer();
-        first.defer();
+        first.defer(0,0);
+        first.defer(0,0);
         assertFalse(second.needsProbe());
         assertTrue(first.needsProbe());
         assertFalse(first.ready(false,false));

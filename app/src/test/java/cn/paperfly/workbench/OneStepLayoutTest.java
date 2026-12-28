@@ -30,7 +30,7 @@ public final class OneStepLayoutTest {
                     StageLayout.Bounds slot = layout.sideSlotBounds(count - 1);
                     int cw = width == 1600 ? 800 : 1280;
                     int ch = width == 1600 ? 1380 : 840;
-                    OneStepLayout.fitSidePreview(slot.width(), slot.height(), cw, ch, result);
+                    StageLayout.fitSidePreview(slot.width(), slot.height(), cw, ch, result);
                     assertFalse(result.opaque);
                     assertEquals(slot.width() * result.scaleX / cw, slot.height() * result.scaleY / ch, .0001f);
                     assertTrue(result.translateX >= 0 && result.translateY >= 0);
@@ -40,7 +40,7 @@ public final class OneStepLayoutTest {
                 }
             }
         }
-        OneStepLayout.fitSidePreview(400, 250, 1600, 1000, result);
+        StageLayout.fitSidePreview(400, 250, 1600, 1000, result);
         assertTrue(result.isIdentity());
     }
 

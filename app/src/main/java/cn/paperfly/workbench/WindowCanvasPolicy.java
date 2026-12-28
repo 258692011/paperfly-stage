@@ -57,9 +57,15 @@ final class WindowCanvasPolicy {
 
     /** A deferred resize belongs to one live window. Replan from current bounds after IME dismissal. */
     static final class ImeResize {
-        private boolean pending;
-        void defer(){pending=true;}
-        void clear(){pending=false;}
+        private boolean pending,panelChanged;
+        // A fold can change display width without flipping axes. Keep the editor
+        // alive until dismissal. IME insets alone never change the display width.
+        void defer(int priorWidth,int currentWidth){
+            pending=true;
+            if(priorWidth>0&&currentWidth>0)panelChanged=priorWidth!=currentWidth;
+        }
+        boolean panelChanged(){return panelChanged;}
+        void clear(){pending=false;panelChanged=false;}
         boolean needsProbe(){return pending;}
         boolean ready(boolean known,boolean visible){return pending&&known&&!visible;}
     }

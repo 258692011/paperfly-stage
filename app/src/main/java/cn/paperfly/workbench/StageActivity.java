@@ -572,6 +572,9 @@ public final class StageActivity extends Activity {
         touchLayer=new HostTouchLayer(this,new HostTouchLayer.Target(){
             @Override public boolean dispatchTouch(MotionEvent event){return StageActivity.this.dispatchTouchEvent(event);}
             @Override public boolean dispatchGenericMotion(MotionEvent event){return StageActivity.this.dispatchGenericMotionEvent(event);}
+            @Override public android.view.PointerIcon companionPointerIcon(MotionEvent event){
+                return externalStageActive()?externalPresenter.companionPointerIcon(event):null;
+            }
         });
         configureFullscreenWindow();
         WindowCompat.setSystemBarsAppearance(getWindow(),false,false);
@@ -1944,7 +1947,7 @@ public final class StageActivity extends Activity {
         final android.graphics.Matrix contentCropMatrix=new android.graphics.Matrix();
         final android.graphics.Matrix inverseCropMatrix=new android.graphics.Matrix();
         float cropScaleX=1f,cropScaleY=1f,cropTranslateX=0f,cropTranslateY=0f;
-        boolean cropApplied,cropOpaque=true,textureOpaque=true,postReclaimPending,sawDeferredZeroTimestampFrame;
+        boolean cropApplied,cropOnView,cropOpaque=true,textureOpaque=true,postReclaimPending,sawDeferredZeroTimestampFrame;
         long minValidFrameNanos,lastFrameTimestampNanos,postReclaimFrameAfterNanos;
         int backingProtectionGeneration;
         final boolean supportsPlayerBrightness;
@@ -2004,9 +2007,13 @@ public final class StageActivity extends Activity {
         }
         private void clearSliceTransform(){
             if(slice==null)return;
-            texture.setAnimationMatrix(null);
             slice=null;
             invalidateOutline();
+        }
+        private void clearTextureCrop(){
+            if(cropOnView)texture.setAnimationMatrix(null);
+            else texture.setTransform(null);
+            cropApplied=false;
         }
         final StageLayout.CoverCrop cropScratch=new StageLayout.CoverCrop();
         void syncContentCrop(boolean allowCrop,float targetWidth,float targetHeight){
@@ -2015,19 +2022,17 @@ public final class StageActivity extends Activity {
         void syncContentCrop(boolean allowCrop,float targetWidth,float targetHeight,boolean fitSide){
             if(region!=null&&ready&&frames>0){
                 if(slice==null){
-                    if(cropApplied)texture.setTransform(null);
-                    cropApplied=false;
                     slice=new SliceGeometry.Transform(region);
                 }
                 if(slice.update(canvasWidth,canvasHeight,
                         targetWidth>0?targetWidth:(float)width.value,
                         targetHeight>0?targetHeight:(float)height.value))invalidateOutline();
-                applyCrop(slice.scaleX,slice.scaleY,slice.translateX,slice.translateY,true);
+                applyCrop(slice.scaleX,slice.scaleY,slice.translateX,slice.translateY,true,true);
                 return;
             }
             if(slice!=null)clearSliceTransform();
             if(allowCrop&&fitSide){
-                OneStepLayout.fitSidePreview(targetWidth,targetHeight,canvasWidth,canvasHeight,cropScratch);
+                StageLayout.fitSidePreview(targetWidth,targetHeight,canvasWidth,canvasHeight,cropScratch);
             }else if(allowCrop){
                 StageLayout.computeCoverCrop(targetWidth,targetHeight,canvasWidth,canvasHeight,cropScratch);
             }else{
@@ -2035,17 +2040,18 @@ public final class StageActivity extends Activity {
             }
             if(cropScratch.isIdentity()){
                 if(cropApplied){
-                    cropApplied=false;cropScaleX=1f;cropScaleY=1f;cropTranslateX=0f;cropTranslateY=0f;
+                    clearTextureCrop();
+                    cropScaleX=1f;cropScaleY=1f;cropTranslateX=0f;cropTranslateY=0f;
                     inverseCropMatrix.reset();
                     if(!cropOpaque){cropOpaque=true;syncTextureOpacity();}
-                    texture.setTransform(null);
                     applyRailPreviewCrop();
                 }
                 return;
             }
-            applyCrop(cropScratch.scaleX,cropScratch.scaleY,cropScratch.translateX,cropScratch.translateY,cropScratch.opaque);
+            applyCrop(cropScratch.scaleX,cropScratch.scaleY,cropScratch.translateX,cropScratch.translateY,cropScratch.opaque,fitSide);
         }
-        private void applyCrop(float sx,float sy,float tx,float ty,boolean opaque){
+        private void applyCrop(float sx,float sy,float tx,float ty,boolean opaque,boolean onView){
+            if(cropApplied&&cropOnView!=onView)clearTextureCrop();
             float scaleTolerance=slice!=null?.0001f:.002f;
             float offsetTolerance=slice!=null?.1f:.5f;
             if(cropApplied&&cropOpaque==opaque
@@ -2056,7 +2062,7 @@ public final class StageActivity extends Activity {
                 applyRailPreviewCrop();
                 return;
             }
-            cropApplied=true;cropScaleX=sx;cropScaleY=sy;
+            cropApplied=true;cropOnView=onView;cropScaleX=sx;cropScaleY=sy;
             cropTranslateX=tx;cropTranslateY=ty;
             if(cropOpaque!=opaque){cropOpaque=opaque;syncTextureOpacity();}
             contentCropMatrix.setScale(cropScaleX,cropScaleY);
@@ -2066,9 +2072,9 @@ public final class StageActivity extends Activity {
             applyRailPreviewCrop();
         }
         private void applyTextureCrop(){
-            // A static app may not publish another buffer after editing. Move the view's
+            // A paused pane or a static slice may not publish another buffer. Move its
             // existing frame immediately, with the same matrix used for inverse input.
-            if(slice!=null)texture.setAnimationMatrix(contentCropMatrix);
+            if(cropOnView)texture.setAnimationMatrix(contentCropMatrix);
             else texture.setTransform(contentCropMatrix);
         }
         boolean pairPreview;
@@ -6065,12 +6071,13 @@ public final class StageActivity extends Activity {
             }else if(sharedSplit)w.pose.applyWindow(w,x,y,width,height,w.canvasWidth,w.canvasHeight,(float)w.tilt.value,frameHorizon,groupBounds.width(),style.railRight?groupBounds.right:groupBounds.left);
             else w.pose.applyWindow(w,x,y,width,height,w.canvasWidth,w.canvasHeight,(float)w.tilt.value,frameHorizon);
             boolean coverCropEligible=!w.portraitCanvas&&!card.effectiveFreeform();
+            boolean fitRailFrame=side&&!horizontalRailMode&&(oneStep||coverCropEligible&&card.apps.size()==1);
             boolean allowCoverCrop=!previewing(w)&&!iconCard&&!railHiddenSide
-                    &&((side&&(oneStep||horizontalRailMode)&&(w.canvasStale||coverCropEligible))
+                    &&((side&&(fitRailFrame||horizontalRailMode)&&(w.canvasStale||coverCropEligible))
                        ||(!side&&oneStepProgress>=1f&&(w.canvasStale||(coverCropEligible&&(card.apps.size()==1||w.cropApplied)))&&!presentation.workspaceFullscreen()));
             if(w.railPreview!=null)w.railPreview.fillOneStepPane(oneStep&&!side&&oneStepVideo.active()
                     &&!oneStepVideo.owns(w.id));
-            w.syncContentCrop(allowCoverCrop,width,height,oneStep&&side);
+            w.syncContentCrop(allowCoverCrop,width,height,fitRailFrame);
             w.syncOutline();
             boolean settledSide=side&&!railHiddenMode&&!oneStep&&!w.railDragging&&!radialHighlighted&&Math.abs(w.width.value-windowTarget(w).width())<1;
             if(settledSide){
@@ -9768,6 +9775,7 @@ public final class StageActivity extends Activity {
         }
     }
     @Override protected void onPause(){
+        returnScreenOffFocus();
         main.removeCallbacks(startupTimeout);
         if(entryStatus!=null&&!ending)entryStatus.clear();
         desktopMouse.exit();
@@ -10047,6 +10055,24 @@ public final class StageActivity extends Activity {
         android.os.PowerManager pm=getSystemService(android.os.PowerManager.class);
         if(pm==null)return true;
         try{return pm.isInteractive();}catch(RuntimeException ignored){return true;}
+    }
+    private void returnScreenOffFocus(){
+        IWorkbenchService remote=service;
+        if(remote==null||scene==null||windows.isEmpty()||externalStageActive()
+                ||!StagePresentation.shouldPrepareBackgroundHandoff(ending||switchingDefinition,started,
+                        isChangingConfigurations(),externalPicker,stageBackgroundPrepared,false))return;
+        android.view.Display display=scene.getDisplay();
+        if(display==null||!ScreenOffPolicy.shouldReturnFocus(android.os.Build.VERSION.SDK_INT,
+                display.getDisplayId(),isDeviceInteractive()))return;
+        // Once onStop hides the members, keyguard can be left with a focused display
+        // but no input window. Request the verified host while it is still visible.
+        // This is the existing one-way focus queue. Never forward lock-screen keys.
+        for(AppWindow w:windows){
+            if(w.display<=0||w.removed||w.closing||w.activityPaused)continue;
+            try{remote.focusLiveWindow(0,session);}
+            catch(android.os.RemoteException|RuntimeException ignored){}
+            return;
+        }
     }
     private void pauseStageForScreenOff(){
         if(!PlatformCapabilities.supportsRailPause(android.os.Build.VERSION.SDK_INT))return;
@@ -10900,6 +10926,8 @@ public final class StageActivity extends Activity {
         boolean fullscreenToggle=applyingFullscreenLayout;
         boolean alignFullscreenCanvas=sceneResize||applyingStyleLayout||primaryOnly||fullscreenToggle||selectedWindows!=null
                 ||collapsingStagePair;
+        android.graphics.Rect localDisplay=wholeScene&&sceneChanged&&!externalStageActive()&&!windows.isEmpty()
+                ?stageMaxBounds():null;
         boolean parallelTransition=parallelLayoutChanged;
         if(wholeScene){
             parallelLayoutChanged=false;
@@ -10935,7 +10963,10 @@ public final class StageActivity extends Activity {
             w.canvasStale=false;
             ViewportPlanner.Shape previousShape=w.plannedShape;
             boolean userChoice=selectedWindows!=null&&w.explicitDensityChange;
-            if(resizeSurface(w,liveReflow,fullscreenCanvas,alignFullscreenCanvas)){
+            boolean afterPanelSwitch=w.imeResize.panelChanged()&&workspaceMode()==WorkspaceMode.STAGE
+                    &&!externalStageActive()&&slots.primaryCard(w.id)&&slots.card(w.id).apps.size()==1;
+            if(resizeSurface(w,liveReflow,fullscreenCanvas,alignFullscreenCanvas,localDisplay)){
+                if(afterPanelSwitch){holdPrimaryAspect();stageAspectChange=true;}
                 // This is the delayed half of an earlier layout change. A normal
                 // selection with an unchanged canvas never enters this branch.
                 if(deferredFit){stageAspectChange=true;deferredStageFit=true;}
@@ -11317,9 +11348,10 @@ public final class StageActivity extends Activity {
         }
     }
     private boolean resizeSurface(AppWindow w,boolean preserveDensity,boolean fullscreenCanvas){
-        return resizeSurface(w,preserveDensity,fullscreenCanvas,false);
+        return resizeSurface(w,preserveDensity,fullscreenCanvas,false,null);
     }
-    private boolean resizeSurface(AppWindow w,boolean preserveDensity,boolean fullscreenCanvas,boolean deferFallback){
+    private boolean resizeSurface(AppWindow w,boolean preserveDensity,boolean fullscreenCanvas,boolean deferFallback,
+                                  android.graphics.Rect localDisplay){
         // A pin is a viewport into the original player. Reconfiguring its display may stop playback.
         if(oneStepVideo.owns(w.id)&&w.ready&&w.display>0)return false;
         // Only the primary card fills the scene in workspace fullscreen and adapts its canvas;
@@ -11385,7 +11417,8 @@ public final class StageActivity extends Activity {
                 &&!applyingFullscreenLayout&&!applyingImeCompatResize&&!applyingStyleLayout&&splitPreview==null&&!liveReflow&&w.getLayoutParams()!=null){
             boolean wasLandscapePane=w.portraitCanvas||w.canvasWidth>w.canvasHeight;
             if(wasLandscapePane==(paneWidth>paneHeight)){
-                if(!WindowCanvasPolicy.requiresNativeCanvas(android.os.Build.MANUFACTURER,w.component))w.imeResize.defer();
+                if(!WindowCanvasPolicy.requiresNativeCanvas(android.os.Build.MANUFACTURER,w.component))
+                    w.imeResize.defer(w.imeDisplayWidth,localDisplay==null?0:localDisplay.width());
                 return false;
             }
         }
@@ -11393,7 +11426,7 @@ public final class StageActivity extends Activity {
         int cardWidth=Math.max(1,nativePixels?(int)Math.floor(cardCanvas.width()):Math.round(cardCanvas.width()));
         int cardHeight=Math.max(1,nativePixels?(int)Math.floor(cardCanvas.height()):Math.round(cardCanvas.height()));
         int displayDensity=stageDensityDpi();
-        android.graphics.Rect nativeBounds=stageMaxBounds();
+        android.graphics.Rect nativeBounds=localDisplay!=null?localDisplay:stageMaxBounds();
         boolean displayDensityChanged=w.imeDisplayDensity>0&&w.imeDisplayDensity!=displayDensity;
         // Reuse the same physical bounds for reminders without querying WindowManager on each probe.
         w.imeDisplayWidth=nativeBounds.width();
@@ -11799,8 +11832,9 @@ public final class StageActivity extends Activity {
         if(oneStep&&oneStepController.openProgress()<1f&&slots.primaryCard(w.id)&&!card.effectiveFreeform())
             return presentCanvas(pane,w,false);
         // cardTarget has already resolved geometry for the current stage.
-        boolean sideCoverCrop=(oneStep||geometry.horizontalRail())&&!slots.primaryCard(w.id)&&!w.portraitCanvas
+        boolean sideCoverCrop=!slots.primaryCard(w.id)&&!w.portraitCanvas
                 &&!card.effectiveFreeform()&&card.apps.size()==1
+                &&(oneStep||geometry.horizontalRail()||workspaceMode()==WorkspaceMode.STAGE)
                 &&(w.canvasStale||StageLayout.needsCoverCrop(pane.width(),pane.height(),w.canvasWidth,w.canvasHeight));
         boolean oneStepFill=oneStep&&!card.effectiveFreeform()
                 &&!WindowCanvasPolicy.requiresNativeCanvas(android.os.Build.MANUFACTURER,w.component);
@@ -12180,9 +12214,17 @@ public final class StageActivity extends Activity {
         }
         WorkspaceCard card=w==null?null:slots.card(w.id);
         if(!canInspectPortrait(w)||card==null||card.effectiveFreeform()
-                ||!w.portraitImeKnown||w.portraitImeVisible||w.portraitChoiceChanged
+                ||!w.portraitImeKnown||w.portraitChoiceChanged
                 ||savingPortraitChoices.contains(w.packageName)){
             portraitHint.hide();return;
+        }
+        if(w.portraitImeVisible){
+            if(w.imeResize.panelChanged()&&workspaceMode()==WorkspaceMode.STAGE&&!externalStageActive()
+                    &&card.apps.size()==1&&w==inputTarget()){
+                portraitHint.show(memberBounds(w,target(0)),windowTarget(w),
+                        PortraitLayoutHint.Mode.WAIT_FOR_IME,null,null);
+            }else portraitHint.hide();
+            return;
         }
         AppDisplayProfile savedProfile=displayProfiles.getOrDefault(w.packageName,AppDisplayProfile.DEFAULT);
         if(w.portraitCanvas){

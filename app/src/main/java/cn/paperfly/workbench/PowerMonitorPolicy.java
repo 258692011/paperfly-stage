@@ -310,11 +310,19 @@ final class PowerMonitorPolicy {
         return ThermalLevel.NORMAL;
     }
 
+    private static String displayPower(Snapshot snapshot, boolean compact) {
+        // A real trickle reading can disappear when rounded to one decimal watt.
+        // Change the display unit only. Never infer the sensor's unit from a low value.
+        double watts = snapshot.smoothedWatts;
+        if (watts < 0.001) return compact ? "<1mW" : "<1 mW";
+        String value = watts < 0.1
+                ? Math.round(watts * 1000) + (compact ? "mW" : " mW")
+                : String.format(Locale.ROOT, compact ? "%.1fW" : "%.1f W", watts);
+        return snapshot.powerState == PowerState.CHARGING ? "+" + value : value;
+    }
+
     static String formatWattsCompact(Snapshot snapshot) {
-        if (snapshot == null || !snapshot.hasPower()) return null;
-        String value = String.format(Locale.ROOT, "%.1fW", snapshot.smoothedWatts);
-        if (snapshot.powerState == PowerState.CHARGING) return "+" + value;
-        return value;
+        return snapshot == null || !snapshot.hasPower() ? null : displayPower(snapshot, true);
     }
 
     static String formatTempCompact(Snapshot snapshot) {
@@ -338,10 +346,10 @@ final class PowerMonitorPolicy {
 
     static String detailPowerValue(Snapshot snapshot) {
         if (snapshot == null || !snapshot.hasPower()) return "暂不可用";
-        String watts = String.format(Locale.ROOT, "%.1f W", snapshot.smoothedWatts);
+        String watts = displayPower(snapshot, false);
         switch (snapshot.powerState) {
             case CHARGING:
-                return "+" + watts + "（充电中）";
+                return watts + "（充电中）";
             case EXTERNAL_POWER:
                 return watts + "（外接供电）";
             case DISCHARGING:
@@ -366,6 +374,7 @@ final class PowerMonitorPolicy {
 
     static String detailElectricalValue(Snapshot snapshot) {
         if (snapshot == null || !snapshot.hasCurrentAndVoltage()) return "暂不可用";
+        if (snapshot.currentMa < 1) return String.format(Locale.ROOT, "<1 mA · %.2f V", snapshot.voltageV);
         return String.format(Locale.ROOT, "%d mA · %.2f V", Math.round(snapshot.currentMa), snapshot.voltageV);
     }
 }

@@ -2,6 +2,25 @@ package cn.paperfly.workbench;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class EntryRouteTest {
+    @Test public void settingsOrEditorOpenedDuringFallbackRetainHomeAfterLateConnection(){
+        EntryRoute route=new EntryRoute(true);
+        route.allowHomeFallback();
+        route.managementOpened(false);
+        assertFalse(route.take(true,true,true,false,false));
+        assertFalse(EntryPresentation.hideHome(route.pending(),route.fallbackReady(),false,true,false));
+        EntryRoute restored=new EntryRoute(route.pending(),route.fallbackReady());
+        assertFalse(restored.take(true,true,true,false,false));
+        restored.launch(false);
+        assertTrue(restored.take(true,true,true,false,false));
+    }
+    @Test public void explicitLaunchTargetsAreNotCancelledByTheFallback(){
+        EntryRoute route=new EntryRoute(true);
+        route.allowHomeFallback();
+        route.managementOpened(true);
+        assertTrue(route.pending());
+        assertFalse(route.take(true,true,true,false,true));
+        assertTrue(route.take(true,true,true,false,false));
+    }
     @Test public void returningFromUpdatesKeepsHomeVisibleButStillAcceptsLateActivation(){
         EntryRoute route=new EntryRoute(true);
         assertTrue(EntryPresentation.hideHome(route.pending(),route.fallbackReady(),false,false,false));

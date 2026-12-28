@@ -58,7 +58,8 @@ public final class PowerMonitorPolicyTest {
                 -5_000L, 4000, 310, PowerMonitorPolicy.STATUS_DISCHARGING, 0, 99));
         assertEquals(5.0, trickle.currentMa, 0.001);
         assertEquals(0.02, trickle.instantWatts, 0.001);
-        assertEquals("0.0W · 31.0℃", PowerMonitorPolicy.compactSummary(trickle));
+        assertEquals("20mW · 31.0℃", PowerMonitorPolicy.compactSummary(trickle));
+        assertEquals("20 mW（放电）", PowerMonitorPolicy.detailPowerValue(trickle));
 
         // Proven uAh HAL (e.g. OPPO 7,730,000 uAh) with 7,000 uA trickle stays 7 mA, never 7000 mA.
         PowerMonitorPolicy oppo = new PowerMonitorPolicy();
@@ -66,6 +67,27 @@ public final class PowerMonitorPolicyTest {
                 7_000L, 4458, 253, PowerMonitorPolicy.STATUS_FULL, 2, 100, 7_730_000L));
         assertEquals(7.0, fullTrickle.currentMa, 0.001);
         assertTrue(fullTrickle.instantWatts < 0.1);
+        assertEquals("31 mW（外接供电）", PowerMonitorPolicy.detailPowerValue(fullTrickle));
+    }
+
+    @Test public void smallReadingsDoNotRoundToZeroOrHideMissingMeasurements() {
+        PowerMonitorPolicy policy = new PowerMonitorPolicy();
+        PowerMonitorPolicy.Snapshot tiny = policy.record(new PowerMonitorPolicy.RawSample(
+                -90, 4000, 310, PowerMonitorPolicy.STATUS_DISCHARGING, 0, 80));
+        assertEquals("<1mW", PowerMonitorPolicy.formatWattsCompact(tiny));
+        assertEquals("<1 mW（放电）", PowerMonitorPolicy.detailPowerValue(tiny));
+        assertEquals("<1 mA · 4.00 V", PowerMonitorPolicy.detailElectricalValue(tiny));
+        PowerMonitorPolicy.Snapshot charge = policy.record(new PowerMonitorPolicy.RawSample(
+                5_000, 4000, 310, PowerMonitorPolicy.STATUS_CHARGING, 1, 80));
+        assertEquals("+20mW", PowerMonitorPolicy.formatWattsCompact(charge));
+        assertEquals("+20 mW（充电中）", PowerMonitorPolicy.detailPowerValue(charge));
+        PowerMonitorPolicy.Snapshot normal = policy.record(new PowerMonitorPolicy.RawSample(
+                -25_000, 4000, 310, PowerMonitorPolicy.STATUS_DISCHARGING, 0, 80));
+        assertEquals("0.1W", PowerMonitorPolicy.formatWattsCompact(normal));
+        PowerMonitorPolicy.Snapshot missing = policy.record(new PowerMonitorPolicy.RawSample(
+                0, 4000, 310, PowerMonitorPolicy.STATUS_DISCHARGING, 0, 80));
+        assertNull(PowerMonitorPolicy.formatWattsCompact(missing));
+        assertEquals("暂不可用", PowerMonitorPolicy.detailPowerValue(missing));
     }
 
     @Test public void resetsSmoothingWindowWhenSwitchingBetweenDischargingAndCharging() {

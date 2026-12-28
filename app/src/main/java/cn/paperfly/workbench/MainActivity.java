@@ -115,10 +115,10 @@ public final class MainActivity extends Activity {
             public void resume(){enterWorkspace();}
             public void recent(){enterRecent(false);}
             public void open(String id){openSet(id);}
-            public void create(){createSet();}
-            public void manage(){manageSets();}
+            public void create(){beginHomeManagement();createSet();}
+            public void manage(){beginHomeManagement();manageSets();}
             public void activate(){openActivation();}
-            public void help(){helpPanel();}
+            public void help(){beginHomeManagement();helpPanel();}
             public void retry(){reloadLibrary();}
         });
         FrameLayout entry=new FrameLayout(this);
@@ -154,6 +154,11 @@ public final class MainActivity extends Activity {
             @Override public void onStatus(String message,boolean ready){authorized=ready;updateEnter();}
             @Override public void onResult(String title,String detail){new AlertDialog.Builder(MainActivity.this).setTitle(title).setMessage(detail).setPositiveButton("完成",null).show();}
         });
+    }
+    private void beginHomeManagement(){
+        // Only a deliberate visit takes over a pending cold start. An update notice
+        // appearing by itself must not change the user's original launch intent.
+        route.managementOpened(shortcutId!=null||pendingUriToken!=null||gestureComponent!=null);
     }
     private void enterWorkspace(){
         if(!active||!authorized||!workspaceLoaded||launching)return;
