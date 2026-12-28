@@ -13,6 +13,10 @@ final class StageReenterPolicy {
 
     private StageReenterPolicy() {}
 
+    static boolean sceneChanged(int oldWidth,int oldHeight,int oldDpi,int width,int height,int dpi) {
+        return oldWidth!=width||oldHeight!=height||oldDpi>0&&dpi>0&&oldDpi!=dpi;
+    }
+
     /**
      * Stage must wait for initial non-zero bounds and any pending inset/fullscreen margin
      * layout pass before opening displays or computing initial canvas dimensions.

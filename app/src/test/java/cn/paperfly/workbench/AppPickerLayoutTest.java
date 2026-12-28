@@ -176,6 +176,17 @@ public class AppPickerLayoutTest {
         assertSame(plan.rowsFor("A"), plan.rowsFor("A"));
     }
 
+    @Test public void flatGridCanKeepItsCellsWhileLettersUseFreshIndexOrder() {
+        List<Entry> entries = Arrays.asList(new Entry("0:y/.Main", "y", "Y"),
+                new Entry("0:num/.Main", "num", "#"), new Entry("0:g/.Main", "g", "G"));
+        AppPickerLayout.Plan<Entry> plan = AppPickerLayout.build(
+                entries, e -> e.key, e -> e.pkg, e -> e.section,
+                Collections.emptyList(), Collections.emptyList(), AppPickerPreferences.DEFAULT, 4, "", true, true);
+        assertEquals(entries, plan.rows.get(0).items);
+        assertEquals(Arrays.asList("G", "Y", "#"), new java.util.ArrayList<>(plan.sections.keySet()));
+        assertSame(entries.get(2), plan.rowsFor("G").get(0).items.get(0));
+    }
+
     @Test public void multiSelectAndEmptyCombosCollapseComboSection() {
         List<Entry> entries = sampleEntries();
         AppPickerLayout.Plan<Entry> plan = AppPickerLayout.build(

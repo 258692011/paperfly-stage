@@ -305,7 +305,12 @@ public final class MainActivity extends Activity {
     private boolean resumeRetained(){
         if(!StageActivity.hasRetained())return false;
         handOffPendingUriToRetainedStage();
-        startActivity(stageIntent().addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT|Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        Intent next=stageIntent().addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        // The live panes can have changed while Stage was away. A bare relaunch lets
+        // Android 16 blend the previous task snapshot (including stale PiP controls)
+        // over the newly reclaimed apps. Mark this as an explicit live-session entry.
+        if(android.os.Build.VERSION.SDK_INT==36)next.putExtra("workbench_resume_live_session",true);
+        startActivity(next);
         return true;
     }
     private void readUriToken(Intent intent){
@@ -522,7 +527,8 @@ public final class MainActivity extends Activity {
         dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.SPLIT,"跨窗拖放通信",
                 overlayReady?"已支持全应用二段长按抓文字/图片、原生文件直拖与「分享 → 传到工作台窗口」"
                         :"全应用二段长按抓文字/图片与分享中转已可用；授权悬浮窗可额外开启图库/文件原生直拖",
-                overlayReady?"全能力就绪":"可增强原生文件直拖",overlayReady,true,true,true,this::openOverlayPermissionSettings);
+                overlayReady?"已允许悬浮窗":"可增强原生文件直拖",overlayReady,true,true,true,
+                ()->ShortcutsPanel.openOverlayPermissionSettings(this));
         dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.PLUS,getString(R.string.home_qs_tile_title),
                 QuickSettingsTilePolicy.subtitle(Build.VERSION.SDK_INT),
                 null,false,true,false,true,this::requestAddQuickSettingsTile);
@@ -616,15 +622,6 @@ public final class MainActivity extends Activity {
             return;
         }
         showQuickSettingsManualGuide();
-    }
-    private void openOverlayPermissionSettings(){
-        try{
-            Intent intent=new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    android.net.Uri.parse("package:"+getPackageName()));
-            startActivity(intent);
-        }catch(Exception error){
-            Toast.makeText(this,"请在系统设置 → 应用权限中开启「悬浮窗」权限",Toast.LENGTH_LONG).show();
-        }
     }
     private void showQuickSettingsManualGuide(){
         new AlertDialog.Builder(this).setTitle(R.string.home_qs_tile_title)

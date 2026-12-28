@@ -83,6 +83,7 @@ final class DesktopTaskbar extends FrameLayout {
     private final Map<String, Integer> pinnedPositions = new HashMap<>();
     private TaskSlot active;
     private boolean revealPending;
+    private int measuredTaskWidth;
     private boolean receiverRegistered;
     private int lastStatusTotal = -1, lastStatusVisible = -1;
     private String lastStatusPower;
@@ -397,16 +398,21 @@ final class DesktopTaskbar extends FrameLayout {
     }
 
     private LinearLayout.LayoutParams taskParams() {
-        return marginParams(dp(compactControls ? DesktopTaskbarLayout.COMPACT_TASK_DP : SLOT_W_DP),
+        return marginParams(measuredTaskWidth > 0 ? measuredTaskWidth : dp(SLOT_W_DP),
                 dp(SLOT_H_DP), dp(2));
+    }
+
+    private void setTaskWidth(int width) {
+        if (measuredTaskWidth == width) return;
+        measuredTaskWidth = width;
+        for (int i = 0; i < row.getChildCount(); i++) row.getChildAt(i).getLayoutParams().width = width;
+        row.requestLayout();
+        revealPending = true;
     }
 
     private void setCompactControls(boolean compact) {
         if (compactControls == compact) return;
         compactControls = compact;
-        int taskWidth = dp(compact ? DesktopTaskbarLayout.COMPACT_TASK_DP : SLOT_W_DP);
-        for (int i = 0; i < row.getChildCount(); i++) row.getChildAt(i).getLayoutParams().width = taskWidth;
-        row.requestLayout();
         revealPending = true;
         int width = dp(compact ? DesktopTaskbarLayout.COMPACT_BUTTON_DP : ACTION_W_DP);
         startButton.getLayoutParams().width = compact ? width : dp(40);
@@ -492,7 +498,13 @@ final class DesktopTaskbar extends FrameLayout {
         int centerBudget = desiredCenterW <= centeredBudget ? Math.max(0, centeredBudget) : centerMax;
 
         int scrollMaxW = Math.max(0, centerBudget - fixedControlsW);
-        scroll.getLayoutParams().width = Math.min(desiredIconsW, scrollMaxW);
+        int taskMargins = 2 * dp(2);
+        int slot = DesktopTaskbarLayout.taskSlot(scrollMaxW, iconCount, taskSlotW,
+                dp(DesktopTaskbarLayout.COMPACT_TASK_DP) + taskMargins);
+        setTaskWidth(slot - taskMargins);
+        int viewport = DesktopTaskbarLayout.taskViewport(scrollMaxW, iconCount, slot);
+        if (scroll.getLayoutParams().width != viewport) revealPending = true;
+        scroll.getLayoutParams().width = viewport;
         centerZone.measure(MeasureSpec.makeMeasureSpec(centerBudget, MeasureSpec.AT_MOST), slotHSpec);
         setMeasuredDimension(totalW, totalH);
     }
@@ -529,8 +541,9 @@ final class DesktopTaskbar extends FrameLayout {
     private void revealActive() {
         if (active == null) return;
         int x = scroll.getScrollX();
-        if (active.getLeft() < x) scroll.scrollTo(active.getLeft(), 0);
-        else if (active.getRight() > x + scroll.getWidth()) scroll.scrollTo(active.getRight() - scroll.getWidth(), 0);
+        int start = active.getLeft() - dp(2), end = active.getRight() + dp(2);
+        if (start < x) scroll.scrollTo(start, 0);
+        else if (end > x + scroll.getWidth()) scroll.scrollTo(end - scroll.getWidth(), 0);
     }
 
     private void registerTrayMonitors() {

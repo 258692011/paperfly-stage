@@ -72,6 +72,23 @@ public class DesktopGestureTest {
         }
     }
 
+    @Test public void cornerOnTheOuterEdgeIsDesktopOnlyEvenWithGlobalPinchEnabled() {
+        DesktopGestures mode = DesktopGestures.GLOBAL_CORNER_GLOBAL_PINCH;
+        DesktopGesture home = start(mode, 0);
+        DesktopGesture app = inApp(mode, 0);
+        for (DesktopGesture gesture : new DesktopGesture[]{home, app}) {
+            down(gesture, 0, 0, 495, 990);
+            assertFalse(gesture.frame(0));
+            move(gesture, 0, 416, 854);
+            assertEquals(gesture == home, gesture.frame(160));
+        }
+        DesktopGesture inset = inApp(mode, 0);
+        down(inset, 0, 0, 454, 954);
+        assertFalse(inset.frame(0));
+        move(inset, 0, 375, 818);
+        assertTrue(inset.frame(160));
+    }
+
     @Test public void rejectsOldEdgeHoldTopRightStraightPullsAndShortDrags() {
         int[][] paths = {{490,500,370,500},{10,500,160,500},{460,950,455,780},
                 {460,950,320,940},{450,60,380,170},{450,940,420,900},{310,930,210,770},

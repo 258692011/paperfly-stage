@@ -5,6 +5,7 @@ import cn.paperfly.workbench.model.WorkspaceDefinition;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Function;
 
 /**
@@ -177,7 +179,10 @@ final class AppPickerLayout {
         if (!alphaMode) appendGridRows(rows, entries, safeCols, "", false);
         if (indexByName) {
             // A flat row can span multiple initials. Pack each filter once, outside touch handling.
-            Map<String, List<T>> grouped = new LinkedHashMap<>();
+            // A live flat grid may keep its pre-index order. Its letter strip still runs A–Z.
+            Map<String, List<T>> grouped = alphaMode ? new LinkedHashMap<>()
+                    : new TreeMap<>(Comparator.comparing((String letter) -> "#".equals(letter))
+                            .thenComparing(Comparator.naturalOrder()));
             for (T item : entries) {
                 String letter = sectionOf.apply(item);
                 if (letter == null || letter.isEmpty()) letter = "#";

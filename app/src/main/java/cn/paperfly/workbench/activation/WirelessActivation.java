@@ -16,6 +16,9 @@ import java.util.concurrent.*;
 
 /** User-initiated local ADB bootstrap. Window operations continue exclusively through the Binder. */
 public final class WirelessActivation {
+    static boolean primaryUser() {
+        return android.os.Process.myUserHandle().equals(android.os.UserHandle.getUserHandleForUid(0));
+    }
     public interface Listener{void changed(Snapshot snapshot);}
     public static final class Snapshot {
         public final String message;public final boolean busy,ready,paired,wirelessOff;public final int pairingPort,connectPort;
@@ -77,7 +80,14 @@ public final class WirelessActivation {
             });
         });
     }
-    public void prepare(){if(!busy){wirelessOff=false;message="等待配对码：打开系统无线调试，点“使用配对码配对”，然后在通知中输入";publish();}}
+    public void prepare(){
+        if(!busy){
+            wirelessOff=false;
+            message="请在系统「无线调试」中选「使用配对码配对设备」，再从通知输入。"
+                    +"若设置页直接返回，请先启用开发者选项并连上可信 Wi-Fi，再点配对。";
+            publish();
+        }
+    }
     public void pair(String input,int explicitPort){
         PairingInput parsed;try{parsed=PairingInput.parse(input,explicitPort);}catch(IllegalArgumentException error){message=error.getMessage();publish();return;}
         if(!begin("正在与本机安全配对…"))return;int token=generation;
@@ -267,8 +277,7 @@ public final class WirelessActivation {
             if(missingPort!=null)message=missingPort.connectionHint(paired());
             if("launch".equals(failedPhase)&&error instanceof ShellV2Result.ExitException){
                 ShellV2Result.ExitException exit=(ShellV2Result.ExitException)error;
-                boolean primaryUser=android.os.Process.myUserHandle().equals(android.os.UserHandle.getUserHandleForUid(0));
-                String hint=AdbPrerequisites.launchFailureHint(exit.exitCode,exit.output,primaryUser);
+                String hint=AdbPrerequisites.launchFailureHint(exit.exitCode,exit.output,primaryUser());
                 if(hint!=null)message=hint;
             }
             try{

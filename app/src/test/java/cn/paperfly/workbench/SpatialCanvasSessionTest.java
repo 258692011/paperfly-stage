@@ -5,6 +5,29 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class SpatialCanvasSessionTest {
+    @Test public void firstEntryFramesAClippedPrimaryWithoutRearrangingOrResettingAPannedCamera() {
+        s.viewport(1920, 1180);
+        SpatialCanvasSession.Tile a = s.put("a", "A", 1620, 1148);
+        SpatialCanvasSession.Tile b = s.put("b", "B", 1620, 1148);
+        s.project(false);
+        assertTrue(b.visible && b.right > 1920);
+        s.enter("b");
+        assertEquals(b.x, s.centerX(), .01);
+        assertTrue(b.left >= 0 && b.right <= 1920);
+        assertEquals(0, a.x, 0);
+        s.fly(0, 0, 1, false);
+        s.project(false);
+        s.enter("b");
+        assertEquals(0, s.centerX(), 0);
+        assertEquals("b", s.focusedId());
+        s.reset();
+        s.put("a", "A", 1620, 1148);
+        b = s.put("b", "B", 1620, 1148);
+        s.project(false);
+        s.enter("b");
+        assertEquals(b.x, s.centerX(), .01);
+    }
+
     @Test public void fiveWindowsUseThreeAlignedColumnsAndOnlyExplicitReflowClosesGaps() {
         s.viewport(1200, 800);
         for (String id : new String[]{"a", "b", "c", "d", "e"}) s.put(id, id, 1200, 800);

@@ -7,6 +7,41 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ViewportPlannerTest {
+    @Test public void spatialProfileTurnsTheCanvasWithoutOverridingGameRestrictions() {
+        AppCapabilitySignals game = new AppCapabilitySignals("game", "game/.Main",
+                false, true, false, false, true, 35, 0);
+        for (int width : new int[]{490, 1620}) {
+            for (AppDisplayProfile.Mode mode : AppDisplayProfile.Mode.values()) {
+                ViewportPlanner.Plan plan = ViewportPlanner.plan(width, 1148, width, 1148,
+                        1920, 1350, 240, true, true, "generic", "pad", 36, game,
+                        AppDisplayProfile.DEFAULT.withMode(mode), null, CanvasSize.DEFAULT_MAX_EDGE, true);
+                float ratio = switch (mode) {
+                    case PORTRAIT -> 9f / 16;
+                    case MODERATE -> 3f / 4;
+                    case LANDSCAPE -> 16f / 9;
+                    default -> width / 1148f;
+                };
+                assertEquals(mode.name(), ratio, (float) plan.canvas().width / plan.canvas().height, .006f);
+                assertFalse(plan.ignoreSizeRestrictions());
+                assertTrue(ViewportPlanner.keepSpatialCanvas(true, false, false, mode, plan.shape(), plan.tier()));
+                assertFalse(ViewportPlanner.keepSpatialCanvas(true, true, false, mode, plan.shape(), plan.tier()));
+                assertFalse(ViewportPlanner.keepSpatialCanvas(true, false, true, mode, plan.shape(), plan.tier()));
+            }
+        }
+    }
+
+    @Test public void spatialEntryHonorsAnExplicitShapeButRetainsAutomaticAndNativeCanvases() {
+        AppCapabilityProfiler.Tier tier = AppCapabilityProfiler.Tier.STRICT_PORTRAIT;
+        assertFalse(ViewportPlanner.keepSpatialCanvas(true, false, false, AppDisplayProfile.Mode.PORTRAIT,
+                ViewportPlanner.Shape.FULL_PANE, tier));
+        assertTrue(ViewportPlanner.keepSpatialCanvas(true, false, false, AppDisplayProfile.Mode.AUTO,
+                ViewportPlanner.Shape.LANDSCAPE_16_9, tier));
+        assertTrue(ViewportPlanner.keepSpatialCanvas(true, false, false, AppDisplayProfile.Mode.LANDSCAPE,
+                ViewportPlanner.Shape.FULL_PANE, AppCapabilityProfiler.Tier.SPECIAL_NATIVE));
+        assertFalse(ViewportPlanner.keepSpatialCanvas(false, false, false, AppDisplayProfile.Mode.AUTO,
+                ViewportPlanner.Shape.FULL_PANE, tier));
+    }
+
     @Test public void explicitLandscapeFitsPortraitAndTinyPanesButDefersToNativeAndFreeform() {
         AppDisplayProfile profile = AppDisplayProfile.DEFAULT.withMode(AppDisplayProfile.Mode.LANDSCAPE);
         for (int width : new int[]{240, 900, 1680}) {

@@ -17,6 +17,12 @@ final class WindowCanvasPolicy {
         return mode==WorkspaceMode.ONE_STEP&&!external&&orientationChanged;
     }
 
+    // Switching fullscreen defers the rail's size change until that pane is first
+    // selected. WM can combine its old and new buffers even without an axis flip.
+    static boolean holdDeferredStageFit(WorkspaceMode mode,boolean external,boolean stale,int members){
+        return mode==WorkspaceMode.STAGE&&!external&&stale&&members==1;
+    }
+
     // The device can stay portrait while switching from a wide Stage pane to a tall
     // One Step pane. Set the buffer size before resizing the display in both cases.
     static boolean holdOneStepLayout(WorkspaceMode mode,boolean external,boolean axesChanged,

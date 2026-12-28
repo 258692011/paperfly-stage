@@ -11,12 +11,27 @@ final class CanvasCommitQueue {
     }
     private final ArrayDeque<Commit> pending=new ArrayDeque<>();
     private boolean interactionDeferred;
-    void add(CanvasSize size,long frameAfterNanos){pending.addLast(new Commit(size,frameAfterNanos));}
+    private CanvasSize fittedNative;
+    void add(CanvasSize size,long frameAfterNanos){
+        fittedNative=null;
+        pending.addLast(new Commit(size,frameAfterNanos));
+    }
     boolean isEmpty(){return pending.isEmpty();}
+    // An ordinary VD has already been resized by the service. A stable buffer, on the
+    // other hand, may still contain a different viewport until the matching frame.
+    boolean fitNative(CanvasSize requested,int bufferEdge){
+        if(bufferEdge!=0||requested==null||requested==fittedNative
+                ||pending.size()!=1||pending.getFirst().size!=requested)return false;
+        fittedNative=requested;
+        return true;
+    }
+    boolean fitted(CanvasSize size){return size!=null&&size==fittedNative;}
+    // Presentation may use the exact fitted native request. Its real frame is still pending.
+    boolean blocksPresentation(CanvasSize requested){return requested!=null&&!fitted(requested);}
     CanvasSize ready(long frameNanos){
         CanvasSize size=null;
         while(!pending.isEmpty()&&frameNanos>=pending.peekFirst().after)size=pending.removeFirst().size;
-        if(pending.isEmpty())interactionDeferred=false;
+        if(pending.isEmpty()){interactionDeferred=false;fittedNative=null;}
         return size;
     }
 
@@ -36,5 +51,5 @@ final class CanvasCommitQueue {
         return true;
     }
     boolean interactionDeferred(){return interactionDeferred;}
-    void clear(){pending.clear();interactionDeferred=false;}
+    void clear(){pending.clear();interactionDeferred=false;fittedNative=null;}
 }

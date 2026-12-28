@@ -32,6 +32,7 @@ public class LiveStageCleanupTest {
         final List<Integer> touchedDisplays = new ArrayList<>();
         int nextDisplayId = 30;
         boolean throwOnPrepareHandoff;
+        boolean pipBlocked;
         boolean throwLinkageOnPrepareHandoff;
         boolean leaveWindowDespiteOkMessage;
         int host = 42;
@@ -98,6 +99,7 @@ public class LiveStageCleanupTest {
         @Override public void restorePausedBeforeHandoff() {}
         @Override public void prepareHandoff(boolean force) {
             prepareHandoffForces.add(force);
+            if (pipBlocked) throw new LiveTaskHandoff.PinnedTaskBlocked(null);
             if (throwLinkageOnPrepareHandoff) throw new NoSuchMethodError("legacy api missing");
             if (throwOnPrepareHandoff && !force) throw new IllegalStateException("无法安全交还应用任务，请重试");
         }
@@ -175,7 +177,11 @@ public class LiveStageCleanupTest {
         @Override public boolean hasWindows() { return engine.hasWindows(); }
         @Override public String closeLiveEngine(boolean force) {
             closeForces.add(force);
-            return LiveStageCleanup.closeStage(sdkInt, force, engine);
+            try {
+                return LiveStageCleanup.closeStage(sdkInt, force, engine);
+            } catch (LiveTaskHandoff.PinnedTaskBlocked blocked) {
+                return blocked.getMessage();
+            }
         }
         @Override public void cleanupStageEngine() { stageEngineCleanups++; }
         @Override public void detachSession() {
@@ -550,6 +556,48 @@ public class LiveStageCleanupTest {
         assertFalse(engine.clearAllCalled);
         assertTrue(engine.windows.contains(10));
         assertEquals("api29-session-1", service.activeSession);
+    }
+
+    @Test public void pinnedTaskFailureKeepsDisplaysAndSessionUntilSuccessfulRetry() {
+        FakeEngine engine = new FakeEngine(10, 20);
+        FakeServiceSession service = new FakeServiceSession(36, engine, "current");
+        engine.pipBlocked = true;
+        assertEquals(LiveStageCleanup.PINNED_TASK_BLOCKED, LiveStageCleanup.closeSession(service));
+        assertFalse(PlatformCapabilities.isLegacyCloseComplete(LiveStageCleanup.PINNED_TASK_BLOCKED, false));
+        assertEquals("current", service.activeSession);
+        assertTrue(engine.releasedDisplays.isEmpty());
+        assertTrue(engine.forceRemovedDisplays.isEmpty());
+        engine.pipBlocked = false;
+        assertEquals(LiveStageCleanup.STAGE_CLOSED, LiveStageCleanup.closeSession(service));
+        assertNull(service.activeSession);
+        assertEquals(List.of(10, 20), engine.releasedDisplays);
+    }
+
+    @Test public void blockedReturnHomeKeepsClientWindowsAndFocusUntilRetry() {
+        FakeEngine engine = new FakeEngine();
+        engine.registerWindow(10, "win-a");
+        engine.registerWindow(20, "win-b");
+        FakeServiceSession service = new FakeServiceSession(36, engine, "current");
+        FakeStageClient client = new FakeStageClient(service, "current", List.of("win-a", "win-b"));
+        FakeClientWindow a = new FakeClientWindow("win-a", 10, true, true);
+        FakeClientWindow b = new FakeClientWindow("win-b", 20, false, true);
+        client.windows.add(a);
+        client.windows.add(b);
+        engine.pipBlocked = true;
+        assertFalse(client.attemptCloseAndRecover(null));
+        assertEquals("current", service.activeSession);
+        assertEquals(List.of(a, b), client.windows);
+        assertTrue(a.ready && b.ready);
+        assertEquals(10, a.displayId);
+        assertEquals(20, b.displayId);
+        assertTrue(engine.openedWindowIds.isEmpty());
+        assertEquals(List.of(10), engine.focusedDisplays);
+        assertEquals(List.of("win-a", "win-b"), client.currentDraft);
+        engine.pipBlocked = false;
+        assertTrue(client.attemptCloseAndRecover(null));
+        assertTrue(client.windows.isEmpty());
+        assertEquals(List.of(10, 20), engine.releasedDisplays);
+        assertEquals(1, service.detachCalls);
     }
 
     @Test public void cleanCloseCompletesAndDetachesSession() {

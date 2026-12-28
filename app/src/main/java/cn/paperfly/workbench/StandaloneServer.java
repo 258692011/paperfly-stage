@@ -7,10 +7,14 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.IBinder;
 import android.os.Looper;
+import android.os.RemoteException;
 import android.os.SystemClock;
 import android.util.Log;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** Loaded from the installed APK by an authorized ADB shell or Root manager. */
 @SuppressLint({"PrivateApi", "BlockedPrivateApi"})
@@ -51,9 +55,29 @@ public final class StandaloneServer {
         }
     }
 
+    /** Wake the existing watch on process death without shortening its idle polling interval. */
+    private static final class ClientLifetime implements IBinder.DeathRecipient {
+        private final IBinder token;
+        private final CountDownLatch exit = new CountDownLatch(1);
+
+        ClientLifetime(IBinder token) {
+            this.token = token;
+            try { token.linkToDeath(this, 0); }
+            catch (RemoteException alreadyGone) { binderDied(); }
+        }
+
+        @Override public void binderDied() { exit.countDown(); }
+
+        void release() {
+            try { token.unlinkToDeath(this, 0); }
+            catch (java.util.NoSuchElementException alreadyGone) { /* Client exited while attaching. */ }
+        }
+    }
+
     private static void watch(Context context, WorkbenchService service, int ownerUid, long installedAt,
                               int uid, String request, long rootDeadline) {
         int deliveredPid = -1;
+        ClientLifetime client = null;
         StandaloneWatchPolicy policy = new StandaloneWatchPolicy();
         java.lang.reflect.Method getPidsMethod = null;
         android.os.PowerManager powerManager = context.getSystemService(android.os.PowerManager.class);
@@ -61,6 +85,11 @@ public final class StandaloneServer {
             if (request != null && SystemClock.elapsedRealtime() >= rootDeadline) System.exit(0);
             long delayMs;
             try {
+                if (client != null && client.exit.getCount() == 0) {
+                    client = null;
+                    deliveredPid = -1;
+                    service.cleanupLocal();
+                }
                 PackageInfo pkg = context.getPackageManager().getPackageInfo(APP, 0);
                 if (pkg.getLongVersionCode() != BuildConfig.VERSION_CODE || pkg.applicationInfo.uid != ownerUid
                         || pkg.lastUpdateTime != installedAt) {
@@ -69,7 +98,9 @@ public final class StandaloneServer {
                     System.exit(0);
                 }
                 int pid;
-                if (deliveredPid >= 0 && isOwnerProcessAlive(deliveredPid, ownerUid)) {
+                // Some ROMs restrict /proc after attachment. A death-linked Binder
+                // belongs to the exact process we delivered to, even on PID reuse.
+                if (deliveredPid >= 0 && (client != null || isOwnerProcessAlive(deliveredPid, ownerUid))) {
                     pid = deliveredPid;
                 } else {
                     if (getPidsMethod == null) {
@@ -91,6 +122,8 @@ public final class StandaloneServer {
                     if (response != null && response.getBoolean("attached")) {
                         deliveredPid = pid;
                         request = null;
+                        IBinder token = response.getBinder("clientLifetime");
+                        if (token != null) client = new ClientLifetime(token);
                         if (uid == 0) Log.i(ROOT_TAG, "Attached to app process " + pid);
                         else System.out.println("Attached to app process " + pid);
                     } else if (response != null && response.getBoolean("in_use")) {
@@ -116,8 +149,13 @@ public final class StandaloneServer {
                 }
             }
             if (request != null) delayMs = Math.min(delayMs, Math.max(1, rootDeadline - SystemClock.elapsedRealtime()));
-            try { Thread.sleep(delayMs); }
-            catch (InterruptedException stopped) { return; }
+            try {
+                if (client == null) Thread.sleep(delayMs);
+                else client.exit.await(delayMs, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException stopped) {
+                if (client != null) client.release();
+                return;
+            }
         }
     }
 

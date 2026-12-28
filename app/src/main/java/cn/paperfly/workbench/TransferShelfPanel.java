@@ -21,6 +21,8 @@ final class TransferShelfPanel extends LinearLayout {
             new int[]{TransferActionMenu.MINT, TransferActionMenu.MUTED});
 
     interface Actions {
+        boolean contentGrabEnabled();
+        void setContentGrabEnabled(boolean enabled);
         Bitmap preview(String uri);
         void send(String id, View dragOrigin, boolean system);
         void remove(String id);
@@ -112,9 +114,18 @@ final class TransferShelfPanel extends LinearLayout {
         clear.setVisibility(empty ? GONE : VISIBLE);
         ((View) choose.getParent()).setVisibility(empty ? GONE : VISIBLE);
         rows.removeAllViews();
+        android.widget.Switch grab = new android.widget.Switch(context);
+        grab.setText("长按抓取文字和图片");
+        grab.setTextSize(14);
+        grab.setTextColor(TransferActionMenu.INK);
+        grab.setChecked(actions.contentGrabEnabled());
+        grab.setMinHeight(dp(48));
+        grab.setPadding(dp(6), 0, dp(6), 0);
+        grab.setOnCheckedChangeListener((button, checked) -> actions.setContentGrabEnabled(checked));
+        rows.addView(grab, new LayoutParams(-1, -2));
         String gesture = handles != null ? "双指" : "长按";
         TextView tip = WorkbenchUi.text(context, empty
-                ? gesture + "将文字、图片或文件拖到工作台顶部中央或怀旧服顶栏的暂存键，松手暂存。\n\n不支持拖出的应用，可在系统分享中选择「传到工作台窗口」，再点「暂存」。\n\n切换模式保留素材，退出工作台后清空。"
+                ? "关闭后所有应用保留原来的长按操作，原生文件拖放仍可用。\n\n" + gesture + "将内容拖到顶部中央或怀旧服顶栏的暂存键，松手暂存。也可在系统分享中选择「传到工作台窗口」，再点「暂存」。\n\n切换模式保留素材，退出工作台后清空。"
                 : "轻点选窗口，" + gesture + "拖出。勾选多项后可一起发送，退出工作台后清空。", 13, TransferActionMenu.MUTED);
         tip.setPadding(dp(6), dp(4), dp(6), dp(12));
         rows.addView(tip);

@@ -3,6 +3,13 @@ import cn.paperfly.workbench.model.WorkspaceMode;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class WindowCanvasPolicyTest {
+    @Test public void deferredFullscreenFitProtectsOnlyTheChangedLocalStagePane(){
+        assertTrue(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,false,true,1));
+        assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,false,false,1));
+        assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,false,true,2));
+        assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,true,true,1));
+        assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.ONE_STEP,false,true,1));
+    }
     @Test public void localOneStepRotationWaitsForMatchingPixelsEvenInImmersiveMode(){
         boolean flipped=WindowCanvasPolicy.axesFlipped(2340,1080,1080,2340);
         boolean hold=WindowCanvasPolicy.holdOneStepRotation(WorkspaceMode.ONE_STEP,false,flipped);

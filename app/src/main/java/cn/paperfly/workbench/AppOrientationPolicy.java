@@ -27,6 +27,28 @@ final class AppOrientationPolicy {
         LOCKED
     }
 
+    enum Direction {
+        AUTO("自动", "跟随系统旋转设置和主窗应用的方向请求"),
+        PORTRAIT("竖屏", "工作台保持竖向，横屏应用可能出现留边"),
+        LANDSCAPE("横屏", "工作台保持横向，竖屏应用可能出现留边");
+
+        final String label, detail;
+        Direction(String label, String detail) {
+            this.label = label;
+            this.detail = detail;
+        }
+
+        int target(boolean naturalLandscape, int currentRotation) {
+            if (this == AUTO) return -1;
+            if (this == PORTRAIT) return portraitSurfaceRotation(naturalLandscape);
+            return targetOverrideRotation(naturalLandscape, Request.SENSOR_LANDSCAPE, currentRotation);
+        }
+    }
+
+    static boolean directionAvailable(boolean compactPhone, boolean multiWindow, boolean letterboxed) {
+        return compactPhone && !multiWindow && !letterboxed;
+    }
+
     private AppOrientationPolicy() {}
 
     // Same-package top Activity, flattened with ComponentName.flattenToShortString().
@@ -69,6 +91,10 @@ final class AppOrientationPolicy {
         return request == Request.LANDSCAPE
                 || request == Request.REVERSE_LANDSCAPE
                 || request == Request.SENSOR_LANDSCAPE;
+    }
+
+    static boolean changesAxis(int from, int to) {
+        return from >= 0 && to >= 0 && ((from ^ to) & 1) != 0;
     }
 
     static boolean isLandscapeSurfaceRotation(boolean naturalLandscape, int surfaceRotation) {
@@ -116,7 +142,7 @@ final class AppOrientationPolicy {
      */
     static boolean shouldApplyAppOverride(boolean compactPhone, boolean multiWindow,
                                           boolean letterboxDetected, Request request) {
-        return compactPhone && !multiWindow && !letterboxDetected
+        return directionAvailable(compactPhone, multiWindow, letterboxDetected)
                 && (request == Request.MINI_PROGRAM_PORTRAIT || isLandscapeRequest(request));
     }
 

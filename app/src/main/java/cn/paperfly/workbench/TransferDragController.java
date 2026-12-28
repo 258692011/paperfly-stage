@@ -147,7 +147,9 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
     void setDeepPressConfig(DeepPressDragConfig config) {
         DeepPressDragConfig next = config == null ? DeepPressDragConfig.DEFAULT : config;
         if (next.equals(deepPressConfig)) return;
-        cancel();
+        // Toggling text/image grab in the shelf must keep the current batch and
+        // scroll position. A gesture change still invalidates the drag handles.
+        if (!actionMenu.showingShelf() || next.twoFingerDrag != deepPressConfig.twoFingerDrag) cancel();
         deepPressConfig = next;
         actionMenu.setTwoFingerDrag(next.twoFingerDrag);
     }
@@ -1089,6 +1091,8 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         cancel();
         state = TransferPolicy.State.ACTION_MENU;
         actionMenu.showShelf(shelf, new TransferShelfPanel.Actions() {
+            @Override public boolean contentGrabEnabled() { return deepPressConfig.enabled; }
+            @Override public void setContentGrabEnabled(boolean enabled) { adapter.setContentGrabEnabled(enabled); }
             @Override public Bitmap preview(String uri) { return shelfPreviews.get(uri); }
             @Override public void send(String id, View dragOrigin, boolean system) {
                 TransferPayload payload;

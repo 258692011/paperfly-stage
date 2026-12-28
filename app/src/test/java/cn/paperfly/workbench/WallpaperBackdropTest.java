@@ -4,6 +4,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class WallpaperBackdropTest {
+    @Test public void onlyLightScrimsWithWhiteIconsNeedSystemContrastProtection(){
+        assertTrue(WallpaperBackdrop.protectStatusIcons(WallpaperBackdrop.SUBTLE_SCRIM,false));
+        assertTrue(WallpaperBackdrop.protectStatusIcons(WallpaperBackdrop.LIGHT_SCRIM,false));
+        assertFalse(WallpaperBackdrop.protectStatusIcons(WallpaperBackdrop.SUBTLE_SCRIM,true));
+        assertFalse(WallpaperBackdrop.protectStatusIcons(WallpaperBackdrop.HEAVY_SCRIM,false));
+        assertFalse(WallpaperBackdrop.protectStatusIcons(WallpaperBackdrop.LEGACY_SCRIM,false));
+    }
     @Test public void lighterWallpaperDoesNotMakeStatusIconsUnreadable() {
         assertTrue(WallpaperBackdrop.darkStatusIcons(WallpaperBackdrop.SUBTLE_SCRIM, true));
         assertFalse(WallpaperBackdrop.darkStatusIcons(WallpaperBackdrop.SUBTLE_SCRIM, false));

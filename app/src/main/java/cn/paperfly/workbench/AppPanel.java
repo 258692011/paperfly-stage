@@ -724,6 +724,9 @@ final class AppPanel extends Dialog {
         window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 | WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         WindowManager.LayoutParams attrs = window.getAttributes();
+        // The full-screen picker uses white status icons. Let its existing
+        // backdrop reach the cutout, while InsetBackdropHost keeps controls clear.
+        attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         WindowCompat.clearFitInsetsTypes(attrs);
         window.setAttributes(attrs);
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
@@ -1184,8 +1187,7 @@ final class AppPanel extends Dialog {
     private void applyDirectoryUpdates() {
         if (!isShowing() || pointerHeld || listMoving) return;
         boolean changed = orderDirty || pendingDirectory != null;
-        boolean indexingCompleted = windowToReplace != null && order == AppListOrder.Mode.RECENT
-                && !orderDirty && directory != null && directory.indexing
+        boolean indexingCompleted = !orderDirty && directory != null && directory.indexing
                 && pendingDirectory != null && !pendingDirectory.indexing;
         if (pendingDirectory != null) {
             directory = pendingDirectory;
@@ -1199,7 +1201,12 @@ final class AppPanel extends Dialog {
                 ? AppListOrder.refreshIndex(ordered, directory.entries) : null;
         ordered = refreshed != null ? refreshed
                 : AppListOrder.sorted(directory.entries, activeOrder, recent, catalog.installDates());
-        filter(gridUsed);
+        // A second plan can move a different app under an approaching finger, even before DOWN.
+        // Keep visible letter groups until the next search/sort. The flat grid can update its
+        // letter shortcuts immediately because refreshIndex preserved every cell's identity.
+        boolean grouped = !activeSection.isEmpty() || (showCustomSections() && !starEditing
+                && pickerPrefs.libraryLayout == AppPickerPreferences.LibraryLayout.ALPHA_SECTIONS);
+        if (refreshed == null || !grouped || search.length() > 0) filter(gridUsed);
         updateStatus();
     }
 

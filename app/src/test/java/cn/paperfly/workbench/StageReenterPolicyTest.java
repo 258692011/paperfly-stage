@@ -7,6 +7,14 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 public class StageReenterPolicyTest {
+    @Test public void displayScaleChangesContentEvenWhenFullscreenBoundsAreFixed() {
+        assertTrue(StageReenterPolicy.sceneChanged(2340,1080,240,2340,1080,428));
+        assertTrue(StageReenterPolicy.sceneChanged(2340,1080,428,2340,1080,369));
+        assertTrue(StageReenterPolicy.sceneChanged(2340,1080,428,1080,2340,428));
+        assertFalse(StageReenterPolicy.sceneChanged(2340,1080,428,2340,1080,428));
+        assertFalse(StageReenterPolicy.sceneChanged(2340,1080,0,2340,1080,428));
+    }
+
     @Test
     public void sceneReadinessAndChromeReadinessWaitForDraftBoundsInsetsAndMarginLayout() {
         assertFalse(StageReenterPolicy.isSceneReadyForConnect(0, 1557, false, true, false));

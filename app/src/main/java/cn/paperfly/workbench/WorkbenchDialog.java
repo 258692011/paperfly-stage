@@ -162,6 +162,10 @@ final class WorkbenchDialog extends Dialog {
             header.addView(badge,new LinearLayout.LayoutParams(-2,-2));
         }
         body.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        return settingsCard();
+    }
+    LinearLayout settingsCard(){
+        Context c=getContext();
         LinearLayout card=WorkbenchUi.column(c);
         android.graphics.drawable.GradientDrawable bg=WorkbenchUi.shape(c,WorkbenchUi.GROUP_CARD,16);
         bg.setStroke(Math.max(1,dp(.75f)),WorkbenchUi.LINE);

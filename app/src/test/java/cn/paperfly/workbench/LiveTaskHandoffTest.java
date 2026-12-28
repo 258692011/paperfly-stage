@@ -38,11 +38,22 @@ public final class LiveTaskHandoffTest {
 
     private static final List<String> APPLIED_OPS = new ArrayList<>();
     private static RuntimeException applyFailure;
+    private static boolean rejectPip;
+    private static boolean rejectNextHide;
 
     public static final class ReorderCapableTransaction {
         final List<String> ops = new ArrayList<>();
 
         public ReorderCapableTransaction() {}
+
+        public void setWindowingMode(FakeToken token, int mode) {
+            if (rejectPip) throw new SecurityException("PiP change unavailable");
+            ops.add("setWindowingMode:" + token.id + ":" + mode);
+        }
+
+        public void setBounds(FakeToken token, FakeRect bounds) {
+            ops.add("setBounds:" + token.id);
+        }
 
         public void setHidden(FakeToken token, boolean hidden) {
             ops.add("setHidden:" + token.id + ":" + hidden);
@@ -55,6 +66,12 @@ public final class LiveTaskHandoffTest {
         public void reorder(FakeToken token, boolean onTop) {
             ops.add("reorder:" + token.id + ":" + onTop);
         }
+    }
+
+    public static final class BackgroundOnlyTransaction {
+        final List<String> ops = new ArrayList<>();
+        public void setHidden(FakeToken token, boolean hidden) { ops.add("setHidden:" + token.id + ":" + hidden); }
+        public void reorder(FakeToken token, boolean onTop) { ops.add("reorder:" + token.id + ":" + onTop); }
     }
 
     public static final class NoReorderTransaction {
@@ -74,7 +91,16 @@ public final class LiveTaskHandoffTest {
     public static final class FakeReorderOrganizer {
         public FakeReorderOrganizer() {}
 
+        public int applyTransaction(BackgroundOnlyTransaction tx) {
+            APPLIED_OPS.addAll(tx.ops);
+            return 0;
+        }
+
         public int applyTransaction(ReorderCapableTransaction tx) {
+            if (rejectNextHide && tx.ops.contains("setHidden:app:true")) {
+                rejectNextHide = false;
+                throw new SecurityException("test hide rejected");
+            }
             if (applyFailure != null) throw applyFailure;
             APPLIED_OPS.addAll(tx.ops);
             return 0;
@@ -136,6 +162,9 @@ public final class LiveTaskHandoffTest {
 
     @After
     public void tearDown() {
+        rejectPip = false;
+        rejectNextHide = false;
+        LiveTaskTransaction.clearTrackedTopInsetsForTest();
         TransitionOrganizer.rejectHide = TransitionOrganizer.rejectShow = false;
         TransitionOrganizer.acceptTransition = false;
         TransitionOrganizer.transitionCount = 0;
@@ -264,8 +293,9 @@ public final class LiveTaskHandoffTest {
     }
 
     public static final class FakeWindowConfiguration {
+        int mode = 1;
         public int getActivityType() { return 1; }
-        public int getWindowingMode() { return 1; }
+        public int getWindowingMode() { return mode; }
     }
 
     public static final class FakeConfiguration {
@@ -1140,6 +1170,165 @@ public final class LiveTaskHandoffTest {
                 18, 0, "org.telegram.messenger", 718, originalToken, false, differentIdReplaced, resolver);
         assertNotNull(matchedActiveFallback);
         assertEquals(719, matchedActiveFallback.id);
+    }
+
+    @Test public void visiblePipNeedsTransitionAndClearsItsBoundsAtTheSameTime() throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        FakeToken token = new FakeToken("app");
+        assertFalse(reorderTx(logger).exitPictureInPicture(token,true));
+        LiveTaskTransaction tx = new LiveTaskTransaction(FakeToken.class, ReorderCapableTransaction.class,
+                TransitionOrganizer.class, FakeBinder.class, FakeRect.class, FakeRect::new, logger, FakeWindowManager.class);
+        assertThrows(InvocationTargetException.class, () -> tx.exitPictureInPicture(token,true));
+        assertTrue(APPLIED_OPS.isEmpty());
+        TransitionOrganizer.acceptTransition=true;
+        assertTrue(tx.exitPictureInPicture(token,true));
+        assertEquals(List.of("transition:137","setBounds:app","setWindowingMode:app:0"),APPLIED_OPS);
+    }
+
+    @Test public void backgroundReturnLeavesPipWhileHiddenAndIgnoresPhonePip() throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        ScriptedTaskManager manager = new ScriptedTaskManager();
+        FakeToken token = new FakeToken("app");
+        FakeRootTaskInfo pinned = root(42, 18, 0, token, "app");
+        FakeRootTaskInfo phone = root(4, 0, 0, new FakeToken("phone"), "app");
+        pinned.configuration.windowConfiguration.mode = phone.configuration.windowConfiguration.mode = 2;
+        manager.enqueue(pinned, phone);
+        manager.enqueue(pinned, phone);
+        manager.enqueue(root(42, 18, 0, token, "app"), phone);
+        manager.enqueue(root(42, 0, 0, token, "app"), phone);
+        TaskHandoff.returnBehind(Map.of(18, 0), newBackend(manager, reorderTx(logger), id -> true, logger));
+        assertEquals(List.of("42->0"), manager.moved);
+        int exit = APPLIED_OPS.indexOf("setWindowingMode:app:0");
+        assertTrue(APPLIED_OPS.contains("setBounds:app"));
+        assertTrue(APPLIED_OPS.contains("setHidden:app:true"));
+        assertTrue(exit > APPLIED_OPS.indexOf("setHidden:app:true"));
+        assertTrue(exit < APPLIED_OPS.indexOf("reorder:app:false"));
+        assertFalse(APPLIED_OPS.stream().anyMatch(s -> s.contains("phone")));
+    }
+
+    private void blockedPip(boolean supported, boolean reject, boolean peer) throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        ScriptedTaskManager manager = new ScriptedTaskManager();
+        FakeRootTaskInfo pinned = root(42, 18, 0, new FakeToken("app"), "app");
+        pinned.configuration.windowConfiguration.mode = 2;
+        FakeRootTaskInfo other = root(11, 19, 0, new FakeToken("other"), "peer");
+        manager.fallbackRoots = peer ? List.of(other, pinned) : List.of(pinned);
+        LiveTaskTransaction tx = supported ? reorderTx(logger) : new LiveTaskTransaction(
+                FakeToken.class, BackgroundOnlyTransaction.class, FakeReorderOrganizer.class,
+                FakeBinder.class, FakeRect.class, FakeRect::new, logger);
+        rejectPip = reject;
+        LiveTaskHandoff backend = newBackend(manager, tx, id -> true, logger);
+        assertThrows(IllegalStateException.class,
+                () -> TaskHandoff.returnBehind(Map.of(18, 0, 19, 0), backend));
+        assertTrue(manager.moved.isEmpty());
+        assertTrue(APPLIED_OPS.contains("setHidden:app:false"));
+        if (peer) assertTrue(APPLIED_OPS.contains("setHidden:other:false"));
+    }
+
+    @Test public void unsupportedPipExitKeepsOriginalWindowForRetry() throws Exception {
+        blockedPip(false, false, false);
+    }
+
+    @Test public void rejectedPipExitRestoresVisibilityAndFailsReturn() throws Exception {
+        blockedPip(true, true, false);
+    }
+
+    private void blockedPreparation(boolean insetFails) throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        ScriptedTaskManager manager = new ScriptedTaskManager();
+        FakeToken token = new FakeToken("app");
+        FakeRootTaskInfo pinned = root(42, 18, 0, token, "app");
+        pinned.configuration.windowConfiguration.mode = 2;
+        manager.fallbackRoots = List.of(pinned);
+        if (insetFails) LiveTaskTransaction.trackTopInset(token);
+        else rejectNextHide = true;
+        LiveTaskHandoff backend = newBackend(manager, reorderTx(logger), id -> true, logger);
+        assertThrows(LiveTaskHandoff.PinnedTaskBlocked.class,
+                () -> TaskHandoff.returnBehind(Map.of(18, 0), backend));
+        assertTrue(manager.moved.isEmpty());
+        assertTrue(APPLIED_OPS.contains("setHidden:app:false"));
+        assertFalse(APPLIED_OPS.contains("setWindowingMode:app:0"));
+        if (insetFails) {
+            assertTrue(LiveTaskTransaction.hasTrackedTopInset(token));
+            LiveTaskTransaction.untrackTopInset(token);
+        }
+        manager.enqueue(pinned);
+        manager.enqueue(pinned);
+        manager.enqueue(root(42, 18, 0, token, "app"));
+        manager.enqueue(root(42, 0, 0, token, "app"));
+        TaskHandoff.returnBehind(Map.of(18, 0), newBackend(manager, reorderTx(logger), id -> true, logger));
+        assertEquals(List.of("42->0"), manager.moved);
+    }
+
+    @Test public void hideRejectionWithOwnedPipBlocksDisplayReleaseAndAllowsRetry() throws Exception {
+        blockedPreparation(false);
+    }
+
+    @Test public void insetFailureWithOwnedPipBlocksDisplayReleaseAndAllowsRetry() throws Exception {
+        blockedPreparation(true);
+    }
+
+    @Test public void onlySelectedPipTasksCanBlockAnUnrelatedHandoff() throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        ScriptedTaskManager manager = new ScriptedTaskManager();
+        FakeRootTaskInfo other = root(1, 19, 0, new FakeToken("peer"), "peer");
+        other.configuration.windowConfiguration.mode = 2;
+        manager.fallbackRoots = List.of(other, root(42, 18, 0, new FakeToken("app"), "app"));
+        rejectNextHide = true;
+        LiveTaskHandoff backend = newBackend(manager, reorderTx(logger), id -> true, logger);
+        assertThrows(InvocationTargetException.class, () -> TaskHandoff.returnBehind(Map.of(18, 0), backend));
+        assertFalse(APPLIED_OPS.stream().anyMatch(op -> op.contains("peer")));
+    }
+
+    @Test public void knownPipWithoutBackgroundOrderingIsNeverReleased() throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        ScriptedTaskManager manager = new ScriptedTaskManager();
+        FakeRootTaskInfo pinned = root(42,18,0,new FakeToken("app"),"app");
+        pinned.configuration.windowConfiguration.mode = 2;
+        manager.fallbackRoots = List.of(pinned);
+        LiveTaskHandoff backend = newBackend(manager, noReorderTx(logger), id -> true, logger);
+        assertThrows(LiveTaskHandoff.PinnedTaskBlocked.class,
+                () -> TaskHandoff.returnBehind(Map.of(18,0), backend));
+        assertTrue(manager.moved.isEmpty());
+        assertTrue(APPLIED_OPS.isEmpty());
+    }
+
+    @Test public void acceptedPipExitStillRequiresUnpinnedState() throws Exception {
+        blockedPip(true, false, false);
+        assertTrue(APPLIED_OPS.contains("setWindowingMode:app:0"));
+    }
+
+    @Test public void blockedPipDoesNotFirstMoveUnrelatedPeersOutOfTheStage() throws Exception {
+        blockedPip(true, true, true);
+    }
+
+    @Test public void pipExitThrowAfterRootDissolvedDoesNotBlockRelease() throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        ScriptedTaskManager manager = new ScriptedTaskManager();
+        FakeRootTaskInfo pinned = root(42, 18, 0, new FakeToken("app"), "app");
+        pinned.configuration.windowConfiguration.mode = 2;
+        manager.enqueue(pinned);
+        manager.enqueue(pinned);
+        manager.enqueue(root(42, 18, 0, new FakeToken("replacement"), "app"));
+        rejectPip = true;
+        TaskHandoff.returnBehind(Map.of(18, 0), newBackend(manager, reorderTx(logger), id -> true, logger));
+        assertEquals(3, manager.rootQueryCount);
+        assertTrue(manager.moved.isEmpty());
+        assertFalse(APPLIED_OPS.stream().anyMatch(s -> s.contains("replacement")));
+    }
+
+    @Test public void dissolvedPipRootCannotMoveAReplacementTask() throws Exception {
+        RecordingLogger logger = new RecordingLogger();
+        ScriptedTaskManager manager = new ScriptedTaskManager();
+        FakeRootTaskInfo pinned = root(42, 18, 0, new FakeToken("app"), "app");
+        pinned.configuration.windowConfiguration.mode = 2;
+        manager.enqueue(pinned);
+        manager.enqueue(pinned);
+        manager.enqueue(root(42, 18, 0, new FakeToken("replacement"), "app"));
+        TaskHandoff.returnBehind(Map.of(18, 0), newBackend(manager, reorderTx(logger), id -> true, logger));
+        assertTrue(manager.moved.isEmpty());
+        assertTrue(APPLIED_OPS.contains("setWindowingMode:app:0"));
+        assertFalse(APPLIED_OPS.stream().anyMatch(s -> s.contains("replacement")));
     }
 
     @Test

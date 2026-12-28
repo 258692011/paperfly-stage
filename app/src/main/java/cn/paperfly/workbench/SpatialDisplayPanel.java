@@ -42,7 +42,7 @@ final class SpatialDisplayPanel {
         panel.settingsRow(canvasGroup, WorkbenchIcon.Kind.COLLAPSE, "缩小视野",
                 "快捷键 Ctrl + Alt + −", null, false, false, true, true, () -> controller.zoom(.8f));
         panel.switchRowLive(canvasGroup, WorkbenchIcon.Kind.LAYOUT_GRID, "显示右上角小地图",
-                "轻点或拖动小地图快速移动画布视口（拨动即时生效）", !controller.compact(), false,
+                "白框表示当前视野，绿色块表示选中窗口。轻点或拖动小地图可移动视野。", !controller.compact(), false,
                 checked -> {
                     if (controller.compact() == checked) controller.toggleMap();
                 });

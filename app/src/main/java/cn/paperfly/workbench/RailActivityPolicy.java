@@ -120,6 +120,10 @@ final class RailActivityPolicy {
         int generation(){return generation;}
         boolean stallCovered(){return pending&&stallCovered;}
         boolean retryOffered(){return pending&&retryOffered;}
+        // Wake completion can precede the end of the cover fade.
+        boolean blocksInput(boolean wakeCoverShown,boolean coverVisible){
+            return coverVisible&&(pending||wakeCoverShown);
+        }
         boolean tryComplete(long frameTimestampNanos,int currentFrames,boolean presentable){
             if(!pending||!presentable)return false;
             boolean verified=StageReenterPolicy.isVerifiedPostThresholdFrame(frameTimestampNanos,afterNanos);

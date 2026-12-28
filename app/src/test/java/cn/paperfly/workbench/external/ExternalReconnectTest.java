@@ -16,6 +16,38 @@ public class ExternalReconnectTest {
     private final DisplayInfo original = panel(3, "Panel", 60);
     private final ExternalReconnect lost = new ExternalReconnect(original, 100);
 
+    @Test public void pendingEntryUsesNewestMetricsOfAnUninterruptedConnection() {
+        ExternalReconnect.Connection connection = new ExternalReconnect.Connection();
+        int tap = connection.generation();
+        DisplayInfo faster = panel(3, "Panel", 120);
+        assertFalse(connection.replaced(original, faster));
+        assertSame(faster, connection.resolve(tap, faster));
+        DisplayInfo resized = new DisplayInfo(3, "Panel", 2560, 1440, 240, 120);
+        assertFalse(connection.replaced(faster, resized));
+        assertSame(resized, connection.resolve(tap, resized));
+    }
+
+    @Test public void disconnectInvalidatesPendingEntryEvenWhenIdAndNameAreReused() {
+        ExternalReconnect.Connection connection = new ExternalReconnect.Connection();
+        int tap = connection.generation();
+        assertTrue(connection.replaced(original, null));
+        DisplayInfo replugged = panel(3, "Panel", 60);
+        assertFalse(connection.replaced(null, replugged));
+        assertNull(connection.resolve(tap, replugged));
+        assertSame(replugged, connection.resolve(connection.generation(), replugged));
+    }
+
+    @Test public void replacementOutputCannotInheritAQueuedEntry() {
+        for (DisplayInfo next : Arrays.asList(panel(7, "Panel", 60), panel(3, "Other", 60))) {
+            ExternalReconnect.Connection connection = new ExternalReconnect.Connection();
+            int tap = connection.generation();
+            assertTrue(connection.replaced(original, next));
+            assertNull(connection.resolve(tap, next));
+            assertTrue(connection.replaced(next, original));
+            assertNull(connection.resolve(tap, original));
+        }
+    }
+
     @Test public void onlyOriginalConnectionReattachesAutomaticallyWithinDeadline() {
         DisplayInfo current = panel(3, "Panel", 120);
         assertSame(current, lost.target(Arrays.asList(panel(1, "Other", 60), current), 500, null));

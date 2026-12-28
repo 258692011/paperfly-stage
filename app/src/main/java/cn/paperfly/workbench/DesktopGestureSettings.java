@@ -156,9 +156,10 @@ final class DesktopGestureSettings {
                 connected ? "全局识别会读取应用内触摸，可能增加耗电，也可能与系统或应用手势冲突。"
                         : "需要 Android 13 以上系统及无线或 USB 调试激活。部分设备不支持。", 520).panelSurface();
         Context c = dialog.getContext();
-        ScopeButtons corner = scope(dialog, "右下角内滑", "从导航条上方向屏幕中心斜滑", mode.cornerScope, connected);
+        ScopeButtons corner = scope(dialog, "右下角内滑", "向屏幕中心斜滑。在应用内，请从右下角往左、往上各约一指宽处起滑，避开屏幕边缘和导航条。", mode.cornerScope, connected);
         ScopeButtons pinch = scope(dialog, "四指捏合", "张开四指，同时向内收拢约三分之一", mode.pinchScope, connected);
-        TextView warning = WorkbenchUi.text(c, "全局手势在普通全屏应用中会将当前应用带到工作台主位，在桌面上沿用原来的启动方式。锁屏、弹出键盘或检测到受保护窗口时暂停，不保存触摸轨迹。", 13, WorkbenchUi.MUTED);
+        TextView warning = WorkbenchUi.text(c, "全局手势会将普通全屏应用带到工作台主位。锁屏、键盘弹出或窗口受保护时暂停，不保存触摸轨迹。\n"
+                + "工作台进程退出后手势会停止。重新打开工作台并确认无线或 USB 调试已连接，系统会尝试恢复已保存的手势。", 13, WorkbenchUi.MUTED);
         int pad = WorkbenchUi.dp(c, 8);
         warning.setPadding(pad, pad, pad, pad);
         warning.setLineSpacing(WorkbenchUi.dp(c, 3), 1f);

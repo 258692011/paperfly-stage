@@ -546,13 +546,15 @@ final class StageMenu {
                 actions.isPersistentDockActive());
 
         boolean twoColumn = StageMenuPresentation.useTwoColumnLayout(usableWidthDp, usableHeightDp);
+        boolean compactSpacing = StageMenuPresentation.useCompactSpacing(usableHeightDp, twoColumn,
+                presentation.showsStageDirectControls());
         StageMenuPresentation.DirectTab initialDrawer = StageMenuPresentation.shouldAutoExpandDirectControls(usableHeightDp, twoColumn)
                 ? StageMenuPresentation.DirectTab.RAIL : null;
 
         String surfaceTitle = nonStage ? modeSpec.shortLabel : "工作台";
         int preferredWidthDp = twoColumn ? 660 : 460;
         WorkbenchDialog d = new WorkbenchDialog(activity, surfaceTitle, null, preferredWidthDp).anchoredTo(anchor)
-                .stageMenuSurface(twoColumn);
+                .stageMenuSurface(compactSpacing);
         View layoutMarker = new View(d.getContext());
         layoutMarker.setTag(TWO_COLUMN_STATE_TAG);
         layoutMarker.setSelected(twoColumn);
@@ -585,7 +587,7 @@ final class StageMenu {
             d.settingsRow(primaryCol, WorkbenchIcon.Kind.DISPLAY, "外接显示器",
                     "扩展大屏与触控板手势", "已连接", true, true, false, true, actions::externalDisplay);
         }
-        modeStrip(d, primaryCol, presentation.modeRow(), resolved, twoColumn, actions::switchMode);
+        modeStrip(d, primaryCol, presentation.modeRow(), resolved, compactSpacing, actions::switchMode);
 
         final DirectStyleBinding[] directHolder = new DirectStyleBinding[1];
         final Runnable[] heroSyncHolder = new Runnable[1];
@@ -600,7 +602,7 @@ final class StageMenu {
         };
 
         heroSyncHolder[0] = heroCards(d, primaryCol, presentation.heroRows(),
-                modeSpec, hasApp, twoColumn, actions, onFullscreenToggled);
+                modeSpec, hasApp, compactSpacing, actions, onFullscreenToggled);
 
         if (presentation.showsStageDirectControls()) {
             directHolder[0] = stageDirectControls(d, primaryCol, style == null ? WorkspaceStyle.DEFAULT : style,
@@ -622,7 +624,7 @@ final class StageMenu {
 
         // Stable 2x2 workspace grid + dedicated full-width All Settings bar.
         workspaceGridBlock(d, secondaryCol, presentation.quickActionRows(), presentation.moreEntryRow(),
-                actions.transferShelfCount(), twoColumn, actions);
+                actions.transferShelfCount(), compactSpacing, actions);
 
         // Sticky footer buttons.
         if (hasApp) {
@@ -1182,7 +1184,7 @@ final class StageMenu {
         primaryPane.setPadding(0, WorkbenchUi.dp(c, 9), 0, 0);
         TextView aspectSummary = WorkbenchUi.text(c, "", 12, WorkbenchUi.INK);
         aspectSummary.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        primaryPane.addView(sectionHeader(c, "画面比例", aspectSummary));
+        primaryPane.addView(sectionHeader(c, "画面比例（宽:高）", aspectSummary));
 
         LinearLayout aspectGroup = new LinearLayout(c);
         aspectGroup.setBaselineAligned(false);
@@ -1330,13 +1332,15 @@ final class StageMenu {
         for (StageMenuPresentation.AspectOption opt : StageMenuPresentation.AspectOption.values()) {
             SegmentButton<StageMenuPresentation.AspectOption> btn = buildTextSegment(c, opt, opt.label);
             btn.container.setMinimumHeight(WorkbenchUi.dp(c, 44));
+            btn.container.setPadding(0, btn.container.getPaddingTop(), 0, btn.container.getPaddingBottom());
             btn.container.setContentDescription("画面比例：" + opt.summary);
             btn.container.setOnClickListener(v -> {
                 actions.applyAspectRatio(opt.ratio);
                 binding.sync(c, actions.currentStyle(), actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen());
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            if (aspectGroup.getChildCount() > 0) lp.leftMargin = WorkbenchUi.dp(c, 4);
+            float weight = opt == StageMenuPresentation.AspectOption.RATIO_16_10 ? 1.2f : 1f;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, weight);
+            if (aspectGroup.getChildCount() > 0) lp.leftMargin = WorkbenchUi.dp(c, 3);
             aspectGroup.addView(btn.container, lp);
             binding.aspectButtons.add(btn);
         }

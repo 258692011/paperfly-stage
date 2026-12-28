@@ -107,6 +107,11 @@ final class StageDock extends LinearLayout {
         row=new LinearLayout(context);row.setGravity(Gravity.CENTER_VERTICAL);scroll.addView(row,new HorizontalScrollView.LayoutParams(-2,itemSize));
         addView(scroll,new LayoutParams(0,itemSize,1));separator=divider();addView(separator,new LayoutParams(dp(10),itemSize));
         addButton=dockIconButton(context,WorkbenchIcon.Kind.PLUS,"添加应用",false,null);
+        if(openParallelMenu!=null){
+            addButton.setContentDescription("添加应用，长按打开主菜单");
+            addButton.setTooltipText("添加应用 · 长按打开主菜单");
+            addButton.setOnLongClickListener(v->{openParallelMenu.run();return true;});
+        }
         addView(addButton,new LayoutParams(itemSize,itemSize));
         parallelLayout=dockIconButton(context,WorkbenchIcon.Kind.LAYOUT_GRID,"切换多窗布局",false,openParallelLayout);
         LayoutParams layoutParams=new LayoutParams(itemSize,itemSize);layoutParams.setMarginStart(dp(2));addView(parallelLayout,layoutParams);

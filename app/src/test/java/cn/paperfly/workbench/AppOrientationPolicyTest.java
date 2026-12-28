@@ -7,6 +7,29 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 public class AppOrientationPolicyTest {
+    @Test public void manualDirectionOnlyAppliesOnUnconstrainedPhonesAndKeepsTheLandscapeSide(){
+        assertTrue(AppOrientationPolicy.directionAvailable(true,false,false));
+        assertFalse(AppOrientationPolicy.directionAvailable(false,false,false));
+        assertFalse(AppOrientationPolicy.directionAvailable(true,true,false));
+        assertFalse(AppOrientationPolicy.directionAvailable(true,false,true));
+        for(boolean nativeWide:new boolean[]{false,true})for(int rotation=0;rotation<4;rotation++){
+            assertEquals(-1,AppOrientationPolicy.Direction.AUTO.target(nativeWide,rotation));
+            int tall=AppOrientationPolicy.Direction.PORTRAIT.target(nativeWide,rotation);
+            assertFalse(AppOrientationPolicy.isLandscapeSurfaceRotation(nativeWide,tall));
+            int wide=AppOrientationPolicy.Direction.LANDSCAPE.target(nativeWide,rotation);
+            assertTrue(AppOrientationPolicy.isLandscapeSurfaceRotation(nativeWide,wide));
+            if(AppOrientationPolicy.isLandscapeSurfaceRotation(nativeWide,rotation))assertEquals(rotation,wide);
+        }
+    }
+
+    @Test public void anAxisSwitchExcludesHalfTurnsAndUnknownRestoreTargets(){
+        assertTrue(AppOrientationPolicy.changesAxis(0,1));
+        assertTrue(AppOrientationPolicy.changesAxis(3,2));
+        assertFalse(AppOrientationPolicy.changesAxis(1,3));
+        assertFalse(AppOrientationPolicy.changesAxis(0,2));
+        assertFalse(AppOrientationPolicy.changesAxis(0,-1));
+        assertFalse(AppOrientationPolicy.changesAxis(-1,0));
+    }
 
     @Test
     public void classifiesStandardScreenOrientationConstants() {

@@ -11,9 +11,12 @@ import java.util.Map;
 
 /** Transient presentation only. Never changes card ownership, focus, order or saved configuration. */
 final class StagePresentation {
+    static final int PRIMARY_CORNER_DP = 18;
     private boolean workspaceFullscreen;
     private boolean stageEnlarged;
+    private boolean restorePillDismissed;
     private boolean primaryCanvasRequested;
+    private int primaryCanvasVersion;
     private WorkspaceMode workspaceMode=WorkspaceMode.DEFAULT;
     private boolean parallelControlsVisible;
     private boolean parallelMenusPinned = cn.paperfly.workbench.model.MenuPreferences.DEFAULT.parallelMenusPinned;
@@ -35,11 +38,24 @@ final class StagePresentation {
     }
 
     boolean workspaceFullscreen() { return workspaceFullscreen; }
+    static boolean loadingAspectChanged(float previousX,float previousY,float x,float y) {
+        if(x<=0f||y<=0f)return false;
+        if(previousX<=0f||previousY<=0f)return true;
+        float a=previousX*y,b=previousY*x;
+        return Math.abs(a-b)>Math.max(a,b)*.01f;
+    }
     boolean stageEnlarged() { return workspaceMode == WorkspaceMode.STAGE && stageEnlarged; }
+    boolean restorePillDismissed() { return restorePillDismissed && stageEnlarged(); }
+    boolean dismissStageRestorePill() {
+        if (!stageEnlarged() || restorePillDismissed) return false;
+        restorePillDismissed = true;
+        return true;
+    }
     boolean setStageEnlarged(boolean value) {
         boolean resolved = workspaceMode == WorkspaceMode.STAGE && value;
         if (stageEnlarged == resolved) return false;
         stageEnlarged = resolved;
+        restorePillDismissed = false;
         if (resolved) parallelControlsVisible = false;
         clearPrimaryCanvasRequest();
         return true;
@@ -50,6 +66,15 @@ final class StagePresentation {
     }
     static boolean reclaimTasksAfterStop(boolean ending,boolean started,boolean changingConfigurations) {
         return !ending&&started&&!changingConfigurations;
+    }
+    static boolean retainExitFrame(boolean ending,boolean stopped,boolean changingConfigurations,long elapsedMs) {
+        // Never hold drawing indefinitely if the remote close or the transition stalls.
+        return ending&&!stopped&&!changingConfigurations&&elapsedMs>=0&&elapsedMs<350;
+    }
+    static boolean deferUserLeaveHandoff(int sdk,boolean minimizedDesktop) {
+        // On Android 16 a member returned during Home's first transition can flash over
+        // the launcher despite being hidden. Reuse the short, cancellable shortcut grace.
+        return minimizedDesktop||sdk==36;
     }
     static boolean shouldPrepareBackgroundHandoff(boolean ending,boolean started,boolean changingConfigurations,
             boolean externalPicker,boolean alreadyPrepared,boolean parkSurfaces) {
@@ -224,6 +249,7 @@ final class StagePresentation {
         workspaceMode=resolved;
         parallelControlsVisible=false;
         stageEnlarged=false;
+        restorePillDismissed=false;
         clearPrimaryCanvasRequest();
         return true;
     }
@@ -367,21 +393,31 @@ final class StagePresentation {
             case OPEN_CANVAS: return 16;
             case SPATIAL_CANVAS: return 12;
             case STAGE:
-            default: return primaryCard ? 18 : 14;
+            default: return primaryCard ? PRIMARY_CORNER_DP : 14;
         }
     }
     void deferPrimaryCanvas(boolean wasPrimary) {
         deferPrimaryCanvas(wasPrimary, false);
     }
     void deferPrimaryCanvas(boolean wasPrimary, boolean hasStaleCanvas) {
+        if(!wasPrimary)primaryCanvasVersion++;
         if((workspaceFullscreen||stageEnlarged()||hasStaleCanvas)&&!wasPrimary)primaryCanvasRequested=true;
     }
-    boolean takePrimaryCanvasRequest() {
-        boolean requested=primaryCanvasRequested;
+    int awaitPrimaryRotation() {
         clearPrimaryCanvasRequest();
-        return requested;
+        return primaryCanvasVersion;
     }
-    void clearPrimaryCanvasRequest() { primaryCanvasRequested=false; }
+    boolean resumeIfRotationIgnored(int version) {
+        if(version!=primaryCanvasVersion)return false;
+        deferPrimaryCanvas(false,true);
+        return true;
+    }
+    boolean takePrimaryCanvasRequest() {
+        if(!primaryCanvasRequested)return false;
+        clearPrimaryCanvasRequest();
+        return true;
+    }
+    void clearPrimaryCanvasRequest() { primaryCanvasRequested=false;primaryCanvasVersion++; }
 
     boolean setWorkspaceFullscreen(boolean value) {
         if (workspaceFullscreen == value) return false;

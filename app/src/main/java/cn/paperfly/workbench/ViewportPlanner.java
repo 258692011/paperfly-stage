@@ -42,6 +42,24 @@ final class ViewportPlanner {
 
     private ViewportPlanner() {}
 
+    // The infinite canvas has no fixed pane aspect. Its camera changes the projection,
+    // never the app's buffer. Only an explicit profile can request a different shape.
+    static Shape spatialShape(AppDisplayProfile.Mode mode) {
+        return switch (mode) {
+            case PORTRAIT -> Shape.PORTRAIT_9_16;
+            case MODERATE -> Shape.MODERATE_3_4;
+            case LANDSCAPE -> Shape.LANDSCAPE_16_9;
+            default -> Shape.FULL_PANE;
+        };
+    }
+
+    static boolean keepSpatialCanvas(boolean hasDisplay, boolean userChange, boolean imeResize,
+            AppDisplayProfile.Mode mode, Shape current, AppCapabilityProfiler.Tier tier) {
+        if (!hasDisplay || userChange || imeResize) return false;
+        Shape requested = spatialShape(mode);
+        return requested == Shape.FULL_PANE || requested == current || tier == AppCapabilityProfiler.Tier.SPECIAL_NATIVE;
+    }
+
     static Plan plan(
             int paneWidth,
             int paneHeight,
@@ -67,6 +85,14 @@ final class ViewportPlanner {
             int deviceWidth, int deviceHeight, int displayDensity, boolean nativePixels, boolean freeformCard,
             String manufacturer, String device, int sdk, AppCapabilitySignals signals, AppDisplayProfile profile,
             PortraitCompatibility.Window runtimeObservation, int nativeEdge) {
+        return plan(paneWidth, paneHeight, cardWidth, cardHeight, deviceWidth, deviceHeight, displayDensity,
+                nativePixels, freeformCard, manufacturer, device, sdk, signals, profile, runtimeObservation, nativeEdge, false);
+    }
+
+    static Plan plan(int paneWidth, int paneHeight, int cardWidth, int cardHeight,
+            int deviceWidth, int deviceHeight, int displayDensity, boolean nativePixels, boolean freeformCard,
+            String manufacturer, String device, int sdk, AppCapabilitySignals signals, AppDisplayProfile profile,
+            PortraitCompatibility.Window runtimeObservation, int nativeEdge, boolean spatial) {
         AppCapabilitySignals safeSignals = signals == null ? AppCapabilitySignals.unknown("", "") : signals;
         AppDisplayProfile safeProfile = profile == null ? AppDisplayProfile.DEFAULT : profile;
         AppCapabilityProfiler.Tier tier = AppCapabilityProfiler.classify(manufacturer, device, sdk, safeSignals);
@@ -82,7 +108,7 @@ final class ViewportPlanner {
             return new Plan(resolved, Shape.FULL_PANE, tier, false);
         }
 
-        if (!freeformCard && safeProfile.mode == AppDisplayProfile.Mode.LANDSCAPE) {
+        if ((spatial || !freeformCard) && safeProfile.mode == AppDisplayProfile.Mode.LANDSCAPE) {
             // A portrait display can still host a landscape app. Respect the service's
             // 320px short edge without clamping one axis of a small split independently.
             int shortEdge = Math.max(320, Math.min(paneHeight, Math.round(paneWidth * PORTRAIT_ASPECT)));
@@ -92,11 +118,17 @@ final class ViewportPlanner {
             return new Plan(landscape, Shape.LANDSCAPE_16_9, tier, ignoreRestrictions);
         }
 
-        Shape shape = selectShape(
+        Shape shape = spatial ? spatialShape(safeProfile.mode) : selectShape(
                 paneWidth, paneHeight, deviceWidth, deviceHeight, displayDensity,
                 freeformCard, safeProfile, runtimeObservation);
         if (shape != Shape.FULL_PANE) {
             float aspect = shape == Shape.PORTRAIT_9_16 ? PORTRAIT_ASPECT : MODERATE_ASPECT;
+            if (spatial) {
+                int shortEdge = Math.max(320, Math.min(paneWidth, Math.round(paneHeight * aspect)));
+                CanvasSize portrait = planPortraitCanvas(shortEdge, Math.round(shortEdge / aspect),
+                        displayDensity, nativePixels, safeProfile.scale, nativeEdge);
+                return new Plan(portrait, shape, tier, ignoreRestrictions);
+            }
             int targetWidth = Math.min(paneWidth, Math.max(320, Math.round(paneHeight * aspect)));
             if (safeProfile.mode == AppDisplayProfile.Mode.AUTO
                     && targetWidth >= paneWidth * SNAP_TO_FULL_WIDTH_RATIO) {

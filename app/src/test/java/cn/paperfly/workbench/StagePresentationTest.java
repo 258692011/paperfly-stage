@@ -6,6 +6,63 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StagePresentationTest {
+    @Test public void pictureExitFrameStopsOnFailureRotationStopOrTimeout(){
+        assertTrue(StagePresentation.retainExitFrame(true,false,false,0));
+        assertTrue(StagePresentation.retainExitFrame(true,false,false,349));
+        assertFalse(StagePresentation.retainExitFrame(true,false,false,350));
+        assertFalse(StagePresentation.retainExitFrame(false,false,false,20));
+        assertFalse(StagePresentation.retainExitFrame(true,true,false,20));
+        assertFalse(StagePresentation.retainExitFrame(true,false,true,20));
+    }
+
+    @Test public void switchingFromVideoSkipsOutgoingAxisAndOnlyRetriesAnIgnoredRotation(){
+        StagePresentation p=new StagePresentation();
+        p.setWorkspaceFullscreen(true);
+        p.deferPrimaryCanvas(false,true);
+        int first=p.awaitPrimaryRotation();
+        assertFalse(p.takePrimaryCanvasRequest());
+        p.clearPrimaryCanvasRequest(); // scene resized, no delayed fit
+        assertFalse(p.resumeIfRotationIgnored(first));
+        int second=p.awaitPrimaryRotation();
+        p.deferPrimaryCanvas(false,false); // different selection
+        assertFalse(p.resumeIfRotationIgnored(second));
+        int third=p.awaitPrimaryRotation();
+        assertFalse(p.takePrimaryCanvasRequest());
+        assertTrue(p.resumeIfRotationIgnored(third));
+        assertTrue(p.takePrimaryCanvasRequest());
+        assertFalse(p.resumeIfRotationIgnored(third));
+        assertFalse(p.takePrimaryCanvasRequest());
+    }
+
+    @Test public void redrawLoadingContentOnlyWhenTheHostChangesAspect(){
+        assertFalse(StagePresentation.loadingAspectChanged(1f,1f,.4f,.4f));
+        assertFalse(StagePresentation.loadingAspectChanged(.8f,.25f,1.6f,.501f));
+        assertTrue(StagePresentation.loadingAspectChanged(.8f,.25f,1f,1f));
+        assertTrue(StagePresentation.loadingAspectChanged(.2f,.5f,.5f,.2f));
+        assertFalse(StagePresentation.loadingAspectChanged(.2f,.5f,0f,0f));
+        assertTrue(StagePresentation.loadingAspectChanged(0f,0f,.2f,.5f));
+    }
+
+    @Test public void dismissingStagePillNeverRestoresTheLayoutOrHidesTheNextReturn(){
+        StagePresentation p=new StagePresentation();
+        p.setWorkspaceMode(WorkspaceMode.STAGE);
+        assertFalse(p.dismissStageRestorePill());
+        assertTrue(p.setStageEnlarged(true));
+        assertTrue(p.dismissStageRestorePill());
+        assertTrue(p.stageEnlarged());
+        assertTrue(p.restorePillDismissed());
+        assertTrue(p.setStageEnlarged(false));
+        assertTrue(p.setStageEnlarged(true));
+        assertFalse(p.restorePillDismissed());
+        assertTrue(p.dismissStageRestorePill());
+        p.setWorkspaceMode(WorkspaceMode.PARALLEL);
+        assertFalse(p.restorePillDismissed());
+        assertFalse(p.dismissStageRestorePill());
+        p.setWorkspaceMode(WorkspaceMode.STAGE);
+        assertTrue(p.setStageEnlarged(true));
+        assertFalse(p.restorePillDismissed());
+    }
+
     @Test public void windowMenusStayIndependentOfDockAndNeverAppearInStageMode() {
         StagePresentation p=new StagePresentation();
         assertTrue(p.parallelMenusPinned());
@@ -146,6 +203,13 @@ public class StagePresentationTest {
         presentation.setWorkspaceFullscreen(false);
         presentation.setWorkspaceFullscreen(true);
         assertFalse(presentation.takePrimaryCanvasRequest());
+    }
+
+    @Test public void homeTransitionAndMinimizedDesktopUseTheSameCancellableGrace() {
+        assertTrue(StagePresentation.deferUserLeaveHandoff(36,false));
+        assertTrue(StagePresentation.deferUserLeaveHandoff(35,true));
+        assertFalse(StagePresentation.deferUserLeaveHandoff(35,false));
+        assertFalse(StagePresentation.deferUserLeaveHandoff(37,false));
     }
 
     @Test public void userLeavePreparesBackgroundHandoffOnlyWhenLeavingOrdinaryStage() {

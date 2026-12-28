@@ -152,7 +152,8 @@ final class StageMenuPresentation {
     /** Pure primary window aspect-ratio presets (fullscreen is toggled independently via the dedicated toggle). */
     enum AspectOption {
         AUTO(0f, "自动", "自动铺满"),
-        RATIO_16_9(16f / 9f, "16:9", "16:9 居中"),
+        RATIO_16_9(16f / 9f, "16:9", "16:9 横向居中"),
+        RATIO_9_16(9f / 16f, "9:16", "9:16 竖向居中"),
         RATIO_16_10(1.6f, "16:10", "16:10 居中"),
         RATIO_4_3(4f / 3f, "4:3", "4:3 居中"),
         RATIO_1_1(1f, "1:1", "1:1 居中");
@@ -277,6 +278,11 @@ final class StageMenuPresentation {
     /** Phone landscape and other short-wide viewports switch to a balanced two-column control center. */
     static boolean useTwoColumnLayout(int usableWidthDp, int usableHeightDp) {
         return usableWidthDp >= TWO_COLUMN_MIN_WIDTH_DP && usableHeightDp < TWO_COLUMN_MAX_HEIGHT_DP;
+    }
+
+    /** Reserve room for All Settings below the expanded rail controls on short phones. */
+    static boolean useCompactSpacing(int usableHeightDp, boolean twoColumn, boolean directControls) {
+        return twoColumn || (directControls && usableHeightDp > 0 && usableHeightDp < 850);
     }
 
     /** Expand the Rail direct controls by default in normal single-column menus; stay compact in short landscape two-column. */

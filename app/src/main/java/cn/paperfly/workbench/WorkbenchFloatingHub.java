@@ -37,6 +37,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
     interface Listener {
         void onAction(FloatingHubConfig.Action action, View anchor);
         void onRestoreLayout();
+        boolean onDismissStageRestore();
         void onOpenEditor(View anchor);
         void onPositionChanged(boolean dockedRight, float verticalFraction);
         void onExpandedChanged(boolean expanded);
@@ -180,6 +181,8 @@ final class WorkbenchFloatingHub extends FrameLayout {
         lblLp.leftMargin = dp(5);
         restorePill.addView(restoreLabel, lblLp);
         restorePill.setOnClickListener(v -> listener.onRestoreLayout());
+        restorePill.setOnLongClickListener(v -> listener.onDismissStageRestore());
+        restorePill.setLongClickable(false);
 
         imeExpandPill = new LinearLayout(context);
         imeExpandPill.setOrientation(LinearLayout.HORIZONTAL);
@@ -208,6 +211,23 @@ final class WorkbenchFloatingHub extends FrameLayout {
 
     void setQuickNavHost(QuickNavHost host) {
         this.quickNavHost = host;
+    }
+
+    // The edge hit box, buttons, pill labels and slide distances share one display density.
+    // Carry presentation state across display changes, never a partial gesture or snap.
+    WorkbenchFloatingHub forDisplay(Context context) {
+        WorkbenchFloatingHub next = new WorkbenchFloatingHub(context, listener);
+        next.setQuickNavHost(quickNavHost);
+        next.setHorizontal(preferHorizontal);
+        next.expanded = expanded;
+        next.applyConfig(config);
+        next.setRailActiveState(railActiveOn, railActiveEditable, railActiveDescription);
+        next.setRestoreState(restoreVisible, restoreOnly, restorePill.isLongClickable());
+        next.setImeExpandVisible(imeExpandVisible);
+        next.resetCapsuleTransforms();
+        next.syncVisibility();
+        next.setVisibility(getVisibility());
+        return next;
     }
 
     void setImeExpandVisible(boolean visible) {
@@ -392,7 +412,11 @@ final class WorkbenchFloatingHub extends FrameLayout {
         if (snapImmediately && !dragging && !snapDeferred) snapToConfig(false);
     }
 
-    void setRestoreState(boolean showRestore, boolean onlyRestore) {
+    void setRestoreState(boolean showRestore, boolean onlyRestore, boolean canDismiss) {
+        if (restorePill.isLongClickable() != canDismiss) {
+            restorePill.setLongClickable(canDismiss);
+            restorePill.setContentDescription(canDismiss ? "回到原布局，长按收起本次按钮" : "回到原布局");
+        }
         if (restoreVisible == showRestore && restoreOnly == onlyRestore) return;
         if (onlyRestore) cancelActiveTouch();
         restoreVisible = showRestore;

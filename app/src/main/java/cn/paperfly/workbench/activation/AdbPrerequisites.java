@@ -2,6 +2,12 @@ package cn.paperfly.workbench.activation;
 
 /** Manufacturer-specific guidance only; never changes system settings or disables authentication. */
 final class AdbPrerequisites {
+    static final String PRIMARY_USER_HINT = "请切回系统主空间，安装并打开纸飞工作台。"
+            + "系统分身、第二空间或其他用户中的工作台无法连接主空间的服务，重复配对也无法解决。";
+
+    static boolean wirelessSupported(boolean systemSupportsPairing, boolean primaryUser) {
+        return primaryUser && systemSupportsPairing;
+    }
     static boolean needsChargingGuide(String manufacturer){return "HONOR".equalsIgnoreCase(manufacturer)||"HUAWEI".equalsIgnoreCase(manufacturer);}
     static boolean needsXiaomiSecurityGuide(String manufacturer){return "XIAOMI".equalsIgnoreCase(manufacturer)||"REDMI".equalsIgnoreCase(manufacturer)||"POCO".equalsIgnoreCase(manufacturer);}
     static boolean needsSecureInputGuide(String manufacturer){return needsXiaomiSecurityGuide(manufacturer);}

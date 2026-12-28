@@ -27,7 +27,20 @@ public final class ExternalDisplayMonitor implements AutoCloseable {
     private final Listener listener;
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int displayId) { refresh(); }
-        @Override public void onDisplayRemoved(int displayId) { refresh(); }
+        @Override public void onDisplayRemoved(int displayId) {
+            if (closed) return;
+            // A quick replug can already have the same ID and metrics by the time we query.
+            // Deliver the actual disconnection first, even if refresh() would see no change.
+            for (ExternalDisplayPolicy.DisplayInfo info : current) {
+                if (info.displayId != displayId) continue;
+                List<ExternalDisplayPolicy.DisplayInfo> remaining = new ArrayList<>(current);
+                remaining.remove(info);
+                current = Collections.unmodifiableList(remaining);
+                if (listener != null) listener.onExternalDisplaysChanged(current);
+                break;
+            }
+            refresh();
+        }
         @Override public void onDisplayChanged(int displayId) { refresh(); }
     };
 

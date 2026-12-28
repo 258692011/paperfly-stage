@@ -4,6 +4,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LiveCanvasPolicyTest {
+    @Test public void onlyOrdinaryAndroid16BackgroundRestoresNeedInsetsRefresh() {
+        assertTrue(LiveCanvasPolicy.refreshInsetsOnResume(36, true, false, false));
+        assertFalse(LiveCanvasPolicy.refreshInsetsOnResume(35, true, false, false));
+        assertFalse(LiveCanvasPolicy.refreshInsetsOnResume(37, true, false, false));
+        assertFalse(LiveCanvasPolicy.refreshInsetsOnResume(36, false, false, false));
+        assertFalse(LiveCanvasPolicy.refreshInsetsOnResume(36, true, true, false));
+        assertFalse(LiveCanvasPolicy.refreshInsetsOnResume(36, true, false, true));
+    }
+
     @Test public void displayReplacementOnlyWaitsForTheRemainingHandoffInterval(){
         assertEquals(50,LiveCanvasPolicy.remainingSurfaceHandoffMs(0));
         assertEquals(19,LiveCanvasPolicy.remainingSurfaceHandoffMs(31));

@@ -18,6 +18,7 @@ final class LiveStageCleanup {
     static final String WINDOW_RETURNED = "应用已返回系统任务";
     static final String WINDOW_REMOVED = "窗口已移除";
     static final String INSET_CLEAR_FAILED = "未能清理任务顶部状态栏占位，请重试";
+    static final String PINNED_TASK_BLOCKED = "画中画未能安全交还，请先将小窗还原后重试";
     static final String RELEASE_FAILED = "未能释放应用窗口，请重试";
     static final String SESSION_SWITCH_CLEANUP_FAILED = "无法安全清理上一会话窗口，请重试";
 

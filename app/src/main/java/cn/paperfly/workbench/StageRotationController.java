@@ -37,6 +37,10 @@ final class StageRotationController {
     private AppOrientationPolicy.Request appRequest = AppOrientationPolicy.Request.NONE;
     private int lastAppWindowId = -1;
     private boolean appOverrideActive;
+    private AppOrientationPolicy.Direction direction = AppOrientationPolicy.Direction.AUTO;
+    private int appAxisChangeVersion;
+
+    int appAxisChangeVersion() { return appAxisChangeVersion; }
     private int preOverrideRotation = -1;
     private int lastSensorRotation = -1;
 
@@ -87,6 +91,7 @@ final class StageRotationController {
 
     void onStop(boolean changingConfigurations) {
         if (!changingConfigurations) {
+            direction = AppOrientationPolicy.Direction.AUTO;
             appOverrideActive = false;
             if (appRequest == AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT) {
                 appRequest = AppOrientationPolicy.Request.NONE;
@@ -96,6 +101,20 @@ final class StageRotationController {
             lastSensorRotation = -1;
             releaseOrientationLock();
         }
+    }
+
+    boolean directionAvailable() {
+        return AppOrientationPolicy.directionAvailable(
+                syncGuard.compactPhone, inMultiWindow, syncGuard.letterboxDetected);
+    }
+
+    AppOrientationPolicy.Direction direction() { return direction; }
+
+    void setDirection(AppOrientationPolicy.Direction next) {
+        if (direction == next || (next != AppOrientationPolicy.Direction.AUTO && !directionAvailable())) return;
+        direction = next;
+        syncGuard.clearInFlight();
+        if (active) syncState();
     }
 
     void setAppRequestedOrientation(int windowId, AppOrientationPolicy.Request incoming) {
@@ -127,7 +146,7 @@ final class StageRotationController {
         boolean wasLetterboxed = syncGuard.letterboxDetected;
         long now = SystemClock.uptimeMillis();
         int currentRotation = currentSurfaceRotation();
-        boolean preserveInFlight = appOverrideActive
+        boolean preserveInFlight = appOverrideActive || direction != AppOrientationPolicy.Direction.AUTO
                 || appRequest == AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT
                 || AppOrientationPolicy.isLandscapeRequest(appRequest);
         int effectiveRotation = syncGuard.sync(
@@ -147,19 +166,23 @@ final class StageRotationController {
         if (!wasLetterboxed && syncGuard.letterboxDetected) {
             Log.w(TAG, "LETTERBOX_DETECTED cur=" + curBounds + " max=" + maxBounds + " -> unlocking");
         }
-        boolean overrideNow = AppOrientationPolicy.shouldApplyAppOverride(
+        if (!directionAvailable()) direction = AppOrientationPolicy.Direction.AUTO;
+        int manualTarget = direction.target(syncGuard.naturalLandscape, currentRotation);
+        boolean overrideNow = manualTarget >= 0 || AppOrientationPolicy.shouldApplyAppOverride(
                 syncGuard.compactPhone, inMultiWindow, syncGuard.letterboxDetected, appRequest);
         if (overrideNow) {
             if (!appOverrideActive) {
                 appOverrideActive = true;
                 preOverrideRotation = currentRotation;
             }
-            int target = AppOrientationPolicy.targetOverrideRotation(
+            int target = manualTarget >= 0 ? manualTarget : AppOrientationPolicy.targetOverrideRotation(
                     syncGuard.naturalLandscape, appRequest, currentRotation);
             if (target >= 0) {
                 if (currentRotation != target) {
+                    if (AppOrientationPolicy.changesAxis(currentRotation, target)) appAxisChangeVersion++;
                     syncGuard.markInFlight(target, now);
-                    Log.i(TAG, (appRequest == AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT
+                    Log.i(TAG, (manualTarget >= 0 ? "WORKSPACE_DIRECTION " + direction + " req="
+                            : appRequest == AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT
                             ? "MINI_PROGRAM_PORTRAIT req=" : "APP_LANDSCAPE_OVERRIDE req=") + appRequest
                             + " target=" + target + " cur=" + currentRotation
                             + " autoRotate=" + autoRotateEnabled);
@@ -179,6 +202,7 @@ final class StageRotationController {
             int restoreFrom = preOverrideRotation;
             preOverrideRotation = -1;
             if (!shouldControlRotationCached()) {
+                if (AppOrientationPolicy.changesAxis(currentRotation, restoreFrom)) appAxisChangeVersion++;
                 Log.i(TAG, "APP_ORIENTATION_CLEAR releaseLock req=" + appRequest);
                 sensorListener.disable();
                 policy.reset();
@@ -191,6 +215,7 @@ final class StageRotationController {
                     + " cur=" + currentRotation + " pre=" + restoreFrom
                     + " sensor=" + lastSensorRotation + " req=" + appRequest);
             if (restoreTarget != currentRotation) {
+                if (AppOrientationPolicy.changesAxis(currentRotation, restoreTarget)) appAxisChangeVersion++;
                 syncGuard.markInFlight(restoreTarget, now);
             }
             policy.syncCurrentRotation(restoreTarget);
@@ -223,7 +248,8 @@ final class StageRotationController {
                 sensorListener.disable();
                 return;
             }
-            if (appRequest != AppOrientationPolicy.Request.SENSOR_LANDSCAPE) {
+            if (direction != AppOrientationPolicy.Direction.AUTO
+                    || appRequest != AppOrientationPolicy.Request.SENSOR_LANDSCAPE) {
                 // Keep sampling lastSensorRotation while an override is active so exiting
                 // to UNSPECIFIED honors the user's current physical hold without double-rotating.
                 return;

@@ -25,6 +25,8 @@ final class ExternalTaskActivationPolicy {
         IGNORE,
         /** A paused side-rail task was pulled to display 0 still hidden; reclaim and promote it. */
         RECLAIM_HIDDEN_AND_SELECT,
+        /** An exact tracked task left its empty window for the currently focused owned display. */
+        RETURN_FROM_FOCUSED,
         /** An owned non-focused task was activated in place on its own virtual display; promote it. */
         SELECT_IN_PLACE
     }
@@ -86,6 +88,13 @@ final class ExternalTaskActivationPolicy {
             this.taskToken = taskToken;
             this.needsResume = needsResume;
         }
+
+        boolean matchesHandoff(CrossAppLaunchPolicy.HandoffPlan plan) {
+            return action == Action.RETURN_FROM_FOCUSED && plan != null && taskToken != null
+                    && plan.targetDisplayId == displayId && plan.taskId == taskId
+                    && windowId.equals(plan.targetWindowId) && taskToken.equals(plan.taskToken)
+                    && needsResume == plan.targetWasPaused;
+        }
     }
 
     private ExternalTaskActivationPolicy() {}
@@ -145,6 +154,17 @@ final class ExternalTaskActivationPolicy {
                         window.displayId, matched.taskId, matched.token, true);
             }
             return Decision.IGNORE;
+        }
+
+        // A singleTask launch may first pull the target into the caller's window. Only
+        // accelerate an unambiguous move. The engine rechecks both owned windows and
+        // the complete cross-app plan before handing the task back.
+        if (requireToken && matched.displayId > 0 && matched.displayId == focusedDisplay
+                && matched.displayId != window.displayId && !targetDisplayHasAnyRoot
+                && window.taskToken != null && Objects.equals(window.taskToken, matched.token)
+                && (matched.visible || !window.active)) {
+            return new Decision(Action.RETURN_FROM_FOCUSED, window.windowId,
+                    window.displayId, matched.taskId, matched.token, !window.active);
         }
 
         // Path B: The task stayed on its own non-focused virtual display and received an external

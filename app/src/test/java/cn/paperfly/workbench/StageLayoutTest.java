@@ -548,6 +548,18 @@ public class StageLayoutTest {
         }
     }
 
+    @Test public void portraitPresetUsesWidthOverHeightInEitherDeviceOrientation(){
+        WorkspaceStyle style=WorkspaceStyle.DEFAULT.withAspectRatio(9f/16f);
+        assertEquals(StageMenuPresentation.AspectOption.RATIO_9_16,
+                StageMenuPresentation.AspectOption.resolve(style.aspectRatio));
+        for(boolean portrait:new boolean[]{false,true}){
+            int width=portrait?1080:2340,height=portrait?2340:1080;
+            StageLayout.Bounds main=new StageLayout(width,height,2.675f,false,3,style).target(0,0);
+            assertEquals(9f/16f,main.width()/main.height(),.001f);
+            assertTrue(main.left>=0&&main.top>=0&&main.right<=width&&main.bottom<=height);
+        }
+    }
+
     @Test public void workspaceFullscreenIgnoresPrimaryScaleAndAspectRatio(){
         WorkspaceStyle base=WorkspaceStyle.DEFAULT;
         WorkspaceStyle style=new WorkspaceStyle(base.backgroundStart,base.backgroundMiddle,base.backgroundEnd,112,190,.19f,false,false,.8f,"",1,true);

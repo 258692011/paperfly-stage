@@ -48,7 +48,7 @@ final class StageExternalPresenter {
         WorkspaceMode currentWorkspaceMode();
         String activeAppName();
         String activeAppPackage();
-        void switchWorkspaceMode(WorkspaceMode mode);
+        void switchWorkspaceMode(WorkspaceMode mode, boolean awaitOutputLayout);
         void setImeOnPhone(boolean enabled, boolean user);
         void onStageMetricsChanged(boolean externalActive);
         void onAppScaleChanged(String packageName);
@@ -59,6 +59,7 @@ final class StageExternalPresenter {
         int activeTargetDisplayId();
         boolean forwardKeyEventToDisplay(int displayId, KeyEvent event);
         void cancelStageTouches();
+        void beforeLocalSceneDetach(Runnable move);
         void endMouseHover();
         void onBackApp();
         void onCycleWindow(boolean reverse);
@@ -108,6 +109,7 @@ final class StageExternalPresenter {
     private String settingsAppPkg;
 
     private ExternalDisplayPolicy.DisplayInfo connectedDisplay;
+    private final ExternalReconnect.Connection connection = new ExternalReconnect.Connection();
     private ExternalDisplayPolicy.Mode mode = ExternalDisplayPolicy.Mode.MIRROR;
     private int stageWidth, stageHeight, densityDpi, windowWidth, windowHeight;
     private int lastSignalWidth, lastSignalHeight, lastNativeDensityDpi;
@@ -233,9 +235,9 @@ final class StageExternalPresenter {
         if (resumeOnStart) {
             resumeOnStart = false;
             if (connectedDisplay != null && mode == ExternalDisplayPolicy.Mode.EXTENDED) {
-                ExternalDisplayPolicy.DisplayInfo target = connectedDisplay;
+                int ticket = connection.generation();
                 main.post(() -> {
-                    if (host.isForeground() && connectedDisplay != null && connectedDisplay.displayId == target.displayId) {
+                    if (host.isForeground() && connection.resolve(ticket, connectedDisplay) != null) {
                         enterExtendedMode(connectedDisplay, false);
                     } else if (phoneModeBeforeExternal != null && !isActive()) {
                         finishDisconnectedSession(true);
@@ -260,7 +262,7 @@ final class StageExternalPresenter {
         WorkspaceMode restoreMode = phoneModeBeforeExternal;
         phoneModeBeforeExternal = null;
         if (restoreMode != null && host.isAlive() && restoreMode != host.currentWorkspaceMode()) {
-            host.switchWorkspaceMode(restoreMode);
+            host.switchWorkspaceMode(restoreMode, true);
         }
         host.syncTouchLayer();
         host.syncRefreshRate();
@@ -597,7 +599,7 @@ final class StageExternalPresenter {
                     @Override public void onSelectDefaultWorkspaceMode(WorkspaceMode selectedWorkspaceMode) {
                         prefs.setExternalWorkspaceMode(selectedWorkspaceMode);
                         if (isActive() && selectedWorkspaceMode != null) {
-                            host.switchWorkspaceMode(selectedWorkspaceMode);
+                            host.switchWorkspaceMode(selectedWorkspaceMode, false);
                         }
                         host.notice(selectedWorkspaceMode == null
                                 ? "外屏默认模式：跟随本机"
@@ -709,8 +711,9 @@ final class StageExternalPresenter {
         int preferredId = connectedDisplay == null ? -1 : connectedDisplay.displayId;
         ExternalDisplayPolicy.DisplayInfo next = ExternalDisplayPolicy.choosePreferredDisplay(displays, preferredId);
         ExternalDisplayPolicy.DisplayInfo previous = connectedDisplay;
-        if (previous != null && (next == null || previous.displayId != next.displayId
-                || !previous.name.equals(next.name))) {
+        if (connection.replaced(previous, next)) {
+            promptedDisplayId = -1;
+            dismissPromptBanner();
             if (isActive()) {
                 beginRecovery(false);
                 return;
@@ -888,6 +891,7 @@ final class StageExternalPresenter {
     private void showConnectPrompt(ExternalDisplayPolicy.DisplayInfo info) {
         dismissPromptBanner();
         if (localRoot == null || isActive()) return;
+        int ticket = connection.generation();
         LinearLayout banner = new LinearLayout(activity);
         banner.setOrientation(LinearLayout.HORIZONTAL);
         banner.setGravity(Gravity.CENTER_VERTICAL);
@@ -912,7 +916,7 @@ final class StageExternalPresenter {
         extendBtn.setBackground(WorkbenchUi.touchBorder(activity, WorkbenchUi.ACCENT, 0x66ffffff, 16));
         extendBtn.setOnClickListener(v -> {
             dismissPromptBanner();
-            if (connectedDisplay != null && connectedDisplay.displayId == info.displayId) {
+            if (connection.resolve(ticket, connectedDisplay) != null) {
                 enterExtendedMode(connectedDisplay, true);
             }
         });
@@ -954,15 +958,23 @@ final class StageExternalPresenter {
     }
 
     void enterExtendedMode(ExternalDisplayPolicy.DisplayInfo info, boolean notify) {
-        if (!host.isAlive() || info == null || monitor == null || reconnect != null
-                || connectedDisplay == null || info.displayId != connectedDisplay.displayId) return;
+        if (!host.isAlive() || info == null || monitor == null || reconnect != null || connectedDisplay != info) return;
+        dismissPromptBanner();
+        host.cancelStageTouches();
+        int ticket = connection.generation();
+        host.beforeLocalSceneDetach(() -> attachExtendedMode(ticket, notify));
+    }
+
+    private void attachExtendedMode(int ticket, boolean notify) {
+        // A frame handoff may outlive the monitor that was offered. Never redirect
+        // the user's choice to a newly connected output while the stage is moving.
+        ExternalDisplayPolicy.DisplayInfo info = connection.resolve(ticket, connectedDisplay);
+        if (!host.isForeground() || monitor == null || reconnect != null || info == null) return;
         Display targetDisplay = monitor.findDisplay(info.displayId);
         if (targetDisplay == null) {
             host.notice("外接显示器已不可用");
             return;
         }
-        dismissPromptBanner();
-        host.cancelStageTouches();
         if (presentation != null) exitExtendedMode(false, false);
 
         if (phoneModeBeforeExternal == null) {
@@ -988,7 +1000,7 @@ final class StageExternalPresenter {
 
         WorkspaceMode desiredMode = prefs.externalWorkspaceMode();
         if (desiredMode != null && desiredMode != host.currentWorkspaceMode()) {
-            host.switchWorkspaceMode(desiredMode);
+            host.switchWorkspaceMode(desiredMode, true);
         }
         deck.updateWorkspaceMode(host.currentWorkspaceMode());
         finishOpening(info, true);
@@ -1158,7 +1170,7 @@ final class StageExternalPresenter {
         WorkspaceMode restoreMode = persistMirror ? phoneModeBeforeExternal : null;
         if (persistMirror) phoneModeBeforeExternal = null;
         if (restoreMode != null && host.isAlive() && restoreMode != host.currentWorkspaceMode()) {
-            host.switchWorkspaceMode(restoreMode);
+            host.switchWorkspaceMode(restoreMode, relayoutNow);
         }
 
         host.syncTouchLayer();
@@ -1328,7 +1340,7 @@ final class StageExternalPresenter {
             @Override public void onScreenshot() { takeScreenshot(); }
             @Override public void onSelectWorkspaceMode(WorkspaceMode targetMode) {
                 dismissPicker();
-                host.switchWorkspaceMode(targetMode);
+                host.switchWorkspaceMode(targetMode, false);
                 if (companionDeck != null) companionDeck.updateWorkspaceMode(host.currentWorkspaceMode());
             }
             @Override public void onOpenMenu() {

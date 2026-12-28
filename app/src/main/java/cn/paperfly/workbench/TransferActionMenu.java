@@ -71,6 +71,10 @@ final class TransferActionMenu {
         return panel != null;
     }
 
+    boolean showingShelf() {
+        return panel instanceof TransferShelfPanel;
+    }
+
     void dismiss(boolean notify) {
         Runnable cb = notify ? dismissCallback : null;
         dismissCallback = null;

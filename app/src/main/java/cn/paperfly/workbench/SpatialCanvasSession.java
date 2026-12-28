@@ -51,7 +51,7 @@ final class SpatialCanvasSession {
     private int nextPlace;
     private float gridStep = GRID_STEP;
     private float base = 1f;
-    private boolean preview, fitAll;
+    private boolean preview, fitAll, entered;
     private String aligned;
     private float minimumZoom = MIN_ZOOM;
     private String focused;
@@ -154,7 +154,20 @@ final class SpatialCanvasSession {
         minimumZoom = MIN_ZOOM;
         aligned = null;
         preview = fitAll = false;
+        entered = false;
         endMapDrag();
+    }
+
+    void enter(String id) {
+        Tile tile = get(id);
+        if (tile == null) return;
+        // At first entry an app can be visible only as a sliver in the next column.
+        // On later visits respect the user's camera as long as the app is in view.
+        if (!tile.visible || !entered && (tile.left < 0 || tile.right > width || tile.top < 0 || tile.bottom > height)) {
+            align(id, false);
+            project(false);
+        } else focus(id);
+        entered = true;
     }
 
     void focus(String id) {
