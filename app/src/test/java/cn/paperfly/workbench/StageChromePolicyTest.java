@@ -399,6 +399,18 @@ public final class StageChromePolicyTest {
     }
 
     @Test
+    public void spatialWindowAdaptationIsIndependentOfFocusAndSliceReadiness() {
+        for (WorkspaceMode mode : WorkspaceMode.values()) {
+            for (boolean focused : new boolean[]{false, true}) {
+                WindowActionSpec menu = WindowActionSpec.build(mode, focused, false, true, true,
+                        false, false, false, false, false, false, false, false, false, PairSync.OFF);
+                assertEquals(mode == WorkspaceMode.SPATIAL_CANVAS, menu.showWindowAdaptation(false));
+                assertFalse(menu.showWindowAdaptation(true));
+            }
+        }
+    }
+
+    @Test
     public void onlySpatialCanvasShowsSliceAndRestoreEvenWithSavedCrops() {
         for (WorkspaceMode mode : WorkspaceMode.values()) {
             for (boolean cropped : new boolean[]{false, true}) {
@@ -406,6 +418,7 @@ public final class StageChromePolicyTest {
                         cropped, true, false, false, false, false, false, false, false, PairSync.OFF);
                 if (mode == WorkspaceMode.SPATIAL_CANVAS) {
                     assertEquals(1, menu.quickItems.size());
+                    assertTrue(menu.showWindowAdaptation(false));
                     assertEquals(cropped ? WindowActionSpec.QuickCommand.RESTORE_SLICE
                             : WindowActionSpec.QuickCommand.SLICE, menu.quickItems.get(0).command);
                 } else if (mode == WorkspaceMode.WORKBENCH_WINDOWS) {

@@ -4794,12 +4794,29 @@ public final class StageActivity extends Activity {
                 previewParallelEdge(0);
                 select(window);
             }
+            @Override public boolean requiresNativeCanvas(){
+                return WindowCanvasPolicy.requiresNativeCanvas(Build.MANUFACTURER,window.component);
+            }
+            @Override public void adaptWindow(){showSpatialDisplayProfileMenu(window);}
+            @Override public void adjustSlice(){editSlice(window);}
             @Override public void toggleSlice(){
                 if(window.region==null)editSlice(window); else restoreSlice(window);
             }
             @Override public void openOnPhysical(){StageActivity.this.openOnPhysicalDisplay(window);}
             @Override public void closeWindow(){if(byWindowId(id)==window)remove(window);}
         });
+        spatialWindowMenu=menu;
+        showWorkbenchDialog(menu);
+    }
+    private boolean canAdaptSpatialWindow(AppWindow w){
+        return spatialMode()&&!ending&&!paused&&!stopped&&!switchingDefinition&&!w.closing&&byWindowId(w.windowId)==w;
+    }
+    private void showSpatialDisplayProfileMenu(AppWindow w){
+        if(!canAdaptSpatialWindow(w)||activeDialog!=null)return;
+        WorkbenchDialog menu=new WorkbenchDialog(this,getString(R.string.window_adapt_title),w.name,300);
+        for(DockPopover.Action action:displayModeActions(w.displayProfile,profile->{
+            if(canAdaptSpatialWindow(w))saveDisplayProfile(w.packageName,profile,w);
+        }))menu.row(action.icon,action.label,null,false,false,action.run);
         spatialWindowMenu=menu;
         showWorkbenchDialog(menu);
     }
@@ -12248,6 +12265,10 @@ public final class StageActivity extends Activity {
     }
 
     private void saveDisplayProfile(String packageName,AppDisplayProfile profile){
+        saveDisplayProfile(packageName,profile,null);
+    }
+    // Preferences remain per package. The spatial menu only resizes the selected live instance.
+    private void saveDisplayProfile(String packageName,AppDisplayProfile profile,AppWindow targetWindow){
         if(!savingPortraitChoices.add(packageName))return;
         portraitHint.hide();
         persistence.setDisplayProfile(packageName,profile,library->{
@@ -12257,7 +12278,8 @@ public final class StageActivity extends Activity {
             displayProfiles=library.displayProfiles;
             AppDisplayProfile committed=displayProfiles.getOrDefault(packageName,AppDisplayProfile.DEFAULT);
             for(AppWindow candidate:windows){
-                if(!candidate.removed&&candidate.packageName.equals(packageName)){
+                if(!candidate.removed&&candidate.packageName.equals(packageName)
+                        &&(targetWindow==null||candidate==targetWindow&&!candidate.closing)){
                     candidate.displayProfile=committed;
                     candidate.portraitChoice=committed.toPortraitChoice();
                     candidate.portraitChoiceChanged=true;
@@ -13540,21 +13562,27 @@ public final class StageActivity extends Activity {
         AppWindow window=byId(item.id);
         AppDisplayProfile profile=window!=null?window.displayProfile
                 :displayProfiles.getOrDefault(packageName,AppDisplayProfile.DEFAULT);
-        showDockMenu(anchor,getString(R.string.window_adapt_title),item.icon,List.of(
-                modeAction(packageName,profile,AppDisplayProfile.Mode.AUTO,R.string.window_mode_auto),
-                modeAction(packageName,profile,AppDisplayProfile.Mode.PORTRAIT,R.string.window_mode_portrait),
-                modeAction(packageName,profile,AppDisplayProfile.Mode.MODERATE,R.string.window_mode_moderate),
-                modeAction(packageName,profile,AppDisplayProfile.Mode.LANDSCAPE,R.string.window_mode_landscape),
-                modeAction(packageName,profile,AppDisplayProfile.Mode.FILL,R.string.window_mode_fill),
-                new DockPopover.Action(WorkbenchIcon.Kind.APPEARANCE,
-                        getString(R.string.window_scale_entry,scaleLabel(profile.scale)),false,false,
-                        ()->showDockScaleChoices(item,anchor,packageName))));
+        List<DockPopover.Action> actions=new ArrayList<>(displayModeActions(profile,
+                choice->saveDisplayProfile(packageName,choice)));
+        actions.add(new DockPopover.Action(WorkbenchIcon.Kind.APPEARANCE,
+                getString(R.string.window_scale_entry,scaleLabel(profile.scale)),false,false,
+                ()->showDockScaleChoices(item,anchor,packageName)));
+        showDockMenu(anchor,getString(R.string.window_adapt_title),item.icon,actions);
     }
-    private DockPopover.Action modeAction(String packageName,AppDisplayProfile current,
+    private List<DockPopover.Action> displayModeActions(AppDisplayProfile profile,
+            java.util.function.Consumer<AppDisplayProfile> save){
+        return List.of(
+                modeAction(profile,save,AppDisplayProfile.Mode.AUTO,R.string.window_mode_auto),
+                modeAction(profile,save,AppDisplayProfile.Mode.PORTRAIT,R.string.window_mode_portrait),
+                modeAction(profile,save,AppDisplayProfile.Mode.MODERATE,R.string.window_mode_moderate),
+                modeAction(profile,save,AppDisplayProfile.Mode.LANDSCAPE,R.string.window_mode_landscape),
+                modeAction(profile,save,AppDisplayProfile.Mode.FILL,R.string.window_mode_fill));
+    }
+    private DockPopover.Action modeAction(AppDisplayProfile current,java.util.function.Consumer<AppDisplayProfile> save,
             AppDisplayProfile.Mode mode,int labelRes){
         boolean selected=current.mode==mode;
         return new DockPopover.Action(selected?WorkbenchIcon.Kind.CHECK:WorkbenchIcon.Kind.APPEARANCE,
-                getString(labelRes),()->saveDisplayProfile(packageName,current.withMode(mode)));
+                getString(labelRes),()->save.accept(current.withMode(mode)));
     }
     private void showDockScaleChoices(StageDock.Item item,View anchor,String packageName){
         AppWindow window=byId(item.id);

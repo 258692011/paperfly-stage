@@ -29,6 +29,9 @@ final class WindowActionMenu {
         default void toggleDirectedSwitch() {}
         default void detachPane() {}
         default void toggleEnlarge() {}
+        default boolean requiresNativeCanvas() { return false; }
+        default void adaptWindow() {}
+        default void adjustSlice() {}
         default void toggleSlice() {}
         default void togglePin() {}
         default void openOnPhysical() {}
@@ -154,6 +157,16 @@ final class WindowActionMenu {
 
         // 4. Compact grouped action card
         LinearLayout actionCard = createGroupCard(c);
+        if (spec.showWindowAdaptation(callbacks.requiresNativeCanvas())) {
+            addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.APPEARANCE,
+                    c.getString(R.string.window_adapt_title), "窗口比例", true, callbacks::adaptWindow);
+        }
+        for (WindowActionSpec.QuickItem item : spec.quickItems) {
+            if (item.command == WindowActionSpec.QuickCommand.RESTORE_SLICE) {
+                addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.CROP_CAPTURE,
+                        "调整裁切范围", null, true, callbacks::adjustSlice);
+            }
+        }
         if (spec.mode == WorkspaceMode.STAGE) {
             addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.SIDEBAR, "移出分屏", "保留在应用栏", false, callbacks::detachPane);
         }
