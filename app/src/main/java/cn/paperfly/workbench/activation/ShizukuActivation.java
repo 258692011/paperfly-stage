@@ -25,6 +25,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 import rikka.shizuku.Shizuku;
 
@@ -55,6 +56,7 @@ public final class ShizukuActivation {
     private int nextPermissionRequest;
     private Binding binding;
     private Binding connected;
+    private final ShizukuRecovery<IBinder> recovery = new ShizukuRecovery<>();
     private IBinder stopping;
     private boolean ownsStopSlot;
     private State failure;
@@ -81,6 +83,7 @@ public final class ShizukuActivation {
         final int permissionRequest = ++nextPermissionRequest;
         boolean requestedBind;
         IBinder helper;
+        Consumer<Boolean> recoveryResult;
 
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             main.post(() -> acceptHelper(this, binder));
@@ -180,12 +183,29 @@ public final class ShizukuActivation {
     }
 
     private boolean start(boolean requestPermission) {
+        return start(requestPermission, null, null);
+    }
+
+    /** Called only when the foreground stage has actually lost its original service. */
+    public static boolean recoverInterrupted(IBinder lost, Consumer<Boolean> result) {
+        ShizukuActivation self = instance;
+        if (self == null || lost == null || lost.isBinderAlive() || result == null) return false;
+        IBinder manager = Shizuku.getBinder();
+        if (!self.recovery.claim(manager, lost) || !self.preferences.getBoolean("auto", false)
+                || self.state() != State.READY) return false;
+        // Death recipients and ServiceConnection callbacks need not arrive in the same order.
+        if (self.connected != null && self.connected.helper == lost) self.bridgeChanged();
+        return self.start(false, manager, result);
+    }
+
+    private boolean start(boolean requestPermission, IBinder owner, Consumer<Boolean> recoveryResult) {
         if (!ActivationAttempt.acquire()) return false;
         Binding next = new Binding();
-        if (ActivationHost.ready() || !Shizuku.pingBinder()) {
+        if (ActivationHost.ready() || (owner != null && owner != next.manager) || !binderAlive()) {
             ActivationAttempt.release();
             return false;
         }
+        next.recoveryResult = recoveryResult;
         binding = next;
         failure = null;
         if (requestPermission) {
@@ -244,6 +264,7 @@ public final class ShizukuActivation {
         }
         current.helper = helper;
         connected = current;
+        recovery.attached(current.manager, helper, current.recoveryResult != null);
         finishBinding();
         preferences.edit().putBoolean("auto", true).apply();
         context.getSharedPreferences("wireless_activation", Context.MODE_PRIVATE).edit()
@@ -265,9 +286,14 @@ public final class ShizukuActivation {
     }
 
     private void finishBinding() {
+        Binding current = binding;
+        Consumer<Boolean> result = current.recoveryResult;
+        current.recoveryResult = null;
         binding = null;
         main.removeCallbacks(connectTimeout);
         ActivationAttempt.release();
+        if (result != null) main.post(() -> result.accept(current == connected && current.helper != null
+                && current.manager == Shizuku.getBinder() && current.helper == ActivationHost.connectedHelper()));
     }
 
     private void unbind(Binding current, boolean remove) {
@@ -298,6 +324,7 @@ public final class ShizukuActivation {
 
     private void stop(IBinder helper, boolean explicit) {
         if (stopping != null) return;
+        recovery.cancel();
         stopping = helper;
         ownsStopSlot = explicit;
         worker.execute(() -> {
@@ -338,6 +365,7 @@ public final class ShizukuActivation {
 
     private void managerChanged() {
         IBinder manager = Shizuku.getBinder();
+        recovery.managerChanged(manager);
         failure = null;
         if (binding != null && binding.manager != manager) fail(State.FAILED, "manager_changed");
         if (connected != null && connected.manager != manager

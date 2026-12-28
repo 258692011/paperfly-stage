@@ -3,6 +3,16 @@ import cn.paperfly.workbench.model.WorkspaceMode;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class WindowCanvasPolicyTest {
+    @Test public void onlyExplicitlyLiveLocalSinglePreviewsFollowStageRotation(){
+        for(WorkspaceMode mode:WorkspaceMode.values()){
+            assertEquals(mode==WorkspaceMode.STAGE,WindowCanvasPolicy.fitRotatedRail(mode,false,false,1,true,false));
+        }
+        assertFalse(WindowCanvasPolicy.fitRotatedRail(WorkspaceMode.STAGE,true,false,1,true,false));
+        assertFalse(WindowCanvasPolicy.fitRotatedRail(WorkspaceMode.STAGE,false,true,1,true,false));
+        assertFalse(WindowCanvasPolicy.fitRotatedRail(WorkspaceMode.STAGE,false,false,2,true,false));
+        assertFalse(WindowCanvasPolicy.fitRotatedRail(WorkspaceMode.STAGE,false,false,1,false,false));
+        assertFalse(WindowCanvasPolicy.fitRotatedRail(WorkspaceMode.STAGE,false,false,1,true,true));
+    }
     @Test public void deferredFullscreenFitProtectsOnlyTheChangedLocalStagePane(){
         assertTrue(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,false,true,1));
         assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,false,false,1));

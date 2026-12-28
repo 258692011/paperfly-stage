@@ -12,8 +12,10 @@ import org.json.JSONObject;
 
 /** Only the configured HTTPS origin may receive the installation credential. */
 final class FeedbackClient {
-    static final class Limited extends IOException {}
-    static final class Conflict extends IOException {}
+    static final class ResponseError extends IOException {
+        final int code;
+        ResponseError(int code) { this.code = code; }
+    }
 
     static void headers(java.net.URLConnection connection,String key){
         connection.setRequestProperty("Content-Type","application/json");
@@ -35,9 +37,7 @@ final class FeedbackClient {
             connection.setFixedLengthStreamingMode(bytes.length);
             try(OutputStream out=connection.getOutputStream()){ out.write(bytes); }
             int code=connection.getResponseCode();
-            if(code==429)throw new Limited();
-            if(code==409)throw new Conflict();
-            if(code!=200 && code!=201)throw new IOException();
+            if(code!=200 && code!=201)throw new ResponseError(code);
             try(InputStream in=connection.getInputStream()){
                 ByteArrayOutputStream result=new ByteArrayOutputStream();
                 byte[] buffer=new byte[4096];

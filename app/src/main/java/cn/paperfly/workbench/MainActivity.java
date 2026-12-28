@@ -516,6 +516,7 @@ public final class MainActivity extends Activity {
     private void openActivation(){startActivity(new Intent(this,WirelessActivationActivity.class));}
     private void helpPanel(){
         WorkbenchDialog dialog=new WorkbenchDialog(this,"帮助与设置",getString(R.string.app_name)+" · "+BuildConfig.VERSION_NAME,440).panelSurface();
+        if(!BuildConfig.FEEDBACK_ORIGIN.isEmpty())dialog.headingAction("反馈","写反馈或查看回复",this::openFeedback);
         LinearLayout startupGroup=dialog.settingsGroup("启动与跨窗体验","首页 · 系统入口");
         if(workspaceLoaded&&library!=null){
             dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.APPS,getString(R.string.home_reload_policy),

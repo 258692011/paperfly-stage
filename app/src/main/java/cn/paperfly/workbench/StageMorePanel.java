@@ -17,6 +17,7 @@ import java.util.function.Consumer;
 final class StageMorePanel {
     interface Actions {
         default void customizeMenu() {}
+        default Runnable feedback() { return null; }
         void openOnPhysicalDisplay();
         default void railActivity() {}
         default void setRailActivity(boolean active) { railActivity(); }
@@ -90,6 +91,10 @@ final class StageMorePanel {
 
         if (onBack != null) {
             dialog.action("返回主菜单", false, () -> dialog.runAfterDismiss(onBack));
+            Runnable feedback = actions.feedback();
+            if (feedback != null) {
+                dialog.action("意见反馈", false, () -> dialog.runAfterDismiss(feedback));
+            }
         }
         return dialog;
     }

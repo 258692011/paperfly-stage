@@ -25,6 +25,11 @@ final class StageEntryStatus {
         main.postDelayed(preparing, 650);
     }
 
+    void reconnecting() {
+        clear();
+        show("Shizuku 连接中断，正在重新连接…");
+    }
+
     void awaitingDesktop() {
         clear();
         show("正在恢复 PC 多窗口…");

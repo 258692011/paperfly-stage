@@ -23,6 +23,13 @@ final class WindowCanvasPolicy {
         return mode==WorkspaceMode.STAGE&&!external&&stale&&members==1;
     }
 
+    // A rotated preview can catch up once the user keeps it live. Leave paused
+    // buffers, split layouts and the separate fullscreen canvas alone.
+    static boolean fitRotatedRail(WorkspaceMode mode,boolean external,boolean fullscreen,int members,
+                                  boolean keptActive,boolean inactive){
+        return mode==WorkspaceMode.STAGE&&!external&&!fullscreen&&members==1&&keptActive&&!inactive;
+    }
+
     // The device can stay portrait while switching from a wide Stage pane to a tall
     // One Step pane. Set the buffer size before resizing the display in both cases.
     static boolean holdOneStepLayout(WorkspaceMode mode,boolean external,boolean axesChanged,
