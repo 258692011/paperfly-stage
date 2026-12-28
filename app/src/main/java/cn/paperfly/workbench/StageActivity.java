@@ -1835,6 +1835,8 @@ public final class StageActivity extends Activity {
             openCanvas.sync(slots.activeCardIds(),deferPlacement?slots.card(w.id).id:null);
             layoutDirty=true;
         }
+        if(restoring&&workspaceMode()==WorkspaceMode.STAGE&&(info!=null||w.userId!=0))
+            w.cover.preview(ColdCardFrames.cache.read(frameKey(w)));
         attachWindow(w,info);
         if(!restoring){
             arrangeAfterMembershipChange(!hyperSession.snapsToMainWindow()&&windows.size()==3);
@@ -2795,7 +2797,14 @@ public final class StageActivity extends Activity {
             boolean rebind=w.requested;
             opened=false;
             w.failed=false;w.ready=false;
-            if(!rebind&&w.display<0)resizeSurface(w,false,presentation.workspaceFullscreen());
+            if(!rebind&&w.display<0&&resizeSurface(w,false,presentation.workspaceFullscreen())
+                    &&workspaceMode()==WorkspaceMode.STAGE&&slots.primaryCard(w.id)&&w.cover.hasPreview()
+                    &&!animating&&!resizing&&w.width.value>0&&w.height.value>0){
+                // A cold launch can replace the provisional rail canvas after the slot
+                // has settled. Keep the cover in its pane through that layout pass.
+                w.pose.applyBounds(w,(float)w.x.value,(float)w.y.value,(float)w.width.value,
+                        (float)w.height.value,w.canvasWidth,w.canvasHeight);
+            }
             w.requested=true;
             w.resetFrameCount();w.lastFrameTimestampNanos=0L;w.minValidFrameNanos=System.nanoTime();w.postReclaimPending=false;w.postReclaimFrameAfterNanos=0L;w.sawDeferredZeroTimestampFrame=false;w.backingProtectionGeneration++;w.pauseFrameGate.reset();
             w.cover.showStatus("正在接续");w.syncTextureOpacity();
@@ -3082,6 +3091,7 @@ public final class StageActivity extends Activity {
                     notice("应用暂未显示，已保留原窗口");
                     focusCurrent();syncRailActivity();
                 }
+                discardExitFrame(expired.window);
                 expired.window.frameTimedOut=true;
                 expired.window.cover.showStatus("画面未响应 · 点按重试");
                 android.util.Log.w("WorkbenchLoad","FRAME_TIMEOUT "+expired.window.component);
@@ -3498,6 +3508,7 @@ public final class StageActivity extends Activity {
         if(floatingControlsMode()&&(!started||externalPicker))return;
         boolean showRailPreview=presentation.showsRailPreview(iconRail(),railHidden());
         for(AppWindow w:windows){
+            if(w.mirror!=null&&w.mirror.awaitingMove()&&!slots.primaryCard(w.id))return;
             if(w.wakeGate.pending())w.completeWakeIfReady();
             // A card paused in the hidden or icon-only rail has no readable live buffer.
             if(w.activityPaused&&w.railPreview==null&&w.ready&&!w.removed&&!w.closing
@@ -4204,6 +4215,14 @@ public final class StageActivity extends Activity {
         int target=-1;
         if(workspaceMode()==WorkspaceMode.STAGE&&slots.slotOf(w.id)>0&&slots.card(w.id).apps.size()==1)
             target=slots.directedTarget(slots.primary());
+        // Commit the slot on the tap. A late launch must never promote this card a second time.
+        if(target<0&&workspaceMode()==WorkspaceMode.STAGE&&slots.slotOf(w.id)>0&&!w.ready&&w.available
+                &&!w.failed&&!railPresentationBlocked()&&!stageSurfaceBlocksInput(w)&&!railNeedsResume(w)){
+            if(!prepareSelection(w,null))return;
+            selectNow(w,null,target,false,true);
+            if(w.load!=null){loads.confirmTap(w.load);scheduleLoads();}
+            return;
+        }
         selectTappedWindow(w,null,target);
     }
     private void selectTappedWindow(AppWindow w,Runnable after,int directedTarget){
@@ -4311,6 +4330,9 @@ public final class StageActivity extends Activity {
         selectNow(w,after,directedTarget,false);
     }
     private void selectNow(AppWindow w,Runnable after,int directedTarget,boolean handedOff){
+        selectNow(w,after,directedTarget,handedOff,false);
+    }
+    private void selectNow(AppWindow w,Runnable after,int directedTarget,boolean handedOff,boolean coldTap){
         if(ending||w.removed||w.closing)return;
         if(w.ready&&railPresentationBlocked()){selection.awaitOpen(w.id,after,directedTarget);return;}
         if(directedTarget>=0&&w.ready){
@@ -4340,7 +4362,7 @@ public final class StageActivity extends Activity {
             return;
         }
         if(draft!=null&&!oneStepVideo.owns(w.id))draft.options(draft.snapshot().options.remember(w.component));
-        if(!w.ready){
+        if(!w.ready&&!coldTap){
             selection.awaitOpen(w.id,after,directedTarget);
             saveState();arrange(true);refreshDock();
             boolean wasFailed=w.failed;
@@ -4362,6 +4384,15 @@ public final class StageActivity extends Activity {
         if(selected){
             if(!wasPrimary&&previous!=null){
                 for(AppWindow outgoing:cardMembers(previous)){
+                    // Keep the old SurfaceView hole backed until the host submits
+                    // the new cover. Slot selection and launch do not wait for it.
+                    if(coldTap&&outgoing.mirror!=null&&outgoing.mirror.isActive()){
+                        outgoing.mirror.beforeMove(()->{
+                            if(ending||outgoing.removed)return;
+                            syncDisplayMirror(outgoing);
+                            syncRailActivity();
+                        });
+                    }
                     if(outgoing.wakeGate.pending()){
                         outgoing.resetWakeState();
                         if(outgoing.wakeCoverShown)outgoing.showFrame();
@@ -4383,7 +4414,9 @@ public final class StageActivity extends Activity {
             }
             int turn=orientationChanged?rotationController.appAxisChangeVersion():0;
             // A recovered first lower pane has no outgoing app to animate away.
-            arrange(previous==null||!oneStepVideo.owns(previous.id));
+            // Give a cold cover the full main bounds before its first draw. Keep an
+            // in-flight swap redirectable rather than snapping unrelated motion.
+            arrange((!coldTap||animating)&&(previous==null||!oneStepVideo.owns(previous.id)));
             if(!wasPrimary)finishSplitPreview();
             if(orientationChanged&&workspaceMode()==WorkspaceMode.STAGE&&!externalStageActive()
                     &&turn!=rotationController.appAxisChangeVersion()){
@@ -4500,6 +4533,8 @@ public final class StageActivity extends Activity {
         // A lock prompt revokes permission to close the old card. The selection
         // itself can survive until unlock, unless another request supersedes it.
         if(oneStepReplacement!=null&&oneStepReplacement.incoming==w.id)oneStepReplacement=null;
+        if(waitingForUnlock)discardProtectedFrames(w);
+        else discardExitFrame(w);
         selection.openFailed(w.id,waitingForUnlock);
         if(parallelSelection==null||!sameCardWindow(parallelSelection.window(),w))return;
         cancelParallelSelection();
@@ -9190,9 +9225,38 @@ public final class StageActivity extends Activity {
         dialog.action(onBack!=null?"返回主菜单":"完成",false,()->{if(onBack!=null)dialog.runAfterDismiss(onBack);else dialog.dismiss();});
         memoryDialog=dialog;showWorkbenchDialog(dialog);renderMemory();renderPower();scheduleMemory(MemorySamplingPolicy.Trigger.OPEN,false);schedulePower(true);
     }
+    private ColdCardFrames.Key frameKey(AppWindow w){
+        return new ColdCardFrames.Key(draft.snapshot().id,slots.card(w.id).id,
+                new AppTarget(w.windowId,w.component,w.userId));
+    }
+    private void discardProtectedFrames(AppWindow w){
+        ColdCardFrames.cache.forgetPackage(w.userId,w.packageName);
+        for(AppWindow member:windows){
+            if(member.userId==w.userId&&member.packageName.equals(w.packageName))member.cover.preview(null);
+        }
+    }
+    private void discardExitFrame(AppWindow w){
+        w.cover.preview(null);
+        if(slots.card(w.id)!=null)ColdCardFrames.cache.forget(frameKey(w));
+    }
+    private void retainExitFrames(){
+        if(draft==null||workspaceMode()!=WorkspaceMode.STAGE||worker.isShutdown())return;
+        int remaining=ColdCardFrames.LIMIT;
+        for(AppWindow w:windows){
+            if(!w.ready||w.removed||w.closing||slots.card(w.id)==null)continue;
+            ColdCardFrames.Key key=frameKey(w);
+            ColdCardFrames.cache.forget(key);
+            if(w.failed||w.frames==0||w.returningToSystem||remaining==0||w.secureWindow.previewTicket()<0)continue;
+            ColdCardFrames.Frame retained=w.railPreview==null?null:w.railPreview.retainedFrame();
+            if(retained==null&&(w.activeSurface==null||w.activityPaused))continue;
+            remaining--;
+            ColdCardFrames.capture(key,retained,w.activeSurface,w.canvasWidth,w.canvasHeight,w.secureWindow,worker,main);
+        }
+    }
     private void leave(){leave(null);}
     private void leave(Runnable afterClose){
         if(ending)return;
+        if(!stageReclaimPending&&!stageSurfacesParked)retainExitFrames();
         ending=true;syncTouchLayer();release(afterClose);
         if(afterClose==null)finish();
     }
@@ -9317,6 +9381,7 @@ public final class StageActivity extends Activity {
         }
     }
     private void resetWindowLiveStateAfterCloseFailure(AppWindow w,int pendingCloseDisplay,boolean failed){
+        if(failed)discardExitFrame(w);
         int oldDisplay=w.display;
         w.finishTouch();
         if(oldDisplay>=0){
@@ -10516,6 +10581,7 @@ public final class StageActivity extends Activity {
         if(!StagePresentation.reclaimTasksAfterStop(ending,started,isChangingConfigurations())||service==null
                 ||!StagePresentation.parkBackgroundSurfaces(android.os.Build.MANUFACTURER,
                         android.os.Build.DEVICE,android.os.Build.VERSION.SDK_INT))return;
+        retainExitFrames();
         stageSurfacesParked=true;
         ++stageSurfaceGeneration;
         syncAllTextureOpacity();
@@ -10530,6 +10596,7 @@ public final class StageActivity extends Activity {
     private void snapshotStageTasks(){
         stageReclaimRunning=false;
         if(!StagePresentation.reclaimTasksAfterStop(ending,started,isChangingConfigurations())||service==null)return;
+        retainExitFrames();
         stageReclaimPending=true;
         ++stageSurfaceGeneration;
         syncAllTextureOpacity();
@@ -12036,7 +12103,10 @@ public final class StageActivity extends Activity {
                     w.secureWindow.observe(secureKind,secureComponent);
                     if(previousKind!=w.secureWindow.kind()){
                         if(w.mirror!=null)w.mirror.syncBacking();
-                        if(w.secureWindow.kind()!=SecureWindowPolicy.KIND_NONE)w.clearFullscreenPreview();
+                        if(w.secureWindow.kind()!=SecureWindowPolicy.KIND_NONE){
+                            w.clearFullscreenPreview();
+                            discardProtectedFrames(w);
+                        }
                         if(w.secureWindow.kind()!=SecureWindowPolicy.KIND_NONE&&(hyperMode()||openCanvasMode())){
                             if(hyperMode()&&w.railPreview!=null){
                                 w.clearRailFrame();

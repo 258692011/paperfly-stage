@@ -17,6 +17,13 @@ final class StageLoadingView extends View {
     private final android.text.TextPaint paint=new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Paint plateFillPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint plateRimPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private ColdCardFrames.Frame preview;
+    boolean hasPreview(){return preview!=null;}
+    void preview(ColdCardFrames.Frame frame){
+        if(preview==frame)return;
+        preview=frame;
+        invalidate();
+    }
     private String name;
     private String status;
     private String title="";
@@ -67,14 +74,17 @@ final class StageLoadingView extends View {
     }
     void revealImmediately(){
         generation++;animate().cancel();revealing=false;
-        setVisibility(GONE);
+        setVisibility(GONE);preview=null;
     }
     void reveal(){reveal(null);}
     void reveal(Runnable onHidden){
         if(getVisibility()!=VISIBLE||revealing)return;
         revealing=true;int expected=++generation;
-        animate().alpha(0f).setDuration(200).setInterpolator(new DecelerateInterpolator())
-                .withEndAction(()->{if(generation==expected){setVisibility(GONE);revealing=false;if(onHidden!=null)onHidden.run();}}).start();
+        // A task restored across orientation can emit its plain transition buffer
+        // before the new layout. Only hold the image, never the slot or launch.
+        boolean rotated=hasPreview()&&(preview.source().width()>preview.source().height())!=(getWidth()>getHeight());
+        animate().alpha(0f).setStartDelay(rotated?160:0).setDuration(hasPreview()?100:200).setInterpolator(new DecelerateInterpolator())
+                .withEndAction(()->{if(generation==expected){setVisibility(GONE);preview=null;revealing=false;if(onHidden!=null)onHidden.run();}}).start();
     }
     private void updateBackground(int w,int h){
         background=lightSplit?null:new LinearGradient(0,0,w,h,0xff1e2127,0xff131519,Shader.TileMode.CLAMP);
@@ -95,6 +105,22 @@ final class StageLoadingView extends View {
     @Override protected void onDraw(Canvas canvas){
         super.onDraw(canvas);paint.setColor(0xfff5f6f8);paint.setShader(background);canvas.drawRect(0,0,getWidth(),getHeight(),paint);paint.setShader(null);
         float unit=Math.min(getWidth(),getHeight())/640f,cx=getWidth()/2f,cy=getHeight()/2f;
+        if(preview!=null){
+            android.graphics.Rect src=preview.source();
+            // The old rail canvas can remain landscape until launch commits its new size.
+            // Fit in screen pixels, then map back to this view's coordinates.
+            float sx=1f,sy=1f;
+            if(getParent() instanceof View parent){
+                sx=Math.max(.001f,Math.abs(parent.getScaleX()));
+                sy=Math.max(.001f,Math.abs(parent.getScaleY()));
+            }
+            float scale=Math.min(getWidth()*sx/src.width(),getHeight()*sy/src.height());
+            float dx=src.width()*scale/(2*sx),dy=src.height()*scale/(2*sy);
+            plateRect.set(cx-dx,cy-dy,cx+dx,cy+dy);
+            paint.setFilterBitmap(true);
+            canvas.drawBitmap(preview.bitmap(),src,plateRect,paint);
+            return;
+        }
         // During monitor handoff the host can already be portrait while the retained
         // app buffer is still landscape. Counter the unequal scale on the badge only.
         int checkpoint=canvas.save();

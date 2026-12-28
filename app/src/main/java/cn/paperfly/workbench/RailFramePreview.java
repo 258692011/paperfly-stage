@@ -114,6 +114,12 @@ final class RailFramePreview extends View {
         if (isAttachedToWindow()) invalidate();
     }
 
+    ColdCardFrames.Frame retainedFrame() {
+        if (image == null || image.getWidth() > MAX_BUFFER_EDGE || image.getHeight() > MAX_BUFFER_EDGE)
+            return null;
+        return new ColdCardFrames.Frame(image, new Rect(source));
+    }
+
     boolean hasImage() { return image != null; }
 
     static RailFramePreview capture(TextureView texture, int canvasWidth, int canvasHeight) {
