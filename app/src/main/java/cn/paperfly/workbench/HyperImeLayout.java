@@ -19,14 +19,32 @@ final class HyperImeLayout {
                 && (pane.width() < 300f * density || insetTop >= 1f);
     }
 
+    enum LocalIme {
+        HIDDEN, STABLE, EXPANDABLE;
+
+        float touchTop(float reportedTop) {
+            return this == HIDDEN ? 1f : reportedTop;
+        }
+    }
+
+    static LocalIme localIme(int bufferEdge, boolean known, boolean visible) {
+        if (!known || !visible) return LocalIme.HIDDEN;
+        return bufferEdge == 0 ? LocalIme.EXPANDABLE : LocalIme.STABLE;
+    }
+
+    static float hostTop(int sceneHeight, int bottomMargin, int imeBottom) {
+        return imeBottom > bottomMargin ? sceneHeight + bottomMargin - imeBottom : Float.POSITIVE_INFINITY;
+    }
+
     enum Touch { NORMAL, KEYBOARD, GUARD }
 
     /** Preserve keyboard edge keys and let only the area above the keyboard reveal a neighbour. */
-    static Touch touch(HyperRibbonSession.LayoutSnapshot view, String focused, float insetTop, float x, float y) {
-        if (!view.compactPortrait || view.vertical || !(insetTop > 0f && insetTop < 1f)) return Touch.NORMAL;
+    static Touch touch(HyperRibbonSession.LayoutSnapshot view, String focused, float insetTop, float hostTop, float x, float y) {
+        if (!view.compactPortrait || view.vertical || !((insetTop > 0f && insetTop < 1f) || y >= hostTop)) return Touch.NORMAL;
         StageLayout.Bounds pane = view.boundsOf(focused);
         if (pane == null || view.isPartiallyOffScreen(focused) || !view.isOnScreen(focused)
-                || y < pane.top + insetTop * pane.height() || y >= pane.bottom) return Touch.NORMAL;
+                || y < pane.top || y >= pane.bottom) return Touch.NORMAL;
+        if (y < hostTop && y < pane.top + insetTop * pane.height()) return Touch.NORMAL;
         if (x >= pane.left && x < pane.right) return Touch.KEYBOARD;
         return view.peekAt(x, y) != null ? Touch.GUARD : Touch.NORMAL;
     }

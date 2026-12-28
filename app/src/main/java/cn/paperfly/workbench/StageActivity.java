@@ -345,6 +345,7 @@ public final class StageActivity extends Activity {
     private final RailActivityPolicy railActivity=new RailActivityPolicy();
     private int railActivityCalls;
     private final StagePresentation presentation=new StagePresentation();
+    private int hostImeBottom;
     private final HyperRibbonSession hyperSession=new HyperRibbonSession();
     private boolean hyperLandscapeVertical;
     private HyperRibbonModeController ribbon;
@@ -1115,6 +1116,7 @@ public final class StageActivity extends Activity {
         registerModeController(desktopController);
         parallelEdgeGesture=new ParallelEdgeGesture(scene,()->setFloatingControlsVisible(true),this::previewParallelEdge);
         scene.setOnApplyWindowInsetsListener((v,insets)->{
+            hostImeBottom=WindowCompat.isImeVisible(insets)?WindowCompat.imeInsets(insets).bottom:0;
             if(gestureBarHidden!=backdropHost.underGestureBar())syncSystemBars();
             positionRestore(insets);
             FrameLayout.LayoutParams margins=(FrameLayout.LayoutParams)v.getLayoutParams();
@@ -5007,6 +5009,12 @@ public final class StageActivity extends Activity {
     private boolean focusHyperWindow(AppWindow w,boolean reveal){
         if(w==null||w.removed||w.closing)return false;
         syncHyperSession();
+        // Stable canvases aren't re-probed in the background. Discard stale keyboard
+        // geometry on return, including reports still in flight from the last focus.
+        if(w.bufferEdge!=0&&w.id!=slots.primary()){
+            w.imeInsetTop=1f;
+            w.portraitInputGeneration++;
+        }
         boolean changed=hyperSession.focus(w.windowId);
         if(reveal&&scene!=null&&scene.getWidth()>0){
             ribbon.stopHyperFling();
@@ -8217,16 +8225,22 @@ public final class StageActivity extends Activity {
         if(!shown)floatingHub.collapse();
         floatingHub.setVisibility(shown?View.VISIBLE:View.GONE);
     }
+    private HyperImeLayout.LocalIme localHyperIme(AppWindow w){
+        return HyperImeLayout.localIme(w.bufferEdge,w.portraitImeKnown,w.portraitImeVisible);
+    }
     private boolean hyperKeyboardVisible(AppWindow w){
-        return hyperInputReady(w)&&w.bufferEdge==0&&w.portraitImeKnown&&w.portraitImeVisible
+        return hyperInputReady(w)&&localHyperIme(w)==HyperImeLayout.LocalIme.EXPANDABLE
                 &&w.windowId.equals(hyperSession.focusedWindowId());
     }
     private HyperImeLayout.Touch hyperImeTouch(HyperRibbonSession.LayoutSnapshot view,float x,float y){
         if(!hyperMode()||animating||resizing||externalStageActive())return HyperImeLayout.Touch.NORMAL;
         AppWindow focused=byWindowId(hyperSession.focusedWindowId());
-        return hyperKeyboardVisible(focused)
-                ?HyperImeLayout.touch(view,focused.windowId,focused.imeInsetTop,x,y)
-                :HyperImeLayout.Touch.NORMAL;
+        if(!hyperInputReady(focused))return HyperImeLayout.Touch.NORMAL;
+        float localTop=localHyperIme(focused).touchTop(focused.imeInsetTop);
+        // The ribbon viewport may exclude the Dock. Anchor host insets to the whole scene.
+        float hostTop=hostImeBottom>0?HyperImeLayout.hostTop(scene.getHeight(),
+                ((FrameLayout.LayoutParams)scene.getLayoutParams()).bottomMargin,hostImeBottom):Float.POSITIVE_INFINITY;
+        return HyperImeLayout.touch(view,focused.windowId,localTop,hostTop,x,y);
     }
     private void updateHandleActions(){
         if(floatingHub!=null){
