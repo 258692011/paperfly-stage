@@ -19,8 +19,11 @@ final class CanvasCommitQueue {
     boolean isEmpty(){return pending.isEmpty();}
     // An ordinary VD has already been resized by the service. A stable buffer, on the
     // other hand, may still contain a different viewport until the matching frame.
-    boolean fitNative(CanvasSize requested,int bufferEdge){
+    // A static producer can submit its only resized buffer during the resize call,
+    // before the stricter completion fence. Never stretch a pre-request buffer.
+    boolean fitNative(CanvasSize requested,int bufferEdge,long startedNanos,long frameNanos){
         if(bufferEdge!=0||requested==null||requested==fittedNative
+                ||!StageReenterPolicy.isVerifiedPostThresholdFrame(frameNanos,startedNanos)
                 ||pending.size()!=1||pending.getFirst().size!=requested)return false;
         fittedNative=requested;
         return true;

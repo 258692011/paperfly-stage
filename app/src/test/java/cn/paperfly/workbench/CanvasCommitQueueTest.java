@@ -4,6 +4,20 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CanvasCommitQueueTest {
+    @Test public void preResizePixelsNeverReleaseWakeOrChangeGeometryAtTimeout(){
+        CanvasCommitQueue queue=new CanvasCommitQueue();
+        CanvasSize target=CanvasSize.nativeDisplay(1350,632,240);
+        queue.add(target,300);
+        assertFalse(queue.fitNative(target,0,200,0));
+        assertTrue(queue.deferInteraction());
+        assertFalse(queue.fitNative(target,0,200,199));
+        assertTrue(queue.blocksPresentation(target));
+        assertFalse(queue.fitted(target));
+        assertNull(queue.ready(299));
+        assertSame(target,queue.ready(300));
+        assertFalse(queue.interactionDeferred());
+    }
+
     @Test public void staticWakeReleasesCoverBeforeInputAndKeepsLateFrameFence(){
         CanvasCommitQueue queue=new CanvasCommitQueue();
         CanvasSize nativePane=CanvasSize.nativeDisplay(948,672,240);
@@ -14,7 +28,7 @@ public class CanvasCommitQueueTest {
         assertTrue(queue.deferInteraction());
         assertFalse(wake.completeStaticFallback(ticket,!queue.blocksPresentation(nativePane)));
         assertTrue(wake.blocksInput(true,true));
-        assertTrue(queue.fitNative(nativePane,0));
+        assertTrue(queue.fitNative(nativePane,0,100,110));
         assertTrue(wake.completeStaticFallback(ticket,!queue.blocksPresentation(nativePane)));
         assertFalse(wake.pending());
         assertTrue(StageReenterPolicy.canRevealCover(true,true,false,5,false,
@@ -33,9 +47,9 @@ public class CanvasCommitQueueTest {
         CanvasCommitQueue queue=new CanvasCommitQueue();
         CanvasSize size=CanvasSize.nativeDisplay(720,1280,320);
         queue.add(size,500);
-        assertFalse(queue.fitNative(size,1350));
+        assertFalse(queue.fitNative(size,1350,100,110));
         assertTrue(queue.blocksPresentation(size));
-        assertTrue(queue.fitNative(size,0));
+        assertTrue(queue.fitNative(size,0,100,110));
         assertTrue(queue.blocksPresentation(CanvasSize.nativeDisplay(720,1280,320)));
         assertFalse(StageReenterPolicy.canRevealCover(true,true,false,0,false,
                 queue.blocksPresentation(size),false,false));
@@ -49,34 +63,34 @@ public class CanvasCommitQueueTest {
         CanvasCommitQueue queue=new CanvasCommitQueue();
         CanvasSize before=CanvasSize.nativeDisplay(576,1350,240);
         CanvasSize after=CanvasSize.nativeDisplay(948,672,240);
-        assertFalse(queue.fitNative(after,0));
+        assertFalse(queue.fitNative(after,0,100,110));
         queue.add(before,120);
         queue.add(after,300);
-        assertFalse(queue.fitNative(after,0));
+        assertFalse(queue.fitNative(after,0,100,110));
         assertSame(before,queue.ready(275));
-        assertFalse(queue.fitNative(before,0));
-        assertFalse(queue.fitNative(CanvasSize.nativeDisplay(948,672,240),0));
-        assertFalse(queue.fitNative(after,1350));
-        assertTrue(queue.fitNative(after,0));
-        assertFalse(queue.fitNative(after,0));
+        assertFalse(queue.fitNative(before,0,100,110));
+        assertFalse(queue.fitNative(CanvasSize.nativeDisplay(948,672,240),0,100,110));
+        assertFalse(queue.fitNative(after,1350,100,110));
+        assertTrue(queue.fitNative(after,0,100,110));
+        assertFalse(queue.fitNative(after,0,100,110));
         assertTrue(queue.deferInteraction());
         assertNull(queue.ready(299));
         assertTrue(queue.fitted(after));
         assertSame(after,queue.ready(300));
         assertFalse(queue.fitted(after));
-        assertFalse(queue.fitNative(after,0));
+        assertFalse(queue.fitNative(after,0,100,110));
     }
     @Test public void newRequestAndRecoveryNeverInheritFittedPreview(){
         CanvasCommitQueue queue=new CanvasCommitQueue();
         CanvasSize a=CanvasSize.nativeDisplay(720,1440,280);
         CanvasSize b=CanvasSize.nativeDisplay(960,640,240);
         queue.add(a,300);
-        assertTrue(queue.fitNative(a,0));
+        assertTrue(queue.fitNative(a,0,100,110));
         queue.add(b,400);
         assertFalse(queue.fitted(a));
         assertFalse(queue.fitted(b));
         assertSame(a,queue.ready(320));
-        assertTrue(queue.fitNative(b,0));
+        assertTrue(queue.fitNative(b,0,100,110));
         assertTrue(queue.cancelForRecovery(false,false));
         assertFalse(queue.fitted(b));
         assertFalse(queue.fitted(null));

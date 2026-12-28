@@ -2255,8 +2255,16 @@ public final class StageActivity extends Activity {
             cancelWakeProbe();
             wakeGate.reset();
         }
+        boolean waitingForResizePixels(){
+            return bufferEdge==0&&canvasCommits.interactionDeferred()&&canvasCommits.blocksPresentation(requestedCanvas);
+        }
+        int wakeProgressFrames(){
+            // Unusable callbacks must not suppress recovery or the retry affordance.
+            return waitingForResizePixels()?0:frames;
+        }
         boolean wakeBlocksInput(){
-            return wakeGate.blocksInput(wakeCoverShown,cover.getVisibility()==View.VISIBLE);
+            return wakeGate.blocksInput(wakeCoverShown,cover.getVisibility()==View.VISIBLE)
+                    ||wakeGate.pending()&&waitingForResizePixels();
         }
         boolean canPresentWakeFrame(){
             return ready&&frames>0&&activeSurface!=null&&!canvasCommits.blocksPresentation(requestedCanvas)
@@ -2288,11 +2296,11 @@ public final class StageActivity extends Activity {
                 completeWakeIfReady();
             },RailActivityPolicy.WakeGate.SOFT_GRACE_MS);
             main.postDelayed(()->{
-                if(ending||removed||closing||!wakeGate.shouldRecover(ticket,frames))return;
+                if(ending||removed||closing||!wakeGate.shouldRecover(ticket,wakeProgressFrames()))return;
                 recoverWindowFrame(AppWindow.this,false);
             },RailActivityPolicy.WakeGate.RECOVERY_MS);
             main.postDelayed(()->{
-                if(ending||removed||closing||!wakeGate.shouldShowStallCover(ticket,frames))return;
+                if(ending||removed||closing||!wakeGate.shouldShowStallCover(ticket,wakeProgressFrames()))return;
                 // Protected/DRM surfaces cannot be sampled by PixelCopy; release gracefully after
                 // recovery had a chance so a static protected window is never trapped behind cover.
                 if(SecureWindowPolicy.isProtected(secureWindow.kind())
@@ -2309,7 +2317,7 @@ public final class StageActivity extends Activity {
                 syncDisplayMirror(AppWindow.this);
             },RailActivityPolicy.WakeGate.STALL_COVER_MS);
             main.postDelayed(()->{
-                if(ending||removed||closing||!wakeGate.shouldOfferRetry(ticket,frames))return;
+                if(ending||removed||closing||!wakeGate.shouldOfferRetry(ticket,wakeProgressFrames()))return;
                 if(railPreview!=null)clearRailFrame();
                 wakeCoverShown=true;
                 cover.showStatus("画面未响应 · 点按重试");
@@ -2677,6 +2685,7 @@ public final class StageActivity extends Activity {
                 }
                 revealFullscreenFrame();
             }
+            if(wakeGate.pending())completeWakeIfReady();
             showFrame();finishSplitPreview();
             main.post(StageActivity.this::syncRailActivity);
         }
@@ -11005,6 +11014,7 @@ public final class StageActivity extends Activity {
             for(CanvasUpdate update:updates){
                 if(update.obsolete)continue;
                 Bundle resized;
+                update.startedNanos=System.nanoTime();
                 try{resized=resizeLiveCanvas(remote,update);}
                 catch(Exception e){resized=Bundle.EMPTY;}
                 success&=resized.getBoolean("success");
@@ -11194,16 +11204,7 @@ public final class StageActivity extends Activity {
                         main.postDelayed(()->{if(w.resizeVeilUpdate==update&&w.requestedCanvas!=update.size)w.clearResizeVeil(update);},update.previewSettleMs+25L);
                         main.postDelayed(()->{
                             if(w.resizeVeilUpdate!=update)return;
-                            // A static app can miss the timestamp fence. On a confirmed, ordinary
-                            // display resize fit the view before uncovering it. Keep the frame
-                            // queue and interaction gate until the real frame or normal timeout.
-                            if(update.fromTiles&&w.requestedCanvas==update.size&&w.inputResize==update
-                                    &&workspaceMode()==WorkspaceMode.STAGE&&!fullscreenMotion.waitingForLayout()
-                                    &&!w.removed&&!w.closing&&!ending){
-                                w.layoutCanvas(update.size);
-                                if(!splitDivider.dragging())w.fitReturningPane();
-                                applyFrame();
-                            }else fitStaticCanvas(update);
+                            fitStaticCanvas(update);
                             w.clearResizeVeil(update);
                         },update.previewSettleMs+RIBBON_RESIZE_PREVIEW_GRACE_MS);
                     }
@@ -11239,6 +11240,7 @@ public final class StageActivity extends Activity {
     private final class CanvasUpdate{
         // Set on the UI thread. The worker must not read mutable View state.
         volatile boolean obsolete;
+        long startedNanos; // Published by the worker via the canvasResized post.
         final AppWindow window;final int display,frames;int effectiveDisplay;final CanvasSize size;final int revision;
         final boolean fromTiles=returningFromTiles;
         final boolean splitResize,awaitFrame,sceneResize,stageAspectChange,legacyFullscreen,veilResize,deferInteraction,ignoreRestrictions,pairResize,settleTrioResize;
@@ -11288,16 +11290,24 @@ public final class StageActivity extends Activity {
     // before the timestamp fence. Match the pane without forging a frame or
     // dropping the pending commit. The normal input gate still applies.
     private void fitStaticCanvas(CanvasUpdate update){
+        boolean returning=update.fromTiles&&workspaceMode()==WorkspaceMode.STAGE;
         boolean profile=update.stageAspectChange&&workspaceMode()==WorkspaceMode.STAGE;
-        if((!profile&&!floatingControlsMode())||ending||update.obsolete||fullscreenMotion.waitingForLayout())return;
+        if((!returning&&!profile&&!floatingControlsMode())||ending||update.obsolete||fullscreenMotion.waitingForLayout())return;
         AppWindow w=update.window;
         if(w.removed||w.closing||!w.ready||w.activeSurface==null
                 ||w.display!=update.effectiveDisplay||w.canvasRevision!=update.revision
                 ||w.requestedCanvas!=update.size||w.inputResize!=update
                 ||profile&&!slots.primaryCard(w.id)
-                ||!w.canvasCommits.fitNative(update.size,w.bufferEdge))return;
+                ||w.bufferEdge!=0||w.canvasCommits.fitted(update.size))return;
+        if(!w.canvasCommits.fitNative(update.size,w.bufferEdge,update.startedNanos,w.lastFrameTimestampNanos)){
+            // Cover pre-request pixels before the resize preview is removed.
+            if(!w.wakeGate.pending()
+                    &&!StageReenterPolicy.isVerifiedPostThresholdFrame(w.lastFrameTimestampNanos,update.startedNanos))
+                w.beginWakeTransition(update.startedNanos,w.frames,true);
+            return;
+        }
         w.layoutCanvas(update.size);
-        if(profile&&movingWindow==null&&!splitDivider.dragging())w.fitReturningPane();
+        if((profile||returning)&&movingWindow==null&&!splitDivider.dragging())w.fitReturningPane();
         applyFrame();
         // A previously paused side pane can still carry its old portrait preview.
         // Use the normal wake and preview gates, including their timestamp checks.
@@ -14369,6 +14379,8 @@ public final class StageActivity extends Activity {
                         w.canvasRevision++;w.canvasCommits.clear();w.requestedCanvas=null;
                         w.cover.showStatus("正在接续");
                         resizeSurface(w,false,presentation.workspaceFullscreen());
+                        // The old producer never committed its scale. Recompute it for the new canvas.
+                        applyFrame();
                         finishSplitPreview();
                     }
                     enqueueRetry(w,prioritize);
