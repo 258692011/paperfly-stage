@@ -7,7 +7,7 @@ package cn.paperfly.workbench;
  * <p>All virtual displays keep their TextureView surface attached for animations, 3D rail
  * perspective, previews, and fallback. When a flat non-overlapping window is completely settled
  * on Android 13+, mirroring its virtual display directly into Display 0's SurfaceFlinger scene
- * eliminates the extra VirtualDisplay offscreen composition and host TextureView copy hops.
+ * bypasses host drawing. The virtual display still has an output surface.
  */
 final class LiveMirrorPolicy {
     static final int MIN_SDK = 33;
@@ -86,6 +86,19 @@ final class LiveMirrorPolicy {
                 && !tilt.moving() && tilt.value == 0
                 && !sweep.moving() && sweep.value == 0
                 && !sweepY.moving() && sweepY.value == 0;
+    }
+
+    static boolean coversTexture(boolean attachedAndActive, boolean waitingForMirror, boolean screenshot) {
+        return attachedAndActive && !waitingForMirror && !screenshot;
+    }
+
+    // Restrict suppression to the measured, fully visible ribbon path. Other
+    // modes keep their existing TextureView pacing, including during swaps.
+    static boolean suppressTexture(boolean covered, boolean ribbon, boolean needsCadence,
+            boolean protectedContent, boolean readySurface, boolean reclaiming, boolean waking,
+            boolean requestedCanvas, boolean resizingInput, boolean pendingCommit) {
+        return covered && ribbon && !needsCadence && !protectedContent && readySurface
+                && !reclaiming && !waking && !requestedCanvas && !resizingInput && !pendingCommit;
     }
 
     static boolean shouldMirror(Inputs in) {

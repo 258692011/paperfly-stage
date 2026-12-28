@@ -4,6 +4,27 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class StageRefreshRatePolicyTest {
+    @Test public void mirrorResumesSamplingInTimeForContentToRenewTheVote() {
+        StageRefreshRatePolicy policy = new StageRefreshRatePolicy();
+        policy.setMaxRefreshRate(120);
+        policy.onInteraction(0); // resume without input
+        assertEquals(0, policy.mirrorQuietRemainingMs(0));
+        policy.onInput(500, false);
+        assertTrue(policy.mirrorQuietRemainingMs(500) > 0);
+        policy.onInput(1100, false);
+        long resume = 1100 + policy.mirrorQuietRemainingMs(1100);
+        assertEquals(0, policy.mirrorQuietRemainingMs(resume));
+        StageRefreshRatePolicy.FrameSample sample = new StageRefreshRatePolicy.FrameSample("animation");
+        for (int f = 8; f <= 48; f += 8)
+            policy.observeFrames(sample, resume + 16 + f * 1000L / 68, f, true);
+        assertEquals(120f, policy.targetRefreshRate(1100 + StageRefreshRatePolicy.TOUCH_BOOST_MS, false), 0f);
+        assertEquals(0, policy.mirrorQuietRemainingMs(resume + 800));
+        assertEquals(0f, policy.targetRefreshRate(resume + 2200, false), 0f);
+        policy.onInput(5000, false);
+        policy.reset();
+        assertEquals(0, policy.mirrorQuietRemainingMs(5001));
+    }
+
     @Test public void wheelAndMoveShareShortBoostAndReleaseItAfterIdle() {
         StageRefreshRatePolicy policy = new StageRefreshRatePolicy();
         policy.setMaxRefreshRate(120f);

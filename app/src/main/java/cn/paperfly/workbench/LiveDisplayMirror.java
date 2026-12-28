@@ -15,7 +15,7 @@ import android.widget.FrameLayout;
 
 /**
  * Manages an optional low-latency SurfaceControl mirror layer hosted in a zero-buffer SurfaceView
- * child of an AppWindow. The AppWindow's TextureView stays attached underneath as the continuous
+ * child of an AppWindow. The AppWindow's TextureView stays attached underneath as the
  * VirtualDisplay consumer and seamless fallback during window motion, drags, and 3D rail pose.
  */
 final class LiveDisplayMirror {
@@ -47,9 +47,17 @@ final class LiveDisplayMirror {
     private int inFlightGeneration = -1;
     private int inFlightDisplayId = -1;
     private float inFlightCornerRadiusPx = -1f;
-    private Runnable onAttached;
+    interface Backing {
+        void setCovered(boolean covered);
+    }
+    private final Backing backing;
 
-    LiveDisplayMirror(Context context, FrameLayout host) {
+    void syncBacking() {
+        backing.setCovered(LiveMirrorPolicy.coversTexture(isActive(), waitingForMirror, screenshotFrame));
+    }
+
+    LiveDisplayMirror(Context context, FrameLayout host, Backing backing) {
+        this.backing = backing;
         this.host = host;
         this.surfaceView = new SurfaceView(context) {
             @Override public void draw(Canvas canvas) {
@@ -91,6 +99,7 @@ final class LiveDisplayMirror {
             @Override public void surfaceDestroyed(SurfaceHolder holder) {
                 hostSurfaceReady = false;
                 attachedToHost = false;
+                syncBacking();
                 if (handoff != null) deactivate();
                 // Let the parent SurfaceView retire its mirror with the host draw.
                 // Hiding it separately exposes the hole before TextureView has drawn.
@@ -112,6 +121,7 @@ final class LiveDisplayMirror {
     void setScreenshotFrame(boolean enabled) {
         if (screenshotFrame == enabled) return;
         screenshotFrame = enabled;
+        syncBacking();
         surfaceView.invalidate();
     }
 
@@ -119,6 +129,7 @@ final class LiveDisplayMirror {
     // its TextureView visible through the first mirror transaction.
     void keepTextureUntilAttached() {
         waitingForMirror = true;
+        syncBacking();
     }
 
     boolean isAttachedTo(int displayId, int width, int height) {
@@ -128,10 +139,6 @@ final class LiveDisplayMirror {
 
     boolean isPendingAttachment() {
         return active && !attachedToHost;
-    }
-
-    void setOnAttached(Runnable callback) {
-        this.onAttached = callback;
     }
 
     boolean isEngaged() {
@@ -217,6 +224,7 @@ final class LiveDisplayMirror {
         cancelHandoff();
         if (!active && surfaceView.getVisibility() == View.GONE) return;
         active = false;
+        syncBacking();
         if (surfaceView.getVisibility() != View.GONE) {
             surfaceView.setVisibility(View.GONE);
         }
@@ -241,6 +249,7 @@ final class LiveDisplayMirror {
             return;
         }
         active = false;
+        syncBacking();
         handoff = new Runnable() {
             @Override public void run() {
                 if (handoff == this) deactivate();
@@ -280,6 +289,7 @@ final class LiveDisplayMirror {
         inFlightDisplayId = -1;
         inFlightCornerRadiusPx = -1f;
         active = false;
+        syncBacking();
         attachedToHost = false;
         appliedCropWidth = 0;
         appliedCropHeight = 0;
@@ -324,8 +334,12 @@ final class LiveDisplayMirror {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
         if (!active || !hostSurfaceReady || mirrorControl == null || !mirrorControl.isValid()) return;
         SurfaceControl hostSc = surfaceView.getSurfaceControl();
-        if (hostSc == null || !hostSc.isValid()) return;
+        if (hostSc == null || !hostSc.isValid()) {
+            deactivate();
+            return;
+        }
         if (!force && attachedToHost && appliedCropWidth == cropWidth && appliedCropHeight == cropHeight) {
+            syncBacking();
             return;
         }
         cropRect.set(0, 0, cropWidth, cropHeight);
@@ -346,13 +360,12 @@ final class LiveDisplayMirror {
                 surfaceView.postOnAnimation(() -> {
                     if (attachedToHost && waitingForMirror) {
                         waitingForMirror = false;
+                        syncBacking();
                         surfaceView.invalidate();
                     }
                 });
             }
-            if (newlyAttached && onAttached != null) {
-                onAttached.run();
-            }
+            syncBacking();
         } catch (RuntimeException ignored) {
             attachedToHost = false;
             deactivate();

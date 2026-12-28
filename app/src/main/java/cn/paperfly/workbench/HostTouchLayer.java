@@ -1,8 +1,12 @@
 package cn.paperfly.workbench;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.pm.ApplicationInfo;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -23,7 +27,8 @@ final class HostTouchLayer implements AutoCloseable {
     }
 
     private final View decor;
-    private final WindowManager manager;
+    private final WindowManager activityManager;
+    private WindowManager manager;
     private final ProxyView surface;
     private final Target target;
     private final int[] layerOrigin = new int[2];
@@ -41,9 +46,20 @@ final class HostTouchLayer implements AutoCloseable {
 
     HostTouchLayer(Activity activity, Target target) {
         this.decor = activity.getWindow().getDecorView();
-        this.manager = activity.getWindowManager();
+        activityManager = activity.getWindowManager();
+        manager = activityManager;
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                WindowManager panel = activity.createWindowContext(
+                        WindowManager.LayoutParams.TYPE_APPLICATION_PANEL, null)
+                        .getSystemService(WindowManager.class);
+                if (panel != null) manager = panel;
+            } catch (RuntimeException unsupported) {
+                // Some window managers accept panels only through their parent Activity.
+            }
+        }
         this.target = target;
-        this.surface = new ProxyView(activity);
+        this.surface = new ProxyView(manager == activityManager ? activity : new PanelContext(activity));
         this.surface.setWillNotDraw(true);
         this.surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         this.surface.addOnLayoutChangeListener(invalidateOrigin);
@@ -86,9 +102,8 @@ final class HostTouchLayer implements AutoCloseable {
         surface.setSystemGestureExclusionRects(desired);
     }
 
-    private void attach() {
-        if (closed || attached || decor.getWindowToken() == null) return;
-        params = new WindowManager.LayoutParams(
+    private WindowManager.LayoutParams panelParams() {
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
@@ -99,8 +114,22 @@ final class HostTouchLayer implements AutoCloseable {
         params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         WindowCompat.clearFitInsetsTypes(params);
         params.setTitle("Workbench touch layer");
+        return params;
+    }
+
+    private void attach() {
+        if (closed || attached || decor.getWindowToken() == null) return;
+        params = panelParams();
         try {
-            manager.addView(surface, params);
+            try {
+                manager.addView(surface, params);
+            } catch (RuntimeException rejected) {
+                if (manager == activityManager || surface.getParent() != null) throw rejected;
+                manager = activityManager;
+                // addView may have stamped the rejected panel's window context.
+                params = panelParams();
+                manager.addView(surface, params);
+            }
             attached = true;
             originValid = false;
             surface.setVisibility(interactive ? View.VISIBLE : View.GONE);
@@ -168,9 +197,24 @@ final class HostTouchLayer implements AutoCloseable {
         params = null;
     }
 
-    private final class ProxyView extends View {
-        ProxyView(Activity activity) {
+    // The Activity's WindowManager forces hardware acceleration on its subwindows.
+    // A separate panel manager still uses the decor token for input/focus, but takes
+    // acceleration from the view context. Only this empty proxy needs a CPU surface.
+    private static final class PanelContext extends ContextWrapper {
+        private final ApplicationInfo info;
+
+        PanelContext(Activity activity) {
             super(activity);
+            info = new ApplicationInfo(activity.getApplicationInfo());
+            info.flags &= ~ApplicationInfo.FLAG_HARDWARE_ACCELERATED;
+        }
+
+        @Override public ApplicationInfo getApplicationInfo() { return info; }
+    }
+
+    private final class ProxyView extends View {
+        ProxyView(Context context) {
+            super(context);
         }
 
         @Override public boolean dispatchTouchEvent(MotionEvent event) {

@@ -2723,6 +2723,22 @@ public final class StageActivity extends Activity {
             SurfaceTexture surface=texture.getSurfaceTexture();
             if(surface!=null)surface.setDefaultBufferSize(bufferEdge>0?bufferEdge:canvasWidth,bufferEdge>0?bufferEdge:canvasHeight);
         }
+        // Keep consuming through the fling. On high-refresh panels, starving
+        // the scrolling producer's queue increased its presentation latency.
+        boolean ribbonScroll;
+        void setTextureCovered(boolean covered){
+            boolean needsCadence=refreshSample.videoClient||capabilitySignals==null||capabilitySignals.isGame()
+                    ||(refreshRatePolicy.maxRefreshRate()>0f&&(!ribbonTouchBoost||ribbonScroll));
+            boolean suppress=LiveMirrorPolicy.suppressTexture(covered,hyperMode(),needsCadence,
+                    secureWindow.kind()!=SecureWindowPolicy.KIND_NONE,activeSurface!=null&&ready,
+                    postReclaimPending,wakeGate.pending(),requestedCanvas!=null,inputResize!=null,!canvasCommits.isEmpty());
+            int visibility=suppress?View.INVISIBLE:View.VISIBLE;
+            if(texture.getVisibility()==visibility)return;
+            // Leave the surface attached. TextureView latches the latest buffer on
+            // return. Never let the gap count as a slow content sample.
+            refreshSample.reset();
+            texture.setVisibility(visibility);
+        }
         void deactivateMirror(){
             if(mirror==null)return;
             if((oneStepMode()||hyperMode()||openCanvasMode()||parallelMode()||returningFromTiles)&&!paused&&!stopped&&!ending)mirror.handOffToTexture();
@@ -3320,6 +3336,10 @@ public final class StageActivity extends Activity {
                     playerBrightness.move(w.display,toForward.getX(),toForward.getY(),touchSlop,eventTime);
             }
             forwardVerified(w,toForward);
+            if(hyperMode()&&(down&&w.ribbonScroll||action==MotionEvent.ACTION_MOVE&&!w.ribbonScroll)){
+                w.ribbonScroll=!down;
+                if(w.mirror!=null)w.mirror.syncBacking();
+            }
             if(transferController!=null){
                 if(down&&event.getPointerCount()==1&&!(desktopMode()&&ExternalPointerTarget.isMouse(event))){
                     boolean local=!externalStageActive();
@@ -6053,8 +6073,7 @@ public final class StageActivity extends Activity {
             }
             StageLayout.Bounds groupBounds=measuredCard==card?measuredBounds:null;
             boolean visible=!railHiddenSide;
-            // INVISIBLE/GONE detaches a TextureView's SurfaceTexture. Icon-only and hidden rail
-            // cards keep their live target attached and transparent while remaining non-interactive.
+            // Icon-only and hidden rail cards still need frame callbacks for loading and wake.
             boolean radialHighlighted=side&&railRadialMenu!=null&&railRadialMenu.isHighlighting(card.id);
             float baseZ=!side?dp(12)+dp(24)*card.placements.get(w.windowId).order/Math.max(1,card.apps.size()):dp(4);
             if(slots.primary()==w.id)baseZ=dp(40);
@@ -8623,10 +8642,22 @@ public final class StageActivity extends Activity {
         if(refreshRatePolicy.maxRefreshRate()<=0f||paused||stopped||ending)return;
         if(refreshRatePolicy.onInput(SystemClock.uptimeMillis(),!discrete))syncHostRefreshRate(false);
     }
+    private boolean ribbonTouchBoost;
     private void scheduleRefreshRateRelax(long now,boolean activeMotion){
         main.removeCallbacks(relaxRefreshRate);
-        if(paused||stopped||ending||appliedRefreshRate<=0f)return;
+        boolean voting=!paused&&!stopped&&!ending&&appliedRefreshRate>0f;
+        long remaining=voting&&hyperMode()?refreshRatePolicy.mirrorQuietRemainingMs(now):0L;
+        if(ribbonTouchBoost!=(remaining>0)){
+            ribbonTouchBoost=remaining>0;
+            for(int i=0;i<windows.size();i++){
+                AppWindow w=windows.get(i);
+                if(!ribbonTouchBoost)w.ribbonScroll=false;
+                if(w.mirror!=null)w.mirror.syncBacking();
+            }
+        }
+        if(!voting)return;
         long delay=refreshRatePolicy.nextRelaxDelayMs(now,activeMotion);
+        if(remaining>0&&(delay<0||remaining<delay))delay=remaining;
         if(delay>=0L)main.postDelayed(relaxRefreshRate,delay+16L);
     }
     private void positionRestore(WindowInsets insets){
@@ -9714,7 +9745,7 @@ public final class StageActivity extends Activity {
             return;
         }
         if(w.mirror==null){
-            w.mirror=new LiveDisplayMirror(this,w);
+            w.mirror=new LiveDisplayMirror(this,w,w::setTextureCovered);
             w.mirror.setScreenshotFrame(externalScreenshotFrame);
         }
         if(workspaceMode()==WorkspaceMode.STAGE&&!w.mirror.isEngaged()&&slots.directedTarget(w.id)==w.id)
@@ -12004,6 +12035,7 @@ public final class StageActivity extends Activity {
                     int previousKind=w.secureWindow.kind();
                     w.secureWindow.observe(secureKind,secureComponent);
                     if(previousKind!=w.secureWindow.kind()){
+                        if(w.mirror!=null)w.mirror.syncBacking();
                         if(w.secureWindow.kind()!=SecureWindowPolicy.KIND_NONE)w.clearFullscreenPreview();
                         if(w.secureWindow.kind()!=SecureWindowPolicy.KIND_NONE&&(hyperMode()||openCanvasMode())){
                             if(hyperMode()&&w.railPreview!=null){

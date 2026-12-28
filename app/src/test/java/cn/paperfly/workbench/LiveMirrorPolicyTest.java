@@ -38,6 +38,28 @@ public class LiveMirrorPolicyTest {
                 1f, 1f, 48f);
     }
 
+    @Test public void textureRemainsLiveUntilAttachmentAndDuringCaptureOrHandoff() {
+        assertFalse(LiveMirrorPolicy.coversTexture(false, false, false));
+        assertFalse(LiveMirrorPolicy.coversTexture(true, true, false));
+        assertTrue(LiveMirrorPolicy.coversTexture(true, false, false));
+        assertFalse(LiveMirrorPolicy.coversTexture(true, false, true));
+        assertFalse(LiveMirrorPolicy.coversTexture(true, true, true));
+    }
+
+    @Test public void onlyReadyRibbonWithoutFrameConsumersCanSuppressDrawing() {
+        assertTrue(LiveMirrorPolicy.suppressTexture(true,true,false,false,true,false,false,false,false,false));
+        assertFalse(LiveMirrorPolicy.suppressTexture(false,true,false,false,true,false,false,false,false,false));
+        assertFalse(LiveMirrorPolicy.suppressTexture(true,false,false,false,true,false,false,false,false,false));
+        assertFalse(LiveMirrorPolicy.suppressTexture(true,true,true,false,true,false,false,false,false,false));
+        assertFalse(LiveMirrorPolicy.suppressTexture(true,true,false,true,true,false,false,false,false,false));
+        assertFalse(LiveMirrorPolicy.suppressTexture(true,true,false,false,false,false,false,false,false,false));
+        assertFalse(LiveMirrorPolicy.suppressTexture(true,true,false,false,true,true,false,false,false,false));
+        assertFalse(LiveMirrorPolicy.suppressTexture(true,true,false,false,true,false,true,false,false,false));
+        assertFalse(LiveMirrorPolicy.suppressTexture(true,true,false,false,true,false,false,true,false,false));
+        assertFalse(LiveMirrorPolicy.suppressTexture(true,true,false,false,true,false,false,false,true,false));
+        assertFalse(LiveMirrorPolicy.suppressTexture(true,true,false,false,true,false,false,false,false,true));
+    }
+
     @Test public void railMotionDefersNewMirrorsButNotAStationaryHold() {
         assertFalse(LiveMirrorPolicy.railInMotion(true, false, RailGesture.NONE));
         assertTrue(LiveMirrorPolicy.railInMotion(true, true, RailGesture.NONE));

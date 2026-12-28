@@ -79,6 +79,13 @@ final class StageRefreshRatePolicy {
         highRefreshUntilMs = Math.max(highRefreshUntilMs, nowMs + TOUCH_BOOST_MS);
     }
 
+    // Resume real TextureView samples before the interaction vote expires.
+    // Allow a full sampling window plus the initial and final eight-frame strides.
+    long mirrorQuietRemainingMs(long nowMs) {
+        if (lastInputMs < 0 || maxRefreshRate <= 0f) return 0L;
+        return Math.max(0L, lastInputMs + TOUCH_BOOST_MS - FRAME_SAMPLE_WINDOW_MS - 300L - nowMs);
+    }
+
     /** Returns true when a new content request needs the host to re-evaluate its preference. */
     boolean observeFrames(FrameSample sample, long nowMs, int frames, boolean eligible) {
         if (!eligible) {
