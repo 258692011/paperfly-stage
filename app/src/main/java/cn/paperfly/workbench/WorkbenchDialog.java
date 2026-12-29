@@ -96,6 +96,15 @@ final class WorkbenchDialog extends Dialog {
         return this;
     }
     WorkbenchDialog panelSurface(){panel.setBackground(WorkbenchUi.panel(getContext(),22));return this;}
+    void headingAction(String label,String description,Runnable action){
+        Button button=WorkbenchUi.button(getContext(),label,false);
+        button.setContentDescription(description);
+        button.setPadding(dp(12),0,dp(12),0);
+        button.setOnClickListener(v->runAfterDismiss(action));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(40));
+        lp.rightMargin=dp(10);
+        heading.addView(button,heading.getChildCount()-1,lp);
+    }
     WorkbenchDialog customSurface(android.graphics.drawable.Drawable background){panel.setBackground(background);return this;}
     WorkbenchDialog menuSurface(){return menuSurface(WorkbenchUi.menuPanel(getContext(),26),false);}
     WorkbenchDialog stageMenuSurface(boolean compact){return menuSurface(WorkbenchUi.panel(getContext(),26),compact);}
@@ -162,6 +171,10 @@ final class WorkbenchDialog extends Dialog {
             header.addView(badge,new LinearLayout.LayoutParams(-2,-2));
         }
         body.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        return settingsCard();
+    }
+    LinearLayout settingsCard(){
+        Context c=getContext();
         LinearLayout card=WorkbenchUi.column(c);
         android.graphics.drawable.GradientDrawable bg=WorkbenchUi.shape(c,WorkbenchUi.GROUP_CARD,16);
         bg.setStroke(Math.max(1,dp(.75f)),WorkbenchUi.LINE);

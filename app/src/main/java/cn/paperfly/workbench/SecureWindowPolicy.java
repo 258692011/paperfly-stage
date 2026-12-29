@@ -228,8 +228,11 @@ final class SecureWindowPolicy {
                 dismissedComponent = "";
                 return;
             }
-            if (dismissed && !normalizedComponent.isEmpty() && !dismissedComponent.isEmpty()
-                    && !Objects.equals(normalizedComponent, dismissedComponent)) {
+            // Dismissing a keyboard warning must not silence a subsequently protected
+            // application page in the same activity (or the reverse).
+            if (dismissed && (normalizedKind != kind
+                    || (!normalizedComponent.isEmpty() && !dismissedComponent.isEmpty()
+                    && !Objects.equals(normalizedComponent, dismissedComponent)))) {
                 dismissed = false;
                 dismissedComponent = "";
             }

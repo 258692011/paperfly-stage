@@ -5,6 +5,25 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CardSessionTest {
+    @Test public void splitExitReflowsOnlyNewStandaloneSidePanes(){
+        AppTarget a=new AppTarget("a/.Main"),b=new AppTarget("b/.Main"),c=new AppTarget("c/.Main");
+        AppTarget extra=new AppTarget("00000000-0000-0000-0000-000000000001","b/.Main");
+        WorkspaceCard group=new WorkspaceCard("group",Arrays.asList(a,b,c),a.id);
+        CardSession s=new CardSession();
+        s.bind(new WorkspaceDraft(new WorkspaceDefinition("saved","test",
+                Arrays.asList(group,WorkspaceCard.single("side",extra)),WorkspaceStyle.DEFAULT)));
+        s.add(1,a);s.add(2,b);s.add(3,c);s.add(4,extra);
+        assertTrue(s.detach(2));
+        assertTrue(WindowCanvasPolicy.detachedPreview(group,s.card(2),s.primaryCard(2)));
+        assertFalse(WindowCanvasPolicy.detachedPreview(group,s.card(1),false));
+        assertFalse(WindowCanvasPolicy.detachedPreview(group,s.card(4),false));
+        WorkspaceCard pair=s.card(1);
+        s.splitPrimary();
+        assertFalse(WindowCanvasPolicy.detachedPreview(pair,s.card(1),s.primaryCard(1)));
+        assertTrue(WindowCanvasPolicy.detachedPreview(pair,s.card(3),s.primaryCard(3)));
+        assertFalse(WindowCanvasPolicy.detachedPreview(pair,s.card(2),false));
+    }
+
     @Test public void directedSwitchExchangesOnlyOnePaneAndKeepsBothLayoutsAndSavedRecipe(){
         AppTarget a=new AppTarget("a/.Main"),b=new AppTarget("b/.Main"),c=new AppTarget("c/.Main");
         AppTarget clone=new AppTarget("a/.Main",999),extra=new AppTarget("00000000-0000-0000-0000-000000000001","a/.Main");

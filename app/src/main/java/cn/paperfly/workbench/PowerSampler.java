@@ -38,8 +38,11 @@ final class PowerSampler {
         if (manager != null) {
             currentRaw = property(manager, BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
             if (!PowerMonitorPolicy.validCurrent(currentRaw)) {
-                currentRaw = property(manager, BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE);
-                source = PowerMonitorPolicy.CurrentSource.AVERAGE;
+                long averageRaw = property(manager, BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE);
+                if (PowerMonitorPolicy.validCurrent(averageRaw)) {
+                    currentRaw = averageRaw;
+                    source = PowerMonitorPolicy.CurrentSource.AVERAGE;
+                }
             }
             chargeCounterRaw = property(manager, BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
         }
@@ -48,7 +51,7 @@ final class PowerSampler {
         int voltageMv = -1;
         int tempDeciC = Integer.MIN_VALUE;
         int status = PowerMonitorPolicy.STATUS_UNKNOWN;
-        int plugged = 0;
+        int plugged = -1;
         int levelPercent = -1;
         try {
             Intent battery = app.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
@@ -56,7 +59,7 @@ final class PowerSampler {
                 voltageMv = battery.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
                 tempDeciC = battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
                 status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, PowerMonitorPolicy.STATUS_UNKNOWN);
-                plugged = battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+                plugged = battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1);
                 int level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
                 int scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
                 if (level >= 0 && scale > 0) {

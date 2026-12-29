@@ -15,6 +15,17 @@ import java.util.function.Consumer;
 final class ShortcutsPanel {
     private ShortcutsPanel() {}
 
+    static void openOverlayPermissionSettings(Activity activity) {
+        try {
+            activity.startActivity(new android.content.Intent(
+                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:" + activity.getPackageName())));
+        } catch (RuntimeException unavailable) {
+            android.widget.Toast.makeText(activity, "请在系统应用设置中允许工作台显示悬浮窗",
+                    android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
     static void show(Activity activity, boolean gesturesEnabled, Runnable toggleGestures, Consumer<android.app.Dialog> show) {
         show(activity, null, gesturesEnabled, enabled -> toggleGestures.run(),
                 DeepPressDragConfig.DEFAULT, null, show, null, "全部设置");
@@ -59,11 +70,17 @@ final class ShortcutsPanel {
                     preserveSingle, true, preserveLongPress);
         }
         dialog.switchRowLive(grabGroup, WorkbenchIcon.Kind.SHORTCUT, "双指拖移",
-                "开启后在同一窗口内按住文件或图片，再按住第二指。提示出现后用第一指拖动，松开任一指放下。拖原文件需来源应用支持，并允许工作台显示悬浮窗。",
+                "在同一窗口先按住文件或图片，再按住第二指。出现浮卡后用第一指拖到目标窗口，松开任一指放下。",
                 grabState[0].twoFingerDrag, true, checked -> {
                     grabState[0] = grabState[0].withTwoFingerDrag(checked);
                     if (setDeepPress != null) setDeepPress.accept(grabState[0]);
                 });
+        boolean overlay = VirtualDisplayDragCatcher.canUseOverlayCatcher(activity);
+        dialog.settingsRow(grabGroup, WorkbenchIcon.Kind.FOLDER, "拖动原文件",
+                overlay ? "来源应用还需支持系统拖放。若无法拖出，可用系统分享。"
+                        : "点此允许工作台显示悬浮窗。无需此权限也可抓取文字、图片或使用系统分享。",
+                overlay ? "已允许悬浮窗" : "缺少悬浮窗权限", overlay, true, true, true,
+                () -> openOverlayPermissionSettings(activity));
         final LinearLayout[] durationBoxHolder = new LinearLayout[1];
         dialog.switchRowLive(grabGroup, WorkbenchIcon.Kind.SPLIT, "二段长按抓取文字与图片",
                 "关闭后所有应用停止抓取文字和图片。支持原生拖放的文件不受此开关影响。",

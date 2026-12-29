@@ -103,14 +103,18 @@ final class TaskHandoff {
     }
     private static void transferBehind(List<Task> selected,Backend backend)throws Exception{
         if(selected.isEmpty())return;
-        Exception failure=null;
+        Throwable failure=null;
         try{
             backend.hide(selected);
             for(Task task:selected)backend.moveToMain(task);
-        }catch(Exception e){failure=e;throw e;}
+        }catch(Exception|LinkageError e){failure=e;throw e;}
         finally{
             // Also undo a partially applied hide or a failed transfer. Never strand hidden apps.
-            try{backend.restoreBehind(selected);}catch(Exception e){if(failure!=null)failure.addSuppressed(e);else throw e;}
+            try{backend.restoreBehind(selected);}
+            catch(Exception|LinkageError e){
+                if(failure==null)throw e;
+                if(failure!=e)failure.addSuppressed(e);
+            }
         }
     }
 }

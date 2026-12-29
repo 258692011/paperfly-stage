@@ -51,7 +51,7 @@ final class SpatialCanvasSession {
     private int nextPlace;
     private float gridStep = GRID_STEP;
     private float base = 1f;
-    private boolean preview, fitAll;
+    private boolean preview, fitAll, entered;
     private String aligned;
     private float minimumZoom = MIN_ZOOM;
     private String focused;
@@ -154,7 +154,20 @@ final class SpatialCanvasSession {
         minimumZoom = MIN_ZOOM;
         aligned = null;
         preview = fitAll = false;
+        entered = false;
         endMapDrag();
+    }
+
+    void enter(String id) {
+        Tile tile = get(id);
+        if (tile == null) return;
+        // At first entry an app can be visible only as a sliver in the next column.
+        // On later visits respect the user's camera as long as the app is in view.
+        if (!tile.visible || !entered && (tile.left < 0 || tile.right > width || tile.top < 0 || tile.bottom > height)) {
+            align(id, false);
+            project(false);
+        } else focus(id);
+        entered = true;
     }
 
     void focus(String id) {
@@ -240,6 +253,29 @@ final class SpatialCanvasSession {
         float x = worldX(fromX) - (toX - width * .5f) / (base * zoom);
         float y = worldY(fromY) - (toY - height * .5f) / (base * zoom);
         fly(x, y, zoom, false);
+    }
+
+    /** A held tilt should never send the camera indefinitely into empty space. Touch stays unbounded. */
+    boolean panByTilt(float dx, float dy) {
+        if (order.isEmpty() || !Float.isFinite(dx) || !Float.isFinite(dy)) return false;
+        float x = centerX(), y = centerY();
+        // Include the current centre so resuming from a manual pan never snaps back to a window.
+        float left = x, top = y, right = x, bottom = y;
+        for (int i = 0; i < size(); i++) {
+            Tile tile = at(i);
+            left = Math.min(left, tile.x - tile.width * .5f);
+            right = Math.max(right, tile.x + tile.width * .5f);
+            top = Math.min(top, tile.y - tile.height * .5f);
+            bottom = Math.max(bottom, tile.y + tile.height * .5f);
+        }
+        float nextX = Math.max(left, Math.min(right, x + dx / scale()));
+        float nextY = Math.max(top, Math.min(bottom, y + dy / scale()));
+        if (nextX == x && nextY == y) return false;
+        aligned = null;
+        fitAll = false;
+        cameraX.snap(nextX);
+        cameraY.snap(nextY);
+        return true;
     }
 
     boolean beginMapDrag(float screenX, float screenY, float mapOriginX, float mapOriginY, float mapScale) {

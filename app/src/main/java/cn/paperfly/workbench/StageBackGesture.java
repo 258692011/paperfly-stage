@@ -14,12 +14,12 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
-/** Coordinates system back and a narrow right-edge fallback before scaled app/rail input. */
+/** Coordinates system back and a narrow edge fallback before scaled app/rail input. */
 final class StageBackGesture {
     private final Activity activity;
     private final FrameLayout scene;
     private final Runnable back,cancelTouches;
-    private final BooleanSupplier blocked, penActive, desktop;
+    private final BooleanSupplier blocked, penActive, desktop, allowLeft;
     private final StylusInputPolicy.BackGuard systemGuard = new StylusInputPolicy.BackGuard();
     private final Consumer<String> report;
     private final EdgeBackGesture gesture;
@@ -30,9 +30,9 @@ final class StageBackGesture {
     private long fallbackCommittedAt;
 
     StageBackGesture(Activity activity,FrameLayout scene,Runnable back,Runnable cancelTouches,
-                     BooleanSupplier blocked,BooleanSupplier penActive,BooleanSupplier desktop,Consumer<String> report) {
+                     BooleanSupplier blocked,BooleanSupplier penActive,BooleanSupplier desktop,BooleanSupplier allowLeft,Consumer<String> report) {
         this.activity=activity;this.scene=scene;this.back=back;this.cancelTouches=cancelTouches;
-        this.blocked=blocked;this.penActive=penActive;this.desktop=desktop;this.report=report;
+        this.blocked=blocked;this.penActive=penActive;this.desktop=desktop;this.allowLeft=allowLeft;this.report=report;
         float density=activity.getResources().getDisplayMetrics().density;
         gesture=new EdgeBackGesture(ViewConfiguration.get(activity).getScaledTouchSlop(),24*density,56*density);
         indicator=new Indicator(activity,density);indicator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -69,7 +69,7 @@ final class StageBackGesture {
             View decor=activity.getWindow().getDecorView();
             decor.getLocationOnScreen(windowOrigin);
             float x=event.getRawX()-windowOrigin[0],y=event.getRawY()-windowOrigin[1];
-            gesture.begin(x,y,decor.getWidth(),decor.getHeight(),40*indicator.density);
+            gesture.begin(x,y,decor.getWidth(),decor.getHeight(),40*indicator.density,allowLeft.getAsBoolean());
         } else if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_CANCEL){
             boolean owned=consuming;cancel();
             if(owned){consuming=action!=MotionEvent.ACTION_CANCEL;return true;}
@@ -83,15 +83,15 @@ final class StageBackGesture {
                     cancelChild(event,downstream);
                 }
                 scene.getLocationOnScreen(sceneOrigin);
-                indicator.show(event.getRawY()-sceneOrigin[1],gesture.progress());
+                indicator.show(event.getRawY()-sceneOrigin[1],gesture.progress(),gesture.fromLeft());
             }
         } else if(action==MotionEvent.ACTION_UP&&(gesture.tracking()||consuming)){
             float x=event.getRawX()-windowOrigin[0],y=event.getRawY()-windowOrigin[1];
-            boolean owned=consuming,commit=gesture.finish(x,y);
+            boolean fromLeft=gesture.fromLeft(),owned=consuming,commit=gesture.finish(x,y);
             consuming=false;indicator.setVisibility(View.GONE);
             if(commit){
                 if(!owned)cancelChild(event,downstream);
-                fallbackCommittedAt=SystemClock.uptimeMillis();report.accept("RIGHT_EDGE");back.run();
+                fallbackCommittedAt=SystemClock.uptimeMillis();report.accept(fromLeft?"LEFT_EDGE":"RIGHT_EDGE");back.run();
             }
             if(owned||commit)return true;
         }
@@ -134,10 +134,12 @@ final class StageBackGesture {
         final float density;
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         float y,progress;
+        boolean fromLeft;
         Indicator(Activity activity,float density){super(activity);this.density=density;}
-        void show(float y,float progress){this.y=y;this.progress=progress;setVisibility(VISIBLE);invalidate();}
+        void show(float y,float progress,boolean fromLeft){this.fromLeft=fromLeft;this.y=y;this.progress=progress;setVisibility(VISIBLE);invalidate();}
         @Override protected void onDraw(Canvas canvas){
-            float radius=19*density,x=getWidth()-(12+progress*26)*density;
+            float radius=19*density,offset=(12+progress*26)*density;
+            float x=fromLeft?offset:getWidth()-offset;
             paint.setStyle(Paint.Style.FILL);paint.setColor(Color.argb(225,20,29,43));canvas.drawCircle(x,y,radius,paint);
             paint.setColor(progress>=1?AppPanel.ACCENT:Color.WHITE);paint.setStrokeWidth(2.5f*density);
             paint.setStrokeCap(Paint.Cap.ROUND);canvas.drawLine(x+3*density,y-6*density,x-3*density,y,paint);

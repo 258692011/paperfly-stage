@@ -71,7 +71,7 @@ final class ParallelLayout {
     private final StageLayout.Bounds[] tiles;
     private final StageLayout.Bounds[] dividers = new StageLayout.Bounds[Axis.values().length];
     private final float left, columnGutter, rowGutter, usableWidth, usableHeight, usable3W, usable3H;
-    private final float width, height, touchPadding;
+    private final float width, height, touchPadding, gripReach;
     private final float triCol1, triRow1;
 
     ParallelLayout(int width, int height, float density, int tileCount, float columnFraction,
@@ -90,6 +90,8 @@ final class ParallelLayout {
         this.width = width;
         this.height = height;
         touchPadding = Math.round(GUTTER_TOUCH_PADDING_DP * density);
+        gripReach = width < height && width < StageLayout.PHONE_TOP_RAIL_MAX_WIDTH_DP * density
+                ? 32f * density : Float.POSITIVE_INFINITY;
         boolean portrait = height > width;
         int margin = Math.round(MARGIN_DP * density);
         int gutter = Math.round(GUTTER_DP * density);
@@ -379,6 +381,10 @@ final class ParallelLayout {
     }
 
     Axis dividerAt(float x, float y) {
+        return dividerAt(x, y, false, false);
+    }
+
+    Axis dividerAt(float x, float y, boolean finger, boolean insideKeyboard) {
         Axis nearest = null;
         float nearestDistance = Float.POSITIVE_INFINITY;
         for (Axis axis : Axis.values()) {
@@ -386,6 +392,13 @@ final class ParallelLayout {
             if (!contains(hit, x, y)) continue;
             StageLayout.Bounds gutter = divider(axis);
             if (contains(gutter, x, y)) return axis;
+            // Keep the whole visible seam. Its invisible padding must not take keys
+            // from a docked IME, or the application's edges far from a phone grip.
+            if (finger) {
+                float along = axis.isColumn() ? y - (gutter.top + gutter.bottom) * .5f
+                        : x - (gutter.left + gutter.right) * .5f;
+                if (insideKeyboard || Math.abs(along) > gripReach) continue;
+            }
             float distance = axis.isColumn()
                     ? Math.abs(x - (gutter.left + gutter.right) / 2)
                     : Math.abs(y - (gutter.top + gutter.bottom) / 2);

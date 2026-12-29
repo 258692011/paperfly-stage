@@ -14,6 +14,42 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class ContentGrabPolicyTest {
+    @Test public void inProgressSpeechAndSpeedPromptsLeaveTheOriginalTouchAlone() {
+        for (String hint : List.of("松开\u00a0结束，上滑取消，左滑转文字", "按\u200b住\n说话", "松开手指发送语音，上滑取消",
+                "松开 发送语音", "上滑取消，松开发送", "长按空格说话", "正在 2.0 倍速播放",
+                "2倍速播放中", "长按点赞，一键三连", "一键三连", "点赞 12.4万", "已点赞，128，按钮",
+                "点赞，长按一键三连")) {
+            NodeSnapshot control = node(hint, "", "", "android.widget.TextView", "",
+                    0, 620, 1000, 740, true, true, false);
+            NodeSnapshot description = node("", "", hint, "android.view.View", "",
+                    0, 620, 1000, 740, true, true, false);
+            for (NodeSnapshot hit : List.of(control, description)) {
+                assertTrue(hint, ContentGrabPolicy.extract(List.of(hit), List.of(), 1000, 1000, 2).avoided);
+            }
+        }
+    }
+
+    @Test public void aRecordingOverlayMustWinOverTheUnderlyingMessageAndNearbyImage() {
+        NodeSnapshot record = node("松开结束", "", "", "android.widget.Button", "",
+                0, 620, 1000, 740, true, true, true);
+        NodeSnapshot body = node("普通消息", "", "", "android.widget.TextView", "",
+                20, 640, 150, 700, true, true, false);
+        NodeSnapshot image = node("", "", "", "android.widget.ImageView", "image",
+                0, 0, 800, 800, true, false, false);
+        assertTrue(ContentGrabPolicy.extract(List.of(body, record), List.of(image), 1000, 1000, 2).avoided);
+        assertTrue(ContentGrabPolicy.extract(List.of(body, body, body, body, record), List.of(), 1000, 1000, 2).avoided);
+        assertEquals("普通消息", ContentGrabPolicy.extract(List.of(body), List.of(record), 1000, 1000, 2).primaryText);
+    }
+
+    @Test public void promptsInTheMiddleOfAPostAreStillGrabbable() {
+        for (String article : List.of("一键三连的说明", "正在 2.0 倍速播放的教程", "请大家一键三连",
+                "测试上滑取消，松开发送", "长按点赞的操作方法", "普通消息里的松开手指发送语音", "点赞 12 万的教程")) {
+            NodeSnapshot body = node(article, "", "", "android.widget.TextView", "body",
+                    0, 0, 1000, 400, true, true, false);
+            assertEquals(article, ContentGrabPolicy.extract(List.of(body), List.of(), 1000, 1000, 2).primaryText);
+        }
+    }
+
     @Test public void spacedHoldLabelsKeepTheirSuffixBoundaryWithoutMatchingArticleText() {
         for (String hint : List.of("按住说话 轻触切换", "按住说话　轻触切换", "按 住　说 话  轻触切换", "松 手 发 送，上滑取消")) {
             NodeSnapshot text = node(hint, "", "", "android.widget.TextView", "",

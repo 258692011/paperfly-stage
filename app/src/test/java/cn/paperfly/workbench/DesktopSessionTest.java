@@ -338,10 +338,10 @@ public final class DesktopSessionTest {
         assertEquals(0, a.left, .01f);
         assertEquals(desk.titleHeight(), a.top, .01f);
         assertEquals(1280, a.width, .01f);
-        assertEquals(844 - DesktopSession.TASKBAR_DP - desk.titleHeight(), a.height, .01f);
+        assertEquals(844 - desk.titleHeight(), a.height, .01f);
         desk.viewport(844, 1280, 1);
         assertEquals(844, a.width, .01f);
-        assertEquals(1280 - DesktopSession.TASKBAR_DP - desk.titleHeight(), a.height, .01f);
+        assertEquals(1280 - desk.titleHeight(), a.height, .01f);
         desk.minimize(a);
         desk.raise(a);
         desk.viewport(1280, 844, 1);
@@ -448,15 +448,72 @@ public final class DesktopSessionTest {
         assertFalse(desk.visible("b"));
     }
 
-    @Test public void fullSnapPreviewCoversEntireWorkAreaAboveTaskbar() {
+    @Test public void fullSnapPreviewMatchesTheEntireScreenOnCommit() {
         desk.begin(a, false, 200, 100);
         desk.drag(400, 4);
         assertEquals(DesktopSession.Snap.FULL, desk.preview());
+        assertTrue(desk.showsTaskbar());
         assertEquals(0, desk.previewLeft(), .01f);
         assertEquals(0, desk.previewTop(), .01f);
         assertEquals(1280, desk.previewRight(), .01f);
-        assertEquals(844 - DesktopSession.TASKBAR_DP, desk.previewBottom(), .01f);
+        assertEquals(844, desk.previewBottom(), .01f);
+        float bottom = desk.previewBottom();
+        desk.commit(400, 4);
+        assertFalse(desk.showsTaskbar());
+        assertEquals(bottom, a.top + a.height, .01f);
+        desk.begin(a, false, 400, 10);
+        desk.drag(480, 230);
         desk.cancel();
+        assertFalse(desk.showsTaskbar());
+        assertEquals(bottom, a.top + a.height, .01f);
+        desk.begin(a, false, 400, 10);
+        desk.commit(480, 230);
+        assertTrue(desk.showsTaskbar());
+    }
+
+    @Test public void taskbarFollowsFrontWindowWithoutResizingOtherCanvases() {
+        StageLayout.Bounds original = a.content(), free = b.content();
+        assertTrue(desk.snap(c, DesktopSession.Snap.LEFT));
+        StageLayout.Bounds half = c.content();
+        desk.toggleMax(a);
+        assertFalse(desk.showsTaskbar());
+        assertEquals(844, a.canvasBounds().bottom, 0);
+        same(free, b);
+        same(half, c);
+        desk.raise(b);
+        assertTrue(desk.showsTaskbar());
+        assertEquals(844, a.canvasBounds().bottom, 0);
+        desk.minimize(b);
+        assertFalse(desk.showsTaskbar());
+        desk.minimize(a);
+        assertTrue(desk.showsTaskbar());
+        desk.raise(a);
+        assertFalse(desk.showsTaskbar());
+        desk.toggleMax(a);
+        assertTrue(desk.showsTaskbar());
+        same(original, a);
+        same(half, c);
+    }
+
+    @Test public void rememberedAndPinnedMaximizedWindowsRespectShowDesktopAndClose() {
+        desk.remove(a.id);
+        Window restored = desk.add(a.id, new WindowPreferences.Ratio(0, false, 0, WindowPreferences.Form.FULL));
+        assertTrue(desk.showsTaskbar()); // Restored in the background.
+        desk.raise(restored);
+        assertFalse(desk.showsTaskbar());
+        desk.togglePin(restored);
+        desk.raise(b);
+        assertFalse(desk.showsTaskbar());
+        assertTrue(desk.toggleShowDesktop());
+        assertTrue(desk.showsTaskbar());
+        assertTrue(desk.toggleShowDesktop());
+        assertFalse(desk.showsTaskbar());
+        desk.remove(restored.id);
+        assertTrue(desk.showsTaskbar());
+        assertTrue(desk.snap(b, DesktopSession.Snap.FULL));
+        assertFalse(desk.showsTaskbar());
+        assertTrue(desk.arrange(true));
+        assertTrue(desk.showsTaskbar());
     }
 
     @Test public void halfSnapFallsBackToFlushWorkAreaOnNarrowScreenAndRestoresOnWideScreen() {
@@ -470,6 +527,8 @@ public final class DesktopSessionTest {
         desk.viewport(800, 1280, 2.5f);
         assertFalse(a.maximized());
         assertTrue(desk.fillsWorkArea(a));
+        assertTrue(desk.showsTaskbar());
+        assertEquals(1280 - DesktopSession.TASKBAR_DP * 2.5f, a.top + a.height, .01f);
         assertEquals(0, a.left, .01f);
         assertEquals(desk.titleHeight(), a.top, .01f);
         assertEquals(800, a.width, .01f);
@@ -607,15 +666,21 @@ public final class DesktopSessionTest {
         assertEquals(844 - DesktopSession.TASKBAR_DP - 6, a.top + a.height, 1);
     }
 
-    @Test public void externalTaskbarTogglePreservesFreeWindowsAndReprojectsMaximizedWindows() {
+    @Test public void externalTaskbarTogglePreservesFreeAndMaximizedWindows() {
         desk.toggleMax(a);
         StageLayout.Bounds maximized = a.content(), free = b.content();
         desk.viewport(1280, 844, 1, true);
+        assertFalse(desk.showsTaskbar());
         same(free, b);
         assertEquals(844, a.top + a.height, .01f);
         assertSame(a, desk.front());
+        desk.raise(b);
+        assertFalse(desk.showsTaskbar());
         desk.viewport(1280, 844, 1);
+        assertTrue(desk.showsTaskbar());
         same(maximized, a);
         same(free, b);
+        desk.raise(a);
+        assertFalse(desk.showsTaskbar());
     }
 }

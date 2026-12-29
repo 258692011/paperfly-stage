@@ -47,6 +47,7 @@ final class HomeScreen extends ScrollView implements AutoCloseable {
 
     interface Actions {
         void resume();
+        void stayHome();
         void recent();
         void open(String id);
         void create();
@@ -139,7 +140,7 @@ final class HomeScreen extends ScrollView implements AutoCloseable {
     private final HomeAppAssets assetLoader;
     private Map<String, HomeAppAssets.Entry> assets = Collections.emptyMap();
     private WorkspaceLibrary library;
-    private boolean authorized, loaded, launching, recentLoading, closed;
+    private boolean authorized, loaded, launching, recentLoading, pendingEntry, closed;
     private String error;
     private HomePresentation presentation = HomePresentation.create(false, false, false, false, false, false, null);
     private TextView status;
@@ -232,13 +233,15 @@ final class HomeScreen extends ScrollView implements AutoCloseable {
         render();
     }
 
-    void state(boolean authorized, boolean loaded, boolean launching, boolean recentLoading) {
+    void state(boolean authorized, boolean loaded, boolean launching, boolean recentLoading, boolean pendingEntry) {
+        boolean noticeChanged = this.pendingEntry != pendingEntry;
+        this.pendingEntry = pendingEntry;
         this.authorized = authorized;
         this.loaded = loaded;
         this.launching = launching;
         this.recentLoading = recentLoading;
         HomePresentation next = currentPresentation();
-        if (presentation.primary != next.primary || presentation.showWorkspace != next.showWorkspace) {
+        if (noticeChanged || presentation.primary != next.primary || presentation.showWorkspace != next.showWorkspace) {
             render(next);
         } else {
             presentation = next;
@@ -458,22 +461,28 @@ final class HomeScreen extends ScrollView implements AutoCloseable {
         }
         words.addView(meta);
 
-        int titleRes = connect ? R.string.home_connect_title
+        boolean waiting = pendingEntry && error == null;
+        int titleRes = waiting ? R.string.home_pending_entry
+                : connect ? R.string.home_connect_title
                 : error != null ? R.string.home_error_title
                 : empty ? R.string.home_empty_title
                 : R.string.home_continue_title;
         TextView title = text(titleRes, layout.heroTitleSp, 0xfff5f7fa, true);
-        title.setMaxLines(2);
+        if (waiting) {
+            title.setTextSize(18);
+            title.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        } else title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         add(words, title, compact ? 8 : 10);
 
-        String detail = connect ? s(R.string.home_activation_detail)
+        String detail = waiting ? s(R.string.home_pending_connection_help)
+                : connect ? s(R.string.home_activation_detail)
                 : error != null ? error
                 : current == null ? s(R.string.home_loading)
                 : empty ? s(R.string.home_empty_detail)
                 : summary(current);
         TextView description = text(detail, 13, 0xffbac3d0, false);
-        if (!connect) description.setMaxLines(error != null ? 4 : (presentation.showWorkspace && !empty && compact ? 1 : 2));
+        if (!connect && !waiting) description.setMaxLines(error != null ? 4 : (presentation.showWorkspace && !empty && compact ? 1 : 2));
         description.setEllipsize(TextUtils.TruncateAt.END);
         description.setLineSpacing(dp(3), 1f);
         add(words, description, compact ? 6 : 8);
@@ -514,6 +523,20 @@ final class HomeScreen extends ScrollView implements AutoCloseable {
             recentParams.setMarginStart(dp(10));
         }
         entryActions.addView(recent, recentParams);
+        if (waiting) {
+            ActionButton stay = actionButton(R.string.home_stay, 0x16ffffff, 0x2cffffff, HERO_MINT_TEXT,
+                    14, null, null, 0, 14);
+            stay.setMinimumHeight(dp(48));
+            stay.setPadding(dp(18), dp(12), dp(18), dp(12));
+            stay.setOnClickListener(v -> {
+                if (v.isAttachedToWindow() && pendingEntry) actions.stayHome();
+            });
+            registerFocusTarget("stay", stay);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(layout.heroActionsVertical ? -1 : -2, -2);
+            if (layout.heroActionsVertical) params.topMargin = dp(10);
+            else params.setMarginStart(dp(10));
+            entryActions.addView(stay, params);
+        }
         add(words, entryActions, compact ? 16 : 20);
 
         if (showPreview) {

@@ -5,6 +5,10 @@ import java.util.Set;
 
 /** UI-owned ticket for one lock. Keep it across unlock into another app until the host resumes. */
 final class ScreenOffPolicy {
+    static boolean shouldReturnFocus(int sdk,int hostDisplay,boolean interactive) {
+        return !interactive && hostDisplay == 0 && PlatformCapabilities.supportsRailPause(sdk);
+    }
+
     private int[] targets = new int[0];
     private boolean wakeStarted;
     private int[] waking;

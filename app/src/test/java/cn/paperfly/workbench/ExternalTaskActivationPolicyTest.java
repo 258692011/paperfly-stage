@@ -102,6 +102,48 @@ public final class ExternalTaskActivationPolicyTest {
         assertEquals(Action.IGNORE, displayOnly.action);
     }
 
+    @Test public void acceleratesOnlyExactMovesFromTheFocusedDisplayToAnEmptyOwner() {
+        WindowState active = window(true, false, false, false, 0, 0);
+        WindowState paused = window(false, false, false, false, 0, 0);
+        RootSnapshot visible = new RootSnapshot(63, 19, 0, true,
+                "com.tencent.mm", "com.tencent.mm", TOKEN, true);
+        RootSnapshot hidden = new RootSnapshot(63, 19, 0, false,
+                "com.tencent.mm", "com.tencent.mm", TOKEN, true);
+        RootSnapshot occupied = new RootSnapshot(78, 20, 0, true,
+                "other", "other", OTHER_TOKEN, true);
+        RootSnapshot stale = new RootSnapshot(63, 19, 0, true,
+                "com.tencent.mm", "com.tencent.mm", OTHER_TOKEN, true);
+        Decision decision = activationFrom(19, active, visible);
+        assertEquals(Action.RETURN_FROM_FOCUSED, decision.action);
+        assertEquals(20, decision.displayId);
+        assertSame(TOKEN, decision.taskToken);
+        assertFalse(decision.needsResume);
+        assertEquals(Action.RETURN_FROM_FOCUSED, activationFrom(19, paused, hidden).action);
+        assertTrue(activationFrom(19, paused, hidden).needsResume);
+        assertEquals(Action.IGNORE, activationFrom(19, active, visible, occupied).action);
+        assertEquals(Action.IGNORE, activationFrom(19, active, hidden).action);
+        assertEquals(Action.IGNORE, activationFrom(19, active, stale).action);
+        assertEquals(Action.IGNORE, activationFrom(18, active, visible).action);
+        assertEquals(Action.IGNORE, activationFrom(-1, active, visible).action);
+        assertEquals(Action.IGNORE, ExternalTaskActivationPolicy.decide(true, true, false, 19,
+                EventKind.DISPLAY_CHANGED, 2000L, false, active, Collections.singletonList(visible)).action);
+    }
+
+    @Test public void staleWindowTaskTokenOrPauseStateInvalidatesFastReturn() {
+        Decision decision = new Decision(Action.RETURN_FROM_FOCUSED, "target", 20, 63, TOKEN, true);
+        assertTrue(decision.matchesHandoff(new CrossAppLaunchPolicy.HandoffPlan("target", 20, 19, 63, TOKEN, true)));
+        assertFalse(decision.matchesHandoff(new CrossAppLaunchPolicy.HandoffPlan("other", 20, 19, 63, TOKEN, true)));
+        assertFalse(decision.matchesHandoff(new CrossAppLaunchPolicy.HandoffPlan("target", 21, 19, 63, TOKEN, true)));
+        assertFalse(decision.matchesHandoff(new CrossAppLaunchPolicy.HandoffPlan("target", 20, 19, 64, TOKEN, true)));
+        assertFalse(decision.matchesHandoff(new CrossAppLaunchPolicy.HandoffPlan("target", 20, 19, 63, OTHER_TOKEN, true)));
+        assertFalse(decision.matchesHandoff(new CrossAppLaunchPolicy.HandoffPlan("target", 20, 19, 63, TOKEN, false)));
+    }
+
+    private static Decision activationFrom(int focused, WindowState target, RootSnapshot... roots) {
+        return ExternalTaskActivationPolicy.decide(true, true, false, focused,
+                EventKind.DISPLAY_CHANGED, 2000L, true, target, Arrays.asList(roots));
+    }
+
     @Test public void promotesPausedSideTaskActivatedInPlaceWithResumeFlag() {
         WindowState paused = window(false, false, false, false, 1000L, 0L);
         RootSnapshot inPlace = new RootSnapshot(63, 20, 0, false,
@@ -121,6 +163,14 @@ public final class ExternalTaskActivationPolicyTest {
                 true, true, false, 20, EventKind.MOVED_TO_FRONT,
                 2000L, true, active, Collections.singletonList(inPlace));
         assertEquals(Action.IGNORE, decision.action);
+    }
+
+    @Test public void queuedPauseCallbackIsNotANewActivationAfterSlowRecovery() {
+        WindowState paused = window(false, false, false, false, 1080L, 0L);
+        // setHidden triggered a callback before the visibility transaction finished.
+        assertFalse(ExternalTaskActivationPolicy.canProceed(true, false, 1077L, true, paused));
+        assertFalse(ExternalTaskActivationPolicy.canProceed(true, false, 1085L, true, paused));
+        assertTrue(ExternalTaskActivationPolicy.canProceed(true, false, 2430L, true, paused));
     }
 
     @Test public void suppressesSelfMutationsCooldownAndLifecycleGuards() {

@@ -46,6 +46,16 @@ final class LiveTaskCompat {
 
     List<Root> roots() throws ReflectiveOperationException { return roots(false); }
 
+    static LiveStageCleanup.HostTaskCheck evaluateHostTaskPresence(List<Root> roots, int taskId, boolean legacy) {
+        if (taskId < 0) return LiveStageCleanup.HostTaskCheck.REMOVED;
+        if (roots == null || roots.isEmpty()) return LiveStageCleanup.HostTaskCheck.UNVERIFIABLE;
+        List<LiveStageCleanup.TaskRootSnapshot> snapshots = new ArrayList<>(roots.size());
+        for (Root root : roots) {
+            snapshots.add(root == null ? null : new LiveStageCleanup.TaskRootSnapshot(root.id, root.children()));
+        }
+        return LiveStageCleanup.evaluateHostTaskPresence(legacy, taskId, snapshots);
+    }
+
     List<Root> roots(boolean includeFocus) throws ReflectiveOperationException {
         List<?> infos = (List<?>) methods.getAll().invoke(manager);
         Root focused = legacy && includeFocus ? focusedRoot() : null;

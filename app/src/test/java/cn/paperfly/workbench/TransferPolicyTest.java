@@ -134,6 +134,7 @@ public class TransferPolicyTest {
         List<TransferPolicy.ActionOption> options = TransferPolicy.buildMenuOptions(text, weibo, receivers);
         assertEquals(2, options.size());
         assertEquals(TransferPolicy.ActionOption.Kind.PASTE_TEXT, options.get(0).kind);
+        assertTrue(options.get(0).subtitle.contains("目标输入框"));
         assertEquals(TransferPolicy.ActionOption.Kind.LAUNCH_COMPONENT, options.get(1).kind);
         assertEquals("发微博", options.get(1).label);
     }

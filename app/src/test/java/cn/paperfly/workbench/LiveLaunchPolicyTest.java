@@ -8,6 +8,39 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.Assert.*;
 
 public final class LiveLaunchPolicyTest {
+    @Test public void restoreOnlyAnUnambiguousPinnedTaskOnItsOwnDisplay() {
+        Object token=new Object();
+        assertTrue(LiveLaunchPolicy.canRestorePictureInPicture(2,1,1,true,9,10,42,token,9,10,42,token));
+        assertFalse(LiveLaunchPolicy.canRestorePictureInPicture(2,1,2,true,9,10,42,token,9,10,42,token));
+        assertFalse(LiveLaunchPolicy.canRestorePictureInPicture(2,1,1,false,9,10,42,token,9,10,42,token));
+        assertFalse(LiveLaunchPolicy.canRestorePictureInPicture(2,1,1,true,0,10,42,token,0,10,42,token));
+        assertFalse(LiveLaunchPolicy.canRestorePictureInPicture(2,1,1,true,9,10,42,token,0,10,42,token));
+        assertFalse(LiveLaunchPolicy.canRestorePictureInPicture(2,1,1,true,9,10,42,token,9,0,42,token));
+        assertFalse(LiveLaunchPolicy.canRestorePictureInPicture(2,1,1,true,9,10,42,token,9,10,43,token));
+        assertFalse(LiveLaunchPolicy.canRestorePictureInPicture(2,1,1,true,9,10,42,token,9,10,42,new Object()));
+        assertFalse(LiveLaunchPolicy.canRestorePictureInPicture(2,1,1,true,9,10,42,null,9,10,42,null));
+        assertFalse(LiveLaunchPolicy.canRestorePictureInPicture(2,2,1,true,9,10,42,token,9,10,42,token));
+        for(int mode:new int[]{0,1,3,4,5,6,120})
+            assertFalse(LiveLaunchPolicy.canRestorePictureInPicture(mode,1,1,true,9,10,42,token,9,10,42,token));
+    }
+
+    @Test public void visibleSystemWindowBlocksColdStartEvenWithoutRecentEntry() {
+        for (int mode : new int[]{2, 3, 4, 5, 6, 111}) {
+            assertTrue(LiveLaunchPolicy.conflictsWithVisibleWindow(0, 0, 0, true,
+                    "video", "video", null, mode, "vendor-mini-window"));
+            assertTrue(LiveLaunchPolicy.conflictsWithVisibleWindow(0, 10, 10, true,
+                    "video", null, "video", mode, null));
+        }
+        assertFalse(LiveLaunchPolicy.conflictsWithVisibleWindow(0, 0, 0, true,
+                "video", "video", "video", 120, "oplus-magic-windows"));
+        for (int mode : new int[]{0, 1}) assertFalse(LiveLaunchPolicy.conflictsWithVisibleWindow(
+                0, 0, 0, true, "video", "video", "video", mode, null));
+        assertFalse(LiveLaunchPolicy.conflictsWithVisibleWindow(0, 10, 0, true, "x", "x", null, 2, null));
+        assertFalse(LiveLaunchPolicy.conflictsWithVisibleWindow(1, 0, 0, true, "x", "x", null, 2, null));
+        assertFalse(LiveLaunchPolicy.conflictsWithVisibleWindow(0, 0, 0, false, "x", "x", null, 5, null));
+        assertFalse(LiveLaunchPolicy.conflictsWithVisibleWindow(0, 0, 0, true, "x", "y", "y", 5, null));
+    }
+
     @Test public void staleRecentTaskNotInLiveRootsFallsBackToColdLaunch() {
         List<LiveLaunchPolicy.RootSnapshot> live = Collections.singletonList(
                 new LiveLaunchPolicy.RootSnapshot(99, 0, 0, "com.other.app", "com.other.app", true, true));

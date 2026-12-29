@@ -19,6 +19,23 @@ public final class ExternalReconnect {
         return now >= deadline;
     }
 
+    /** A metrics refresh is still the same connection. A removal permanently expires its taps. */
+    public static final class Connection {
+        private int generation;
+        public int generation() { return generation; }
+
+        public boolean replaced(DisplayInfo previous, DisplayInfo next) {
+            if (previous == null || (next != null && previous.displayId == next.displayId
+                    && previous.name.equals(next.name))) return false;
+            generation++;
+            return true;
+        }
+
+        public DisplayInfo resolve(int ticket, DisplayInfo current) {
+            return ticket == generation ? current : null;
+        }
+    }
+
     public DisplayInfo target(List<DisplayInfo> available, long now, DisplayInfo confirmed) {
         // The monitor retains its immutable snapshot until the list changes. A tap is only
         // valid for the exact candidate shown, never the next panel with the same profile.

@@ -7,7 +7,7 @@ package cn.paperfly.workbench;
  * frame, but only a current request may promote that window.
  */
 final class StageSelection {
-    private enum Phase { RECLAIM, RETRY_SELECT, RETRY_TOUCH, RESUME, OPEN, HANDOFF }
+    private enum Phase { RECLAIM, RETRY_SELECT, RETRY_TOUCH, RESUME, OPEN, RAIL_FRAME, HANDOFF }
 
     static final class Request {
         final int windowId;
@@ -131,7 +131,25 @@ final class StageSelection {
     }
 
     boolean awaitingOpen() {
-        return in(Phase.OPEN);
+        return in(Phase.OPEN) || in(Phase.RAIL_FRAME);
+    }
+
+    // A single, visible lazy card can draw its first frame in place. Keep the old primary
+    // until then, without redirecting a notification, a paste or a split-pane exchange.
+    boolean awaitRailFrame(int windowId) {
+        if (!awaitingOpen(windowId) || current.after != null || current.directedTarget >= 0) return false;
+        if (!in(Phase.RAIL_FRAME)) current = new Request(windowId, null, Phase.RAIL_FRAME, -1);
+        return true;
+    }
+
+    boolean needsFirstFrame(int windowId) {
+        return awaitingOpen(windowId) && (current.directedTarget >= 0 || in(Phase.RAIL_FRAME));
+    }
+
+    // beginResume supersedes the current request. A second ordinary tap on this same
+    // still-loading card must not supersede the wait and promote a blank surface.
+    boolean keepRailWait(int windowId, Runnable after, int directedTarget) {
+        return in(Phase.RAIL_FRAME) && current.windowId == windowId && after == null && directedTarget < 0;
     }
 
     boolean awaitingOpen(int windowId) {

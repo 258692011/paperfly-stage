@@ -26,6 +26,12 @@ final class SpatialDisplayPanel {
         if (onBack != null) panel.backAction("主菜单", onBack);
 
         LinearLayout canvasGroup = panel.settingsGroup("视野与小地图", WorkspaceModeSpec.SPATIAL_LABEL);
+        boolean local = controller.localDisplay();
+        boolean supported = local && controller.tiltSupported();
+        panel.switchRowLive(canvasGroup, WorkbenchIcon.Kind.RAIL_TILTED, "重力体感",
+                !local ? "移回本机屏幕后可用" : supported ? "倾斜设备移动视野，回正即停。触屏暂停，松手重新校准。"
+                        : "设备缺少可用的传感器，可拖动画布或小地图",
+                supported && controller.tiltEnabled(), supported, true, null, null, controller::setTiltEnabled);
         panel.settingsRow(canvasGroup, WorkbenchIcon.Kind.SPATIAL_CANVAS, "鸟瞰全局",
                 "缩放至全局总览，轻点任意窗口回到精读", null, false, false, true, true, controller::fitBoard);
         if (board.size() > 1) {
@@ -42,7 +48,7 @@ final class SpatialDisplayPanel {
         panel.settingsRow(canvasGroup, WorkbenchIcon.Kind.COLLAPSE, "缩小视野",
                 "快捷键 Ctrl + Alt + −", null, false, false, true, true, () -> controller.zoom(.8f));
         panel.switchRowLive(canvasGroup, WorkbenchIcon.Kind.LAYOUT_GRID, "显示右上角小地图",
-                "轻点或拖动小地图快速移动画布视口（拨动即时生效）", !controller.compact(), false,
+                "白框表示当前视野，绿色块表示选中窗口。轻点或拖动小地图可移动视野。", !controller.compact(), false,
                 checked -> {
                     if (controller.compact() == checked) controller.toggleMap();
                 });

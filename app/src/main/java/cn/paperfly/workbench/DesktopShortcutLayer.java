@@ -44,6 +44,8 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
     private int startX, startY, page;
     private Tile pressed;
     private float downX, downY;
+    private float backgroundX, backgroundY;
+    private boolean backgroundHeld;
     private boolean dragging;
     private IconSize iconSize = IconSize.STANDARD;
     private boolean showAdd = true;
@@ -79,6 +81,30 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
     @Override public boolean onInterceptTouchEvent(MotionEvent event) {
         // Let ViewGroup cancel the pressed child, including the add and page buttons.
         return event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN || super.onInterceptTouchEvent(event);
+    }
+
+    static boolean movedBeyondSlop(float dx, float dy, int slop) {
+        return dx * dx + dy * dy > slop * slop;
+    }
+
+    @SuppressLint("ClickableViewAccessibility") // View handles the stationary long click and context click.
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        // The background fills the desktop. View's default "outside my bounds" rule
+        // cannot distinguish a drag starting just outside a window from a long press.
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            backgroundHeld = true;
+            backgroundX = event.getX();
+            backgroundY = event.getY();
+        } else if (backgroundHeld && (action == MotionEvent.ACTION_POINTER_DOWN
+                || action == MotionEvent.ACTION_MOVE && movedBeyondSlop(
+                        event.getX() - backgroundX, event.getY() - backgroundY, slop))) {
+            backgroundHeld = false;
+            cancelLongPress();
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            backgroundHeld = false;
+        }
+        return super.onTouchEvent(event);
     }
 
     void showPicker() {
@@ -397,7 +423,7 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
             float dx = event.getX() + getTranslationX() - downX;
             float dy = event.getY() + getTranslationY() - downY;
             if (action == MotionEvent.ACTION_MOVE) {
-                if (!dragging && dx * dx + dy * dy > slop * slop) {
+                if (!dragging && movedBeyondSlop(dx, dy, slop)) {
                     cancelLongPress();
                     setPressed(false);
                     dragging = true;

@@ -133,7 +133,7 @@ final class DesktopSession {
     private final ArrayList<String> desktopHidden = new ArrayList<>();
     private float dp = 1, margin, areaW = 1, areaH = 2, workH = 2, title = 1;
     private int sceneW, sceneH;
-    private boolean taskbarHidden;
+    private boolean externalFullscreen;
     private Window held, pinned;
     private float downX, downY, initialX, initialY, initialW, initialH;
     private boolean unsnapping;
@@ -179,6 +179,12 @@ final class DesktopSession {
         return null;
     }
 
+    boolean showsTaskbar() {
+        if (externalFullscreen || (pinned != null && !pinned.minimized && pinned.maximized())) return false;
+        Window active = front();
+        return active == null || !active.maximized();
+    }
+
     void viewport(int width, int height, float density) {
         viewport(width, height, density, false);
     }
@@ -193,12 +199,12 @@ final class DesktopSession {
     void viewport(int width, int height, float density, boolean hideTaskbar, boolean compact) {
         if (width <= 0 || height <= 0 || density <= 0) return;
         boolean sameScreen = width == sceneW && height == sceneH && dp == density;
-        if (sameScreen && taskbarHidden == hideTaskbar && compactTitle == compact) return;
+        if (sameScreen && externalFullscreen == hideTaskbar && compactTitle == compact) return;
         compactTitle = compact;
         float previousTitle = title;
         cancel();
         float previousWorkH = workH;
-        taskbarHidden = hideTaskbar;
+        externalFullscreen = hideTaskbar;
         sceneW = width;
         sceneH = height;
         dp = density;
@@ -415,11 +421,12 @@ final class DesktopSession {
         if (window.snap == Snap.NONE) {
             projectFree(window);
         } else if (window.snap == Snap.FULL) {
-            // Maximized PC windows flush directly against screen top/left/right and the taskbar.
+            // Keep this canvas full-height even behind a free window. Focus changes only
+            // toggle the bar overlay and never resize this window or its neighbours.
             window.left = 0;
             window.top = title;
             window.width = Math.max(1, sceneW);
-            window.height = Math.max(1, workH - title);
+            window.height = Math.max(1, sceneH - title);
         } else {
             boolean half = halvesFit();
             if (!half) {
@@ -659,7 +666,7 @@ final class DesktopSession {
         return preview == Snap.LEFT ? margin + halfWidth() : margin + areaW;
     }
     float previewTop() { return preview == Snap.FULL ? 0 : margin; }
-    float previewBottom() { return preview == Snap.FULL ? workH : margin + areaH; }
+    float previewBottom() { return preview == Snap.FULL ? sceneH : margin + areaH; }
 
     void begin(Window window, boolean resize, float x, float y) {
         begin(window, resize ? (EDGE_RIGHT | EDGE_BOTTOM) : EDGE_NONE, x, y);

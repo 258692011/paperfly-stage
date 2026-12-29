@@ -48,8 +48,10 @@ final class RailActivityPolicy {
         static final long GRACE_MS=600L;
         private int generation;
         private long after;
-        private boolean waiting,expired,held;
-        int await(long threshold){
+        private boolean waiting,expired,held,rotating;
+        int await(long threshold){return await(threshold,false);}
+        int await(long threshold,boolean rotation){
+            rotating=rotation;
             after=threshold;
             waiting=true;
             held=expired=false;
@@ -62,9 +64,13 @@ final class RailActivityPolicy {
         }
         void reset(){
             generation++;
-            waiting=expired=held=false;
+            waiting=expired=held=rotating=false;
             after=0L;
         }
+        boolean expired(){return expired;}
+        // Pausing another display during a WAKE + orientation transition can make
+        // WindowManager wait for that hidden display until its five-second timeout.
+        boolean deferSidePause(){return rotating&&waiting&&!expired;}
         boolean held(){return held;}
         long threshold(){return after;}
         boolean waiting(){return waiting;}
@@ -120,6 +126,10 @@ final class RailActivityPolicy {
         int generation(){return generation;}
         boolean stallCovered(){return pending&&stallCovered;}
         boolean retryOffered(){return pending&&retryOffered;}
+        // Wake completion can precede the end of the cover fade.
+        boolean blocksInput(boolean wakeCoverShown,boolean coverVisible){
+            return coverVisible&&(pending||wakeCoverShown);
+        }
         boolean tryComplete(long frameTimestampNanos,int currentFrames,boolean presentable){
             if(!pending||!presentable)return false;
             boolean verified=StageReenterPolicy.isVerifiedPostThresholdFrame(frameTimestampNanos,afterNanos);
@@ -160,14 +170,24 @@ final class RailActivityPolicy {
         }
     }
     static final class FrameGate {
-        private int waitingAfter=-1;
-        void reset(){waitingAfter=-1;}
+        private int waitingAfter=-1,snapshotGeneration;
+        private long snapshotAfter;
+        void reset(){waitingAfter=-1;snapshotAfter=0;}
+        int holdSnapshot(long after){snapshotAfter=after;return ++snapshotGeneration;}
+        boolean releaseSnapshot(int ticket){
+            if(snapshotAfter==0||ticket!=snapshotGeneration)return false;
+            snapshotAfter=0;
+            return true;
+        }
         void resizeResumed(int requestFrames,int currentFrames){
             if(currentFrames<=requestFrames)waitingAfter=Math.max(waitingAfter,requestFrames);
         }
-        boolean pauseReady(int frames){return frames>0&&(waitingAfter<0||frames>waitingAfter);}
-        boolean onFrame(int frames){
-            if(waitingAfter<0||frames<=waitingAfter)return false;
+        boolean pauseReady(int frames){return snapshotAfter==0&&frames>0&&(waitingAfter<0||frames>waitingAfter);}
+        boolean onFrame(int frames){return onFrame(frames,0);}
+        boolean onFrame(int frames,long timestamp){
+            boolean settled=snapshotAfter>0&&timestamp>=snapshotAfter;
+            if(settled)snapshotAfter=0;
+            if(waitingAfter<0||frames<=waitingAfter)return settled;
             waitingAfter=-1;return true;
         }
     }
@@ -364,6 +384,17 @@ final class RailActivityPolicy {
     void forget(int display){if(paused.remove(display)|pausing.remove(display)|resumeRequired.remove(display)|rejectedPauses.remove(display))generation++;}
     /** Clears stale/missing display state without invalidating a newer in-flight card selection. */
     void forgetQuietly(int display){paused.remove(display);pausing.remove(display);resumeRequired.remove(display);rejectedPauses.remove(display);}
+    void remapDisplay(int oldDisplay,int newDisplay){
+        if(oldDisplay<=0||newDisplay<=0||oldDisplay==newDisplay)return;
+        boolean changed=false;
+        if(paused.remove(oldDisplay)){paused.add(newDisplay);changed=true;}
+        // Never leave an orphaned newDisplay in pausing: the in-flight Request still targets
+        // oldDisplay, so clearing pausing lets the next sync() converge cleanly on newDisplay.
+        if(pausing.remove(oldDisplay)){changed=true;}
+        if(resumeRequired.remove(oldDisplay)){resumeRequired.add(newDisplay);changed=true;}
+        if(rejectedPauses.remove(oldDisplay)){rejectedPauses.add(newDisplay);changed=true;}
+        if(changed){signature="";generation++;}
+    }
     private boolean eligible(Card card){return card!=null&&card.ready&&card.displays.length>0;}
     private boolean resumable(Card card){return card!=null&&resumableDisplays(card).length>0;}
     private int[] resumableDisplays(Card card){return card.ready?card.displays:card.readyDisplays;}

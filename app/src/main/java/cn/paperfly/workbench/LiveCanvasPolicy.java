@@ -46,6 +46,13 @@ final class LiveCanvasPolicy {
         return sdk >= 36 && ("xiaomi".equalsIgnoreCase(manufacturer) || "redmi".equalsIgnoreCase(manufacturer));
     }
 
+    // WM can acknowledge the new size before SurfaceFlinger applies the old
+    // centered projection. Keep the detached interval bounded on the resize worker.
+    static long remainingProjectionWaitMs(long elapsedMs,int sdk) {
+        long budget = sdk >= 37 ? 48L : 24L;
+        return Math.max(0L,budget-Math.max(0L,elapsedMs));
+    }
+
     /**
      * WindowManager transition type used when revealing a hidden or adopted task on HyperOS 4+.
      * {@code TRANSIT_CHANGE} runs Shell's finish transaction to restore task leash alpha without
@@ -86,6 +93,13 @@ final class LiveCanvasPolicy {
     static boolean needsSyntheticStatusBarInset(String manufacturer, int sdk, String packageName) {
         return sdk >= SYNTHETIC_STATUS_BAR_MIN_SDK
                 && "com.tencent.mm".equals(packageName);
+    }
+
+    // An unfocused Android 16 task restored from the background can keep display 0's
+    // system bars until the first touch. A real task-level inset already triggers a refresh.
+    static boolean refreshInsetsOnResume(int sdk, boolean fromBackground, boolean stableCanvas,
+                                         boolean hasStatusBarInset) {
+        return sdk == 36 && fromBackground && !stableCanvas && !hasStatusBarInset;
     }
 
     /**

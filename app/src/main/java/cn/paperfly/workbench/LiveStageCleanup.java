@@ -18,6 +18,7 @@ final class LiveStageCleanup {
     static final String WINDOW_RETURNED = "应用已返回系统任务";
     static final String WINDOW_REMOVED = "窗口已移除";
     static final String INSET_CLEAR_FAILED = "未能清理任务顶部状态栏占位，请重试";
+    static final String PINNED_TASK_BLOCKED = "画中画未能安全交还，请先将小窗还原后重试";
     static final String RELEASE_FAILED = "未能释放应用窗口，请重试";
     static final String SESSION_SWITCH_CLEANUP_FAILED = "无法安全清理上一会话窗口，请重试";
 
@@ -289,6 +290,122 @@ final class LiveStageCleanup {
             backend.cleanupStageEngine();
             backend.detachSession();
         }
+    }
+
+    static final long[] HOST_REMOVAL_RETRY_DELAYS_MS = { 150L, 500L };
+
+    enum HostTaskCheck {
+        REMOVED,
+        STILL_PRESENT,
+        UNVERIFIABLE
+    }
+
+    enum HostTaskCleanupOutcome {
+        CLEANED,
+        IGNORED_STALE,
+        RETRY_LATER,
+        ABORTED_PRESENT,
+        ABORTED_UNVERIFIABLE
+    }
+
+    interface HostTaskCleanupBackend {
+        boolean matchesSessionAndHost(Object expectedSession, int expectedHostTaskId);
+        HostTaskCheck checkHostTaskPresence(int hostTaskId);
+        void cleanupTerminalForRemovedHost();
+    }
+
+    static final class TaskRootSnapshot {
+        final int rootId;
+        final int[] childTaskIds;
+
+        TaskRootSnapshot(int rootId, int[] childTaskIds) {
+            this.rootId = rootId;
+            this.childTaskIds = childTaskIds;
+        }
+    }
+
+    static boolean containsTaskId(boolean legacyStackApi, int targetTaskId, int rootId, int[] childTaskIds) {
+        if (targetTaskId < 0) return false;
+        if (childTaskIds != null && childTaskIds.length > 0) {
+            for (int child : childTaskIds) {
+                if (child == targetTaskId) return true;
+            }
+            if (legacyStackApi) return false;
+        }
+        return rootId == targetTaskId;
+    }
+
+    static HostTaskCheck evaluateHostTaskPresence(boolean legacyStackApi, int targetTaskId,
+                                                  List<TaskRootSnapshot> roots) {
+        if (targetTaskId < 0) return HostTaskCheck.REMOVED;
+        if (roots == null || roots.isEmpty()) return HostTaskCheck.UNVERIFIABLE;
+        boolean sawValidTask = false;
+        boolean sawMalformedEntry = false;
+        for (TaskRootSnapshot root : roots) {
+            if (root == null) {
+                sawMalformedEntry = true;
+                continue;
+            }
+            if (containsTaskId(legacyStackApi, targetTaskId, root.rootId, root.childTaskIds)) {
+                return HostTaskCheck.STILL_PRESENT;
+            }
+            if (legacyStackApi) {
+                if (root.childTaskIds == null) {
+                    sawMalformedEntry = true;
+                } else {
+                    for (int child : root.childTaskIds) {
+                        if (child >= 0) sawValidTask = true;
+                        else sawMalformedEntry = true;
+                    }
+                }
+            } else {
+                if (root.rootId < 0) {
+                    sawMalformedEntry = true;
+                } else {
+                    sawValidTask = true;
+                }
+                if (root.childTaskIds != null) {
+                    for (int child : root.childTaskIds) {
+                        if (child < 0) sawMalformedEntry = true;
+                    }
+                }
+            }
+        }
+        if (sawMalformedEntry || !sawValidTask) {
+            return HostTaskCheck.UNVERIFIABLE;
+        }
+        return HostTaskCheck.REMOVED;
+    }
+
+    static HostTaskCleanupOutcome handleHostTaskRemoved(Object expectedSession, int expectedHostTaskId,
+                                                        int attempt, int maxRetries,
+                                                        HostTaskCleanupBackend backend) {
+        return handleHostTaskRemoved(expectedSession, expectedHostTaskId, attempt, maxRetries, true, backend);
+    }
+
+    static HostTaskCleanupOutcome handleHostTaskRemoved(Object expectedSession, int expectedHostTaskId,
+                                                        int attempt, int maxRetries, boolean retryOnPresent,
+                                                        HostTaskCleanupBackend backend) {
+        if (expectedSession == null || expectedHostTaskId < 0 || backend == null) {
+            return HostTaskCleanupOutcome.IGNORED_STALE;
+        }
+        if (!backend.matchesSessionAndHost(expectedSession, expectedHostTaskId)) {
+            return HostTaskCleanupOutcome.IGNORED_STALE;
+        }
+        HostTaskCheck presence = backend.checkHostTaskPresence(expectedHostTaskId);
+        if (presence == HostTaskCheck.REMOVED) {
+            backend.cleanupTerminalForRemovedHost();
+            return HostTaskCleanupOutcome.CLEANED;
+        }
+        if (presence == HostTaskCheck.STILL_PRESENT) {
+            return (retryOnPresent && attempt < maxRetries)
+                    ? HostTaskCleanupOutcome.RETRY_LATER
+                    : HostTaskCleanupOutcome.ABORTED_PRESENT;
+        }
+        if (attempt < maxRetries) {
+            return HostTaskCleanupOutcome.RETRY_LATER;
+        }
+        return HostTaskCleanupOutcome.ABORTED_UNVERIFIABLE;
     }
 
     static void prepareSessionSwitch(SessionBackend backend) {

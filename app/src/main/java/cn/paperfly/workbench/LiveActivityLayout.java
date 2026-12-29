@@ -2,6 +2,7 @@ package cn.paperfly.workbench;
 
 import android.annotation.SuppressLint;
 import android.content.ComponentName;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.graphics.Rect;
 import android.os.Bundle;
@@ -19,6 +20,23 @@ final class LiveActivityLayout {
     private static final ConcurrentHashMap<Class<?>, Object> LETTERBOX_METHOD_CACHE = new ConcurrentHashMap<>();
 
     private LiveActivityLayout() {}
+
+    // A receiver may replace its root activity several times. Inspect only launch metadata,
+    // never the payload. Exact task returns do not depend on this optional field.
+    static boolean soleActivity(LiveTaskCompat.Root root) {
+        return root.baseActivity != null && root.baseActivity.equals(root.topActivity)
+                && Integer.valueOf(1).equals(field(root.taskInfo(), "numActivities"));
+    }
+
+    static boolean isLauncherTask(Object task) {
+        Object value = field(task, "baseIntent");
+        return value instanceof Intent intent && isLauncherRequest(intent.getAction(), intent.getFlags());
+    }
+
+    static boolean isLauncherRequest(String action, int flags) {
+        return Intent.ACTION_MAIN.equals(action)
+                && (flags & (Intent.FLAG_ACTIVITY_MULTIPLE_TASK | Intent.FLAG_ACTIVITY_FORWARD_RESULT)) == 0;
+    }
 
     static int readManifestOrientation(Object task) {
         Object activity = field(task, "topActivityInfo");

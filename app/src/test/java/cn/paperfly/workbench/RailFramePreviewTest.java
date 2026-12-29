@@ -6,6 +6,14 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class RailFramePreviewTest {
+    @Test public void detachedPreviewRecognizesBlackAndLetterboxedTransitionBuffers() {
+        assertTrue(RailFramePreview.hasTransitionBars(100, 200, (x,y) -> 0xff000000));
+        assertTrue(RailFramePreview.hasTransitionBars(100, 200, (x,y) -> x < 25 || x >= 75 ? 0 : -1));
+        assertTrue(RailFramePreview.hasTransitionBars(100, 200, (x,y) -> y < 50 || y >= 150 ? 0 : -1));
+        assertFalse(RailFramePreview.hasTransitionBars(100, 200, (x,y) -> 0xff101010));
+        assertFalse(RailFramePreview.hasTransitionBars(100, 200, (x,y) -> x < 25 ? 0 : -1));
+    }
+
     @Test public void prefetchSkipsInvalidAndRecentlyUpdatedFrames(){
         assertFalse(RailFramePreview.stationary(0L,100_000_000L));
         assertFalse(RailFramePreview.stationary(101_000_000L,100_000_000L));

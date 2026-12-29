@@ -32,6 +32,7 @@ final class LiveTaskTransaction {
     };
 
     private static final Set<Object> TRACKED_TOP_INSET_TOKENS = ConcurrentHashMap.newKeySet();
+    private static final int REFRESH_INSET_INDEX = 1;
     private static volatile Object sharedInsetsOwner;
 
     private final Class<?> transactionType, windowManagerType;
@@ -172,6 +173,21 @@ final class LiveTaskTransaction {
         if (windowingMode != null) windowingMode.invoke(transaction, token, mode);
     }
 
+    boolean exitPictureInPicture(Object token, boolean showing) throws ReflectiveOperationException {
+        if (windowingMode == null || token == null) return false;
+        if (showing && !supportsTransition()) return false;
+        Object tx = create();
+        // Mode alone leaves the old PiP bounds. When visible, a plain apply also leaves
+        // the compositor's PiP crop in place. Do not fall back to that partial update.
+        Object clearBounds = rectFactory.create(0, 0, 0, 0);
+        transactionType.getMethod("setBounds", windowingMode.getParameterTypes()[0], clearBounds.getClass())
+                .invoke(tx, token, clearBounds);
+        windowingMode.invoke(tx, token, LiveLaunchPolicy.WINDOWING_MODE_UNDEFINED);
+        if (showing) startChangeTransition(tx);
+        else apply(tx);
+        return true;
+    }
+
     void putBehind(Object transaction, Object token) throws ReflectiveOperationException {
         reorder.invoke(transaction, token, false);
     }
@@ -201,6 +217,52 @@ final class LiveTaskTransaction {
         else apply(transaction);
     }
 
+    /**
+     * Ask WM to recompute the task's above-insets state before its first visible frame.
+     * Both operations belong to the same reveal transaction. No area is reserved, no
+     * focus or size is changed, and the separate status bar source is never touched.
+     */
+    void showWithFreshInsets(Object token, Object owner) throws ReflectiveOperationException {
+        if (canManageInsetsSource() && owner != null && !hasTrackedTopInset(token)) {
+            int type = LiveCanvasPolicy.INSET_TYPE_CAPTION_BAR;
+            boolean submitted = false;
+            try {
+                Object transaction = create();
+                setHidden(transaction, token, false);
+                appendInset(transaction, token, owner, REFRESH_INSET_INDEX, type, rectFactory.create(0, 0, 0, 0));
+                removeInsetsSource.invoke(transaction, token, owner, REFRESH_INSET_INDEX, type);
+                submitted = true;
+                apply(transaction);
+                return;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+                // Never submit an incompletely built pair. A remote exception may follow
+                // a partial apply, so clean up just our temporary source before fallback.
+                if (submitted) {
+                    try {
+                        Object cleanup = create();
+                        removeInsetsSource.invoke(cleanup, token, owner, REFRESH_INSET_INDEX, type);
+                        apply(cleanup);
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError cleanupFailure) {
+                        logger.warn("Could not clear temporary inset", unwrap(cleanupFailure));
+                    }
+                }
+                logger.warn("Inset refresh unavailable on task restore", unwrap(failure));
+            }
+        }
+        show(token, false);
+    }
+
+    private void appendInset(Object transaction, Object token, Object owner, int index,
+                             int type, Object frame) throws ReflectiveOperationException {
+        if (addInsetsArity == 6) {
+            addInsetsSource.invoke(transaction, token, owner, index, type, frame, null);
+        } else if (addInsetsArity == 7) {
+            addInsetsSource.invoke(transaction, token, owner, index, type, frame, null, 0);
+        } else {
+            addInsetsSource.invoke(transaction, token, owner, index, type, frame);
+        }
+    }
+
     boolean supportsTransition() {
         try {
             organizer.getClass().getMethod("startNewTransition", int.class, transactionType);
@@ -210,11 +272,15 @@ final class LiveTaskTransaction {
         }
     }
 
+    private void startChangeTransition(Object transaction) throws ReflectiveOperationException {
+        int transitionType = windowManagerType.getField(LiveCanvasPolicy.taskRevealTransitionField()).getInt(null);
+        organizer.getClass().getMethod("startNewTransition", int.class, transactionType)
+                .invoke(organizer, transitionType, transaction);
+    }
+
     void applyTransition(Object transaction) throws ReflectiveOperationException {
         try {
-            int transitionType = windowManagerType.getField(LiveCanvasPolicy.taskRevealTransitionField()).getInt(null);
-            organizer.getClass().getMethod("startNewTransition", int.class, transactionType)
-                    .invoke(organizer, transitionType, transaction);
+            startChangeTransition(transaction);
             return;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             // A vendor rejection must never leave the task forced hidden.
@@ -248,13 +314,7 @@ final class LiveTaskTransaction {
         try {
             Object transaction = create();
             Object frame = rectFactory.create(0, 0, width, topInset);
-            if (addInsetsArity == 6) {
-                addInsetsSource.invoke(transaction, token, owner, index, insetType, frame, null);
-            } else if (addInsetsArity == 7) {
-                addInsetsSource.invoke(transaction, token, owner, index, insetType, frame, null, 0);
-            } else {
-                addInsetsSource.invoke(transaction, token, owner, index, insetType, frame);
-            }
+            appendInset(transaction, token, owner, index, insetType, frame);
             apply(transaction);
             trackTopInset(token);
             logger.info("TASK_TOP_INSET_APPLIED display=" + displayId + " task=" + taskId

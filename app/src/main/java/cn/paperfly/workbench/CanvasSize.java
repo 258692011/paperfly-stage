@@ -59,7 +59,21 @@ final class CanvasSize {
     static CanvasSize nativePaneWithin(int width,int height,int density,int cardWidth,int cardHeight,int maxEdge){
         if(width<=0||height<=0||density<=0||cardWidth<=0||cardHeight<=0||maxEdge<=0)throw new IllegalArgumentException("显示器尺寸无效");
         float scale=nativeScale(width,height,cardWidth,cardHeight,maxEdge);
-        int w=Math.max(320,((int)(width*scale/2))*2),h=Math.max(320,((int)(height*scale/2))*2);
+        int w=((int)(width*scale/2))*2,h=((int)(height*scale/2))*2;
+        int edgeLimit=Math.min(UHD_EDGE,maxEdge);
+        if(w<320||h<320){
+            // Raising one narrow split edge to the 320px VirtualDisplay floor scales the other
+            // edge proportionally whenever the result fits within edgeLimit, keeping full-height panes.
+            float minScale=Math.max(320f/Math.max(1f,width*scale),320f/Math.max(1f,height*scale));
+            float effectiveScale=scale*minScale;
+            int scaledW=Math.max(320,Math.round(width*effectiveScale/2f)*2);
+            int scaledH=Math.max(320,Math.round(height*effectiveScale/2f)*2);
+            if(scaledW<=edgeLimit&&scaledH<=edgeLimit){
+                w=scaledW;h=scaledH;scale=effectiveScale;
+            }else{
+                w=Math.max(320,w);h=Math.max(320,h);
+            }
+        }
         int dpi=Math.max(100,Math.min(640,Math.round(density*scale)));
         return new CanvasSize(w,h,Math.max(100,Math.min(dpi,w*160/360)));
     }
@@ -72,7 +86,18 @@ final class CanvasSize {
     static CanvasSize paneWithin(int width,int height,int density,int cardWidth,int cardHeight){
         if(width<=0||height<=0||density<=0||cardWidth<=0||cardHeight<=0)throw new IllegalArgumentException("显示器尺寸无效");
         float scale=Math.min(1f,1920f/Math.max(Math.max(cardWidth,cardHeight),Math.max(width,height)));
-        int w=Math.max(320,Math.round(width*scale/2)*2),h=Math.max(320,Math.round(height*scale/2)*2);
+        int w=Math.round(width*scale/2)*2,h=Math.round(height*scale/2)*2;
+        if(w<320||h<320){
+            float minScale=Math.max(320f/Math.max(1f,width*scale),320f/Math.max(1f,height*scale));
+            float effectiveScale=scale*minScale;
+            int scaledW=Math.max(320,Math.round(width*effectiveScale/2f)*2);
+            int scaledH=Math.max(320,Math.round(height*effectiveScale/2f)*2);
+            if(scaledW<=1920&&scaledH<=1920){
+                w=scaledW;h=scaledH;scale=effectiveScale;
+            }else{
+                w=Math.max(320,w);h=Math.max(320,h);
+            }
+        }
         int dpi=Math.max(100,Math.min(640,Math.round(density*scale)));
         return new CanvasSize(w,h,Math.max(100,Math.min(dpi,w*160/360)));
     }

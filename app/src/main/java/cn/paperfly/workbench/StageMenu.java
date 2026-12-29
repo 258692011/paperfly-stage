@@ -1,5 +1,7 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.WindowPreferences.ScreenOrientation;
+
 import cn.paperfly.workbench.model.MenuPreferences.ScreenOnMode;
 
 import android.app.Activity;
@@ -38,6 +40,9 @@ import java.util.function.Consumer;
  */
 final class StageMenu {
     interface Actions {
+        ScreenOrientation screenOrientation();
+        boolean isExternalStage();
+        void setScreenOrientation(ScreenOrientation value);
         void switchMode();
         void scenes();
         void freeform();
@@ -401,18 +406,18 @@ final class StageMenu {
                 }
             }
 
-            aspectSummary.setText(fullscreen ? "全屏铺满（点比例退出）"
-                    : (enlarged ? "临时放大铺满（点比例退出）" : aspect.summary));
+            aspectSummary.setText(fullscreen ? "全屏（点比例退出）"
+                    : (enlarged ? "临时放大（点比例退出）" : aspect.summary));
             for (SegmentButton<StageMenuPresentation.AspectOption> btn : aspectButtons) {
                 btn.apply(c, !fillOverride && btn.value == aspect, true);
             }
 
             String scaleText = scaleLabel(scalePct);
-            scaleSummary.setText(fullscreen ? "全屏铺满" : (enlarged ? "临时放大铺满" : scaleText));
+            scaleSummary.setText(fullscreen ? "全屏" : (enlarged ? "临时放大" : scaleText));
             scaleSummary.setTextColor(fillOverride ? WorkbenchUi.MUTED : WorkbenchUi.INK);
             scaleDrawer.setAlpha(fillOverride ? .48f : 1f);
-            scaleHint.setText(fullscreen ? "工作台全屏下自动铺满，退出全屏后可调缩放"
-                    : (enlarged ? "临时放大下自动铺满，还原布局后可调缩放" : "纯画面缩放（不改应用分辨率）"));
+            scaleHint.setText(fullscreen ? "退出工作台全屏后可调缩放"
+                    : (enlarged ? "还原布局后可调缩放" : "纯画面缩放（不改应用分辨率）"));
             scaleSlider.setEnabled(!fillOverride);
             scaleReset.setEnabled(!fillOverride);
             if (!scaleDrag.isDragging()) {
@@ -546,13 +551,15 @@ final class StageMenu {
                 actions.isPersistentDockActive());
 
         boolean twoColumn = StageMenuPresentation.useTwoColumnLayout(usableWidthDp, usableHeightDp);
+        boolean compactSpacing = StageMenuPresentation.useCompactSpacing(usableHeightDp, twoColumn,
+                presentation.showsStageDirectControls());
         StageMenuPresentation.DirectTab initialDrawer = StageMenuPresentation.shouldAutoExpandDirectControls(usableHeightDp, twoColumn)
                 ? StageMenuPresentation.DirectTab.RAIL : null;
 
         String surfaceTitle = nonStage ? modeSpec.shortLabel : "工作台";
         int preferredWidthDp = twoColumn ? 660 : 460;
         WorkbenchDialog d = new WorkbenchDialog(activity, surfaceTitle, null, preferredWidthDp).anchoredTo(anchor)
-                .stageMenuSurface(twoColumn);
+                .stageMenuSurface(compactSpacing);
         View layoutMarker = new View(d.getContext());
         layoutMarker.setTag(TWO_COLUMN_STATE_TAG);
         layoutMarker.setSelected(twoColumn);
@@ -585,7 +592,7 @@ final class StageMenu {
             d.settingsRow(primaryCol, WorkbenchIcon.Kind.DISPLAY, "外接显示器",
                     "扩展大屏与触控板手势", "已连接", true, true, false, true, actions::externalDisplay);
         }
-        modeStrip(d, primaryCol, presentation.modeRow(), resolved, twoColumn, actions::switchMode);
+        modeStrip(d, primaryCol, presentation.modeRow(), resolved, compactSpacing, actions::switchMode);
 
         final DirectStyleBinding[] directHolder = new DirectStyleBinding[1];
         final Runnable[] heroSyncHolder = new Runnable[1];
@@ -600,7 +607,7 @@ final class StageMenu {
         };
 
         heroSyncHolder[0] = heroCards(d, primaryCol, presentation.heroRows(),
-                modeSpec, hasApp, twoColumn, actions, onFullscreenToggled);
+                modeSpec, hasApp, compactSpacing, actions, onFullscreenToggled);
 
         if (presentation.showsStageDirectControls()) {
             directHolder[0] = stageDirectControls(d, primaryCol, style == null ? WorkspaceStyle.DEFAULT : style,
@@ -620,9 +627,11 @@ final class StageMenu {
                     resolved == WorkspaceMode.SPATIAL_CANVAS && actions.isSliceCropped(), twoColumn, narrow, actions);
         }
 
+        if (!actions.isExternalStage()) orientationRow(d, secondaryCol, actions);
+
         // Stable 2x2 workspace grid + dedicated full-width All Settings bar.
         workspaceGridBlock(d, secondaryCol, presentation.quickActionRows(), presentation.moreEntryRow(),
-                actions.transferShelfCount(), twoColumn, actions);
+                actions.transferShelfCount(), compactSpacing, actions);
 
         // Sticky footer buttons.
         if (hasApp) {
@@ -1182,7 +1191,7 @@ final class StageMenu {
         primaryPane.setPadding(0, WorkbenchUi.dp(c, 9), 0, 0);
         TextView aspectSummary = WorkbenchUi.text(c, "", 12, WorkbenchUi.INK);
         aspectSummary.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        primaryPane.addView(sectionHeader(c, "画面比例", aspectSummary));
+        primaryPane.addView(sectionHeader(c, "画面比例（宽:高）", aspectSummary));
 
         LinearLayout aspectGroup = new LinearLayout(c);
         aspectGroup.setBaselineAligned(false);
@@ -1330,13 +1339,15 @@ final class StageMenu {
         for (StageMenuPresentation.AspectOption opt : StageMenuPresentation.AspectOption.values()) {
             SegmentButton<StageMenuPresentation.AspectOption> btn = buildTextSegment(c, opt, opt.label);
             btn.container.setMinimumHeight(WorkbenchUi.dp(c, 44));
+            btn.container.setPadding(0, btn.container.getPaddingTop(), 0, btn.container.getPaddingBottom());
             btn.container.setContentDescription("画面比例：" + opt.summary);
             btn.container.setOnClickListener(v -> {
                 actions.applyAspectRatio(opt.ratio);
                 binding.sync(c, actions.currentStyle(), actions.isPhonePortrait(), actions.isPortraitScene(), actions.isFullscreen());
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            if (aspectGroup.getChildCount() > 0) lp.leftMargin = WorkbenchUi.dp(c, 4);
+            float weight = opt == StageMenuPresentation.AspectOption.RATIO_16_10 ? 1.2f : 1f;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, weight);
+            if (aspectGroup.getChildCount() > 0) lp.leftMargin = WorkbenchUi.dp(c, 3);
             aspectGroup.addView(btn.container, lp);
             binding.aspectButtons.add(btn);
         }
@@ -1594,6 +1605,39 @@ final class StageMenu {
         return syncHooks.isEmpty() ? null : () -> {
             for (Runnable hook : syncHooks) hook.run();
         };
+    }
+
+    private static void orientationRow(WorkbenchDialog dialog, LinearLayout parent, Actions actions) {
+        Context c = parent.getContext();
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(WorkbenchUi.segmentedTrack(c, 13));
+        int pad = WorkbenchUi.dp(c, 4);
+        row.setPadding(pad, pad, pad, pad);
+        TextView title = WorkbenchUi.text(c, "屏幕方向", 13, WorkbenchUi.MUTED_READABLE);
+        title.setGravity(Gravity.CENTER);
+        row.addView(title, new LinearLayout.LayoutParams(0, -2, 1.15f));
+        for (ScreenOrientation option : ScreenOrientation.values()) {
+            String label = switch (option) {
+                case AUTO -> "自动";
+                case LANDSCAPE -> "锁定横屏";
+                case PORTRAIT -> "锁定竖屏";
+            };
+            boolean selected = option == actions.screenOrientation();
+            Button button = WorkbenchUi.button(c, label, selected);
+            button.setTextSize(13);
+            button.setPadding(0, pad, 0, pad);
+            button.setMinHeight(WorkbenchUi.dp(c, 40));
+            button.setMinimumHeight(WorkbenchUi.dp(c, 40));
+            button.setBackground(WorkbenchUi.touch(c, selected ? WorkbenchUi.ACCENT : 0, 10));
+            button.setSelected(selected);
+            button.setContentDescription("屏幕方向，" + label);
+            button.setOnClickListener(v -> dialog.runAfterDismiss(() -> actions.setScreenOrientation(option)));
+            row.addView(button, new LinearLayout.LayoutParams(0, -2, option == ScreenOrientation.AUTO ? .8f : 1.15f));
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        if (parent.getChildCount() > 0) lp.topMargin = WorkbenchUi.dp(c, 8);
+        parent.addView(row, lp);
     }
 
     private static void workspaceGridBlock(WorkbenchDialog d, LinearLayout parent,

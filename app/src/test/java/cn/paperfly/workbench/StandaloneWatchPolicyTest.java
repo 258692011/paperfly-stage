@@ -52,4 +52,20 @@ public class StandaloneWatchPolicyTest {
         assertEquals(1000L,policy.onSuccess(false));
         assertEquals(1000L,policy.onFailure());
     }
+
+    @Test public void onlyTransitionsIntoStateOnWakeDetachedScreenOffSleep(){
+        final int STATE_UNKNOWN = 0;
+        final int STATE_OFF = 1;
+        final int STATE_ON = 2;
+        final int STATE_DOZE = 3;
+        final int STATE_DOZE_SUSPEND = 4;
+        assertTrue(StandaloneWatchPolicy.isScreenOnTransition(STATE_OFF, STATE_ON, STATE_ON));
+        assertTrue(StandaloneWatchPolicy.isScreenOnTransition(STATE_DOZE, STATE_ON, STATE_ON));
+        assertTrue(StandaloneWatchPolicy.isScreenOnTransition(STATE_DOZE_SUSPEND, STATE_ON, STATE_ON));
+        assertTrue(StandaloneWatchPolicy.isScreenOnTransition(STATE_UNKNOWN, STATE_ON, STATE_ON));
+        assertFalse(StandaloneWatchPolicy.isScreenOnTransition(STATE_ON, STATE_ON, STATE_ON));
+        assertFalse(StandaloneWatchPolicy.isScreenOnTransition(STATE_ON, STATE_OFF, STATE_ON));
+        assertFalse(StandaloneWatchPolicy.isScreenOnTransition(STATE_OFF, STATE_OFF, STATE_ON));
+        assertFalse(StandaloneWatchPolicy.isScreenOnTransition(STATE_OFF, STATE_DOZE, STATE_ON));
+    }
 }

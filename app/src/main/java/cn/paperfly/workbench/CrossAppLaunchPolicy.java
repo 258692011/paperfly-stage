@@ -1,10 +1,6 @@
 package cn.paperfly.workbench;
 
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
-import java.util.Set;
 
 /** Pure decision policy for cross-app launches between helper-owned virtual displays. */
 final class CrossAppLaunchPolicy {
@@ -19,9 +15,16 @@ final class CrossAppLaunchPolicy {
         final Object taskToken;
         final boolean active;
         final boolean additionalInstance;
+        final String entryClass;
 
         WindowSnapshot(String windowId, int displayId, String packageName, int userId,
                        int taskId, Object taskToken, boolean active, boolean additionalInstance) {
+            this(windowId, displayId, packageName, userId, taskId, taskToken, active, additionalInstance, null);
+        }
+
+        WindowSnapshot(String windowId, int displayId, String packageName, int userId,
+                       int taskId, Object taskToken, boolean active, boolean additionalInstance, String entryClass) {
+            this.entryClass = entryClass;
             this.windowId = windowId;
             this.displayId = displayId;
             this.packageName = packageName;
@@ -42,9 +45,25 @@ final class CrossAppLaunchPolicy {
         final String topPackageName;
         final Object token;
         final boolean isolated;
+        final String launcherClass;
+        final String soleActivityClass;
 
         RootSnapshot(int taskId, int displayId, int userId, boolean visible,
                      String basePackageName, String topPackageName, Object token, boolean isolated) {
+            this(taskId, displayId, userId, visible, basePackageName, topPackageName, token, isolated, null);
+        }
+
+        RootSnapshot(int taskId, int displayId, int userId, boolean visible,
+                     String basePackageName, String topPackageName, Object token, boolean isolated, String launcherClass) {
+            this(taskId, displayId, userId, visible, basePackageName, topPackageName, token, isolated,
+                    launcherClass, null);
+        }
+
+        RootSnapshot(int taskId, int displayId, int userId, boolean visible,
+                     String basePackageName, String topPackageName, Object token, boolean isolated,
+                     String launcherClass, String soleActivityClass) {
+            this.soleActivityClass = soleActivityClass;
+            this.launcherClass = launcherClass;
             this.taskId = taskId;
             this.displayId = displayId;
             this.userId = userId;
@@ -53,6 +72,10 @@ final class CrossAppLaunchPolicy {
             this.topPackageName = topPackageName;
             this.token = token;
             this.isolated = isolated;
+        }
+
+        boolean isLauncherFor(WindowSnapshot window) {
+            return launcherClass != null && launcherClass.equals(window.entryClass);
         }
     }
 
@@ -63,9 +86,21 @@ final class CrossAppLaunchPolicy {
         final int taskId;
         final Object taskToken;
         final boolean targetWasPaused;
+        final boolean requireSoleEntry;
 
         HandoffPlan(String targetWindowId, int targetDisplayId, int sourceDisplayId,
                     int taskId, Object taskToken, boolean targetWasPaused) {
+            this(targetWindowId, targetDisplayId, sourceDisplayId, taskId, taskToken, targetWasPaused, false);
+        }
+
+        HandoffPlan(WindowSnapshot target, RootSnapshot root) {
+            this(target.windowId, target.displayId, root.displayId, root.taskId, root.token, !target.active,
+                    root.taskId != target.taskId && (!root.visible || !root.isLauncherFor(target)));
+        }
+
+        private HandoffPlan(String targetWindowId, int targetDisplayId, int sourceDisplayId,
+                            int taskId, Object taskToken, boolean targetWasPaused, boolean requireSoleEntry) {
+            this.requireSoleEntry = requireSoleEntry;
             this.targetWindowId = targetWindowId;
             this.targetDisplayId = targetDisplayId;
             this.sourceDisplayId = sourceDisplayId;
@@ -107,39 +142,29 @@ final class CrossAppLaunchPolicy {
         if (sourceDisplayId <= 0 || windows == null || windows.size() < 2 || roots == null || roots.isEmpty()) {
             return null;
         }
-        WindowSnapshot source = null;
-        for (WindowSnapshot window : windows) {
-            if (window != null && window.displayId == sourceDisplayId) {
-                source = window;
-                break;
-            }
-        }
-        if (source == null || source.packageName == null) return null;
+        WindowSnapshot source = findWindowByDisplay(windows, sourceDisplayId);
+        if (source == null || !source.active || source.packageName == null) return null;
 
-        Set<Integer> populatedDisplays = new HashSet<>();
-        for (RootSnapshot root : roots) {
-            if (root != null && root.displayId > 0) populatedDisplays.add(root.displayId);
-        }
-
-        for (RootSnapshot root : roots) {
-            if (root == null || root.displayId != sourceDisplayId
-                    || !root.isolated || (requireToken && root.token == null) || root.basePackageName == null) {
-                continue;
-            }
-            // Never split an activity embedded in the source app's own task stack,
-            // nor move another task owned by the same app and user.
-            if (root.taskId == source.taskId) continue;
-            if (root.userId == source.userId && source.packageName.equals(root.basePackageName)) continue;
-
-            WindowSnapshot target = matchTargetWindow(sourceDisplayId, root, windows, populatedDisplays, requireToken);
-            // Active targets must be visible on the source display; paused rail targets can arrive
-            // on the source display while still carrying setHidden(true) from rail pause.
-            if (target != null && (root.visible || !target.active)) {
-                return new HandoffPlan(target.windowId, target.displayId, sourceDisplayId,
-                        root.taskId, root.token, !target.active);
-            }
+        for (WindowSnapshot target : windows) {
+            if (target == null || target.displayId == sourceDisplayId) continue;
+            RootSnapshot root = findDisplacedTask(target, windows, roots, requireToken);
+            if (root == null || root.displayId != sourceDisplayId || root.taskId == source.taskId
+                    || (root.userId == source.userId && source.packageName.equals(root.basePackageName))) continue;
+            // A displaced paused task can still be hidden. Do not switch away from a visible
+            // receiver to reveal an underlying task while the receiver is handling the request.
+            if (!root.visible && (target.active || hasVisibleReceiver(root, roots))) continue;
+            return new HandoffPlan(target, root);
         }
         return null;
+    }
+
+    private static boolean hasVisibleReceiver(RootSnapshot displaced, List<RootSnapshot> roots) {
+        for (RootSnapshot other : roots) {
+            if (other != null && other.visible && other.displayId == displaced.displayId
+                    && other.userId == displaced.userId && other.taskId != displaced.taskId
+                    && displaced.basePackageName.equals(other.basePackageName)) return true;
+        }
+        return false;
     }
 
     /**
@@ -157,85 +182,75 @@ final class CrossAppLaunchPolicy {
                                           List<WindowSnapshot> windows,
                                           List<RootSnapshot> roots,
                                           boolean requireToken) {
-        if (target == null || target.displayId <= 0 || target.packageName == null
-                || windows == null || roots == null || roots.isEmpty()) {
+        if (target == null || target.displayId <= 0 || target.packageName == null || target.userId < 0
+                || target.windowId == null || windows == null || roots == null || roots.isEmpty()) {
             return null;
         }
+        // A new root alongside a resident (even a paused, invisible one) is independent.
+        // Moving a share relay mid-launch can stop it, change density and lose its successor.
+        RootSnapshot exact = null;
         for (RootSnapshot root : roots) {
-            if (root != null && root.displayId == target.displayId) {
-                return null;
-            }
+            if (root == null) continue;
+            if (root.displayId == target.displayId) return null;
+            boolean sameId = target.taskId >= 0 && root.taskId == target.taskId;
+            boolean sameToken = target.taskToken != null && target.taskToken.equals(root.token);
+            if (!sameId && !sameToken) continue;
+            // A reused id or mismatched token must never fall through to package matching.
+            if (exact != null || !sameId || (requireToken && !sameToken)
+                    || !root.isolated || root.userId != target.userId
+                    || !target.packageName.equals(root.basePackageName)) return null;
+            exact = root;
         }
-        // 1. Exact verified task identity (safe from any owned display or physical display 0).
-        if (target.taskId >= 0 && (!requireToken || target.taskToken != null)) {
-            for (RootSnapshot root : roots) {
-                if (root == null || root.displayId == target.displayId || !root.isolated
-                        || (requireToken && root.token == null) || root.basePackageName == null) {
-                    continue;
-                }
-                if (root.taskId == target.taskId
-                        && (!requireToken || Objects.equals(target.taskToken, root.token))
-                        && root.userId == target.userId
-                        && target.packageName.equals(root.basePackageName)
-                        && (root.displayId == 0 || findWindowByDisplay(windows, root.displayId) != null)) {
-                    return root;
-                }
-            }
+        if (exact != null) {
+            if (exact.displayId == 0) return !target.active && !exact.visible ? exact : null;
+            WindowSnapshot host = findWindowByDisplay(windows, exact.displayId);
+            if (host == null || host.taskId == exact.taskId
+                    || (exact.token != null && exact.token.equals(host.taskToken))) return null;
+            return exact;
         }
-        // 2. Fallback: a unique standalone task for this package+user currently sitting on another
-        // owned workbench display (not that display's own task).
-        RootSnapshot unique = null;
+
+        // Only a unique replacement of the configured launcher can fill an orphaned window.
+        // A receiver, its next activity or a sibling instance is not evidence of displacement.
+        if (target.additionalInstance || target.entryClass == null) return null;
+        for (WindowSnapshot window : windows) {
+            if (window != null && window.displayId != target.displayId && window.userId == target.userId
+                    && target.packageName.equals(window.packageName)) return null;
+        }
+        RootSnapshot replacement = null;
         for (RootSnapshot root : roots) {
-            if (root == null || root.displayId <= 0 || root.displayId == target.displayId
-                    || !root.isolated || (requireToken && root.token == null) || root.basePackageName == null) {
-                continue;
-            }
+            if (root == null || root.userId != target.userId
+                    || !target.packageName.equals(root.basePackageName)) continue;
+            if (replacement != null || root.displayId <= 0 || !root.isolated
+                    || (requireToken && root.token == null)
+                    || !target.packageName.equals(root.topPackageName)) return null;
             WindowSnapshot host = findWindowByDisplay(windows, root.displayId);
-            if (host == null || root.taskId == host.taskId) continue;
-            if (root.userId != target.userId || !target.packageName.equals(root.basePackageName)) continue;
-            if (unique != null) return null;
-            unique = root;
+            if (host == null || host.userId != target.userId || root.taskId == host.taskId
+                    || (root.token != null && root.token.equals(host.taskToken))) return null;
+            if (!root.visible || !root.isLauncherFor(target)) {
+                // A completed share can replace both the receiver and the old resident with
+                // a single home activity, while retaining the original non-MAIN base intent.
+                // Never infer this from a package name, a picker or a nested home activity.
+                if (root.taskId < 0 || root.token == null || target.taskId < 0 || target.taskToken == null
+                        || !target.entryClass.equals(root.soleActivityClass)
+                        || (!root.visible && (host.active || target.active))
+                        || !hasCallerRoot(host, roots)) return null;
+            }
+            replacement = root;
         }
-        return unique;
+        return replacement;
     }
 
-    private static WindowSnapshot matchTargetWindow(int sourceDisplayId, RootSnapshot root,
-                                                    List<WindowSnapshot> windows,
-                                                    Set<Integer> populatedDisplays,
-                                                    boolean requireToken) {
-        // 1. Exact task identity match (handles multi-instance and moved paused rail tasks).
-        for (WindowSnapshot window : windows) {
-            if (window == null || window.displayId <= 0 || window.displayId == sourceDisplayId) continue;
-            if (window.taskId >= 0 && window.taskId == root.taskId
-                    && (!requireToken || (window.taskToken != null && window.taskToken.equals(root.token)))
-                    && window.userId == root.userId
-                    && root.basePackageName.equals(window.packageName)) {
-                return window;
-            }
+    private static boolean hasCallerRoot(WindowSnapshot host, List<RootSnapshot> roots) {
+        if (host.taskToken == null || host.taskId < 0 || host.packageName == null) return false;
+        for (RootSnapshot root : roots) {
+            if (root != null && root.displayId == host.displayId && root.userId == host.userId
+                    && root.taskId == host.taskId && host.taskToken.equals(root.token)
+                    && host.packageName.equals(root.basePackageName) && root.isolated) return true;
         }
-
-        // 2. Same package + user match.
-        List<WindowSnapshot> samePackage = new ArrayList<>();
-        List<WindowSnapshot> emptyDisplayCandidates = new ArrayList<>();
-        for (WindowSnapshot window : windows) {
-            if (window == null || window.displayId <= 0 || window.displayId == sourceDisplayId) continue;
-            if (window.userId == root.userId && root.basePackageName.equals(window.packageName)) {
-                samePackage.add(window);
-                if (!populatedDisplays.contains(window.displayId)) {
-                    emptyDisplayCandidates.add(window);
-                }
-            }
-        }
-        if (emptyDisplayCandidates.size() == 1) {
-            return emptyDisplayCandidates.get(0);
-        }
-        if (samePackage.size() == 1 && !samePackage.get(0).additionalInstance) {
-            return samePackage.get(0);
-        }
-        return null;
+        return false;
     }
 
-    private static WindowSnapshot findWindowByDisplay(List<WindowSnapshot> windows, int displayId) {
+    static WindowSnapshot findWindowByDisplay(List<WindowSnapshot> windows, int displayId) {
         for (WindowSnapshot window : windows) {
             if (window != null && window.displayId == displayId) return window;
         }
