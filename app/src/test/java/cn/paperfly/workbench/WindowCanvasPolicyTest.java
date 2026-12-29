@@ -3,6 +3,13 @@ import cn.paperfly.workbench.model.WorkspaceMode;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class WindowCanvasPolicyTest {
+    @Test public void videoRotationDelayExcludesOrdinarySwapsAndOtherClients(){
+        assertTrue(WindowCanvasPolicy.videoRotationDelay(true,true,"Xiaomi",37));
+        assertFalse(WindowCanvasPolicy.videoRotationDelay(false,true,"Xiaomi",37));
+        assertFalse(WindowCanvasPolicy.videoRotationDelay(true,false,"Xiaomi",37));
+        assertFalse(WindowCanvasPolicy.videoRotationDelay(true,true,"Xiaomi",35));
+        assertFalse(WindowCanvasPolicy.videoRotationDelay(true,true,"other",37));
+    }
     @Test public void onlyExplicitlyLiveLocalSinglePreviewsFollowStageRotation(){
         for(WorkspaceMode mode:WorkspaceMode.values()){
             assertEquals(mode==WorkspaceMode.STAGE,WindowCanvasPolicy.fitRotatedRail(mode,false,false,1,true,false));
@@ -229,4 +236,15 @@ public class WindowCanvasPolicyTest {
     @Test public void unrelatedAppsDoNotRequireNativeAspectFit(){assertFalse(WindowCanvasPolicy.requiresNativeCanvas("HONOR","tv.danmaku.bili/.MainActivityV2"));assertFalse(WindowCanvasPolicy.requiresNativeCanvas("vivo","com.tencent.mm/.ui.LauncherUI"));}
     @Test public void unrelatedAppsAndManufacturersKeepPaneSize(){assertSame(pane,WindowCanvasPolicy.resolve("HONOR","com.tencent.mm.fake/.Main",pane,2304,1440,360));assertSame(pane,WindowCanvasPolicy.resolve("vivo","com.tencent.mm/.Main",pane,2304,1440,360));}
     @Test public void unsupportedNativeDimensionsKeepValidPane(){assertSame(pane,WindowCanvasPolicy.resolve("HONOR","com.tencent.mm/.Main",pane,4096,2560,360));}
+
+    @Test public void pendingOrdinaryOutputIsSizedBeforeHyperOsReattach() {
+        assertTrue(WindowCanvasPolicy.prepareOutputSize(false,false,true,0,"Xiaomi",37));
+        assertTrue(WindowCanvasPolicy.prepareOutputSize(false,false,true,0,"Redmi",36));
+        assertFalse(WindowCanvasPolicy.prepareOutputSize(false,false,false,0,"Xiaomi",37));
+        assertFalse(WindowCanvasPolicy.prepareOutputSize(false,false,true,0,"Xiaomi",35));
+        assertFalse(WindowCanvasPolicy.prepareOutputSize(false,false,true,0,"Other",37));
+        assertFalse(WindowCanvasPolicy.prepareOutputSize(true,true,true,3200,"Xiaomi",37));
+        assertTrue(WindowCanvasPolicy.prepareOutputSize(true,false,true,0,"Other",36));
+        assertTrue(WindowCanvasPolicy.prepareOutputSize(false,true,true,0,"Other",36));
+    }
 }

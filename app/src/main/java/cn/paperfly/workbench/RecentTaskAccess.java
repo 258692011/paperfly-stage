@@ -245,25 +245,26 @@ final class RecentTaskAccess {
                                    int sourceDisplay, int targetDisplay, LiveCanvasArea area,
                                    boolean remainHidden, int targetUser) throws Exception {
         return moveTaskToOwnedDisplay(component, taskId, token, sourceDisplay, targetDisplay,
-                area, remainHidden, targetUser, false, false);
+                area, remainHidden, targetUser, false, false, false);
     }
 
     boolean returnToEmptyDisplay(ComponentName component, CrossAppLaunchPolicy.HandoffPlan plan,
                                  LiveCanvasArea area, int targetUser) throws Exception {
         return moveTaskToOwnedDisplay(component, plan.taskId, plan.taskToken, plan.sourceDisplayId,
-                plan.targetDisplayId, area, false, targetUser, false, true);
+                plan.targetDisplayId, area, false, targetUser, false, true, plan.requireSoleEntry);
     }
 
     // Keep an already visible single-task launch visible. Hiding and showing it again
     // can stop its activity and animate a second launch across both windows.
     boolean returnVisibleTask(LiveTaskCompat tasks, ComponentName component, int taskId, Object token,
-                              int sourceDisplay, int targetDisplay, int targetUser) throws Exception {
+                              int sourceDisplay, int targetDisplay, int targetUser, boolean requireSoleEntry) throws Exception {
         if (component == null || taskId < 0 || token == null || sourceDisplay <= 0
                 || targetDisplay <= 0 || sourceDisplay == targetDisplay) return false;
         checkUser();
         if (!tasks.rootsOnDisplay(targetDisplay).isEmpty()) return false;
         LiveTaskCompat.Root fresh = standaloneOnDisplay(tasks, component, taskId, sourceDisplay, targetUser);
-        if (fresh == null || !fresh.visible || !token.equals(fresh.token)) return false;
+        if (fresh == null || !fresh.visible || !token.equals(fresh.token)
+                || (requireSoleEntry && !isSoleEntry(component, fresh))) return false;
         tasks.moveRootToDisplay(fresh, targetDisplay);
         return awaitTaskArrival(tasks, targetDisplay, taskId, targetUser, token, component);
     }
@@ -276,13 +277,18 @@ final class RecentTaskAccess {
                                               int sourceDisplay, int targetDisplay,
                                               LiveCanvasArea area, int targetUser) throws Exception {
         return moveTaskToOwnedDisplay(component, taskId, token, sourceDisplay, targetDisplay,
-                area, false, targetUser, true, true);
+                area, false, targetUser, true, true, false);
+    }
+
+    private static boolean isSoleEntry(ComponentName component, LiveTaskCompat.Root root) {
+        return component.equals(root.baseActivity) && LiveActivityLayout.soleActivity(root);
     }
 
     private boolean moveTaskToOwnedDisplay(ComponentName component, int taskId, Object token,
                                            int sourceDisplay, int targetDisplay, LiveCanvasArea area,
                                            boolean remainHidden, int targetUser,
-                                           boolean requireSourceHidden, boolean requireTargetEmpty) throws Exception {
+                                           boolean requireSourceHidden, boolean requireTargetEmpty,
+                                           boolean requireSoleEntry) throws Exception {
         boolean requireToken = PlatformCapabilities.requiresStackToken(Build.VERSION.SDK_INT);
         if (component == null || taskId < 0 || (requireToken && token == null)
                 || sourceDisplay == targetDisplay || targetDisplay <= 0) {
@@ -293,6 +299,7 @@ final class RecentTaskAccess {
         LiveTaskCompat.Root source = standaloneOnDisplay(tasks, component, taskId, sourceDisplay, targetUser);
         if (source == null || (requireToken && !token.equals(source.token))) return false;
         if (requireSourceHidden && source.visible) return false;
+        if (requireSoleEntry && !isSoleEntry(component, source)) return false;
         if (requireTargetEmpty && !tasks.rootsOnDisplay(targetDisplay).isEmpty()) return false;
         if (!PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)) {
             tasks.moveRootToDisplay(source, targetDisplay);
@@ -320,7 +327,8 @@ final class RecentTaskAccess {
             @Override public void move() throws Exception {
                 checkUser();
                 LiveTaskCompat.Root fresh = standaloneOnDisplay(tasks, component, taskId, sourceDisplay, targetUser);
-                if (fresh == null || !token.equals(fresh.token)) {
+                if (fresh == null || !token.equals(fresh.token)
+                        || (requireSoleEntry && !isSoleEntry(component, fresh))) {
                     throw new IllegalStateException("归位前应用任务已变化");
                 }
                 if (requireTargetEmpty && !tasks.rootsOnDisplay(targetDisplay).isEmpty()) {

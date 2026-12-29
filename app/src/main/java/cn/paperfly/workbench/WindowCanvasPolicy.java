@@ -7,6 +7,18 @@ import cn.paperfly.workbench.model.WorkspaceMode;
 final class WindowCanvasPolicy {
     private WindowCanvasPolicy(){}
 
+    // A detached output can otherwise be reconnected with its old projection even
+    // after WM has acknowledged the new size. Fixed square buffers never change.
+    static boolean prepareOutputSize(boolean awaitFrame,boolean veil,boolean pending,
+                                     int bufferEdge,String manufacturer,int sdk){
+        return bufferEdge==0&&(awaitFrame||veil
+                ||pending&&LiveCanvasPolicy.needsSurfaceDetachForResize(manufacturer,sdk));
+    }
+
+    static boolean videoRotationDelay(boolean rotating,boolean video,String manufacturer,int sdk){
+        return rotating&&video&&LiveCanvasPolicy.needsSurfaceDetachForResize(manufacturer,sdk);
+    }
+
     // Insets and the first layout must not trigger a rotation capture.
     static boolean axesFlipped(int oldWidth,int oldHeight,int width,int height){
         return oldWidth>0&&oldHeight>0&&width>0&&height>0

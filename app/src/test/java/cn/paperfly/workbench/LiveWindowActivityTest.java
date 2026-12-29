@@ -33,6 +33,35 @@ public class LiveWindowActivityTest {
     private static LiveWindowActivity.Task task(int id,int display,int user,boolean focused){
         return new LiveWindowActivity.Task(id,display,user,new Object(),focused);
     }
+    @Test public void pauseRetainsOnlyTheUnchangedHiddenReceiverAboveItsCaller(){
+        Window window=new Window(4,0);
+        var caller=new LiveWindowActivity.Task(11,4,0,"caller",false,true,false);
+        window.remembered=caller;
+        var picker=new LiveWindowActivity.Task(12,4,0,"relay",false,true,true,"Picker");
+        var hidden=new LiveWindowActivity.Task(12,4,0,"relay",false,true,false,"Picker");
+        assertNull(LiveWindowActivity.PausedOverlay.capture(window,Arrays.asList(picker,task(13,4,0))));
+        var saved=LiveWindowActivity.PausedOverlay.capture(window,Arrays.asList(picker,caller));
+        assertNotNull(saved);
+        window.active=false;
+        assertEquals("relay",saved.restore(window,Arrays.asList(caller,hidden)));
+        assertNull(saved.restore(window,Arrays.asList(caller,picker)));
+        assertNull(saved.restore(window,Arrays.asList(caller,hidden,task(14,4,0))));
+        assertNull(saved.restore(window,Arrays.asList(caller,new LiveWindowActivity.Task(12,4,999,"relay",false,true,false,"Picker"))));
+        assertNull(saved.restore(window,Arrays.asList(caller,new LiveWindowActivity.Task(12,4,0,"relay",false,true,false,"Home"))));
+        assertNull(saved.restore(window,Arrays.asList(caller,new LiveWindowActivity.Task(12,4,0,"other",false,true,false,"Picker"))));
+        assertNull(saved.restore(window,Arrays.asList(caller,new LiveWindowActivity.Task(12,9,0,"relay",false,true,false,"Picker"))));
+    }
+    @Test public void batchPausePairsAreDisplayLocalUniqueAndUnambiguous(){
+        var a=task(1,8,0);var b=task(2,9,0);var c=task(3,8,0);var d=task(4,9,0);
+        var batch=Arrays.asList(a,b,c,d,task(5,10,0));
+        assertEquals(Arrays.asList(a,c),LiveWindowActivity.PausedOverlay.pairAt(batch,0));
+        assertEquals(Arrays.asList(b,d),LiveWindowActivity.PausedOverlay.pairAt(batch,1));
+        for(int i=2;i<batch.size();i++)assertNull(LiveWindowActivity.PausedOverlay.pairAt(batch,i));
+        var ambiguous=Arrays.asList(a,b,c,task(6,8,0));
+        for(int i=0;i<ambiguous.size();i++)assertNull(LiveWindowActivity.PausedOverlay.pairAt(ambiguous,i));
+        assertNull(LiveWindowActivity.PausedOverlay.pairAt(Arrays.asList(a,b),0));
+    }
+
     private static final class Call {
         final List<LiveWindowActivity.Task> tasks;
         final boolean active;

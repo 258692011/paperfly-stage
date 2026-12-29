@@ -337,4 +337,38 @@ public class CrossAppLaunchPolicyTest {
         assertEquals(10, displaced.displayId);
         assertNull(displaced.token);
     }
+
+    @Test public void completedShareCanReplaceTheResidentWithoutAMainIntent() {
+        WindowSnapshot inbox = new WindowSnapshot("inbox", 11, "inbox", 0, 202, new Object(), false, false, "Main");
+        WindowSnapshot video = new WindowSnapshot("video", 10, "video", 0, 101, new Object(), true, false);
+        List<WindowSnapshot> windows = List.of(video, inbox);
+        RootSnapshot caller = new RootSnapshot(101, 10, 0, false, "video", "video", video.taskToken, true);
+        RootSnapshot home = new RootSnapshot(305, 10, 0, true, "inbox", "inbox", new Object(), true, null, "Main");
+        RootSnapshot resident = new RootSnapshot(202, 11, 0, false, "inbox", "inbox", inbox.taskToken, true);
+        assertNull(CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, List.of(home, caller, resident)));
+        assertNull(CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, List.of(home)));
+        for (RootSnapshot invalid : List.of(
+                new RootSnapshot(305, 10, 0, true, "inbox", "inbox", new Object(), true, null, "Picker"),
+                new RootSnapshot(305, 10, 0, true, "inbox", "inbox", new Object(), true),
+                new RootSnapshot(305, 10, 0, true, "inbox", "inbox", null, true, null, "Main"),
+                new RootSnapshot(305, 10, 0, true, "inbox", "inbox", new Object(), false, null, "Main"),
+                new RootSnapshot(305, 10, 999, true, "inbox", "inbox", new Object(), true, null, "Main"),
+                new RootSnapshot(305, 0, 0, true, "inbox", "inbox", new Object(), true, null, "Main"))) {
+            assertNull(CrossAppLaunchPolicy.findDisplacedTask(inbox, windows, List.of(caller, invalid)));
+        }
+        RootSnapshot sibling = new RootSnapshot(306, 10, 0, false, "inbox", "inbox", new Object(), true);
+        assertNull(CrossAppLaunchPolicy.findDisplacedTask(inbox, windows, List.of(caller, home, sibling)));
+        CrossAppLaunchPolicy.HandoffPlan plan = CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, List.of(home, caller));
+        assertNotNull(plan);
+        assertEquals(11, plan.targetDisplayId);
+        assertEquals(home.token, plan.taskToken);
+        assertTrue(plan.requireSoleEntry);
+        assertTrue(plan.targetWasPaused);
+
+        // The user may have already switched away from the source when tapping Inbox.
+        RootSnapshot hidden = new RootSnapshot(305, 10, 0, false, "inbox", "inbox", home.token, true, null, "Main");
+        assertNull(CrossAppLaunchPolicy.findDisplacedTask(inbox, windows, List.of(caller, hidden)));
+        WindowSnapshot paused = new WindowSnapshot("video", 10, "video", 0, 101, video.taskToken, false, false);
+        assertEquals(hidden, CrossAppLaunchPolicy.findDisplacedTask(inbox, List.of(paused, inbox), List.of(hidden, caller)));
+    }
 }

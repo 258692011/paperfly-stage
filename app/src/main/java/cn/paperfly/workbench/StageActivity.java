@@ -2662,16 +2662,20 @@ public final class StageActivity extends Activity {
                 frame=RailFramePreview.identity(texture,badge.icon.getDrawable());
             if(railPreview!=frame)setRailFrame(frame);
         }
-        void awaitRailFrame(long frameAfter){
+        void awaitRailFrame(long frameAfter){awaitRailFrame(frameAfter,false);}
+        void awaitRailFrame(long frameAfter,boolean rotation){
             // A failed/blocked copy uses the shared icon veil. Keep it through the same
             // first-frame gate as an image, even when the resume RPC has already returned.
             if(railPreview==null&&!(hyperMode()&&activityPaused&&ready))return;
             railPreviewClearPosted=false;
-            int ticket=railPreviewGate.await(frameAfter);
+            int ticket=railPreviewGate.await(frameAfter,rotation);
             revealRailFrame();
             // Even an immediately posted clear can be overtaken by a resize or pause.
             main.postDelayed(()->{
-                if(railPreviewGate.expire(ticket))revealRailFrame();
+                if(railPreviewGate.expire(ticket)){
+                    revealRailFrame();
+                    if(rotation)syncRailActivity();
+                }
             },RailActivityPolicy.PreviewGate.GRACE_MS);
         }
         void resumeRailFrameForResize(long frameAfter){
@@ -2684,7 +2688,8 @@ public final class StageActivity extends Activity {
             }else awaitRailFrame(frameAfter);
         }
         boolean canRevealRailFrame(int ticket){
-            return !wakeGate.pending()&&railPreviewGate.canReveal(ticket,lastFrameTimestampNanos,
+            return (inputResize==null||!inputResize.rotationWake||inputResize.obsolete||inputResize.rotationAcknowledged)
+                    &&!wakeGate.pending()&&railPreviewGate.canReveal(ticket,lastFrameTimestampNanos,
                     ready&&frames>0&&activeSurface!=null&&!canvasCommits.blocksPresentation(requestedCanvas)
                     &&!removed&&!closing&&!ending&&!switchingDefinition&&!paused&&!stopped)
                     &&!stageSurfaceBlocksInput(this)&&!railActivity.isPaused(display);
@@ -2699,9 +2704,11 @@ public final class StageActivity extends Activity {
                 if(railPreviewGate.generation()!=ticket)return;
                 railPreviewClearPosted=false;
                 if(canRevealRailFrame(ticket)){
+                    boolean resumePauses=railPreviewGate.deferSidePause();
                     boolean iconVeil=hyperMode()&&railPreview==null;
                     clearRailFrame();
                     if(iconVeil)syncResizeVeil();
+                    if(resumePauses)syncRailActivity();
                 }
             });
         }
@@ -2734,7 +2741,13 @@ public final class StageActivity extends Activity {
             fullscreenPreview=new ImageView(StageActivity.this);
             fullscreenPreview.setScaleType(fillBounds?ImageView.ScaleType.FIT_XY:ImageView.ScaleType.FIT_CENTER);
             fullscreenPreview.setBackgroundColor(fillBounds?Color.TRANSPARENT:Color.rgb(39,48,61));
-            if(fillBounds&&update.stageSplit){
+            if(fillBounds&&update.rotationPane!=null){
+                // The outer pane covers the new viewport. Keep all of the old frame
+                // proportional inside it until the rotated app has drawn.
+                OpenCanvasResizePreview preview=OpenCanvasResizePreview.forRotation(image);
+                preview.setPaneSize(update.stageFrame.width(),update.stageFrame.height());
+                fullscreenPreview.setImageDrawable(preview);
+            }else if(fillBounds&&update.stageSplit){
                 OpenCanvasResizePreview preview=OpenCanvasResizePreview.forStageSplit(
                         image,canvasWidth,canvasHeight,update.size,update.splitCover);
                 preview.setPaneSize((float)width.value,(float)height.value);
@@ -3719,7 +3732,7 @@ public final class StageActivity extends Activity {
         if(railActivityFailed||railActivityCalls!=0||railPresentationBlocked()||service==null||draft==null)return;
         if(floatingControlsMode()&&(!started||externalPicker))return;
         boolean showRailPreview=presentation.showsRailPreview(iconRail(),railHidden());
-        boolean pendingRotation=false;
+        boolean pendingRotation=false,deferSidePause=false;
         for(AppWindow w:windows){
             if(w.mirror!=null&&w.mirror.awaitingMove()&&!slots.primaryCard(w.id))return;
             if(w.wakeGate.pending())w.completeWakeIfReady();
@@ -3733,8 +3746,9 @@ public final class StageActivity extends Activity {
                 else w.revealRailFrame();
             }
             if(w.railRotationPending&&!w.activityPaused)pendingRotation=true;
+            if(w.railPreviewGate.deferSidePause()&&railPrimary(w))deferSidePause=true;
         }
-        boolean settled=railActivitySettled();
+        boolean settled=!deferSidePause&&railActivitySettled();
         RailActivityPolicy.Request request=railActivity.sync(railCards(),settled);
         if(request==null){
             if(pendingRotation&&settled&&showRailPreview&&!presentation.workspaceFullscreen()
@@ -11574,6 +11588,11 @@ public final class StageActivity extends Activity {
             boolean detached=w.detachedCanvas!=null&&w.detachedCanvas==w.requestedCanvas;
             CanvasUpdate update=new CanvasUpdate(w,parallelTransition,fullscreenToggle,
                     sceneResize||detached,waitForStageAspect,keepLive,changedWindows.size()>1);
+            if(update.rotationWake){
+                w.railPreview.beginRotation();
+                w.applyRailPreviewCrop();
+                w.railPreview.setPaneSize((float)w.width.value,(float)w.height.value);
+            }
             if(update.legacyFullscreen)w.retainFullscreenFrame(update,false);
             else w.clearFullscreenPreview();
             if(update.veilResize){
@@ -11685,6 +11704,8 @@ public final class StageActivity extends Activity {
                             (float)w.x.value,(float)w.y.value,(float)(w.x.value+w.width.value),(float)(w.y.value+w.height.value));
                     // The fullscreen pane has already filled the scene during the
                     // swap. Fitting it back to the rail aspect here exposes wallpaper.
+                    if(stageRotation&&WindowCanvasPolicy.axesFlipped(
+                            w.canvasWidth,w.canvasHeight,update.size.width,update.size.height))update.rotationPane=pane;
                     update.stageFrame=deferredStageFit&&fullscreenCanvas?pane
                             :layout().transitionFrame(pane,w.canvasWidth,w.canvasHeight);
                     if(update.stageFrame==null)continue;
@@ -11698,7 +11719,9 @@ public final class StageActivity extends Activity {
                     if(!ending&&!update.obsolete&&sameMode
                             &&w.canPreviewResize(update.stageSplit)&&w.activeSurface==source&&w.secureWindow.permitsPreview(protection)
                             &&w.display==update.display&&w.inputResize==update&&w.canvasRevision==update.revision){
+                        if(update.rotationPane!=null)update.stageFrame=update.rotationPane;
                         w.showResizePreview(update,image,true);
+                        if(update.rotationPane!=null)applyFrame();
                     }else image.recycle();
                 });
             }
@@ -11711,8 +11734,7 @@ public final class StageActivity extends Activity {
                 if(update.stageFrame!=null&&w.fullscreenPreviewUpdate!=update)update.stageFrame=null;
                 if(outputResize&&update.veilResize&&!update.obsolete&&w.inputResize==update
                         &&w.fullscreenPreviewUpdate!=update&&w.resizeVeilUpdate!=update)w.holdResizeVeil(update);
-                if(!update.obsolete&&w.inputResize==update&&(update.awaitFrame||update.veilResize)
-                        &&w.bufferEdge==0&&w.activeSurface!=null)
+                if(!update.obsolete&&w.inputResize==update&&update.prepareOutput&&w.activeSurface!=null)
                     w.activeSurface.setDefaultBufferSize(update.size.width,update.size.height);
                 update.framesAtDispatch=w.frames;
             }
@@ -11780,6 +11802,13 @@ public final class StageActivity extends Activity {
             // A replacement display must never inherit the previous player's override.
             if(resumed||w.display!=update.display)syncPlayerBrightness();
             if(update.revision==w.canvasRevision){
+                if(update.rotationWake&&w.inputResize==update&&!update.obsolete){
+                    update.rotationAcknowledged=true;
+                    // Early buffers can be transparent while WM still collects the rotated app.
+                    // Keep its proportional snapshot through the same settling interval as splits.
+                    if(success&&w.railPreview!=null&&slots.primaryCard(w.id))
+                        w.awaitRailFrame(System.nanoTime()+TILED_SLOW_RESIZE_SETTLE_MS*1_000_000L,true);
+                }
                 if(!success&&update.splitExit){
                     w.canvasStale=true;
                     w.detachedCanvas=null;
@@ -11796,10 +11825,15 @@ public final class StageActivity extends Activity {
                     long frameAfter=resized.getLong("frameAfterNanos");
                     long now=System.nanoTime();
                     long grace=update.settleTrioResize?2*LEGACY_FULLSCREEN_PREVIEW_GRACE_MS:LEGACY_FULLSCREEN_PREVIEW_GRACE_MS;
+                    // A resized player can still be presenting the system slide-in and
+                    // an empty video surface. Use the existing reverse-transition budget.
+                    long settleMs=WindowCanvasPolicy.videoRotationDelay(update.rotationPane!=null,
+                            w.refreshSample.videoClient,Build.MANUFACTURER,Build.VERSION.SDK_INT)
+                            ?LEGACY_FULLSCREEN_REVERSE_SETTLE_MS:update.previewSettleMs;
                     if(w.fullscreenPreviewUpdate==update){
-                        w.fullscreenPreviewAfter=(frameAfter>0?frameAfter:now)+update.previewSettleMs*1_000_000L;
+                        w.fullscreenPreviewAfter=(frameAfter>0?frameAfter:now)+settleMs*1_000_000L;
                         if(update.splitSettle!=null)
-                            update.splitSettle.start(now+(update.previewSettleMs+grace)*1_000_000L);
+                            update.splitSettle.start(now+(settleMs+grace)*1_000_000L);
                     }
                     w.canvasCommits.add(update.size,frameAfter);
                     w.commitCanvasFrame();
@@ -11808,7 +11842,7 @@ public final class StageActivity extends Activity {
                         if(!update.legacyFullscreen&&update.rotationPreview==null&&!update.pairResize&&!update.settleTrioResize&&!update.stageSplit&&update.stageFrame==null){
                             main.postDelayed(()->{
                                 if(w.fullscreenPreviewUpdate==update&&w.requestedCanvas!=update.size)w.clearFullscreenPreview();
-                            },update.previewSettleMs+25L);
+                            },settleMs+25L);
                         }
                         // Three display changes can be serialized by WM. Prefer a later real frame
                         // over a timer exposing its letterboxed snapshot. Bound the wait for static apps.
@@ -11820,7 +11854,7 @@ public final class StageActivity extends Activity {
                                 if(update.splitSettle!=null&&!update.splitSettle.waitingForFrame())return;
                                 fitStaticCanvas(update);
                                 w.clearFullscreenPreview();
-                            },update.previewSettleMs+grace);
+                            },settleMs+grace);
                         }
                     }
                     if(w.resizeVeilUpdate==update){
@@ -11850,7 +11884,7 @@ public final class StageActivity extends Activity {
                             applyHyperFrame();
                         }else w.applyCanvasSize(update.size);
                     }
-                    if(update.awaitFrame||update.veilResize){
+                    if(update.awaitFrame||update.veilResize||(!success&&update.prepareOutput)){
                         if(update.awaitFrame&&!update.sceneResize)w.fullscreenCanvasFailed=true;
                         w.sizeRenderTarget();
                     }
@@ -11869,11 +11903,14 @@ public final class StageActivity extends Activity {
         long startedNanos; // Published by the worker via the canvasResized post.
         final AppWindow window;final int display,frames;int effectiveDisplay,framesAtDispatch;final CanvasSize size;final int revision;
         final boolean fromTiles=returningFromTiles;
+        final boolean prepareOutput,rotationWake;
+        boolean rotationAcknowledged;
         final boolean splitExit=separatingSplit!=null;
         final boolean splitResize,awaitFrame,sceneResize,stageAspectChange,stageSplit,splitCover,legacyFullscreen,veilResize,deferInteraction,ignoreRestrictions,pairResize,settleTrioResize;
         final long previewSettleMs;
         final WindowCanvasPolicy.SplitSettle splitSettle;
         boolean spatialPreview;
+        StageLayout.Bounds rotationPane;
         WindowCanvasPolicy.RotationPreview rotationPreview; // Set only when the old buffer was successfully copied.
         StageLayout.Bounds stageFrame; // UI thread only, never persisted.
         CanvasUpdate(AppWindow w,boolean parallelTransition,boolean fullscreenToggle,boolean sceneResize,
@@ -11905,6 +11942,12 @@ public final class StageActivity extends Activity {
             boolean desktopVisible=desktopMode()&&desktop.visible(w.windowId);
             boolean modeResizeVeil=hyperMode()||parallelMode()||returningFromTiles||desktopVisible||splitCommitting||freeformResizeCommitting;
             veilResize=!awaitFrame&&keepLive&&modeResizeVeil&&(w.bufferEdge==0||desktopVisible)&&w.ready&&w.requestedCanvas!=null&&w.activeSurface!=null;
+            prepareOutput=WindowCanvasPolicy.prepareOutputSize(awaitFrame,veilResize,w.requestedCanvas!=null,
+                    w.bufferEdge,Build.MANUFACTURER,Build.VERSION.SDK_INT);
+            rotationWake=w.railPreview!=null&&w.bufferEdge==0&&card!=null&&card.apps.size()==1
+                    &&slots.primaryCard(w.id)&&workspaceMode()==WorkspaceMode.STAGE&&!externalStageActive()
+                    &&LiveCanvasPolicy.needsSurfaceDetachForResize(Build.MANUFACTURER,Build.VERSION.SDK_INT)
+                    &&WindowCanvasPolicy.axesFlipped(w.canvasWidth,w.canvasHeight,size.width,size.height);
             // A second legacy reattach can still be drawing the interrupted system transition.
             boolean multiplePanes=multiple&&(canvasReflow||stageSplit||veilResize&&parallelMode());
             if(multiplePanes||(canvasReflow||stageSplit||veilResize&&(hyperMode()||desktopVisible))&&LiveCanvasPolicy.needsSurfaceDetachForResize(
@@ -12119,8 +12162,17 @@ public final class StageActivity extends Activity {
             boolean leavingImeCompat=previousImeAligned&&!imeAligned;
             boolean wasScaled=prior==null?w.canvasImeAligned||w.phonePaneBase!=null
                     :w.requestedImeAligned||w.requestedPhonePaneBase!=null;
+            // IME width alignment can introduce a small DPI change on every phone turn.
+            // Preserve the prior reading scale if both axes still satisfy the normal limits.
+            boolean stableTurn=standaloneCard&&workspaceMode()==WorkspaceMode.STAGE&&localIme
+                    &&previousImeAligned&&imeAligned&&!isGame
+                    &&(WindowCanvasPolicy.axesFlipped(previousWidth,previousHeight,size.width,size.height)
+                        ||previousWidth==size.width&&previousHeight==size.height)
+                    &&ViewportPlanner.canRetainAlignedDensity(size,previousDensity,nativeBounds.width(),
+                            nativeBounds.height(),displayDensity);
             size=ViewportPlanner.stabilizeDensity(size,previousDensity,
-                    displayDensityChanged||w.explicitDensityChange||applyingImeCompatResize||imeAligned||phoneBase!=null||wasScaled,
+                    displayDensityChanged||w.explicitDensityChange||applyingImeCompatResize
+                            ||(!stableTurn&&(imeAligned||phoneBase!=null||wasScaled)),
                     preserveDensity,nativeBounds.width(),nativeBounds.height(),displayDensity,isGame);
             if(typingCanvas&&hyperSession.expandedForInput()&&!leavingImeCompat&&!w.explicitDensityChange){
                 size=HyperImeLayout.keepDensity(hyperSession.inputExpansion(w.windowId,scene.getWidth(),hyperViewportHeight()),size);
@@ -12572,12 +12624,17 @@ public final class StageActivity extends Activity {
         if(targetWindowId!=null){
             for(AppWindow candidate:windows)if(targetWindowId.equals(candidate.windowId)){target=candidate;break;}
         }
-        if(target==null||target.removed||target.closing||!target.ready)return;
+        if(target==null||target.removed||target.closing||!target.ready
+                ||target.display!=report.getInt("handoffDisplayId",target.display))return;
         if(report.getBoolean("handoffResumed")){
             long frameAfter=report.getLong("handoffFrameAfterNanos",System.nanoTime());
             railActivity.resumed(target.display);
-            // The old visual state tells awaitRailFrame whether an icon veil is in use.
-            target.awaitRailFrame(frameAfter);
+            if(report.getBoolean("handoffReplaced")){
+                // The paused preview belongs to a finished task. Do not enlarge it over
+                // the replacement, even when the latter has only submitted one frame.
+                target.clearRailFrame();
+                target.beginWakeTransition(frameAfter,target.frames,true);
+            }else target.awaitRailFrame(frameAfter);
             finishRailWake(target);
             railActivityFailed=false;
             applyFrame();

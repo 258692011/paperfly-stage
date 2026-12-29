@@ -48,8 +48,10 @@ final class RailActivityPolicy {
         static final long GRACE_MS=600L;
         private int generation;
         private long after;
-        private boolean waiting,expired,held;
-        int await(long threshold){
+        private boolean waiting,expired,held,rotating;
+        int await(long threshold){return await(threshold,false);}
+        int await(long threshold,boolean rotation){
+            rotating=rotation;
             after=threshold;
             waiting=true;
             held=expired=false;
@@ -62,9 +64,12 @@ final class RailActivityPolicy {
         }
         void reset(){
             generation++;
-            waiting=expired=held=false;
+            waiting=expired=held=rotating=false;
             after=0L;
         }
+        // Pausing another display during a WAKE + orientation transition can make
+        // WindowManager wait for that hidden display until its five-second timeout.
+        boolean deferSidePause(){return rotating&&waiting&&!expired;}
         boolean held(){return held;}
         long threshold(){return after;}
         boolean waiting(){return waiting;}
