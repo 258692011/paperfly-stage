@@ -25,6 +25,9 @@
     <string name="home_root_activating">正在使用 Root 激活…</string>
     <string name="home_shizuku_activating">正在连接 Shizuku…</string>
     <string name="activation_auto_root">启动时自动 Root 激活</string>
+    <string name="home_pending_entry">正在连接后台服务，连接成功后将自动进入工作台……</string>
+    <string name="home_pending_connection_help">首次使用需点「连接并开始使用」完成激活。已配对过可稍等服务恢复，也可直接重连。</string>
+    <string name="home_stay">留在首页</string>
     <string name="home_connect_title">先连接，再开始使用</string>
     <string name="home_last">上次使用</string>
     <string name="home_workspace">你的工作台</string>

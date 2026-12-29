@@ -7,6 +7,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StageLayoutTest {
+    @Test public void detachedPaneUsesWholeRailFrameButKeepsBothEdgesOfItsLastImage() {
+        StageLayout.CoverCrop fit = new StageLayout.CoverCrop();
+        // A paused window can have a half-width buffer, a half-height one, or the
+        // old landscape frame. Returning to a matching slot must clear the offset.
+        for (int[] size : new int[][]{{440, 2100}, {880, 1050}, {2100, 880}, {880, 2100}}) {
+            int w = size[0], h = size[1];
+            StageLayout.fitSidePreview(176, 420, w, h, fit);
+            assertEquals(176 * fit.scaleX / w, 420 * fit.scaleY / h, .0001f);
+            assertEquals(1f, Math.max(fit.scaleX, fit.scaleY), .0001f);
+            assertEquals(w, w * fit.scaleX + 2 * fit.translateX, .001f);
+            assertEquals(h, h * fit.scaleY + 2 * fit.translateY, .001f);
+            assertEquals(w == 880 && h == 2100, fit.isIdentity());
+        }
+    }
+
     @Test public void optionalAddDoesNotLeaveGhostSlotOrRemoveOnlyEntry() {
         for (boolean full : new boolean[]{false, true}) {
             for (int count : new int[]{1, 2, 9}) {

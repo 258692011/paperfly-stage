@@ -246,6 +246,29 @@ public class RailActivityPolicyTest {
         assertTrue(policy.complete(resume,true));assertFalse(policy.isPaused(20));
     }
 
+    @Test public void detachedSnapshotWaitsForCurrentTransitionAndDoesNotReplaceTheFrameFence(){
+        RailActivityPolicy.FrameGate gate=new RailActivityPolicy.FrameGate();
+        int stale=gate.holdSnapshot(100);
+        int current=gate.holdSnapshot(100);
+        assertFalse(gate.releaseSnapshot(stale));
+        assertFalse(gate.pauseReady(8));
+        gate.resizeResumed(8,8);
+        assertTrue(gate.releaseSnapshot(current));
+        assertFalse(gate.pauseReady(8));
+        assertTrue(gate.onFrame(9));
+        assertTrue(gate.pauseReady(9));
+        int moving=gate.holdSnapshot(100);
+        assertFalse(gate.onFrame(10,99));
+        assertFalse(gate.pauseReady(10));
+        assertTrue(gate.onFrame(11,100));
+        assertTrue(gate.pauseReady(11));
+        assertFalse(gate.releaseSnapshot(moving));
+        int beforeRebind=gate.holdSnapshot(100);
+        gate.reset();
+        assertFalse(gate.releaseSnapshot(beforeRebind));
+        assertTrue(gate.pauseReady(1));
+    }
+
     @Test public void frameGateResetAllowsAutomaticPauseAfterSurfaceRebind(){
         RailActivityPolicy.FrameGate gate=new RailActivityPolicy.FrameGate();
         gate.resizeResumed(12,12);

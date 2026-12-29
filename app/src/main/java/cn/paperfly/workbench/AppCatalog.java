@@ -17,6 +17,7 @@ import android.icu.text.Transliterator;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.util.LruCache;
 
@@ -35,6 +36,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.function.LongSupplier;
 
 /** Process-local launcher directory. Labels, search keys, and visible icons publish independently. */
 final class AppCatalog {
@@ -91,44 +94,197 @@ final class AppCatalog {
         }
     }
 
-    // Only the main thread advances the generation. Workers read it to abandon stale work.
+    static final long REFRESH_COOLDOWN_MS = 1_500L;
+
+    enum RefreshScope { NONE, OWNERS_ONLY, CLONES_ONLY, OWNERS_AND_CLONES }
+
+    static final class RefreshPlan {
+        final int generation;
+        final RefreshScope scope;
+
+        RefreshPlan(int generation, RefreshScope scope) {
+            this.generation = generation;
+            this.scope = scope;
+        }
+
+        boolean refreshOwners() {
+            return scope == RefreshScope.OWNERS_ONLY || scope == RefreshScope.OWNERS_AND_CLONES;
+        }
+
+        boolean refreshClones() {
+            return scope == RefreshScope.CLONES_ONLY || scope == RefreshScope.OWNERS_AND_CLONES;
+        }
+    }
+
+    static final class RefreshOutcome {
+        final Snapshot updated;
+        final boolean followUpOwners;
+        final boolean followUpClones;
+
+        RefreshOutcome(Snapshot updated, boolean followUpOwners, boolean followUpClones) {
+            this.updated = updated;
+            this.followUpOwners = followUpOwners;
+            this.followUpClones = followUpClones;
+        }
+    }
+
+    // Only the main thread advances the generation or mutates fields. Workers read generation to abandon stale work.
     static final class DirectoryQueries {
+        private final long cooldownMs;
         private volatile int generation;
         private Object serviceToken;
-        private boolean checkingClones;
+        private RefreshScope inFlight = RefreshScope.NONE;
+        private boolean pendingOwnerRefresh;
+        private boolean pendingCloneRefresh;
+        private boolean hasOwnerTimestamp;
+        private long lastOwnerSuccessAtMs;
+        private boolean hasCloneTimestamp;
+        private long lastCloneSuccessAtMs;
+        private boolean cloneRetryNeeded;
+
+        DirectoryQueries() { this(REFRESH_COOLDOWN_MS); }
+
+        DirectoryQueries(long cooldownMs) { this.cooldownMs = Math.max(0L, cooldownMs); }
 
         int generation() { return generation; }
 
+        Object serviceToken() { return serviceToken; }
+
         Snapshot profileRemoved(Snapshot current) {
             generation++;
-            checkingClones = false;
+            inFlight = RefreshScope.NONE;
+            pendingOwnerRefresh = false;
+            pendingCloneRefresh = false;
+            hasCloneTimestamp = false;
+            cloneRetryNeeded = false;
             return current.withoutClones();
         }
 
         Snapshot reload(Snapshot current, Object binder) {
             generation++;
-            checkingClones = false;
+            inFlight = RefreshScope.NONE;
+            pendingOwnerRefresh = false;
+            pendingCloneRefresh = false;
             boolean changed = serviceToken != binder;
             serviceToken = binder;
+            if (changed) {
+                hasCloneTimestamp = false;
+                cloneRetryNeeded = false;
+            }
             return changed ? current.withoutClones() : new Snapshot(current.entries, State.LOADING, false);
         }
 
-        boolean beginCloneRefresh(Snapshot current, boolean supportsClones) {
-            if (!supportsClones || serviceToken == null || current.state != State.READY || checkingClones) return false;
-            checkingClones = true;
-            return true;
+        void markFullLoadFinished(int version, long nowMs, boolean clonesQueried, boolean clonesFailed) {
+            if (version != generation) return;
+            hasOwnerTimestamp = true;
+            lastOwnerSuccessAtMs = nowMs;
+            if (clonesQueried) {
+                if (clonesFailed) {
+                    cloneRetryNeeded = true;
+                } else {
+                    hasCloneTimestamp = true;
+                    lastCloneSuccessAtMs = nowMs;
+                    cloneRetryNeeded = false;
+                }
+            }
         }
 
-        Snapshot finishCloneRefresh(int version, Snapshot current, List<Entry> changed) {
-            if (version != generation || !checkingClones) return null;
-            checkingClones = false;
-            if (changed == null) return null;
-            // The full directory's index may have finished while this request was queued.
-            List<Entry> merged = new ArrayList<>(current.entries);
-            merged.removeIf(entry -> entry.userId > 0);
-            merged.addAll(changed);
+        void markFullLoadFailed(int version) {
+            if (version != generation) return;
+            hasOwnerTimestamp = false;
+        }
+
+        RefreshPlan beginRefresh(Snapshot current, boolean supportsClones, long nowMs) {
+            if (current.state != State.READY || current.indexing) return null;
+            boolean canRefreshClones = supportsClones && serviceToken != null;
+            boolean ownerDue = isOwnerDue(nowMs);
+            if (inFlight != RefreshScope.NONE) {
+                if (canRefreshClones && inFlight == RefreshScope.OWNERS_ONLY) {
+                    pendingCloneRefresh = true;
+                } else if (ownerDue && inFlight == RefreshScope.CLONES_ONLY) {
+                    pendingOwnerRefresh = true;
+                }
+                return null;
+            }
+            boolean clonesDue = canRefreshClones && (cloneRetryNeeded
+                    || !hasCloneTimestamp || elapsedSince(nowMs, lastCloneSuccessAtMs) >= cooldownMs);
+            RefreshScope scope;
+            if (ownerDue && clonesDue) scope = RefreshScope.OWNERS_AND_CLONES;
+            else if (ownerDue) scope = RefreshScope.OWNERS_ONLY;
+            else if (clonesDue) scope = RefreshScope.CLONES_ONLY;
+            else return null;
+            inFlight = scope;
+            if (scope != RefreshScope.CLONES_ONLY) pendingOwnerRefresh = false;
+            if (scope != RefreshScope.OWNERS_ONLY) pendingCloneRefresh = false;
+            return new RefreshPlan(generation, scope);
+        }
+
+        long remainingOwnerCooldownMs(Snapshot current, long nowMs) {
+            if (current.state == State.LOADING || current.indexing
+                    || inFlight == RefreshScope.OWNERS_ONLY || inFlight == RefreshScope.OWNERS_AND_CLONES
+                    || pendingOwnerRefresh) {
+                return 0L;
+            }
+            if (current.state == State.FAILED || !hasOwnerTimestamp) return 0L;
+            long elapsed = elapsedSince(nowMs, lastOwnerSuccessAtMs);
+            return elapsed >= cooldownMs ? 0L : cooldownMs - elapsed;
+        }
+
+        RefreshOutcome finishRefresh(RefreshPlan plan, Snapshot current, boolean ownerSucceeded,
+                                     List<Entry> changedOwners, boolean clonesSucceeded,
+                                     List<Entry> changedClones, long nowMs) {
+            if (plan == null || plan.generation != generation || inFlight != plan.scope) {
+                return new RefreshOutcome(null, false, false);
+            }
+            inFlight = RefreshScope.NONE;
+            boolean followUpOwners = pendingOwnerRefresh;
+            boolean followUpClones = pendingCloneRefresh;
+            pendingOwnerRefresh = false;
+            pendingCloneRefresh = false;
+            if (plan.refreshOwners()) {
+                if (ownerSucceeded) {
+                    hasOwnerTimestamp = true;
+                    lastOwnerSuccessAtMs = nowMs;
+                } else {
+                    hasOwnerTimestamp = false;
+                }
+            }
+            if (plan.refreshClones()) {
+                if (clonesSucceeded) {
+                    hasCloneTimestamp = true;
+                    lastCloneSuccessAtMs = nowMs;
+                    cloneRetryNeeded = false;
+                } else {
+                    cloneRetryNeeded = true;
+                }
+            }
+            if (changedOwners == null && changedClones == null) {
+                return new RefreshOutcome(null, followUpOwners, followUpClones);
+            }
+            List<Entry> merged = new ArrayList<>();
+            if (changedOwners != null) {
+                merged.addAll(changedOwners);
+            } else {
+                for (Entry entry : current.entries) if (entry.userId == 0) merged.add(entry);
+            }
+            if (changedClones != null) {
+                merged.addAll(changedClones);
+            } else {
+                for (Entry entry : current.entries) if (entry.userId > 0) merged.add(entry);
+            }
             generation++;
-            return new Snapshot(Collections.unmodifiableList(merged), State.READY, false);
+            return new RefreshOutcome(
+                    new Snapshot(Collections.unmodifiableList(merged), State.READY, false),
+                    followUpOwners, followUpClones);
+        }
+
+        private boolean isOwnerDue(long nowMs) {
+            return !hasOwnerTimestamp || elapsedSince(nowMs, lastOwnerSuccessAtMs) >= cooldownMs;
+        }
+
+        private long elapsedSince(long nowMs, long thenMs) {
+            long delta = nowMs - thenMs;
+            return delta < 0L ? cooldownMs : delta;
         }
     }
 
@@ -206,6 +362,7 @@ final class AppCatalog {
     };
     private final Map<String, Integer> pendingIcons = new HashMap<>();
     private final DirectoryQueries queries = new DirectoryQueries();
+    private final LongSupplier clock = SystemClock::elapsedRealtime;
     private volatile int iconGeneration;
     private int iconVersion;
     private int iconTaskSequence;
@@ -248,7 +405,7 @@ final class AppCatalog {
         String currentLocale = resources.getConfiguration().getLocales().toLanguageTags();
         IWorkbenchService service = BridgeState.service();
         android.os.IBinder binder = service == null ? null : service.asBinder();
-        if (started && !dirty && currentLocale.equals(locale) && queries.serviceToken == binder) return service;
+        if (started && !dirty && currentLocale.equals(locale) && queries.serviceToken() == binder) return service;
         locale = currentLocale;
         dirty = false;
         reload(service);
@@ -318,11 +475,37 @@ final class AppCatalog {
         observers.add(observer);
         observer.directoryChanged(snapshot);
         IWorkbenchService service = prewarm();
-        if (snapshot.state == State.FAILED || snapshot.state == State.READY && snapshot.entries.isEmpty()) {
+        if (snapshot.state == State.FAILED || (snapshot.state == State.READY && snapshot.entries.isEmpty())) {
             reload(service);
-        } else if (queries.beginCloneRefresh(snapshot, supportsClones)) {
-            refreshClones(service);
+        } else {
+            maybeRefreshDirectory(service, supportsClones);
         }
+    }
+
+    /**
+     * Requests a throttled background directory check while keeping cached entries visible.
+     * Returns 0 if an owner refresh/reload is now active (or queued), or remaining owner cooldown ms (> 0).
+     */
+    long refreshIfNeeded(boolean supportsClones) {
+        IWorkbenchService service = prewarm();
+        if (snapshot.state == State.LOADING) return 0L;
+        long nowMs = clock.getAsLong();
+        if (snapshot.state == State.FAILED || (snapshot.state == State.READY && snapshot.entries.isEmpty())) {
+            long delay = queries.remainingOwnerCooldownMs(snapshot, nowMs);
+            if (delay > 0L) return delay;
+            reload(service);
+            return 0L;
+        }
+        RefreshPlan plan = maybeRefreshDirectory(service, supportsClones);
+        if (plan != null && plan.refreshOwners()) return 0L;
+        return queries.remainingOwnerCooldownMs(snapshot, nowMs);
+    }
+
+    private RefreshPlan maybeRefreshDirectory(IWorkbenchService service, boolean supportsClones) {
+        RefreshPlan plan = queries.beginRefresh(snapshot, supportsClones, clock.getAsLong());
+        if (plan == null) return null;
+        refreshDirectory(plan, service);
+        return plan;
     }
 
     void removeObserver(Observer observer) { observers.remove(observer); }
@@ -344,44 +527,67 @@ final class AppCatalog {
     private void loadDirectory(int version, IWorkbenchService service, List<Entry> previous) {
         if (version != queries.generation()) return;
         List<Entry> entries = new ArrayList<>();
+        List<Integer> failed;
         try {
-            Intent launchers = AppLaunchEntries.launcherIntent();
             Set<String> seen = new HashSet<>();
-            for (ResolveInfo result : packages.queryIntentActivities(launchers, 0)) {
-                if (version != queries.generation()) return;
-                ActivityInfo activity = result.activityInfo;
-                if (!AppLaunchEntries.isPublicEntry(activity)
-                        || ownPackage.equals(activity.packageName)
-                        || TaskTerminationPolicy.isProtectedWorkbenchPackage(activity.packageName)) continue;
-                String component = AppLaunchEntries.component(activity).flattenToString();
-                String name = activity.packageName;
-                try {
-                    CharSequence label = result.loadLabel(packages);
-                    if (label != null && label.length() != 0) name = label.toString();
-                } catch (RuntimeException missingLabel) {
-                    Log.d("AppCatalog", "Launcher label unavailable for " + component, missingLabel);
-                }
-                appendDistinct(entries, seen, new Entry(name, component, activity.packageName, name));
-            }
-            List<Integer> failed = loadClones(version, service, entries, seen);
+            if (!loadOwnerEntries(version, entries, seen)) return;
+            failed = loadClones(version, service, entries, seen);
             if (version != queries.generation()) return;
             restoreUnavailableClones(entries, previous, failed);
         } catch (RuntimeException error) {
             Log.w("AppCatalog", "Launcher query failed", error);
             main.post(() -> {
-                if (version == queries.generation()) publish(new Snapshot(snapshot.entries, State.FAILED, false));
+                if (version == queries.generation()) {
+                    queries.markFullLoadFailed(version);
+                    publish(new Snapshot(snapshot.entries, State.FAILED, false));
+                }
             });
             return;
         }
         List<Entry> labels = Collections.unmodifiableList(entries);
+        boolean clonesQueried = service != null;
+        boolean clonesFailed = clonesQueried && (failed == null || !failed.isEmpty());
+        int ownerCount = 0;
+        for (Entry entry : labels) if (entry.userId == 0) ownerCount++;
+        final int finalOwnerCount = ownerCount;
+        final int finalCloneCount = labels.size() - ownerCount;
         main.post(() -> {
-            if (version == queries.generation()) publish(new Snapshot(labels, State.READY, !labels.isEmpty()));
+            if (version != queries.generation()) return;
+            queries.markFullLoadFinished(version, clock.getAsLong(), clonesQueried, clonesFailed);
+            if (BuildConfig.DEBUG) {
+                Log.d("AppCatalog", "full_load owners=" + finalOwnerCount
+                        + " clones=" + finalCloneCount + " clones_failed=" + clonesFailed);
+            }
+            List<String> evicted = evictMissingIcons(snapshot.entries, labels);
+            publish(new Snapshot(labels, State.READY, !labels.isEmpty()));
+            notifyIconChanges(evicted);
         });
         if (labels.isEmpty() || version != queries.generation()) return;
         List<Entry> indexed = index(version, labels);
         main.post(() -> {
             if (version == queries.generation()) publish(new Snapshot(indexed, State.READY, false));
         });
+    }
+
+    private boolean loadOwnerEntries(int version, List<Entry> entries, Set<String> seen) {
+        Intent launchers = AppLaunchEntries.launcherIntent();
+        for (ResolveInfo result : packages.queryIntentActivities(launchers, 0)) {
+            if (version != queries.generation()) return false;
+            ActivityInfo activity = result.activityInfo;
+            if (!AppLaunchEntries.isPublicEntry(activity)
+                    || ownPackage.equals(activity.packageName)
+                    || TaskTerminationPolicy.isProtectedWorkbenchPackage(activity.packageName)) continue;
+            String component = AppLaunchEntries.component(activity).flattenToString();
+            String name = activity.packageName;
+            try {
+                CharSequence label = result.loadLabel(packages);
+                if (label != null && label.length() != 0) name = label.toString();
+            } catch (RuntimeException missingLabel) {
+                Log.d("AppCatalog", "Launcher label unavailable for " + component, missingLabel);
+            }
+            appendDistinct(entries, seen, new Entry(name, component, activity.packageName, name));
+        }
+        return version == queries.generation();
     }
 
     private List<Entry> index(int version, List<Entry> entries) {
@@ -400,37 +606,191 @@ final class AppCatalog {
         return Collections.unmodifiableList(indexed);
     }
 
-    // PROFILE_ADDED can precede the first cloned install. The owner doesn't necessarily get
-    // package broadcasts for that user. Recheck just that directory on picker open.
-    private void refreshClones(IWorkbenchService service) {
-        int version = queries.generation();
+    private List<Entry> mergeAndIndex(int version, List<Entry> previous, List<Entry> fresh,
+                                      boolean clones, int[] reindexedCount) {
+        boolean[] pinyinFailed = {false};
+        return mergeIndexed(previous, fresh, clones, entry -> {
+            if (version != queries.generation()) return null;
+            reindexedCount[0]++;
+            if (pinyinFailed[0]) return entry;
+            try {
+                if (latin == null) latin = Transliterator.getInstance("Han-Latin; Latin-ASCII");
+                return new Entry(entry.name, entry.component, entry.packageName,
+                        latin.transliterate(AppSearchIndex.prepareForTransliteration(entry.name)), entry.userId);
+            } catch (RuntimeException error) {
+                pinyinFailed[0] = true;
+                Log.w("AppCatalog", "Pinyin index unavailable", error);
+                return entry;
+            }
+        });
+    }
+
+    // Reconciles the cached directory in the background without blanking the UI or re-indexing
+    // unchanged entries. Recovers transient partial owner returns and missed clone installs.
+    private void refreshDirectory(RefreshPlan plan, IWorkbenchService service) {
+        int version = plan.generation;
         List<Entry> previous = snapshot.entries;
         directoryWorker.execute(() -> {
             if (version != queries.generation()) return;
-            List<Entry> clones = new ArrayList<>();
-            List<Integer> failed = loadClones(version, service, clones, new HashSet<>());
-            if (version != queries.generation()) return;
-            restoreUnavailableClones(clones, previous, failed);
-            List<Entry> changed = sameClones(previous, clones) ? null : index(version, clones);
+            boolean ownerSucceeded = false;
+            List<Entry> changedOwners = null;
+            int ownerCount = 0;
+            boolean clonesSucceeded = false;
+            List<Entry> changedClones = null;
+            int cloneCount = 0;
+            int[] reindexed = {0};
+
+            if (plan.refreshOwners()) {
+                List<Entry> freshOwners = new ArrayList<>();
+                try {
+                    if (!loadOwnerEntries(version, freshOwners, new HashSet<>())) return;
+                    ownerSucceeded = true;
+                    ownerCount = freshOwners.size();
+                    if (!sameEntries(previous, freshOwners, false)) {
+                        changedOwners = mergeAndIndex(version, previous, freshOwners, false, reindexed);
+                        if (changedOwners == null) return;
+                    }
+                } catch (RuntimeException error) {
+                    Log.w("AppCatalog", "Background launcher refresh failed", error);
+                }
+            }
+
+            if (plan.refreshClones()) {
+                if (version != queries.generation()) return;
+                List<Entry> freshClones = new ArrayList<>();
+                List<Integer> failed = loadClones(version, service, freshClones, new HashSet<>());
+                if (version != queries.generation()) return;
+                clonesSucceeded = failed != null && failed.isEmpty();
+                restoreUnavailableClones(freshClones, previous, failed);
+                cloneCount = freshClones.size();
+                if (!sameEntries(previous, freshClones, true)) {
+                    changedClones = mergeAndIndex(version, previous, freshClones, true, reindexed);
+                    if (changedClones == null) return;
+                }
+            }
+
+            final boolean finalOwnerOk = ownerSucceeded;
+            final List<Entry> finalChangedOwners = changedOwners;
+            final boolean finalClonesOk = clonesSucceeded;
+            final List<Entry> finalChangedClones = changedClones;
+            final int finalOwners = ownerCount;
+            final int finalClones = cloneCount;
+            final int finalReindexed = reindexed[0];
             main.post(() -> {
-                Snapshot updated = queries.finishCloneRefresh(version, snapshot, changed);
-                if (updated == null) return;
-                installDates = Collections.emptyMap();
-                hasInstallDates = readingInstalls = false;
-                publish(updated);
+                long nowMs = clock.getAsLong();
+                List<Entry> before = snapshot.entries;
+                RefreshOutcome outcome = queries.finishRefresh(plan, snapshot, finalOwnerOk,
+                        finalChangedOwners, finalClonesOk, finalChangedClones, nowMs);
+                if (BuildConfig.DEBUG) {
+                    Log.d("AppCatalog", "bg_refresh scope=" + plan.scope
+                            + " owners=" + finalOwners + " clones=" + finalClones
+                            + " owner_ok=" + finalOwnerOk + " clones_ok=" + finalClonesOk
+                            + " changed=" + (outcome.updated != null)
+                            + " reindexed=" + finalReindexed);
+                }
+                if (outcome.updated != null) {
+                    List<String> evicted = evictMissingIcons(before, outcome.updated.entries);
+                    installDates = Collections.emptyMap();
+                    hasInstallDates = readingInstalls = false;
+                    publish(outcome.updated);
+                    notifyIconChanges(evicted);
+                }
+                if ((outcome.followUpOwners || outcome.followUpClones) && !observers.isEmpty()) {
+                    IWorkbenchService currentService = prewarm();
+                    if (snapshot.state == State.READY) maybeRefreshDirectory(currentService, outcome.followUpClones);
+                }
             });
         });
     }
 
-    static boolean sameClones(List<Entry> previous, List<Entry> clones) {
-        int i = 0;
+    static boolean sameEntries(List<Entry> previous, List<Entry> fresh, boolean clones) {
+        Map<String, String> prevNames = new HashMap<>();
+        int prevCount = 0;
         for (Entry entry : previous) {
-            if (entry.userId == 0) continue;
-            if (i >= clones.size()) return false;
-            Entry other = clones.get(i++);
-            if (!entry.key.equals(other.key) || !entry.name.equals(other.name)) return false;
+            if ((entry.userId > 0) != clones) continue;
+            prevCount++;
+            prevNames.put(entry.key, entry.name);
         }
-        return i == clones.size();
+        if (prevCount != fresh.size() || prevNames.size() != fresh.size()) return false;
+        Set<String> seenKeys = new HashSet<>(fresh.size());
+        for (Entry entry : fresh) {
+            if (!seenKeys.add(entry.key)) return false;
+            String oldName = prevNames.get(entry.key);
+            if (oldName == null || !oldName.equals(entry.name)) return false;
+        }
+        return true;
+    }
+
+    static List<Entry> mergeIndexed(List<Entry> previous, List<Entry> fresh, boolean clones,
+                                    Function<Entry, Entry> indexer) {
+        Map<String, Entry> reusable = new HashMap<>();
+        for (Entry entry : previous) {
+            if ((entry.userId > 0) == clones) reusable.put(entry.key, entry);
+        }
+        List<Entry> merged = new ArrayList<>(fresh.size());
+        for (Entry entry : fresh) {
+            Entry cached = reusable.get(entry.key);
+            if (cached != null && cached.name.equals(entry.name)) {
+                merged.add(cached);
+            } else {
+                Entry indexed = indexer.apply(entry);
+                if (indexed == null) return null;
+                merged.add(indexed);
+            }
+        }
+        return merged;
+    }
+
+    static Set<String> changedOrAddedKeys(List<Entry> previous, List<Entry> updated) {
+        Map<String, String> prevNames = new HashMap<>(previous.size());
+        for (Entry entry : previous) prevNames.put(entry.key, entry.name);
+        Set<String> changed = new LinkedHashSet<>();
+        for (Entry entry : updated) {
+            String prevName = prevNames.get(entry.key);
+            if (prevName == null || !prevName.equals(entry.name)) changed.add(entry.key);
+        }
+        return changed;
+    }
+
+    static boolean sameClones(List<Entry> previous, List<Entry> clones) {
+        return sameEntries(previous, clones, true);
+    }
+
+    static boolean evictUnavailableIconKey(String key, boolean cachedMissing,
+                                           Map<String, Integer> pending, Runnable removeCached) {
+        boolean removedPending = pending.remove(key) != null;
+        if (cachedMissing) removeCached.run();
+        return cachedMissing || removedPending;
+    }
+
+    static boolean acceptCompletedIconTask(int taskVersion, int currentVersion, int taskId,
+                                           String key, Map<String, Integer> pending) {
+        if (taskVersion != currentVersion || !Integer.valueOf(taskId).equals(pending.get(key))) return false;
+        pending.remove(key);
+        return true;
+    }
+
+    private List<String> evictMissingIcons(List<Entry> previous, List<Entry> updated) {
+        Set<String> keys = changedOrAddedKeys(previous, updated);
+        if (keys.isEmpty()) return Collections.emptyList();
+        List<String> evicted = null;
+        for (String key : keys) {
+            Icon cached = icons.get(key);
+            boolean cachedMissing = cached != null && cached.bitmap == null;
+            if (evictUnavailableIconKey(key, cachedMissing, pendingIcons, () -> icons.remove(key))) {
+                if (evicted == null) evicted = new ArrayList<>();
+                evicted.add(key);
+            }
+        }
+        if (evicted != null) iconVersion++;
+        return evicted == null ? Collections.emptyList() : evicted;
+    }
+
+    private void notifyIconChanges(List<String> keys) {
+        if (keys.isEmpty()) return;
+        for (String key : keys) {
+            for (Observer observer : new ArrayList<>(observers)) observer.iconChanged(key);
+        }
     }
 
     // Null means the entire clone query failed. A successful empty result is authoritative.
@@ -496,8 +856,7 @@ final class AppCatalog {
                 Bitmap bitmap = rasterize(loadIconDrawable(component), targetSize);
                 Icon icon = new Icon(bitmap);
                 main.post(() -> {
-                    if (version != iconGeneration || !Integer.valueOf(taskId).equals(pendingIcons.get(key))) return;
-                    pendingIcons.remove(key);
+                    if (!acceptCompletedIconTask(version, iconGeneration, taskId, key, pendingIcons)) return;
                     icons.put(key, icon);
                     for (Observer observer : new ArrayList<>(observers)) observer.iconChanged(key);
                 });

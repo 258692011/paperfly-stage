@@ -2,9 +2,13 @@ package cn.paperfly.workbench;
 
 import android.app.Activity;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.database.ContentObserver;
 import android.graphics.Rect;
+import android.hardware.Sensor;
 import android.hardware.SensorManager;
+import android.hardware.display.DisplayManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -27,11 +31,19 @@ final class StageRotationController {
     private final RotationHysteresisPolicy policy = new RotationHysteresisPolicy();
     private final RotationHysteresisPolicy.SyncGuard syncGuard = new RotationHysteresisPolicy.SyncGuard();
     private final OrientationEventListener sensorListener;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ContentObserver autoRotateObserver;
+    private final DisplayManager displayManager;
+    private final DisplayManager.DisplayListener displayListener;
+    private final boolean foldableDevice;
 
     private boolean active;
     private boolean observerRegistered;
+    private boolean displayListenerRegistered;
     private boolean lockedByController;
+    private final Rect lastDisplayBounds = new Rect();
+    private int lastDisplayRotation = -1;
+    private float lastDisplayDensity = -1f;
     private boolean autoRotateEnabled;
     private boolean inMultiWindow;
     private AppOrientationPolicy.Request appRequest = AppOrientationPolicy.Request.NONE;
@@ -46,18 +58,57 @@ final class StageRotationController {
 
     StageRotationController(Activity activity) {
         this.activity = activity;
+        this.foldableDevice = detectFoldableHardware(activity);
+        this.displayManager = activity.getApplicationContext().getSystemService(DisplayManager.class);
         this.sensorListener = new OrientationEventListener(activity, SensorManager.SENSOR_DELAY_NORMAL) {
             @Override
             public void onOrientationChanged(int orientation) {
                 handleSensorSample(orientation);
             }
         };
-        this.autoRotateObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+        this.autoRotateObserver = new ContentObserver(mainHandler) {
             @Override
             public void onChange(boolean selfChange) {
                 if (active) syncState();
             }
         };
+        this.displayListener = new DisplayManager.DisplayListener() {
+            @Override public void onDisplayAdded(int displayId) {}
+            @Override public void onDisplayRemoved(int displayId) {}
+            @Override public void onDisplayChanged(int displayId) {
+                if (!active) return;
+                Display current = WindowCompat.activityDisplay(activity);
+                int activeId = current != null ? current.getDisplayId() : Display.DEFAULT_DISPLAY;
+                if (displayId != activeId) return;
+                // Ignore non-geometric display changes (e.g., VRR refresh rate or brightness)
+                // so pending tilt hysteresis timers on phones are never interrupted.
+                Rect nextBounds = WindowCompat.unsandboxedDisplayBounds(activity);
+                int nextRotation = currentSurfaceRotation();
+                float nextDensity = Math.max(1f, WindowCompat.unsandboxedDisplayDensity(activity));
+                if (nextRotation == lastDisplayRotation
+                        && nextBounds.equals(lastDisplayBounds)
+                        && Float.compare(nextDensity, lastDisplayDensity) == 0) {
+                    return;
+                }
+                syncState();
+            }
+        };
+    }
+
+    private static boolean detectFoldableHardware(Activity activity) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false;
+        try {
+            if (activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE)) {
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            SensorManager sm = activity.getSystemService(SensorManager.class);
+            return sm != null && sm.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE) != null;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     void onResume() {
@@ -69,6 +120,13 @@ final class StageRotationController {
                         false,
                         autoRotateObserver);
                 observerRegistered = true;
+            } catch (Exception ignored) {
+            }
+        }
+        if (!displayListenerRegistered && displayManager != null) {
+            try {
+                displayManager.registerDisplayListener(displayListener, mainHandler);
+                displayListenerRegistered = true;
             } catch (Exception ignored) {
             }
         }
@@ -87,20 +145,35 @@ final class StageRotationController {
             }
             observerRegistered = false;
         }
+        if (displayListenerRegistered && displayManager != null) {
+            try {
+                displayManager.unregisterDisplayListener(displayListener);
+            } catch (Exception ignored) {
+            }
+            displayListenerRegistered = false;
+        }
     }
 
     void onStop(boolean changingConfigurations) {
-        if (!changingConfigurations) {
-            direction = AppOrientationPolicy.Direction.AUTO;
-            appOverrideActive = false;
-            if (appRequest == AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT) {
-                appRequest = AppOrientationPolicy.Request.NONE;
-            }
-            lastAppWindowId = -1;
-            preOverrideRotation = -1;
+        onStop(changingConfigurations, false);
+    }
+
+    void onStop(boolean changingConfigurations, boolean preserveForLock) {
+        if (changingConfigurations) return;
+        if (preserveForLock) {
+            syncGuard.clearInFlight();
             lastSensorRotation = -1;
-            releaseOrientationLock();
+            return;
         }
+        direction = AppOrientationPolicy.Direction.AUTO;
+        appOverrideActive = false;
+        if (appRequest == AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT) {
+            appRequest = AppOrientationPolicy.Request.NONE;
+        }
+        lastAppWindowId = -1;
+        preOverrideRotation = -1;
+        lastSensorRotation = -1;
+        releaseOrientationLock();
     }
 
     boolean directionAvailable() {
@@ -139,13 +212,16 @@ final class StageRotationController {
 
     private void syncState() {
         refreshControlState();
-        Rect maxBounds = WindowCompat.maximumWindowBounds(activity);
+        Rect maxBounds = WindowCompat.unsandboxedDisplayBounds(activity);
         Rect curBounds = WindowCompat.currentWindowBounds(activity);
-        float currentDensity = Math.max(1f, activity.getResources().getDisplayMetrics().density);
+        float currentDensity = Math.max(1f, WindowCompat.unsandboxedDisplayDensity(activity));
         float stableDensity = DisplayMetrics.DENSITY_DEVICE_STABLE / (float) DisplayMetrics.DENSITY_DEFAULT;
         boolean wasLetterboxed = syncGuard.letterboxDetected;
         long now = SystemClock.uptimeMillis();
         int currentRotation = currentSurfaceRotation();
+        lastDisplayBounds.set(maxBounds);
+        lastDisplayRotation = currentRotation;
+        lastDisplayDensity = currentDensity;
         boolean preserveInFlight = appOverrideActive || direction != AppOrientationPolicy.Direction.AUTO
                 || appRequest == AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT
                 || AppOrientationPolicy.isLandscapeRequest(appRequest);
@@ -162,7 +238,8 @@ final class StageRotationController {
                 inMultiWindow,
                 sensorListener.canDetectOrientation(),
                 lockedByController,
-                preserveInFlight);
+                preserveInFlight,
+                foldableDevice);
         if (!wasLetterboxed && syncGuard.letterboxDetected) {
             Log.w(TAG, "LETTERBOX_DETECTED cur=" + curBounds + " max=" + maxBounds + " -> unlocking");
         }
@@ -291,7 +368,8 @@ final class StageRotationController {
                 inMultiWindow,
                 sensorListener.canDetectOrientation(),
                 syncGuard.compactPhone,
-                syncGuard.letterboxDetected);
+                syncGuard.letterboxDetected,
+                foldableDevice);
     }
 
     private boolean isAutoRotateEnabled() {

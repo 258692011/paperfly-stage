@@ -79,6 +79,7 @@ final class DesktopTaskbar extends FrameLayout {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final Date clockSample = new Date();
+    private final Runnable nextMinute = this::updateClock;
     private final Map<String, TaskSlot> shortcuts = new HashMap<>();
     private final Map<String, Integer> pinnedPositions = new HashMap<>();
     private TaskSlot active;
@@ -389,6 +390,12 @@ final class DesktopTaskbar extends FrameLayout {
         super.onDetachedFromWindow();
     }
 
+    @Override public void onVisibilityAggregated(boolean visible) {
+        super.onVisibilityAggregated(visible);
+        if (!visible) removeCallbacks(nextMinute);
+        else if (trayActive) updateClock();
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         float hair = Math.max(1f, dp(.75f));
@@ -550,7 +557,6 @@ final class DesktopTaskbar extends FrameLayout {
         Context ctx = getContext();
         if (!receiverRegistered) {
             IntentFilter filter = new IntentFilter();
-            filter.addAction(Intent.ACTION_TIME_TICK);
             filter.addAction(Intent.ACTION_TIME_CHANGED);
             filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
             filter.addAction(Intent.ACTION_BATTERY_CHANGED);
@@ -592,6 +598,7 @@ final class DesktopTaskbar extends FrameLayout {
     }
 
     private void unregisterTrayMonitors() {
+        removeCallbacks(nextMinute);
         if (receiverRegistered) {
             receiverRegistered = false;
             try {
@@ -610,7 +617,14 @@ final class DesktopTaskbar extends FrameLayout {
     }
 
     private void updateClock() {
-        clockSample.setTime(System.currentTimeMillis());
+        // Some devices skip TIME_TICK. Schedule just the next wall-clock minute,
+        // and realign on resume, visibility changes, or an explicit time change.
+        removeCallbacks(nextMinute);
+        long now = System.currentTimeMillis();
+        long delay = DesktopTaskbarClock.nextDelayMs(trayActive, isAttachedToWindow(),
+                isShown() && getWindowVisibility() == VISIBLE, now);
+        if (delay < 0) return;
+        clockSample.setTime(now);
         CharSequence time = DateFormat.format("HH:mm", clockSample);
         CharSequence date = DateFormat.format("M/d", clockSample);
         if (!time.equals(clockTime.getText())) {
@@ -618,6 +632,7 @@ final class DesktopTaskbar extends FrameLayout {
             timeWidth = textWidth(clockTime, time.toString());
         }
         if (!date.equals(clockDate.getText())) clockDate.setText(date);
+        postDelayed(nextMinute, delay);
     }
 
     private void updateBattery(Intent intent) {

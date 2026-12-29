@@ -64,7 +64,7 @@ public final class MainActivity extends Activity {
     private WorkspaceLibrary library;
     private WorkspaceLibrary renderedHomeLibrary;
     private Dialog activeDialog;
-    private boolean active,launching,routingStage;
+    private boolean active,resumed,launching,routingStage;
     private boolean waitingForShizukuAtFallback;
     private int loadGeneration;
     private int dialogNavGeneration;
@@ -84,7 +84,7 @@ public final class MainActivity extends Activity {
         waitingForShizukuAtFallback=shizukuActivation.isActivating();
         if(active&&route.pending()&&!waitingForShizukuAtFallback&&rootActivation.activateAutomatically())return;
         if(!authorized&&!waitingForShizukuAtFallback&&!rootActivation.snapshot().busy)cancelPendingUriToken();
-        if(home!=null)renderEntry();
+        if(home!=null)updateEnter();
     };
     private void armAutoEntryFallback(){
         waitingForShizukuAtFallback=false;cancelAutoEntryFallback();
@@ -113,12 +113,17 @@ public final class MainActivity extends Activity {
         getWindow().setStatusBarColor(paper);getWindow().setNavigationBarColor(paper);
         home=new HomeScreen(this,new HomeScreen.Actions(){
             public void resume(){enterWorkspace();}
+            public void stayHome(){
+                if(!active||!route.showPendingEntry(home.getVisibility()==View.VISIBLE,explicitLaunch()))return;
+                route.stayHome();
+                updateEnter();
+            }
             public void recent(){enterRecent(false);}
             public void open(String id){openSet(id);}
-            public void create(){createSet();}
-            public void manage(){manageSets();}
+            public void create(){beginHomeManagement();createSet();}
+            public void manage(){beginHomeManagement();manageSets();}
             public void activate(){openActivation();}
-            public void help(){helpPanel();}
+            public void help(){beginHomeManagement();helpPanel();}
             public void retry(){reloadLibrary();}
         });
         FrameLayout entry=new FrameLayout(this);
@@ -151,9 +156,21 @@ public final class MainActivity extends Activity {
         setContentView(entry);
         syncAppearance();
         controller=new WorkbenchController(this,new WorkbenchController.Listener(){
-            @Override public void onStatus(String message,boolean ready){authorized=ready;updateEnter();}
+            @Override public void onStatus(String message,boolean ready){updateEnter();}
             @Override public void onResult(String title,String detail){new AlertDialog.Builder(MainActivity.this).setTitle(title).setMessage(detail).setPositiveButton("完成",null).show();}
         });
+    }
+    // The fallback can clear the URI token or gesture component before Home is drawn.
+    private boolean explicitLaunch(){
+        return shortcutId!=null||getIntent().hasExtra(EXTRA_URI_TOKEN)
+                ||getIntent().getBooleanExtra(EXTRA_DESKTOP_GESTURE,false);
+    }
+    private void beginHomeManagement(){
+        // Only a deliberate visit takes over a pending cold start. An update notice
+        // appearing by itself must not change the user's original launch intent.
+        if(!route.pending())return;
+        route.managementOpened(shortcutId!=null||pendingUriToken!=null||gestureComponent!=null);
+        if(!route.pending())updateEnter();
     }
     private void enterWorkspace(){
         if(!active||!authorized||!workspaceLoaded||launching)return;
@@ -203,8 +220,10 @@ public final class MainActivity extends Activity {
         RootActivation.Snapshot root=rootActivation.snapshot();
         boolean waitingRoot=route.pending()&&root.busy;
         boolean waitingShizuku=route.pending()&&shizukuActivation.isActivating();
+        // A posted controller status can already be stale. Render and route from the same live snapshot.
+        authorized=BridgeState.service()!=null;
         boolean routing=EntryPresentation.hideHome(route.pending(),route.fallbackReady(),routingStage,
-                BridgeState.service()!=null,waitingRoot||waitingShizuku);
+                authorized,waitingRoot||waitingShizuku);
         // Once a connection fallback exposes Home, a later manual launch owns its app list.
         if(!routing)gestureComponent=null;
         entryStatus.setText(waitingRoot?R.string.home_root_activating:
@@ -395,7 +414,7 @@ public final class MainActivity extends Activity {
         }
         resumingRetained=false;route.launch(showHome);armAutoEntryFallback();
         shortcutLoaded=false;launching=false;recentLoading=false;routingStage=false;
-        workspaceLoaded=false;StageActivity.closeForLaunch();renderEntry();reloadLibrary();if(controller!=null)controller.refresh();
+        workspaceLoaded=false;StageActivity.closeForLaunch();updateEnter();reloadLibrary();if(controller!=null)controller.refresh();
     }
     @Override protected void onStart(){
         super.onStart();if(resumingRetained){resumingRetained=false;active=true;return;}
@@ -470,12 +489,23 @@ public final class MainActivity extends Activity {
         dialogNavGeneration++;
         activeDialog=dialog;dialog.setOnDismissListener(d->{if(activeDialog==dialog){activeDialog=null;if(active&&!launching)reloadLibrary();}});dialog.show();
     }
+    @Override protected void onResume(){
+        super.onResume();
+        resumed=true;
+        if(active&&route!=null&&route.pending()&&route.fallbackReady()&&!explicitLaunch())updateEnter();
+    }
+    @Override protected void onPause(){
+        resumed=false;
+        super.onPause();
+    }
     private void updateEnter(){
         renderEntry();
-        home.state(authorized,workspaceLoaded,launching,recentLoading);
+        home.state(authorized,workspaceLoaded,launching,recentLoading,
+                route.showPendingEntry(home.getVisibility()==View.VISIBLE,explicitLaunch()));
         boolean entryReady=authorized&&!rootActivation.snapshot().busy;
         if(entryReady&&workspaceLoaded&&!launching)tryShortcut();
-        if(route.take(active,entryReady,workspaceLoaded,launching,shortcutId!=null)){routingStage=true;enterWorkspace();}
+        boolean foreground=route.canAutoEnter(active,resumed,explicitLaunch())&&!isFinishing()&&!isDestroyed();
+        if(route.take(foreground,entryReady,workspaceLoaded,launching,shortcutId!=null)){routingStage=true;enterWorkspace();}
     }
     @Override protected void onSaveInstanceState(Bundle out){
         super.onSaveInstanceState(out);
@@ -511,6 +541,7 @@ public final class MainActivity extends Activity {
     private void openActivation(){startActivity(new Intent(this,WirelessActivationActivity.class));}
     private void helpPanel(){
         WorkbenchDialog dialog=new WorkbenchDialog(this,"帮助与设置",getString(R.string.app_name)+" · "+BuildConfig.VERSION_NAME,440).panelSurface();
+        if(!BuildConfig.FEEDBACK_ORIGIN.isEmpty())dialog.headingAction("反馈","写反馈或查看回复",this::openFeedback);
         LinearLayout startupGroup=dialog.settingsGroup("启动与跨窗体验","首页 · 系统入口");
         if(workspaceLoaded&&library!=null){
             dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.APPS,getString(R.string.home_reload_policy),

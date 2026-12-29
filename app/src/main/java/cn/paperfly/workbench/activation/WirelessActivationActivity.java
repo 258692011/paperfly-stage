@@ -222,7 +222,6 @@ public final class WirelessActivationActivity extends Activity implements Wirele
         }
         connectDetail=text("",14,MUTED,false);
         add(panel,connectDetail,8);
-        add(panel,text("配对和连接时请保持 Wi-Fi 连接，等到「连接已就绪」。部分系统断网会停止服务，遇到这种情况请保持联网，或尝试 USB 激活。已配对可直接连接。",13,MUTED,false),6);
         connectCard=column();
         add(panel,connectCard,0);
         automaticConnect=button("连接并继续",true);

@@ -142,6 +142,7 @@ final class AppPanel extends Dialog {
     private final Map<String, Item> selectedByUserPackage = new HashMap<>();
     private final List<AppCatalog.Entry> batchPicked = new ArrayList<>();
     private final Runnable applyPending = this::applyDirectoryUpdates;
+    private final Runnable searchRecovery = this::runSearchRecovery;
     private final ViewTreeObserver.OnPreDrawListener timingDraw = this::reportDraw;
     private ViewTreeObserver.OnGlobalLayoutListener legacyHostLayoutListener;
     private final AppCatalog.Observer observer = new AppCatalog.Observer() {
@@ -205,6 +206,7 @@ final class AppPanel extends Dialog {
     private String windowToReplace;
     private Set<String> occupiedApps;
     private boolean pointerHeld, listMoving, flinging, gridUsed, orderDirty;
+    private boolean lostWindowFocus, sortMenuOpen, searchRecoveryAttempted;
     private int lastWidth, lastHeight, columns = 4;
     private long shownAt;
     private boolean reportedWindow, reportedItems, reportedIcons;
@@ -943,8 +945,12 @@ final class AppPanel extends Dialog {
         if (box != null) {
             box.animate().cancel();
             box.removeCallbacks(applyPending);
+            box.removeCallbacks(searchRecovery);
             if (BuildConfig.DEBUG) box.getViewTreeObserver().removeOnPreDrawListener(timingDraw);
         }
+        lostWindowFocus = false;
+        sortMenuOpen = false;
+        searchRecoveryAttempted = false;
         if (legacyHostLayoutListener != null && activity.getWindow() != null) {
             ViewTreeObserver observer = activity.getWindow().getDecorView().getViewTreeObserver();
             if (observer.isAlive()) observer.removeOnGlobalLayoutListener(legacyHostLayoutListener);
@@ -995,6 +1001,17 @@ final class AppPanel extends Dialog {
             return;
         }
         scrim.animate().alpha(0f).setDuration(115).withEndAction(() -> parent.removeView(scrim)).start();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!isShowing() || inHost()) return;
+        if (!hasFocus) {
+            if (sortPopup == null && !sortMenuOpen) lostWindowFocus = true;
+        } else if (lostWindowFocus) {
+            lostWindowFocus = false;
+            catalog.refreshIfNeeded(host.supportsClones());
+        }
     }
 
     @Override public void onBackPressed() {
@@ -1081,6 +1098,8 @@ final class AppPanel extends Dialog {
             selectOrder(modes[item.getItemId()]);
             return true;
         });
+        choices.setOnDismissListener(menu -> sortMenuOpen = false);
+        sortMenuOpen = true;
         choices.show();
     }
 
@@ -1195,6 +1214,13 @@ final class AppPanel extends Dialog {
         }
         orderDirty = false;
         if (directory == null || !changed) return;
+        if (batchSelecting && directory.state == AppCatalog.State.READY && !batchPicked.isEmpty()) {
+            Set<String> availableKeys = new HashSet<>(directory.entries.size());
+            for (AppCatalog.Entry entry : directory.entries) availableKeys.add(entry.key);
+            if (batchPicked.removeIf(entry -> !availableKeys.contains(entry.key))) {
+                updateMultiBarIcons();
+            }
+        }
         AppListOrder.Mode activeOrder = activeListOrder();
         if (activeOrder == AppListOrder.Mode.INSTALLED) catalog.loadInstallDates();
         List<AppCatalog.Entry> refreshed = indexingCompleted
@@ -1638,11 +1664,39 @@ final class AppPanel extends Dialog {
         }
         rebuildPlan(preservePosition);
         updateEmpty();
+        maybeRecoverMissingSearch(query);
+    }
+
+    private void maybeRecoverMissingSearch(String query) {
+        String trimmed = query == null ? "" : query.trim();
+        if (!isShowing() || box == null || managing || editing || trimmed.isEmpty() || !filtered.isEmpty()) {
+            cancelSearchRecovery();
+            searchRecoveryAttempted = false;
+            return;
+        }
+        if (directory == null || directory.state != AppCatalog.State.READY || directory.indexing) return;
+        if (searchRecoveryAttempted) return;
+        cancelSearchRecovery();
+        searchRecoveryAttempted = true;
+        long delay = catalog.refreshIfNeeded(host.supportsClones());
+        if (delay > 0L) box.postDelayed(searchRecovery, delay);
+    }
+
+    private void runSearchRecovery() {
+        if (!isShowing() || managing || editing || !filtered.isEmpty() || search == null) return;
+        if (search.getText().toString().trim().isEmpty()) return;
+        catalog.refreshIfNeeded(host.supportsClones());
+    }
+
+    private void cancelSearchRecovery() {
+        if (box != null) box.removeCallbacks(searchRecovery);
     }
 
     private void rebuildPlan(boolean preservePosition) {
         if (libraryList == null) return;
         int prevRow = libraryList.getFirstVisiblePosition();
+        int prevTop = libraryList.getChildCount() > 0
+                ? libraryList.getChildAt(0).getTop() - libraryList.getPaddingTop() : 0;
         AppPickerLayout.Row<AppCatalog.Entry> anchor = preservePosition && prevRow >= 0 && prevRow < visibleRows.size()
                 ? visibleRows.get(prevRow) : null;
         AppPickerPreferences effectivePrefs = showCustomSections()
@@ -1667,7 +1721,12 @@ final class AppPanel extends Dialog {
         }
         visibleRows = plan.rowsFor(activeSection);
         libraryAdapter.notifyDataSetChanged();
-        libraryList.setSelection(plan.restoreRow(activeSection, anchor, entry -> entry.key));
+        int restored = plan.restoreRow(activeSection, anchor, entry -> entry.key);
+        if (anchor != null && (restored > 0 || prevRow == 0)) {
+            libraryList.setSelectionFromTop(restored, prevTop);
+        } else {
+            libraryList.setSelection(restored);
+        }
         updateIndex();
     }
 

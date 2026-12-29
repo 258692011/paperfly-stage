@@ -6,6 +6,30 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StagePresentationTest {
+    @Test public void batchCloseOffersOnePickerAndStaleRequestsCannotReopenIt(){
+        int offers=0;
+        for(int remaining=3;remaining>=0;remaining--){
+            if(StagePresentation.needsPickerAfterClose(WorkspaceMode.STAGE,remaining,false))offers++;
+        }
+        assertEquals(1,offers);
+        StagePresentation.ClosePicker request=new StagePresentation.ClosePicker(2,4);
+        assertTrue(request.consume(2,4));
+        assertFalse(request.consume(2,4));
+        assertFalse(new StagePresentation.ClosePicker(2,4).consume(3,4));
+        assertFalse(new StagePresentation.ClosePicker(2,4).consume(2,5));
+    }
+
+    @Test public void lastCloseOnlyPicksOnAnOtherwiseBlankWorkspace(){
+        for(WorkspaceMode mode:WorkspaceMode.values()){
+            assertFalse(StagePresentation.needsPickerAfterClose(mode,1,false));
+            boolean blank=mode==WorkspaceMode.STAGE
+                    ||mode==WorkspaceMode.SPATIAL_CANVAS;
+            assertEquals(mode.name(),blank,StagePresentation.needsPickerAfterClose(mode,0,true));
+            assertEquals(mode.name(),blank||mode==WorkspaceMode.ONE_STEP,
+                    StagePresentation.needsPickerAfterClose(mode,0,false));
+        }
+    }
+
     @Test public void pictureExitFrameStopsOnFailureRotationStopOrTimeout(){
         assertTrue(StagePresentation.retainExitFrame(true,false,false,0));
         assertTrue(StagePresentation.retainExitFrame(true,false,false,349));
@@ -236,6 +260,31 @@ public class StagePresentationTest {
         // Already prepared in onUserLeaveHint or Y700 parkSurfaces skips both.
         assertFalse(StagePresentation.shouldPauseForScreenOff(false, true, false, false, true, false, false));
         assertFalse(StagePresentation.shouldPauseForScreenOff(false, true, false, false, false, true, false));
+
+        // Interactive screen showing Keyguard (e.g. brief wake before onStop) still pauses in place
+        // instead of migrating tasks to Display 0.
+        assertTrue(StagePresentation.shouldPauseForScreenOff(false, true, false, false, false, false, true, true));
+        assertFalse(StagePresentation.shouldSnapshotOnStop(false, true, false, false, false, false, true, true));
+        assertFalse(StagePresentation.shouldPauseForScreenOff(false, true, false, false, false, false, true, false));
+        assertTrue(StagePresentation.shouldSnapshotOnStop(false, true, false, false, false, false, true, false));
+
+        // Unlock into another app then lock again within 350ms: re-arm listener instead of handing off.
+        assertEquals(StagePresentation.DeferredUnlockAction.REARM_UNLOCK_LISTENER,
+                StagePresentation.deferredUnlockAction(true, false, true, false, false, false));
+        assertEquals(StagePresentation.DeferredUnlockAction.REARM_UNLOCK_LISTENER,
+                StagePresentation.deferredUnlockAction(true, false, true, false, true, true));
+        // Still unlocked and stopped after 350ms: hand off to background and release lock.
+        assertEquals(StagePresentation.DeferredUnlockAction.HANDOFF_TO_BACKGROUND,
+                StagePresentation.deferredUnlockAction(true, false, true, false, true, false));
+        // Already restarting into StageActivity (onStart ran) or not screen-off paused: no-op.
+        assertEquals(StagePresentation.DeferredUnlockAction.NONE,
+                StagePresentation.deferredUnlockAction(true, true, true, false, true, false));
+        assertEquals(StagePresentation.DeferredUnlockAction.NONE,
+                StagePresentation.deferredUnlockAction(false, false, true, false, true, false));
+        assertEquals(StagePresentation.DeferredUnlockAction.NONE,
+                StagePresentation.deferredUnlockAction(true, false, false, false, true, false));
+        assertEquals(StagePresentation.DeferredUnlockAction.NONE,
+                StagePresentation.deferredUnlockAction(true, false, true, true, true, false));
     }
 
     @Test public void localSoftKeyboardReducesCardCornerRadiusWithoutAlteringFullscreenOrSideCards() {

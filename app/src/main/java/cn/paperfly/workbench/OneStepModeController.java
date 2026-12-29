@@ -516,11 +516,15 @@ final class OneStepModeController implements StageModeController {
         updateVideo(l);
     }
 
+    boolean canPickEmptySlot() {
+        return openProgress > 0.85f && chromeInteractive;
+    }
+
     private int emptySlotAt(MotionEvent event) {
         OneStepLayout l = layout();
         int maxSlots = l.sideSlotCount();
         int filled = filledSideCount();
-        if (filled >= maxSlots || openProgress <= 0.85f || !chromeInteractive) return -1;
+        if (filled >= maxSlots || !canPickEmptySlot()) return -1;
         host.scene().getLocationOnScreen(sceneLoc);
         float sx = event.getRawX() - sceneLoc[0];
         float sy = event.getRawY() - sceneLoc[1];

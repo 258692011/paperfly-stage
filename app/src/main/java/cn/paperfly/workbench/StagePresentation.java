@@ -11,6 +11,38 @@ import java.util.Map;
 
 /** Transient presentation only. Never changes card ownership, focus, order or saved configuration. */
 final class StagePresentation {
+    /** A pause, command, mode change or new window invalidates the posted close action. */
+    static final class ClosePicker {
+        private final int command, windowSequence;
+        private boolean consumed;
+
+        ClosePicker(int command, int windowSequence) {
+            this.command = command;
+            this.windowSequence = windowSequence;
+        }
+
+        boolean consume(int currentCommand, int currentSequence) {
+            if (consumed) return false;
+            consumed = true;
+            return command == currentCommand && windowSequence == currentSequence;
+        }
+    }
+
+    /** Only after a real removal. Cold entry has its own shortcut and restore rules. */
+    static boolean needsPickerAfterClose(WorkspaceMode mode, int remaining, boolean oneStepSlotsVisible) {
+        if (remaining != 0) return false;
+        switch (mode) {
+            case STAGE:
+            case SPATIAL_CANVAS:
+                return true;
+            case ONE_STEP:
+                return !oneStepSlotsVisible;
+            default:
+                // PC desktop and the parallel, ribbon and panoramic "+" slots remain usable.
+                return false;
+        }
+    }
+
     static final int PRIMARY_CORNER_DP = 18;
     private boolean workspaceFullscreen;
     private boolean stageEnlarged;
@@ -82,18 +114,48 @@ final class StagePresentation {
                 &&reclaimTasksAfterStop(ending,started,changingConfigurations);
     }
     /**
-     * Screen-off stops StageActivity without onUserLeaveHint. Pausing active tasks in place avoids
-     * un-hiding every rail app and migrating all N tasks to Display 0 and back on every lock/unlock.
+     * Screen-off or Keyguard lock stops StageActivity without onUserLeaveHint. Pausing active
+     * tasks in place avoids un-hiding every rail app and migrating all N tasks to Display 0 and
+     * back on every lock/unlock, including when the screen briefly wakes on Keyguard before onStop.
      */
     static boolean shouldPauseForScreenOff(boolean ending,boolean started,boolean changingConfigurations,
             boolean externalPicker,boolean alreadyPrepared,boolean parkSurfaces,boolean interactive) {
-        return !interactive&&shouldPrepareBackgroundHandoff(
+        return shouldPauseForScreenOff(ending,started,changingConfigurations,
+                externalPicker,alreadyPrepared,parkSurfaces,interactive,false);
+    }
+    static boolean shouldPauseForScreenOff(boolean ending,boolean started,boolean changingConfigurations,
+            boolean externalPicker,boolean alreadyPrepared,boolean parkSurfaces,boolean interactive,
+            boolean keyguardLocked) {
+        return (!interactive||keyguardLocked)&&shouldPrepareBackgroundHandoff(
                 ending,started,changingConfigurations,externalPicker,alreadyPrepared,parkSurfaces);
     }
     static boolean shouldSnapshotOnStop(boolean ending,boolean started,boolean changingConfigurations,
             boolean externalPicker,boolean alreadyPrepared,boolean parkSurfaces,boolean interactive) {
-        return interactive&&shouldPrepareBackgroundHandoff(
+        return shouldSnapshotOnStop(ending,started,changingConfigurations,
+                externalPicker,alreadyPrepared,parkSurfaces,interactive,false);
+    }
+    static boolean shouldSnapshotOnStop(boolean ending,boolean started,boolean changingConfigurations,
+            boolean externalPicker,boolean alreadyPrepared,boolean parkSurfaces,boolean interactive,
+            boolean keyguardLocked) {
+        return interactive&&!keyguardLocked&&shouldPrepareBackgroundHandoff(
                 ending,started,changingConfigurations,externalPicker,alreadyPrepared,parkSurfaces);
+    }
+
+    enum DeferredUnlockAction { NONE, REARM_UNLOCK_LISTENER, HANDOFF_TO_BACKGROUND }
+
+    /**
+     * Re-checks lock state when the 350ms post-unlock handoff timer fires. If the user locked the
+     * device again while StageActivity stayed stopped, preserve in-place screen-off pause and
+     * re-arm the unlock receiver instead of releasing rotation lock or migrating tasks to display 0.
+     */
+    static DeferredUnlockAction deferredUnlockAction(boolean stopped, boolean restartingFromStop,
+            boolean screenOffPaused, boolean ending, boolean interactive, boolean keyguardLocked) {
+        if (!stopped || restartingFromStop || !screenOffPaused || ending) {
+            return DeferredUnlockAction.NONE;
+        }
+        return (!interactive || keyguardLocked)
+                ? DeferredUnlockAction.REARM_UNLOCK_LISTENER
+                : DeferredUnlockAction.HANDOFF_TO_BACKGROUND;
     }
     boolean immersive() { return workspaceFullscreen || workspaceMode == WorkspaceMode.PC_DESKTOP; }
     boolean usesUnifiedDock() {

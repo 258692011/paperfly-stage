@@ -221,4 +221,25 @@ public class AppPickerLayoutTest {
         assertEquals(1, plan.rows.get(0).items.size());
         assertEquals("0:com.chat/.Main", plan.rows.get(0).items.get(0).key);
     }
+
+    @Test public void restoreRowFallsBackToRemainingItemWhenFirstAnchorItemDisappears() {
+        List<Entry> beforeEntries = sampleEntries();
+        AppPickerLayout.Plan<Entry> before = AppPickerLayout.build(
+                beforeEntries, e -> e.key, e -> e.pkg, e -> e.section,
+                Collections.emptyList(), Collections.emptyList(),
+                AppPickerPreferences.DEFAULT, 4, "", true, true);
+        // Row 1 holds [b3, b4, b5, c1]. Remove b3 (the first item in row 1) and add a new leading app.
+        List<Entry> afterEntries = new java.util.ArrayList<>();
+        afterEntries.add(new Entry("0:com.a0/.Main", "com.a0", "A"));
+        for (Entry entry : beforeEntries) {
+            if (!"0:com.b3/.Main".equals(entry.key)) afterEntries.add(entry);
+        }
+        AppPickerLayout.Plan<Entry> after = AppPickerLayout.build(
+                afterEntries, e -> e.key, e -> e.pkg, e -> e.section,
+                Collections.emptyList(), Collections.emptyList(),
+                AppPickerPreferences.DEFAULT, 4, "", true, true);
+
+        // Even though b3 was removed, restoreRow matches surviving b4 in the same row instead of jumping to 0.
+        assertEquals(1, after.restoreRow(before.rows.get(1), e -> e.key));
+    }
 }

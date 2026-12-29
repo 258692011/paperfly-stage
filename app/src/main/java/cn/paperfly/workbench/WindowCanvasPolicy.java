@@ -1,5 +1,6 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.WorkspaceCard;
 import cn.paperfly.workbench.model.WorkspaceMode;
 
 /** Per-app display compatibility, independent of card geometry, storage and shell privileges. */
@@ -21,6 +22,19 @@ final class WindowCanvasPolicy {
     // selected. WM can combine its old and new buffers even without an axis flip.
     static boolean holdDeferredStageFit(WorkspaceMode mode,boolean external,boolean stale,int members){
         return mode==WorkspaceMode.STAGE&&!external&&stale&&members==1;
+    }
+
+    // Match stable window IDs, including additional instances of the same app.
+    static boolean detachedPreview(WorkspaceCard before,WorkspaceCard after,boolean primary){
+        return !primary&&before.apps.size()>1&&after!=null&&after.apps.size()==1
+                &&before.paneWeights.containsKey(after.apps.get(0).id);
+    }
+
+    // A rotated preview can catch up once the user keeps it live. Leave paused
+    // buffers, split layouts and the separate fullscreen canvas alone.
+    static boolean fitRotatedRail(WorkspaceMode mode,boolean external,boolean fullscreen,int members,
+                                  boolean keptActive,boolean inactive){
+        return mode==WorkspaceMode.STAGE&&!external&&!fullscreen&&members==1&&keptActive&&!inactive;
     }
 
     // The device can stay portrait while switching from a wide Stage pane to a tall
@@ -57,9 +71,15 @@ final class WindowCanvasPolicy {
 
     /** A deferred resize belongs to one live window. Replan from current bounds after IME dismissal. */
     static final class ImeResize {
-        private boolean pending;
-        void defer(){pending=true;}
-        void clear(){pending=false;}
+        private boolean pending,panelChanged;
+        // A fold can change display width without flipping axes. Keep the editor
+        // alive until dismissal. IME insets alone never change the display width.
+        void defer(int priorWidth,int currentWidth){
+            pending=true;
+            if(priorWidth>0&&currentWidth>0)panelChanged=priorWidth!=currentWidth;
+        }
+        boolean panelChanged(){return panelChanged;}
+        void clear(){pending=false;panelChanged=false;}
         boolean needsProbe(){return pending;}
         boolean ready(boolean known,boolean visible){return pending&&known&&!visible;}
     }
@@ -80,6 +100,24 @@ final class WindowCanvasPolicy {
     static boolean shouldRollbackBatchOnPartialFailure(
             boolean fullscreenToggle,boolean sceneResize,boolean interactiveResize){
         return !fullscreenToggle&&!sceneResize&&!interactiveResize;
+    }
+
+    /**
+     * Allows a confirmed ordinary VirtualDisplay resize to align the host View when a static app
+     * misses the post-resize frame timestamp fence. Scene resizes on Stage/One Step require proof
+     * that at least one frame arrived after resize dispatch so stalled/recreating displays never
+     * expose half-drawn transparent voids early.
+     */
+    static boolean shouldFitStaticCanvas(WorkspaceMode mode,boolean stageAspectChange,
+                                         boolean sceneResize,boolean primaryCard,
+                                         boolean receivedFrameSinceResize){
+        if(mode==WorkspaceMode.STAGE){
+            if(!primaryCard)return false;
+            if(stageAspectChange)return true;
+            return sceneResize&&receivedFrameSinceResize;
+        }
+        if(mode==WorkspaceMode.ONE_STEP)return primaryCard&&sceneResize&&receivedFrameSinceResize;
+        return true;
     }
     static CanvasSize resolve(String manufacturer,String component,CanvasSize pane,int width,int height,int density){
         if(requiresNativeCanvas(manufacturer,component)&&width>=320&&height>=320&&width<=3200&&height<=3200&&density>=100&&density<=640)

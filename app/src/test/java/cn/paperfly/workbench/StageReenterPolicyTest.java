@@ -139,4 +139,15 @@ public class StageReenterPolicyTest {
         assertEquals(120L, StageReenterPolicy.reclaimRetryDelayMs(StageReenterPolicy.MAX_RECLAIM_HOST_PENDING_ATTEMPTS - 1));
         assertEquals(-1L, StageReenterPolicy.reclaimRetryDelayMs(StageReenterPolicy.MAX_RECLAIM_HOST_PENDING_ATTEMPTS));
     }
+
+    @Test
+    public void defersSceneRelayoutWhileStoppedScreenOffOrReclaiming() {
+        assertFalse(StageReenterPolicy.shouldDeferSceneRelayout(false, false, false, false, false, false));
+        assertTrue(StageReenterPolicy.shouldDeferSceneRelayout(true, false, false, false, false, false));
+        assertTrue(StageReenterPolicy.shouldDeferSceneRelayout(false, true, false, false, false, false));
+        assertTrue(StageReenterPolicy.shouldDeferSceneRelayout(false, false, true, false, false, false));
+        assertTrue(StageReenterPolicy.shouldDeferSceneRelayout(false, false, false, true, false, false));
+        assertTrue(StageReenterPolicy.shouldDeferSceneRelayout(false, false, false, false, true, false));
+        assertTrue(StageReenterPolicy.shouldDeferSceneRelayout(false, false, false, false, false, true));
+    }
 }

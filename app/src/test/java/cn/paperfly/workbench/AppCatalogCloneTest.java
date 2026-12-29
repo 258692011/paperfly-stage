@@ -7,6 +7,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -55,54 +56,72 @@ public class AppCatalogCloneTest {
     }
 
     @Test public void lateServiceResultCannotReplaceNewDirectoryOrCancelNewCheck() {
-        AppCatalog.DirectoryQueries queries = new AppCatalog.DirectoryQueries();
+        AppCatalog.DirectoryQueries queries = new AppCatalog.DirectoryQueries(1_500L);
         queries.reload(ready(owner), new Object());
+        queries.markFullLoadFinished(queries.generation(), 1_000L, true, false);
         AppCatalog.Snapshot old = ready(owner, clone);
-        assertTrue(queries.beginCloneRefresh(old, true));
-        int oldRequest = queries.generation();
+        AppCatalog.RefreshPlan oldPlan = queries.beginRefresh(old, true, 3_000L);
+        assertNotNull(oldPlan);
+        assertEquals(AppCatalog.RefreshScope.OWNERS_AND_CLONES, oldPlan.scope);
 
         AppCatalog.Snapshot loading = queries.reload(old, new Object());
         assertEquals(List.of(owner), loading.entries);
+        queries.markFullLoadFinished(queries.generation(), 3_100L, true, false);
         AppCatalog.Snapshot current = ready(owner, entry("current", 129));
-        assertTrue(queries.beginCloneRefresh(current, true));
-        int newRequest = queries.generation();
-        assertNull(queries.finishCloneRefresh(oldRequest, current, List.of(clone)));
-        assertFalse(queries.beginCloneRefresh(current, true));
+        AppCatalog.RefreshPlan newPlan = queries.beginRefresh(current, true, 5_000L);
+        assertNotNull(newPlan);
+        assertNull(queries.finishRefresh(oldPlan, current, true, null, true, List.of(clone), 5_050L).updated);
+        assertNull(queries.beginRefresh(current, true, 5_100L));
         AppCatalog.Entry updated = entry("updated", 129);
-        assertEquals(List.of(owner, updated),
-                queries.finishCloneRefresh(newRequest, current, List.of(updated)).entries);
+        AppCatalog.RefreshOutcome finished = queries.finishRefresh(
+                newPlan, current, true, null, true, List.of(updated), 5_100L);
+        assertNotNull(finished.updated);
+        assertEquals(List.of(owner, updated), finished.updated.entries);
     }
 
     @Test public void removalInvalidatesQueuedResultEvenWhenReloadIsDeferred() {
-        AppCatalog.DirectoryQueries queries = new AppCatalog.DirectoryQueries();
+        AppCatalog.DirectoryQueries queries = new AppCatalog.DirectoryQueries(1_500L);
         Object service = new Object();
         queries.reload(ready(owner), service);
+        queries.markFullLoadFinished(queries.generation(), 1_000L, true, false);
         AppCatalog.Snapshot current = ready(owner, clone);
-        assertTrue(queries.beginCloneRefresh(current, true));
-        int queued = queries.generation();
+        AppCatalog.RefreshPlan queued = queries.beginRefresh(current, true, 3_000L);
+        assertNotNull(queued);
         AppCatalog.Snapshot removed = queries.profileRemoved(current);
         assertEquals(List.of(owner), removed.entries);
-        assertNull(queries.finishCloneRefresh(queued, removed, List.of(clone)));
-        assertFalse(queries.beginCloneRefresh(removed, true));
+        assertNull(queries.finishRefresh(queued, removed, true, null, true, List.of(clone), 3_050L).updated);
+        assertNull(queries.beginRefresh(removed, true, 3_100L));
         assertEquals(List.of(owner), queries.reload(removed, service).entries);
-        assertTrue(queries.beginCloneRefresh(ready(owner), true));
+        queries.markFullLoadFinished(queries.generation(), 3_200L, true, false);
+        assertNotNull(queries.beginRefresh(ready(owner), true, 5_000L));
     }
 
     @Test public void failedCheckReleasesGateAndRetriesOnNextClonePickerOpen() {
-        AppCatalog.DirectoryQueries queries = new AppCatalog.DirectoryQueries();
+        AppCatalog.DirectoryQueries queries = new AppCatalog.DirectoryQueries(1_500L);
         queries.reload(ready(owner), new Object());
+        queries.markFullLoadFinished(queries.generation(), 1_000L, true, false);
         AppCatalog.Snapshot current = ready(owner);
-        assertFalse(queries.beginCloneRefresh(current, false));
-        assertTrue(queries.beginCloneRefresh(current, true));
-        assertFalse(queries.beginCloneRefresh(current, true));
+        // Within cooldown: non-clone observer is throttled; past cooldown: non-clone refreshes owners only.
+        assertNull(queries.beginRefresh(current, false, 1_500L));
+        AppCatalog.RefreshPlan plan = queries.beginRefresh(current, true, 3_000L);
+        assertNotNull(plan);
+        assertEquals(AppCatalog.RefreshScope.OWNERS_AND_CLONES, plan.scope);
+        assertNull(queries.beginRefresh(current, true, 3_050L));
         List<AppCatalog.Entry> failed = new ArrayList<>();
         AppCatalog.restoreUnavailableClones(failed, current.entries, null);
         assertTrue(AppCatalog.sameClones(current.entries, failed));
-        assertNull(queries.finishCloneRefresh(queries.generation(), current, null));
+        AppCatalog.RefreshOutcome failedOutcome = queries.finishRefresh(
+                plan, current, true, null, false, null, 3_100L);
+        assertNull(failedOutcome.updated);
 
-        assertTrue(queries.beginCloneRefresh(current, true));
-        AppCatalog.Snapshot recovered = queries.finishCloneRefresh(queries.generation(), current, List.of(clone));
-        assertEquals(List.of(owner, clone), recovered.entries);
+        // Immediately on next clone-picker open (still within owner cooldown), clones retry without re-querying owner.
+        AppCatalog.RefreshPlan retryPlan = queries.beginRefresh(current, true, 3_200L);
+        assertNotNull(retryPlan);
+        assertEquals(AppCatalog.RefreshScope.CLONES_ONLY, retryPlan.scope);
+        AppCatalog.RefreshOutcome recovered = queries.finishRefresh(
+                retryPlan, current, false, null, true, List.of(clone), 3_250L);
+        assertNotNull(recovered.updated);
+        assertEquals(List.of(owner, clone), recovered.updated.entries);
     }
 
     @Test public void compareLaunchIdentitiesAndLabelsIgnoringOwnerAndPinyin() {

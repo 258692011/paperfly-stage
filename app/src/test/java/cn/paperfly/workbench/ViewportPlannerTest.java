@@ -573,4 +573,70 @@ public class ViewportPlannerTest {
         assertEquals(320, ViewportPlanner.stabilizeDensity(
                 tabletFull, 220, false, false, 3200, 2136, 320).density);
     }
+
+    @Test public void gamesKeepStableNativeDensityAcrossPhonePanesRotationsAndBudgetFallback() {
+        AppCapabilitySignals landscapeGame = new AppCapabilitySignals(
+                "com.example.game", "com.example.game/.GameActivity",
+                false, true, true, false, true, 35, 0f);
+        // 1080x2400 @ 480dpi phone (sw=360dp): Stage portrait, Stage landscape, fullscreen,
+        // Parallel tile, and PC window must all preserve native 480dpi instead of cycling
+        // densityDpi across 458 / 360 / 454 / 317 and triggering CONFIG_DENSITY recreations.
+        int[][] panes = {
+                {1032, 774, 1080, 2400},
+                {1914, 726, 2400, 1080},
+                {1938, 1080, 2400, 1080},
+                {1176, 368, 2400, 1080},
+                {714, 536, 1080, 2400}
+        };
+        for (int[] p : panes) {
+            ViewportPlanner.Plan plan = ViewportPlanner.plan(
+                    p[0], p[1], p[0], p[1], p[2], p[3], 480, true, false,
+                    "generic", "phone", 36, landscapeGame, AppDisplayProfile.DEFAULT, null);
+            assertEquals("Expected native 480dpi for game pane " + p[0] + "x" + p[1], 480, plan.canvas().density);
+            assertSame("Multi-pane compact phone supersampling must skip games",
+                    plan.canvas(), ViewportPlanner.compactPhonePane(
+                            plan, AppDisplayProfile.DEFAULT, true, true,
+                            p[0], p[1], p[2], p[3], 480, 480, true));
+        }
+
+        // 1920-budget fallback or different planned density still stays pinned to previousDensity
+        // for a running game unless user profile / physical display density explicitly changed.
+        ViewportPlanner.Plan fallbackSmall = ViewportPlanner.plan(
+                2000, 1120, 2000, 1120, 2560, 1600, 320, false, false,
+                "generic", "tablet", 36, landscapeGame, AppDisplayProfile.DEFAULT, null);
+        ViewportPlanner.Plan fallbackLarge = ViewportPlanner.plan(
+                2560, 1600, 2560, 1600, 2560, 1600, 320, false, false,
+                "generic", "tablet", 36, landscapeGame, AppDisplayProfile.DEFAULT, null);
+        assertTrue(fallbackSmall.canvas().density != fallbackLarge.canvas().density);
+        assertEquals(fallbackSmall.canvas().density, ViewportPlanner.stabilizeDensity(
+                fallbackLarge.canvas(), fallbackSmall.canvas().density, false, false,
+                2560, 1600, 320, true).density);
+        assertEquals(fallbackLarge.canvas().density, ViewportPlanner.stabilizeDensity(
+                fallbackLarge.canvas(), fallbackSmall.canvas().density, true, false,
+                2560, 1600, 320, true).density);
+
+        // Explicit user content scale override still applies to games.
+        ViewportPlanner.Plan compactGame = ViewportPlanner.plan(
+                1914, 726, 1914, 726, 2400, 1080, 480, true, false,
+                "generic", "phone", 36, landscapeGame,
+                AppDisplayProfile.DEFAULT.withScale(AppDisplayProfile.Scale.COMPACT), null);
+        assertTrue(compactGame.canvas().density < 480);
+
+        // Explicit IME width-alignment override (USER_ENABLED -> allowDensityChange=true) takes
+        // precedence over game density stabilization when the user opts into width alignment.
+        ImeCanvasCompat.Resolution explicitAlign = new ImeCanvasCompat.Resolution(
+                "com.tencent.wetype", ImeCanvasCompat.Scope.ALL_ORIENTATIONS,
+                ImeCanvasCompat.Source.USER_ENABLED, false);
+        CanvasSize baselineGame = ViewportPlanner.plan(
+                880, 1950, 880, 1950, 1080, 2400, 480, true, false,
+                "generic", "phone", 36, landscapeGame, AppDisplayProfile.DEFAULT, null).canvas();
+        assertEquals(480, baselineGame.density);
+        CanvasSize alignedGame = ImeCanvasCompat.alignWidthIfNeeded(
+                baselineGame, 1080, 2400, 480, true, true, false, true, explicitAlign);
+        assertTrue(alignedGame.density > 480);
+        assertEquals(alignedGame.density, ViewportPlanner.stabilizeDensity(
+                alignedGame, 480, true, false, 1080, 2400, 480, true).density);
+        assertEquals(480, ViewportPlanner.stabilizeDensity(
+                alignedGame, 480, false, false, 1080, 2400, 480, true).density);
+    }
 }

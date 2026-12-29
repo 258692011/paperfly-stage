@@ -17,6 +17,35 @@ public class CanvasCommitQueueTest {
         assertSame(target,queue.ready(300));
         assertFalse(queue.interactionDeferred());
     }
+    @Test public void detachedStaticFrameNeedsVerifiedPixelsAndRetainsLateCommit(){
+        CanvasCommitQueue queue=new CanvasCommitQueue();
+        CanvasSize side=CanvasSize.nativeDisplay(940,2030,420);
+        queue.add(side,300);
+        assertTrue(queue.deferInteraction());
+        assertFalse(queue.fitNative(side,0,200,0));
+        assertFalse(queue.fitNative(side,0,200,199));
+        assertFalse(queue.fitNative(side,3200,200,250));
+        assertTrue(queue.blocksPresentation(side));
+        assertTrue(queue.fitNative(side,0,200,250));
+        assertTrue(queue.fitted(side));
+        assertNull(queue.ready(299));
+        assertSame(side,queue.ready(300));
+        assertFalse(queue.fitted(side));
+    }
+
+    @Test public void splitExitFailureKeepsSuccessfulSiblingCommitInEitherOrder(){
+        for(boolean failedPrimary:new boolean[]{true,false}){
+            CanvasSize primary=CanvasSize.nativeDisplay(948,2340,420);
+            CanvasSize side=CanvasSize.nativeDisplay(940,2030,420);
+            CanvasSize successful=failedPrimary?side:primary;
+            CanvasCommitQueue queue=new CanvasCommitQueue();
+            queue.add(successful,300);
+            assertFalse(WindowCanvasPolicy.shouldRollbackBatchOnPartialFailure(false,false,true));
+            assertTrue(queue.blocksPresentation(successful));
+            assertNull(queue.ready(299));
+            assertSame(successful,queue.ready(300));
+        }
+    }
 
     @Test public void staticWakeReleasesCoverBeforeInputAndKeepsLateFrameFence(){
         CanvasCommitQueue queue=new CanvasCommitQueue();

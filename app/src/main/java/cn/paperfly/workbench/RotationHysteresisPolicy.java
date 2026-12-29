@@ -81,7 +81,20 @@ final class RotationHysteresisPolicy {
     static boolean shouldLockOrientation(boolean autoRotateEnabled, boolean multiWindow,
                                          boolean hasSensor, boolean compactPhone,
                                          boolean letterboxDetected) {
-        return compactPhone && !letterboxDetected && autoRotateEnabled && !multiWindow && hasSensor;
+        return shouldLockOrientation(autoRotateEnabled, multiWindow, hasSensor, compactPhone,
+                letterboxDetected, false);
+    }
+
+    /**
+     * Hinge foldables must keep {@code SCREEN_ORIENTATION_UNSPECIFIED} on their outer screen when
+     * no explicit direction or foreground app override is active, otherwise unfolding to the inner
+     * display can trigger OEM/AOSP fixed-orientation letterboxing or size-compat sandboxing.
+     */
+    static boolean shouldLockOrientation(boolean autoRotateEnabled, boolean multiWindow,
+                                         boolean hasSensor, boolean compactPhone,
+                                         boolean letterboxDetected, boolean foldableDevice) {
+        return compactPhone && !letterboxDetected && !foldableDevice
+                && autoRotateEnabled && !multiWindow && hasSensor;
     }
 
     /**
@@ -131,6 +144,17 @@ final class RotationHysteresisPolicy {
                  boolean autoRotateEnabled, boolean multiWindow,
                  boolean hasSensor, boolean lockedByController,
                  boolean appOverrideActive) {
+            return sync(surfaceRotation, nowUptimeMs, maxWidth, maxHeight, curWidth, curHeight,
+                    currentDensity, stableDensity, autoRotateEnabled, multiWindow, hasSensor,
+                    lockedByController, appOverrideActive, false);
+        }
+
+        int sync(int surfaceRotation, long nowUptimeMs,
+                 int maxWidth, int maxHeight, int curWidth, int curHeight,
+                 float currentDensity, float stableDensity,
+                 boolean autoRotateEnabled, boolean multiWindow,
+                 boolean hasSensor, boolean lockedByController,
+                 boolean appOverrideActive, boolean foldableDevice) {
             int width = Math.max(1, maxWidth);
             int height = Math.max(1, maxHeight);
             int minPx = Math.min(width, height);
@@ -145,7 +169,14 @@ final class RotationHysteresisPolicy {
 
             boolean inFlight = false;
             if (inFlightTargetRotation >= 0) {
-                if (surfaceRotation == inFlightTargetRotation || nowUptimeMs >= inFlightUntilUptimeMs) {
+                boolean timedOut = nowUptimeMs >= inFlightUntilUptimeMs;
+                boolean rotationLanded = surfaceRotation == inFlightTargetRotation;
+                // DisplayListener can report the new rotation and display bounds before the
+                // Activity window finishes relayouting. Keep the transition guard alive until
+                // curBounds catches up or the in-flight timeout expires.
+                boolean windowLagging = !multiWindow
+                        && isOrientationLetterboxed(curWidth, curHeight, width, height);
+                if (timedOut || (rotationLanded && !windowLagging)) {
                     clearInFlight();
                 } else {
                     inFlight = true;
@@ -168,7 +199,8 @@ final class RotationHysteresisPolicy {
                 }
                 return inFlight ? inFlightTargetRotation : surfaceRotation;
             }
-            if (!shouldLockOrientation(autoRotateEnabled, multiWindow, hasSensor, compactPhone, letterboxDetected)) {
+            if (!shouldLockOrientation(autoRotateEnabled, multiWindow, hasSensor,
+                    compactPhone, letterboxDetected, foldableDevice)) {
                 clearInFlight();
                 return -1;
             }

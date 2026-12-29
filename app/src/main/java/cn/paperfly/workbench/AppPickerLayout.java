@@ -88,12 +88,15 @@ final class AppPickerLayout {
             if (anchor == null || anchor.items.isEmpty()) return 0;
             List<Row<T>> rows = rowsFor(section);
             // An app may appear in both the recents strip (often row zero) and the grid.
-            String key = keyOf.apply(anchor.items.get(0));
-            for (int i = 0; i < rows.size(); i++) {
-                Row<T> row = rows.get(i);
-                if (row.kind != anchor.kind) continue;
-                for (T item : row.items) {
-                    if (key.equals(keyOf.apply(item))) return i;
+            for (T target : anchor.items) {
+                String key = keyOf.apply(target);
+                if (key == null) continue;
+                for (int i = 0; i < rows.size(); i++) {
+                    Row<T> row = rows.get(i);
+                    if (row.kind != anchor.kind) continue;
+                    for (T item : row.items) {
+                        if (key.equals(keyOf.apply(item))) return i;
+                    }
                 }
             }
             return 0;

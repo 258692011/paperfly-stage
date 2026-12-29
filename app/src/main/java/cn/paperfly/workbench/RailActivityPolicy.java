@@ -164,14 +164,24 @@ final class RailActivityPolicy {
         }
     }
     static final class FrameGate {
-        private int waitingAfter=-1;
-        void reset(){waitingAfter=-1;}
+        private int waitingAfter=-1,snapshotGeneration;
+        private long snapshotAfter;
+        void reset(){waitingAfter=-1;snapshotAfter=0;}
+        int holdSnapshot(long after){snapshotAfter=after;return ++snapshotGeneration;}
+        boolean releaseSnapshot(int ticket){
+            if(snapshotAfter==0||ticket!=snapshotGeneration)return false;
+            snapshotAfter=0;
+            return true;
+        }
         void resizeResumed(int requestFrames,int currentFrames){
             if(currentFrames<=requestFrames)waitingAfter=Math.max(waitingAfter,requestFrames);
         }
-        boolean pauseReady(int frames){return frames>0&&(waitingAfter<0||frames>waitingAfter);}
-        boolean onFrame(int frames){
-            if(waitingAfter<0||frames<=waitingAfter)return false;
+        boolean pauseReady(int frames){return snapshotAfter==0&&frames>0&&(waitingAfter<0||frames>waitingAfter);}
+        boolean onFrame(int frames){return onFrame(frames,0);}
+        boolean onFrame(int frames,long timestamp){
+            boolean settled=snapshotAfter>0&&timestamp>=snapshotAfter;
+            if(settled)snapshotAfter=0;
+            if(waitingAfter<0||frames<=waitingAfter)return settled;
             waitingAfter=-1;return true;
         }
     }

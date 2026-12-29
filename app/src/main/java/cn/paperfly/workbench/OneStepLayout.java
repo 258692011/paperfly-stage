@@ -164,19 +164,6 @@ final class OneStepLayout {
         return Math.max(MIN_SIDE_SLOTS, Math.min(max, count));
     }
 
-    // Keep the whole retained buffer visible after rotation without shrinking the slot hit area.
-    static void fitSidePreview(float width, float height, int canvasWidth, int canvasHeight,
-                               StageLayout.CoverCrop out) {
-        if (!StageLayout.needsCoverCrop(width, height, canvasWidth, canvasHeight)) {
-            out.setIdentity();
-            return;
-        }
-        float scale = StageLayout.fitScale(width, height, canvasWidth, canvasHeight);
-        float sx = Math.min(1f, scale * canvasWidth / width);
-        float sy = Math.min(1f, scale * canvasHeight / height);
-        out.set(sx, sy, canvasWidth * (1f - sx) / 2f, canvasHeight * (1f - sy) / 2f, false);
-    }
-
     static String ratioSummary(int sideSlots) {
         int n = clampSideSlotCount(sideSlots);
         int sidePct = Math.round(100f / (n + 1));

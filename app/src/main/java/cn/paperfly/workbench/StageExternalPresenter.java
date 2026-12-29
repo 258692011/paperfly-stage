@@ -11,6 +11,7 @@ import android.view.Display;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -410,6 +411,10 @@ final class StageExternalPresenter {
 
     boolean touchpadVisible() {
         return companionDeck != null && companionDeck.touchpadVisible();
+    }
+
+    PointerIcon companionPointerIcon(MotionEvent event) {
+        return companionDeck != null ? companionDeck.forwardedMouseIcon(event) : null;
     }
 
     boolean editingCompanionText() {
