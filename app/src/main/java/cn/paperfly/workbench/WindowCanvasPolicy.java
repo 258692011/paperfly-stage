@@ -60,37 +60,52 @@ final class WindowCanvasPolicy {
         return mode==WorkspaceMode.STAGE&&!portraitCanvas&&!freeform&&members==1;
     }
 
-    // Local Stage rotation fills the target primary pane with a cover-cropped preview
-    // until the new orientation commits, except for aspect-locked or native-only windows.
-    static boolean useStageRotationCover(WorkspaceMode mode,boolean external,boolean stageRotation,
-                                         boolean stageSplit,boolean primaryCard,boolean portraitCanvas,
-                                         boolean targetPortraitCanvas,boolean freeform,
-                                         boolean nativeCanvasOnly,boolean landscape16_9,
-                                         boolean imeHeightClamped){
-        return mode==WorkspaceMode.STAGE&&!external&&stageRotation&&!stageSplit&&primaryCard
-                &&!portraitCanvas&&!targetPortraitCanvas&&!freeform&&!nativeCanvasOnly
-                &&!landscape16_9&&!imeHeightClamped;
+    // Keep the live previous-orientation aspect in place during local Stage and One Step
+    // rotations so the first new-orientation frame can spring directly to the target pane.
+    static boolean useDirectRotationTransition(WorkspaceMode mode,boolean external,boolean primaryCard,
+                                               boolean freeform,boolean sceneResize,
+                                               int canvasWidth,int canvasHeight,
+                                               int requestedWidth,int requestedHeight){
+        return (mode==WorkspaceMode.STAGE||mode==WorkspaceMode.ONE_STEP)&&!external&&primaryCard
+                &&!freeform&&sceneResize&&axesFlipped(canvasWidth,canvasHeight,requestedWidth,requestedHeight);
     }
 
-    /** Tracks a local Stage rotation cover request independently of the input-defer timeout. */
-    static final class RotationCover {
-        private CanvasSize pendingSize;
-        private int pendingRevision=-1;
+    // Preserve cover-crop while a primary pane springs into its rotated target, including
+    // workspace fullscreen and a collapsed One Step rail, without changing static layouts.
+    static boolean allowPrimaryCoverCrop(boolean coverCropEligible,boolean nativeCanvas,
+                                         boolean holdingFullscreenContent,boolean workspaceFullscreen,
+                                         boolean oneStepCollapsed,boolean staleCanvas,
+                                         boolean singleMemberOrCropped,boolean rotationSpringActive,
+                                         boolean awaitingRotation){
+        if(!workspaceFullscreen&&!oneStepCollapsed)return staleCanvas||(coverCropEligible&&singleMemberOrCropped);
+        return coverCropEligible&&!nativeCanvas&&!holdingFullscreenContent&&(rotationSpringActive||awaitingRotation);
+    }
 
-        void arm(CanvasSize size,int revision){
-            pendingSize=size;
-            pendingRevision=size==null?-1:revision;
+    /** Tracks a local Stage/One Step direct rotation across frame wait (even past touch timeout) and spring settle. */
+    static final class DirectRotation {
+        private CanvasSize pending;
+        private boolean springing;
+
+        void begin(CanvasSize target,boolean active){
+            pending=active?target:null;
+            springing=false;
         }
-        boolean active(CanvasSize requestedCanvas,int revision,boolean fitted){
-            return pendingSize!=null&&pendingSize==requestedCanvas&&pendingRevision==revision&&!fitted;
+        boolean awaiting(CanvasSize requested,boolean fitted){
+            return pending!=null&&pending==requested&&!fitted;
         }
-        void clearIf(CanvasSize size){
-            if(pendingSize==size)clear();
+        boolean matches(CanvasSize target){
+            return pending!=null&&pending==target;
         }
-        void clear(){
-            pendingSize=null;
-            pendingRevision=-1;
+        boolean complete(CanvasSize target,boolean startSpring){
+            if(pending==null||pending!=target)return false;
+            pending=null;
+            springing=startSpring;
+            return true;
         }
+        boolean springing(){return springing;}
+        void updateSpring(boolean moving){if(!moving)springing=false;}
+        void clearSpring(){springing=false;}
+        void clear(){pending=null;springing=false;}
     }
 
     // MagicOS can composite its old layout over correctly sized VD frames. Keep the

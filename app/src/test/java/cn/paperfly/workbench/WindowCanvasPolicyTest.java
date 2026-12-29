@@ -254,53 +254,93 @@ public class WindowCanvasPolicyTest {
         assertFalse(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.STAGE,false,true,1));
         assertFalse(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.STAGE,false,false,2));
     }
-    @Test public void stageRotationCoverAppliesOnlyToLocalFillablePrimaryPanes(){
-        assertTrue(WindowCanvasPolicy.useStageRotationCover(
-                WorkspaceMode.STAGE,false,true,false,true,false,false,false,false,false,false));
-        assertFalse(WindowCanvasPolicy.useStageRotationCover(
-                WorkspaceMode.ONE_STEP,false,true,false,true,false,false,false,false,false,false));
-        assertFalse(WindowCanvasPolicy.useStageRotationCover(
-                WorkspaceMode.STAGE,true,true,false,true,false,false,false,false,false,false));
-        assertFalse(WindowCanvasPolicy.useStageRotationCover(
-                WorkspaceMode.STAGE,false,false,false,true,false,false,false,false,false,false));
-        assertFalse(WindowCanvasPolicy.useStageRotationCover(
-                WorkspaceMode.STAGE,false,true,true,true,false,false,false,false,false,false));
-        assertFalse(WindowCanvasPolicy.useStageRotationCover(
-                WorkspaceMode.STAGE,false,true,false,false,false,false,false,false,false,false));
-        assertFalse(WindowCanvasPolicy.useStageRotationCover(
-                WorkspaceMode.STAGE,false,true,false,true,true,false,false,false,false,false));
-        assertFalse(WindowCanvasPolicy.useStageRotationCover(
-                WorkspaceMode.STAGE,false,true,false,true,false,true,false,false,false,false));
-        assertFalse(WindowCanvasPolicy.useStageRotationCover(
-                WorkspaceMode.STAGE,false,true,false,true,false,false,true,false,false,false));
-        assertFalse(WindowCanvasPolicy.useStageRotationCover(
-                WorkspaceMode.STAGE,false,true,false,true,false,false,false,true,false,false));
-        assertFalse(WindowCanvasPolicy.useStageRotationCover(
-                WorkspaceMode.STAGE,false,true,false,true,false,false,false,false,true,false));
-        assertFalse(WindowCanvasPolicy.useStageRotationCover(
-                WorkspaceMode.STAGE,false,true,false,true,false,false,false,false,false,true));
+    @Test public void directRotationTransitionAppliesOnlyToLocalStageAndOneStepAxisFlip(){
+        for(WorkspaceMode mode:WorkspaceMode.values()){
+            boolean expected=mode==WorkspaceMode.STAGE||mode==WorkspaceMode.ONE_STEP;
+            assertEquals(expected,WindowCanvasPolicy.useDirectRotationTransition(
+                    mode,false,true,false,true,1080,2340,2340,1080));
+        }
+        assertFalse(WindowCanvasPolicy.useDirectRotationTransition(
+                WorkspaceMode.STAGE,true,true,false,true,1080,2340,2340,1080));
+        assertFalse(WindowCanvasPolicy.useDirectRotationTransition(
+                WorkspaceMode.STAGE,false,false,false,true,1080,2340,2340,1080));
+        assertFalse(WindowCanvasPolicy.useDirectRotationTransition(
+                WorkspaceMode.STAGE,false,true,true,true,1080,2340,2340,1080));
+        assertFalse(WindowCanvasPolicy.useDirectRotationTransition(
+                WorkspaceMode.STAGE,false,true,false,false,1080,2340,2340,1080));
+        assertFalse(WindowCanvasPolicy.useDirectRotationTransition(
+                WorkspaceMode.ONE_STEP,false,true,false,true,1080,2340,1080,2200));
     }
-    @Test public void rotationCoverSurvivesInputDeferTimeoutUntilCommitFitOrReset(){
-        WindowCanvasPolicy.RotationCover cover=new WindowCanvasPolicy.RotationCover();
-        CanvasSize rotated=CanvasSize.nativeDisplay(1800,1080,320);
-        CanvasSize next=CanvasSize.nativeDisplay(1080,1800,320);
-        assertFalse(cover.active(rotated,1,false));
+    @Test public void primaryCoverCropProtectsFullscreenAndCollapsedOneStepDuringRotationSpring(){
+        // Normal uncollapsed layout preserves existing single/cropped/stale behavior.
+        assertTrue(WindowCanvasPolicy.allowPrimaryCoverCrop(true,false,false,false,false,false,true,false,false));
+        assertFalse(WindowCanvasPolicy.allowPrimaryCoverCrop(true,false,false,false,false,false,false,false,false));
+        assertTrue(WindowCanvasPolicy.allowPrimaryCoverCrop(false,false,false,false,false,true,false,false,false));
 
-        // Armed for rotation revision 3: stays active even after inputResize clears at 1200ms timeout.
-        cover.arm(rotated,3);
-        assertTrue(cover.active(rotated,3,false));
+        // Fullscreen and collapsed One Step stay uncropped at rest (and during non-rotation animations),
+        // but cover-crop while waiting for or springing out of a direct rotation.
+        assertFalse(WindowCanvasPolicy.allowPrimaryCoverCrop(true,false,false,true,false,false,true,false,false));
+        assertFalse(WindowCanvasPolicy.allowPrimaryCoverCrop(true,false,false,false,true,false,true,false,false));
+        assertTrue(WindowCanvasPolicy.allowPrimaryCoverCrop(true,false,false,true,false,false,true,true,false));
+        assertTrue(WindowCanvasPolicy.allowPrimaryCoverCrop(true,false,false,true,false,false,true,false,true));
+        assertTrue(WindowCanvasPolicy.allowPrimaryCoverCrop(true,false,false,false,true,false,true,true,false));
 
-        // Becomes inactive once fitted, committed (requestedCanvas cleared), superseded, or reset.
-        assertFalse(cover.active(rotated,3,true));
-        assertFalse(cover.active(null,3,false));
-        assertFalse(cover.active(next,3,false));
-        assertFalse(cover.active(rotated,4,false));
+        // Fullscreen toggle content hold and Honor WeChat native canvas stay excluded.
+        assertFalse(WindowCanvasPolicy.allowPrimaryCoverCrop(true,false,true,true,false,false,true,true,false));
+        assertFalse(WindowCanvasPolicy.allowPrimaryCoverCrop(true,true,false,true,false,false,true,true,false));
+        assertFalse(WindowCanvasPolicy.allowPrimaryCoverCrop(false,false,false,true,false,true,true,true,true));
+    }
+    @Test public void directRotationStateSurvivesTouchTimeoutTracksSpringAndHandlesReverseRotation(){
+        WindowCanvasPolicy.DirectRotation rotation=new WindowCanvasPolicy.DirectRotation();
+        CanvasCommitQueue queue=new CanvasCommitQueue();
+        CanvasSize landscape=CanvasSize.nativeDisplay(2340,1080,420);
+        rotation.begin(landscape,true);
+        queue.add(landscape,1_000L);
+        assertTrue(rotation.awaiting(landscape,queue.fitted(landscape)));
 
-        // Clearing an unrelated size leaves the current rotation cover intact; clearing matching size disarms it.
-        cover.clearIf(next);
-        assertTrue(cover.active(rotated,3,false));
-        cover.clearIf(rotated);
-        assertFalse(cover.active(rotated,3,false));
+        // Exceeding 1200ms defers interaction without clearing requestedCanvas or pending rotation wait.
+        assertTrue(queue.deferInteraction());
+        assertTrue(rotation.awaiting(landscape,queue.fitted(landscape)));
+        assertTrue(WindowCanvasPolicy.allowPrimaryCoverCrop(
+                true,false,false,false,true,false,true,rotation.springing(),
+                rotation.awaiting(landscape,queue.fitted(landscape))));
+
+        // Late real frame commits, exits waiting state, and enters rotation spring (active while bounds move).
+        assertSame(landscape,queue.ready(1_200L));
+        assertTrue(rotation.complete(landscape,true));
+        assertFalse(rotation.awaiting(null,false));
+        assertTrue(rotation.springing());
+        assertTrue(WindowCanvasPolicy.allowPrimaryCoverCrop(
+                true,false,false,false,true,false,true,rotation.springing(),false));
+
+        // While animateFrame steps bounds (animating=false, frameMoving=true), spring stays active;
+        // once bounds settle, cover-crop turns off to restore collapsed One Step bottom protection.
+        rotation.updateSpring(true);
+        assertTrue(rotation.springing());
+        rotation.updateSpring(false);
+        assertFalse(rotation.springing());
+        assertFalse(WindowCanvasPolicy.allowPrimaryCoverCrop(
+                true,false,false,false,true,false,true,rotation.springing(),false));
+
+        // Reverse rotation replaces previous pending target cleanly; stale completion is ignored.
+        CanvasSize portrait=CanvasSize.nativeDisplay(1080,2340,420);
+        rotation.begin(landscape,true);
+        rotation.begin(portrait,true);
+        assertFalse(rotation.matches(landscape));
+        assertFalse(rotation.complete(landscape,true));
+        assertTrue(rotation.matches(portrait));
+        assertTrue(rotation.awaiting(portrait,false));
+
+        // Static fitNative clears waiting state immediately without waiting for late frameAfter.
+        queue.clear();
+        queue.add(portrait,5_000L);
+        assertTrue(queue.fitNative(portrait,0,4_000L,4_200L));
+        assertFalse(rotation.awaiting(portrait,queue.fitted(portrait)));
+        assertTrue(rotation.complete(portrait,true));
+        assertTrue(rotation.springing());
+        rotation.clear();
+        assertFalse(rotation.springing());
+        assertFalse(rotation.awaiting(portrait,false));
     }
     @Test public void unrelatedAppsAndManufacturersKeepPaneSize(){assertSame(pane,WindowCanvasPolicy.resolve("HONOR","com.tencent.mm.fake/.Main",pane,2304,1440,360));assertSame(pane,WindowCanvasPolicy.resolve("vivo","com.tencent.mm/.Main",pane,2304,1440,360));}
     @Test public void unsupportedNativeDimensionsKeepValidPane(){assertSame(pane,WindowCanvasPolicy.resolve("HONOR","com.tencent.mm/.Main",pane,4096,2560,360));}
