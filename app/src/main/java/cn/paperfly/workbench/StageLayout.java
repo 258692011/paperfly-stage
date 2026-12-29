@@ -792,4 +792,25 @@ final class StageLayout {
         float ty = canvasHeight * (1f - my) * 0.5f;
         out.set(mx, my, tx, ty, my >= 0.999f);
     }
+
+    /**
+     * Allocation-free full-cover transform that fills the entire card with zero letterboxing
+     * and uniform scale (no stretching):
+     * - Portrait canvas in landscape slot: fills width and top-aligns.
+     * - Landscape canvas in portrait slot: fills height and centers horizontally.
+     */
+    static void computeFullCoverCrop(float targetWidth, float targetHeight, int canvasWidth, int canvasHeight, CoverCrop out) {
+        if (!needsCoverCrop(targetWidth, targetHeight, canvasWidth, canvasHeight)) {
+            out.setIdentity();
+            return;
+        }
+        float sx = targetWidth / canvasWidth;
+        float sy = targetHeight / canvasHeight;
+        if (sx >= sy) {
+            out.set(1f, sx / sy, 0f, 0f, true);
+            return;
+        }
+        float mx = sy / sx;
+        out.set(mx, 1f, canvasWidth * (1f - mx) * 0.5f, 0f, true);
+    }
 }
