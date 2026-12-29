@@ -546,13 +546,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
         return !out.isEmpty();
     }
 
-    boolean hits(float rawX, float rawY) {
-        if (getVisibility() != VISIBLE) return false;
-        getLocationOnScreen(hitLoc);
-        return rawX >= hitLoc[0] && rawX < hitLoc[0] + getWidth()
-                && rawY >= hitLoc[1] && rawY < hitLoc[1] + getHeight();
-    }
-
     private float collapsedTranslationX() {
         return effectiveDockedRight() ? rightSlidePx : -leftSlidePx;
     }

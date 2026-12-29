@@ -286,6 +286,7 @@ public final class StageActivity extends Activity {
     private final OpenCanvasPeekGesture.Path[] openCanvasEmptyPeek=new OpenCanvasPeekGesture.Path[OpenCanvasSession.MAX_VISIBLE];
     private final OpenCanvasLayout.DividerDragResult openCanvasDragOutcome=new OpenCanvasLayout.DividerDragResult();
     private final int[] controlLocation=new int[2];
+    private final StageControlHit controlHit=this::hitsControl;
     private AppPanel appPanel;
     private android.app.Dialog activeDialog,memoryDialog,stageMenuDialog,spatialWindowMenu,desktopWindowMenu;
     private int dialogNavGeneration;
@@ -7458,19 +7459,21 @@ public final class StageActivity extends Activity {
             }
         }
         if(action==MotionEvent.ACTION_DOWN){
-            hubTouchSequence=floatingHub!=null&&floatingHub.hits(event.getRawX(),event.getRawY());
-        }
-        if(action==MotionEvent.ACTION_DOWN&&activeDialog==null&&(dockPopover==null||!dockPopover.isShowing())){
-            float x=event.getRawX(),y=event.getRawY();
-            boolean hitDock=isDockVisibleNow()&&hitsControl(dock,x,y);
-            boolean hitHub=floatingHub!=null&&floatingHub.hits(x,y);
-            if(floatingHub!=null&&floatingHub.isExpanded()&&!hitHub&&!hitDock){
-                floatingHub.collapse();
+            // Native monitor presses are already inverse-mapped. Companion presses start in
+            // the same stage space, but their raw coordinates do not share a screen origin.
+            float x=stageLocal?event.getX():event.getRawX();
+            float y=stageLocal?event.getY():event.getRawY();
+            hubTouchSequence=hitsControl(floatingHub,x,y);
+            if(activeDialog==null&&(dockPopover==null||!dockPopover.isShowing())){
+                boolean hitDock=isDockVisibleNow()&&hitsControl(dock,x,y);
+                if(floatingHub!=null&&floatingHub.isExpanded()&&!hubTouchSequence&&!hitDock){
+                    floatingHub.collapse();
+                }
+                if(presentation.floatingControlsVisible()
+                        &&!hitDock&&!hubTouchSequence&&!hitsControl(powerOverlay,x,y)
+                        &&!parallelWindowControls.hitsAction(controlHit,x,y)
+                        &&(openCanvasOverlay==null||!openCanvasOverlay.hitsAction(controlHit,x,y)))setFloatingControlsVisible(false);
             }
-            if(presentation.floatingControlsVisible()
-                    &&!hitDock&&!hitHub&&!hitsControl(powerOverlay,x,y)
-                    &&!parallelWindowControls.hitsAction(x,y)
-                    &&(openCanvasOverlay==null||!openCanvasOverlay.hitsAction(x,y)))setFloatingControlsVisible(false);
         }
         if(spatialMode()&&board!=null&&board.handlePinch(event,dispatchStageTouchRef,
                 !hubTouchSequence&&!stylusGuard.active(event.getEventTime())&&activeDialog==null&&!dockDragging
