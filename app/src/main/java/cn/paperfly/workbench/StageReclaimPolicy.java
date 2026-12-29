@@ -11,6 +11,7 @@ final class StageReclaimPolicy {
     static final long FAST_RETRY_DELAY_MS = 120L;
     static final long MEDIUM_RETRY_DELAY_MS = 200L;
     static final long SLOW_RETRY_DELAY_MS = 300L;
+    static final long BACKGROUND_HANDOFF_SETTLE_MS = 180L;
 
     static final class Decision {
         final boolean retry;
@@ -95,5 +96,18 @@ final class StageReclaimPolicy {
     static boolean needsRevealBeforePause(String manufacturer, String device, int sdk, boolean pending) {
         return pending && sdk == 35 && "marble".equalsIgnoreCase(device)
                 && "Xiaomi".equalsIgnoreCase(manufacturer);
+    }
+
+    /**
+     * After a background handoff moves owned tasks onto display 0, Android 16+ Shell transitions
+     * and OEM ActivityEmbedding/MultiLands transitions can still be reparenting those task layers
+     * asynchronously. Deferring reclaim briefly avoids moving the task back to its virtual display
+     * while the outgoing display-0 reparent transaction is still in flight.
+     */
+    static long handoffSettleRemainingMs(int sdk, long lastHandoffUptimeMs, long nowUptimeMs) {
+        if (sdk < 36 || lastHandoffUptimeMs <= 0L) return 0L;
+        long elapsed = nowUptimeMs - lastHandoffUptimeMs;
+        if (elapsed < 0L || elapsed >= BACKGROUND_HANDOFF_SETTLE_MS) return 0L;
+        return BACKGROUND_HANDOFF_SETTLE_MS - elapsed;
     }
 }

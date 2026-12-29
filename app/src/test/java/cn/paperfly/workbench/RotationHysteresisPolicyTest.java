@@ -277,6 +277,23 @@ public class RotationHysteresisPolicyTest {
     }
 
     @Test
+    public void manualTabletLockProtectsTransientBoundsButReleasesPersistentPillarbox() {
+        RotationHysteresisPolicy.SyncGuard guard = new RotationHysteresisPolicy.SyncGuard();
+        assertEquals(0, guard.sync(0, 1000, 2560, 1800, 2560, 1800, 2f, 2f,
+                false, false, false, false, false, false, true));
+        assertFalse(guard.compactPhone);
+        guard.markInFlight(3, 1000);
+        assertEquals(3, guard.sync(0, 1100, 2560, 1800, 1100, 1800, 2f, 2f,
+                false, false, false, true, false, false, true));
+        assertFalse(guard.letterboxDetected);
+        assertEquals(3, guard.inFlightTargetRotation);
+        assertEquals(-1, guard.sync(0, 1600, 2560, 1800, 1100, 1800, 2f, 2f,
+                false, false, false, true, false, false, true));
+        assertTrue(guard.letterboxDetected);
+        assertEquals(-1, guard.inFlightTargetRotation);
+    }
+
+    @Test
     public void orientationLetterboxGuardCatchesPillarboxWithoutFalseNotchTrigger() {
         // Y700 Gen 4 portrait pillarbox (1519x1904) inside 3040x1904 landscape display
         assertTrue(RotationHysteresisPolicy.isOrientationLetterboxed(1519, 1904, 3040, 1904));

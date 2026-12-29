@@ -75,6 +75,7 @@ final class StageExternalPresenter {
         void showDialog(WorkbenchDialog dialog, boolean preferLocalPhone);
         void syncTouchLayer();
         void syncRefreshRate();
+        void onDefaultDisplayChanged();
         void notice(String message);
     }
 
@@ -139,7 +140,8 @@ final class StageExternalPresenter {
                     ? "系统三指手势尚未恢复，请重新激活工作台后检查"
                     : "无法暂停系统三指手势，可单指双击后按住拖移");
         });
-        this.monitor = new ExternalDisplayMonitor(activity, host::ownedLiveDisplayIds, this::onDisplaysChanged);
+        this.monitor = new ExternalDisplayMonitor(activity, host::ownedLiveDisplayIds,
+                this::onDisplaysChanged, host::onDefaultDisplayChanged);
     }
 
     boolean acquireTouchScroll(StageTouchScroll.Target app, String pkg, int dpi, MotionEvent event) {
@@ -302,6 +304,11 @@ final class StageExternalPresenter {
         if (presentation != null || companionDeck != null) {
             exitExtendedMode(false, false);
         }
+    }
+
+    /** Includes a temporarily detached presentation that will be restored on resume. */
+    boolean hasExtendedSession() {
+        return isActive() || resumeOnStart || reconnect != null || phoneModeBeforeExternal != null;
     }
 
     boolean isActive() {

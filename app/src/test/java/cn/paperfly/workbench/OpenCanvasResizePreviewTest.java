@@ -19,6 +19,25 @@ public final class OpenCanvasResizePreviewTest {
         checkFit(1800, 2448, 1800, 1216, false);
     }
 
+    @Test public void stageSplitAspectKeepsHeightEvenWhenNarrowSplitScalesUpDensity() {
+        // Honor portrait: narrow split scales to 952x3200 (higher density) -> standalone 1170x1944.
+        CanvasSize honorSingle = CanvasSize.nativeDisplay(1170, 1944, 420);
+        assertFalse(OpenCanvasResizePreview.keepsHeight(952, 3200, honorSingle));
+        assertTrue(OpenCanvasResizePreview.keepsHeightForAspect(952, 3200, honorSingle));
+
+        // vivo portrait: narrow split ~696x1724 -> standalone 1400x1724.
+        CanvasSize vivoSingle = CanvasSize.nativeDisplay(1400, 1724, 420);
+        assertTrue(OpenCanvasResizePreview.keepsHeightForAspect(696, 1724, vivoSingle));
+
+        // Top/bottom split exit: wider/shorter pane -> taller standalone pane keeps width.
+        assertFalse(OpenCanvasResizePreview.keepsHeightForAspect(1170, 968, honorSingle));
+
+        // Landscape horizontal vs vertical split exit.
+        CanvasSize landscapeSingle = CanvasSize.nativeDisplay(2160, 1500, 320);
+        assertTrue(OpenCanvasResizePreview.keepsHeightForAspect(1080, 1500, landscapeSingle));
+        assertFalse(OpenCanvasResizePreview.keepsHeightForAspect(2160, 746, landscapeSingle));
+    }
+
     private void checkFit(int w, int h, int newW, int newH, boolean keepHeight) {
         CanvasSize target = CanvasSize.nativeDisplay(newW, newH, 320);
         assertEquals(keepHeight, OpenCanvasResizePreview.keepsHeight(w, h, target));

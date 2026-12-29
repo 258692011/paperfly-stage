@@ -30,6 +30,39 @@ final class WindowCanvasPolicy {
                 &&before.paneWeights.containsKey(after.apps.get(0).id);
     }
 
+    // Local Stage tiled split entry and exit animate panes directly to their new geometry
+    // while keeping proportional previews over the asynchronous VirtualDisplay resize.
+    static boolean useStageSplitTransition(WorkspaceMode mode,boolean external,boolean splitTransition,
+                                           boolean splitCommitting,boolean primaryCard,boolean freeform){
+        return mode==WorkspaceMode.STAGE&&!external&&splitTransition&&!splitCommitting&&primaryCard&&!freeform;
+    }
+
+    // Entering split narrows or shortens panes (cover-crop the old full frame); exiting split
+    // expands remaining panes (preserve full content proportion and fill the expanding area).
+    static boolean stageSplitCover(boolean separatingSplit){
+        return !separatingSplit;
+    }
+
+    /** One local Stage split preview. Keeps the no-frame fallback distinct from post-first-frame settle. */
+    static final class SplitSettle {
+        private boolean committed;
+        private long fallbackDeadlineNanos;
+
+        void start(long fallbackDeadlineNanos){
+            this.fallbackDeadlineNanos=fallbackDeadlineNanos;
+        }
+        boolean waitingForFrame(){return !committed;}
+        long onFirstFrame(long scheduledRevealNanos,long firstFrameNanos,long lateGraceMs){
+            committed=true;
+            long reveal=OpenCanvasResizePreview.pairRevealTime(scheduledRevealNanos,firstFrameNanos);
+            fallbackDeadlineNanos=Math.max(fallbackDeadlineNanos,reveal+lateGraceMs*1_000_000L);
+            return reveal;
+        }
+        long fallbackDelayMs(long nowNanos){
+            return Math.max(0L,(fallbackDeadlineNanos-nowNanos)/1_000_000L);
+        }
+    }
+
     // A rotated preview can catch up once the user keeps it live. Leave paused
     // buffers, split layouts and the separate fullscreen canvas alone.
     static boolean fitRotatedRail(WorkspaceMode mode,boolean external,boolean fullscreen,int members,

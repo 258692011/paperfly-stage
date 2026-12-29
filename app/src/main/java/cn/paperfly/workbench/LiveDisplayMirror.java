@@ -18,7 +18,7 @@ import android.widget.FrameLayout;
  * child of an AppWindow. The AppWindow's TextureView stays attached underneath as the
  * VirtualDisplay consumer and seamless fallback during window motion, drags, and 3D rail pose.
  */
-final class LiveDisplayMirror {
+final class LiveDisplayMirror implements StageFullscreenMotion.Mirror {
     private static final long HANDOFF_TIMEOUT_MS = 350;
     interface Fetcher {
         void fetch(int displayId, float localCornerRadiusPx, int generation);
@@ -125,9 +125,10 @@ final class LiveDisplayMirror {
         surfaceView.invalidate();
     }
 
-    // On a direct swap the new window is already at its final size. Keep
-    // its TextureView visible through the first mirror transaction.
+    // Keep the texture through a new attachment. If the same SurfaceView was
+    // hidden and restored within one traversal, no new attachment will fire.
     void keepTextureUntilAttached() {
+        if (attachedToHost) return;
         waitingForMirror = true;
         syncBacking();
     }
@@ -141,7 +142,7 @@ final class LiveDisplayMirror {
         return active && !attachedToHost;
     }
 
-    boolean isEngaged() {
+    @Override public boolean isEngaged() {
         return active || surfaceView.getVisibility() == View.VISIBLE;
     }
 
@@ -231,14 +232,14 @@ final class LiveDisplayMirror {
     }
 
     // Wait for the host to fill the SurfaceView hole at its old location
-    // before moving a live split pane directly to the rail.
-    void beforeMove(Runnable move) {
+    // before moving the pane or changing the scene origin.
+    @Override public void beforeMove(Runnable move) {
         handOffToTexture();
         if (handoff == null) move.run();
         else afterHandoff = move;
     }
 
-    boolean awaitingMove() {
+    @Override public boolean awaitingMove() {
         return afterHandoff != null;
     }
 

@@ -2873,6 +2873,52 @@ public class WorkspaceRepositoryTest {
         rejectWithoutWriting(zeroAspectWithArea);
     }
 
+    @Test public void orientationMigrationAndRetryKeepDraftAndSavedCardIdentity() throws Exception {
+        Disk disk = new Disk();
+        String original = disk.document = developmentFixture(49).toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(original, disk.document);
+        disk.fail = false;
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(WindowPreferences.ScreenOrientation.AUTO, migrated.menuPreferences.windows.screenOrientation);
+        assertEquals(50, new JSONObject(disk.document).getInt("schemaVersion"));
+        for (WindowPreferences.ScreenOrientation choice : new WindowPreferences.ScreenOrientation[]{
+                WindowPreferences.ScreenOrientation.LANDSCAPE, WindowPreferences.ScreenOrientation.PORTRAIT,
+                WindowPreferences.ScreenOrientation.AUTO}) {
+            WindowPreferences windows = migrated.menuPreferences.windows.withScreenOrientation(choice)
+                    .with(WindowPreferences.Option.HORIZONTAL_HUB, true)
+                    .withIconSize(WindowPreferences.IconSize.LARGE)
+                    .withRatio(new WindowPreferences.AppKey("example.app", 0), new WindowPreferences.Ratio(1f, true))
+                    .withPreservedLongPress(new WindowPreferences.AppKey("example.app", 0), true);
+            MenuPreferences next = migrated.menuPreferences.withWindows(windows);
+            String before = disk.document;
+            disk.fail = true;
+            assertThrows(IOException.class, () -> repo.setMenuPreferences(next));
+            assertEquals(before, disk.document);
+            disk.fail = false;
+            repo.setMenuPreferences(next);
+            repo.activate("preset");
+            WorkspaceLibrary loaded = new WorkspaceRepository(disk).load();
+            assertEquals(choice, loaded.menuPreferences.windows.screenOrientation);
+            assertEquals(windows, loaded.menuPreferences.windows);
+            assertEquals("split", loaded.current.cards.get(0).id);
+            assertEquals("preset", loaded.saved.get(0).id);
+            assertEquals(migrated.saved.get(0).cards.get(0).apps, loaded.saved.get(0).cards.get(0).apps);
+        }
+    }
+
+    @Test public void rejectsMissingInvalidAndOutOfVersionOrientationWithoutWriting() throws Exception {
+        for (Object invalid : new Object[]{null, JSONObject.NULL, true, 1, "UPSIDE_DOWN"}) {
+            JSONObject root = developmentFixture(50);
+            root.getJSONObject("menuPreferences").getJSONObject("windows").put("screenOrientation", invalid);
+            rejectWithoutWriting(root);
+        }
+        rejectWithoutWriting(developmentFixture(50).put("schemaVersion", 49));
+        rejectWithoutWriting(developmentFixture(50).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1));
+    }
+
     @Test public void desktopWindowFormsMigrateFromSchema48AndSurviveReloadAndFailures() throws Exception {
         Disk disk = new Disk();
         JSONObject v48 = developmentFixture(48);

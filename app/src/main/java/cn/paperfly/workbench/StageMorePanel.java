@@ -67,7 +67,7 @@ final class StageMorePanel {
                 AppOrientationPolicy.Direction direction = actions.direction();
                 if (direction != null) {
                     dialog.settingsRow(group, WorkbenchIcon.Kind.REFRESH, "工作台方向",
-                            "临时切换横竖屏，不改变系统旋转设置", direction.label,
+                            "记住横竖屏选择，不改变系统旋转设置", direction.label,
                             direction != AppOrientationPolicy.Direction.AUTO, true, true, true,
                             actions::chooseDirection);
                 }
@@ -102,7 +102,7 @@ final class StageMorePanel {
     static WorkbenchDialog directionPicker(Activity activity, View anchor, AppOrientationPolicy.Direction current,
                                             Consumer<AppOrientationPolicy.Direction> select, Runnable onBack) {
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "工作台方向",
-                "离开后恢复自动，切换可能重载应用", 440).panelSurface();
+                "重启后保留设置，切换可能重载应用", 440).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         dialog.backAction("全部设置", onBack);
         LinearLayout group = dialog.settingsCard();

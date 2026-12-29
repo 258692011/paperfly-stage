@@ -7,6 +7,71 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class StageFullscreenMotionTest {
+    private static final class Mirror implements StageFullscreenMotion.Mirror {
+        boolean visible = true;
+        Runnable move;
+        @Override public boolean isEngaged() { return visible; }
+        @Override public boolean awaitingMove() { return move != null; }
+        @Override public void beforeMove(Runnable action) { move = action; }
+    }
+
+    @Test public void visibleRetiringMirrorStillGatesLayoutWhenNoMirrorIsActive() {
+        StageFullscreenMotion motion = new StageFullscreenMotion();
+        motion.begin(true, 0, 24, 56, 400);
+        int[] layouts = {0};
+        Runnable layout = () -> layouts[0]++;
+        Mirror gone = new Mirror();
+        gone.visible = false;
+        Mirror claimed = new Mirror();
+        claimed.move = () -> {};
+        assertFalse(motion.awaitMirror(null, layout));
+        assertFalse(motion.awaitMirror(gone, layout));
+        assertFalse(motion.awaitMirror(claimed, layout));
+        Mirror retiring = new Mirror();
+        assertTrue(motion.awaitMirror(retiring, layout));
+        assertFalse(motion.awaitMirror(new Mirror(), layout));
+        assertEquals(0, layouts[0]);
+        retiring.move.run(); // frame commit
+        retiring.move.run(); // timeout arriving late
+        assertEquals(1, layouts[0]);
+        assertFalse(motion.waitingForMirrors());
+    }
+
+    @Test public void reversalBeforeMirrorHandoffUsesOneLayoutWithTheLatestTarget() {
+        StageFullscreenMotion motion = new StageFullscreenMotion();
+        motion.begin(true, 0, 24, 56, 400);
+        Mirror mirror = new Mirror();
+        int[] layouts = {0};
+        assertTrue(motion.awaitMirror(mirror, () -> layouts[0]++));
+        motion.begin(false, 0, 0, 8, 420);
+        assertTrue(motion.waitingForMirrors());
+        mirror.move.run(); // timeout
+        mirror.move.run(); // late commit
+        assertEquals(1, layouts[0]);
+        assertTrue(motion.waitingForLayout());
+        assertEquals(0, motion.shiftY(24));
+        motion.layoutApplied(0, 56, 400);
+        motion.finish();
+        assertEquals(0, motion.progress(), 0);
+    }
+
+    @Test public void rotationAndRestoreDiscardSupersededMirrorCallbacks() {
+        StageFullscreenMotion motion = new StageFullscreenMotion();
+        motion.begin(true, 0, 24, 56, 400);
+        Mirror old = new Mirror();
+        assertTrue(motion.awaitMirror(old, () -> { throw new AssertionError("rotated"); }));
+        motion.cancelLayout();
+        assertFalse(motion.waitingForMirrors());
+        motion.begin(false, 0, 0, 8, 420);
+        Mirror current = new Mirror();
+        assertTrue(motion.awaitMirror(current, () -> { throw new AssertionError("restored"); }));
+        old.move.run();
+        assertTrue(motion.waitingForMirrors());
+        motion.snap(true);
+        current.move.run();
+        assertFalse(motion.active());
+    }
+
     @Test public void sceneInsetChangeKeepsRailEdgesInTheSameScreenPosition() {
         StageFullscreenMotion motion = new StageFullscreenMotion();
         motion.begin(true, 12, 24, 56, 400);

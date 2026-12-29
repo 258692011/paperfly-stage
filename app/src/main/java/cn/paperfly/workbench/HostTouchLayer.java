@@ -219,6 +219,13 @@ final class HostTouchLayer implements AutoCloseable {
             super(context);
         }
 
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            // This root has no drawing or background. Let ViewRoot report its empty
+            // pixels to the compositor without changing the window's input region.
+            if (getParent() != null) getParent().requestTransparentRegion(this);
+        }
+
         @Override public boolean dispatchTouchEvent(MotionEvent event) {
             return forward(event, false);
         }

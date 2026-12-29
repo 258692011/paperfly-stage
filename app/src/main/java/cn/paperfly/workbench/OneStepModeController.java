@@ -129,6 +129,7 @@ final class OneStepModeController implements StageModeController {
 
     private boolean active;
     private boolean observingCatalog;
+    private final Predicate<MotionEvent> emptySlotTouch = this::handleEmptySlotTouch;
     private int emptySlotDown = -1;
     private boolean edgeHandleDown;
     private boolean edgeHandleDragging;
@@ -358,7 +359,7 @@ final class OneStepModeController implements StageModeController {
         return false;
     }
 
-    boolean dispatchTouchEvent(MotionEvent event, Predicate<MotionEvent> downstream) {
+    boolean dispatchTouchEvent(MotionEvent event, Predicate<MotionEvent> downstream, StageBackGesture back) {
         if (!active) return downstream.test(event);
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
@@ -408,19 +409,26 @@ final class OneStepModeController implements StageModeController {
             return true;
         }
         if (emptySlotDown >= 0) {
-            float dx = event.getRawX() - downX;
-            float dy = event.getRawY() - downY;
-            if (action == MotionEvent.ACTION_POINTER_DOWN || dx * dx + dy * dy > touchSlop * touchSlop) {
-                tapCancelled = true;
-            }
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                int slot = emptySlotDown;
-                emptySlotDown = -1;
-                if (!tapCancelled && action == MotionEvent.ACTION_UP && slot == emptySlotAt(event)) host.onAddApp();
-            }
-            return true;
+            // Keep routing this stream here after back sends a synthetic CANCEL to the tap target.
+            boolean handled = back == null ? handleEmptySlotTouch(event) : back.dispatch(event, emptySlotTouch);
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) emptySlotDown = -1;
+            return handled;
         }
         return cornerGesture.dispatch(event, chromeInteractive, downstream);
+    }
+
+    private boolean handleEmptySlotTouch(MotionEvent event) {
+        int action = event.getActionMasked();
+        float dx = event.getRawX() - downX;
+        float dy = event.getRawY() - downY;
+        if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN
+                || dx * dx + dy * dy > touchSlop * touchSlop) {
+            tapCancelled = true;
+        }
+        if (action == MotionEvent.ACTION_UP && !tapCancelled && emptySlotDown == emptySlotAt(event)) {
+            host.onAddApp();
+        }
+        return true;
     }
 
     private boolean hitsEdgeHandle(MotionEvent event) {

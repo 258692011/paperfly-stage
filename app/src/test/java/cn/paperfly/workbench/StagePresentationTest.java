@@ -231,9 +231,9 @@ public class StagePresentationTest {
 
     @Test public void homeTransitionAndMinimizedDesktopUseTheSameCancellableGrace() {
         assertTrue(StagePresentation.deferUserLeaveHandoff(36,false));
+        assertTrue(StagePresentation.deferUserLeaveHandoff(37,false));
         assertTrue(StagePresentation.deferUserLeaveHandoff(35,true));
         assertFalse(StagePresentation.deferUserLeaveHandoff(35,false));
-        assertFalse(StagePresentation.deferUserLeaveHandoff(37,false));
     }
 
     @Test public void userLeavePreparesBackgroundHandoffOnlyWhenLeavingOrdinaryStage() {

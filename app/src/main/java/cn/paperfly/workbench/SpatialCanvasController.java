@@ -6,11 +6,13 @@ import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.view.Choreographer;
+import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.widget.Toast;
 
 import cn.paperfly.workbench.model.WorkspaceMode;
 import cn.paperfly.workbench.SpatialCanvasSession.Tile;
@@ -27,6 +29,7 @@ final class SpatialCanvasController extends View implements StageModeController 
         void windowMenu(String id);
         void showSettings();
         void onMapBoundsChanged();
+        boolean tiltBlocked();
     }
 
     private enum Hit { NONE, PAN, TITLE, TILE, RESIZE, MAP, SETTINGS }
@@ -46,6 +49,8 @@ final class SpatialCanvasController extends View implements StageModeController 
     private final Choreographer.FrameCallback spring = this::step;
     private final Runnable settle = this::settle;
     private final Runnable prefetch = this::prefetch;
+    private SpatialTiltInput tilt;
+    private boolean tiltEnabled, tilting, touched, interactive, visible;
 
     SpatialCanvasController(Context context, SpatialCanvasSession board, Host host) {
         super(context);
@@ -81,6 +86,8 @@ final class SpatialCanvasController extends View implements StageModeController 
         host.onMapBoundsChanged();
     }
     @Override public void onExit() {
+        interactive = false;
+        setTiltEnabled(false);
         cancel();
         if (board.canRestore()) board.restoreView(false);
         navigating = false;
@@ -89,6 +96,7 @@ final class SpatialCanvasController extends View implements StageModeController 
     }
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        interruptTilt();
         if (hit == Hit.MAP) {
             boolean wasMoving = moving;
             hit = Hit.NONE;
@@ -100,7 +108,75 @@ final class SpatialCanvasController extends View implements StageModeController 
         host.onMapBoundsChanged();
     }
     @Override public void syncWindows() { host.sync(); }
-    @Override protected void onDetachedFromWindow() { cancel(); super.onDetachedFromWindow(); }
+    @Override protected void onDetachedFromWindow() {
+        if (tilt != null) tilt.stop();
+        cancel();
+        super.onDetachedFromWindow();
+    }
+    @Override public void onVisibilityAggregated(boolean visible) {
+        super.onVisibilityAggregated(visible);
+        this.visible = visible;
+        syncTilt();
+    }
+    @Override public void setChromeInteractive(boolean interactive) {
+        this.interactive = interactive;
+        syncTilt();
+    }
+    boolean localDisplay() {
+        return getDisplay() != null && getDisplay().getDisplayId() == Display.DEFAULT_DISPLAY;
+    }
+    boolean tiltSupported() {
+        if (tilt == null) tilt = new SpatialTiltInput(this, board);
+        return tilt.supported();
+    }
+    boolean tiltEnabled() { return tiltEnabled; }
+    void setTiltEnabled(boolean enabled) {
+        tiltEnabled = enabled;
+        syncTilt();
+        invalidate();
+    }
+    private void syncTilt() {
+        if (!tiltEnabled || !interactive || !visible || !isAttachedToWindow() || !localDisplay()) {
+            touched = false;
+            if (tilt != null) tilt.stop();
+            finishTilt();
+            return;
+        }
+        if (tilt == null) tilt = new SpatialTiltInput(this, board);
+        if (!tilt.start()) {
+            tiltEnabled = false;
+            invalidate();
+            Toast.makeText(getContext(), "体感传感器暂不可用，仍可拖动视野", Toast.LENGTH_SHORT).show();
+        }
+    }
+    // Observe the real pointer stream before apps, the map or multi-finger gestures consume it.
+    void observeTouch(int action) {
+        if (!interactive) return;
+        if (action == MotionEvent.ACTION_DOWN) {
+            touched = true;
+            interruptTilt();
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            touched = false;
+        }
+    }
+    private void interruptTilt() {
+        if (tilt == null) return;
+        tilt.reset();
+        finishTilt();
+    }
+    boolean canTilt() {
+        return tiltEnabled && !touched && !pinching && hit == Hit.NONE && !animating
+                && (!moving || tilting) && board.size() > 0 && !host.tiltBlocked();
+    }
+    void drawTilt() {
+        navigating = tilting = true;
+        drawMotion();
+    }
+    void finishTilt() {
+        if (!tilting) return;
+        tilting = false;
+        settle();
+    }
     boolean moving() { return moving; }
     boolean holdingMap() { return hit == Hit.MAP; }
     boolean compact() { return compact; }
@@ -134,6 +210,8 @@ final class SpatialCanvasController extends View implements StageModeController 
     }
 
     void cancel() {
+        if (tilt != null) tilt.reset();
+        touched = tilting = false;
         stopSpring();
         removeCallbacks(settle);
         removeCallbacks(prefetch);
@@ -175,6 +253,7 @@ final class SpatialCanvasController extends View implements StageModeController 
     }
 
     private void startSpring() {
+        interruptTilt();
         removeCallbacks(settle);
         if (animating) return;
         animating = moving = true;
@@ -285,6 +364,7 @@ final class SpatialCanvasController extends View implements StageModeController 
         boolean shift = (meta & KeyEvent.META_SHIFT_ON) != 0;
         // Let mouse/touchpad scroll pass into app content unless Ctrl/Shift is held or over empty canvas.
         if (!ctrl && !shift && hitsTileContent(x, y)) return false;
+        interruptTilt();
         stopSpring();
         navigating = true;
         boolean touchpad = event.isFromSource(InputDevice.SOURCE_TOUCHPAD)
@@ -507,8 +587,10 @@ final class SpatialCanvasController extends View implements StageModeController 
                     mapOriginY + board.worldY(board.height) * mapScale, 2 * dp, 2 * dp, paint);
             paint.setStyle(Paint.Style.FILL);
         }
-        paint.setColor(0xffedf4f8);
+        boolean showTilt = tiltEnabled && localDisplay();
+        paint.setColor(showTilt ? 0xff8befd9 : 0xffedf4f8);
         String label = !compact && board.preview() ? "鸟瞰 · 点窗精读" : WorkspaceModeSpec.SPATIAL_LABEL + " ⋯";
+        if (showTilt) label = compact ? "体感 ⋯" : board.preview() ? "鸟瞰 · 体感 ⋯" : "无限屏 · 体感 ⋯";
         paint.setTextAlign(Paint.Align.CENTER);
         c.drawText(label, mapX + mapW * .5f, mapY + mapH + 20 * dp, paint);
         paint.setTextAlign(Paint.Align.LEFT);

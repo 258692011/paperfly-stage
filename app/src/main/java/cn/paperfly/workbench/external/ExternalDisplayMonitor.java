@@ -25,6 +25,7 @@ public final class ExternalDisplayMonitor implements AutoCloseable {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Supplier<Set<Integer>> ownedDisplaysSupplier;
     private final Listener listener;
+    private final Runnable defaultDisplayChanged;
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int displayId) { refresh(); }
         @Override public void onDisplayRemoved(int displayId) {
@@ -41,16 +42,21 @@ public final class ExternalDisplayMonitor implements AutoCloseable {
             }
             refresh();
         }
-        @Override public void onDisplayChanged(int displayId) { refresh(); }
+        @Override public void onDisplayChanged(int displayId) {
+            if (!closed && displayId == Display.DEFAULT_DISPLAY) defaultDisplayChanged.run();
+            refresh();
+        }
     };
 
     private List<ExternalDisplayPolicy.DisplayInfo> current = Collections.emptyList();
     private boolean registered, closed;
 
-    public ExternalDisplayMonitor(Context context, Supplier<Set<Integer>> ownedDisplaysSupplier, Listener listener) {
+    public ExternalDisplayMonitor(Context context, Supplier<Set<Integer>> ownedDisplaysSupplier,
+                                  Listener listener, Runnable defaultDisplayChanged) {
         this.displayManager = context.getSystemService(DisplayManager.class);
         this.ownedDisplaysSupplier = ownedDisplaysSupplier;
         this.listener = listener;
+        this.defaultDisplayChanged = defaultDisplayChanged;
     }
 
     public void start() {

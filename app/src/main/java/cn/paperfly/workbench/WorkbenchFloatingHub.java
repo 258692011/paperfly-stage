@@ -1117,6 +1117,24 @@ final class WorkbenchFloatingHub extends FrameLayout {
         }
     }
 
+    // Rebase only the visible pose. The horizontal rail changes the available vertical span.
+    void restoreCenterAfterModeSwitch(float centerY) {
+        if (!(getParent() instanceof View host) || host.getHeight() <= 0 || getHeight() <= 0
+                || dragging || config.placement != FloatingHubConfig.Placement.AUTO) return;
+        float top = centerY - getTop() - getHeight() * 0.5f;
+        applyConfig(config.withPosition(config.dockedRight, fractionForTop(top, host.getHeight())));
+    }
+
+    private float fractionForTop(float finalTy, int hostH) {
+        int height = getHeight();
+        float minY = dockInset(topSafeMarginDp(), insetTopPx, height) - height * 0.5f;
+        float maxY = Math.max(minY, hostH - dockInset(bottomSafeMarginDp(), insetBottomPx, height) - height * 0.5f);
+        float spanY = Math.max(1f, maxY - minY);
+        float ratio = Math.max(0f, Math.min(1f, (finalTy - minY) / spanY));
+        return FloatingHubConfig.MIN_VERTICAL_FRACTION
+                + ratio * (FloatingHubConfig.MAX_VERTICAL_FRACTION - FloatingHubConfig.MIN_VERTICAL_FRACTION);
+    }
+
     private void handleEdgeDragEnd(float rawX, float finalTy) {
         ViewParent parent = getParent();
         if (!(parent instanceof View)) return;
@@ -1128,13 +1146,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
         host.getLocationOnScreen(parentLoc);
         boolean wasRight = effectiveDockedRight();
         boolean nextRight = StageChromePolicy.sidebarDockRight(rawX - parentLoc[0], hostW, wasRight);
-        int height = getHeight();
-        float minY = dockInset(topSafeMarginDp(), insetTopPx, height) - height * 0.5f;
-        float maxY = Math.max(minY, hostH - dockInset(bottomSafeMarginDp(), insetBottomPx, height) - height * 0.5f);
-        float spanY = Math.max(1f, maxY - minY);
-        float ratio = Math.max(0f, Math.min(1f, (finalTy - minY) / spanY));
-        float nextFrac = FloatingHubConfig.MIN_VERTICAL_FRACTION
-                + ratio * (FloatingHubConfig.MAX_VERTICAL_FRACTION - FloatingHubConfig.MIN_VERTICAL_FRACTION);
+        float nextFrac = fractionForTop(finalTy, hostH);
         if (nextRight != wasRight) {
             // Mirroring moves children inside the row. Keep the visible control at the
             // release point, otherwise the first snap frame goes back against the drag.

@@ -104,9 +104,10 @@ final class StagePresentation {
         return ending&&!stopped&&!changingConfigurations&&elapsedMs>=0&&elapsedMs<350;
     }
     static boolean deferUserLeaveHandoff(int sdk,boolean minimizedDesktop) {
-        // On Android 16 a member returned during Home's first transition can flash over
-        // the launcher despite being hidden. Reuse the short, cancellable shortcut grace.
-        return minimizedDesktop||sdk==36;
+        // On Android 16+ a member returned during Home's first transition can flash over
+        // the launcher despite being hidden, and an immediate handoff on a transient
+        // same-app/launcher bounce collides with immediate reclaim on Android 17.
+        return minimizedDesktop||sdk>=36;
     }
     static boolean shouldPrepareBackgroundHandoff(boolean ending,boolean started,boolean changingConfigurations,
             boolean externalPicker,boolean alreadyPrepared,boolean parkSurfaces) {

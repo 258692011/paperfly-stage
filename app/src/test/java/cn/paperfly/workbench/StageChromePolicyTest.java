@@ -83,10 +83,10 @@ public final class StageChromePolicyTest {
         // Stage left/right rail retains open space above the rail in fullscreen, so keep STAGE_BAR instead of collapsing.
         assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, false, false, true));
-        // Stage horizontal (top/bottom) rail uses refined top-center bare three-dot handle (TOP_HANDLE).
-        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE,
+        // Stage horizontal (top/bottom) rail uses refined top-center bare three-dot handle (TOP_HANDLE_WITH_HUB).
+        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, true));
-        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE,
+        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, true, false, true));
         assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, true, true));
@@ -122,10 +122,10 @@ public final class StageChromePolicyTest {
                 StageChromePolicy.GlobalControl.STAGE_BAR, false, false, false, false));
         assertTrue(StageChromePolicy.showsFloatingHub(
                 StageChromePolicy.GlobalControl.STAGE_BAR, false, false, false, true));
-        assertFalse(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.TOP_HANDLE, false, false, false, false));
         assertTrue(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.TOP_HANDLE, false, false, false, true));
+                StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB, false, false, false, false));
+        assertTrue(StageChromePolicy.showsFloatingHub(
+                StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB, false, false, false, true));
 
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.STAGE, true, false, false, false, false));
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.PARALLEL, false, true, false, false, false));
@@ -133,6 +133,39 @@ public final class StageChromePolicyTest {
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.OPEN_CANVAS, false, false, false, true, false));
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.SPATIAL_CANVAS, false, false, false, false, true));
         assertFalse(StageChromePolicy.showsRestorePill(WorkspaceMode.ONE_STEP, true, true, true, true, true));
+    }
+
+    @Test
+    public void horizontalRailKeepsDirectMenuAndUsesTheSameEdgeCapsule() {
+        FloatingHubConfig cfg = FloatingHubConfig.DEFAULT;
+        var side = StageChromePolicy.GlobalControl.STAGE_BAR;
+        var hub = StageChromePolicy.GlobalControl.FLOATING_HUB;
+        var top = StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, true);
+        assertTrue(top.hasFloatingHub());
+        assertFalse(StageChromePolicy.animateRailChange(StageChromePolicy.GlobalControl.NONE, top, cfg));
+        assertTrue(StageChromePolicy.floatingHubAtTopRight(top,
+                cfg.withPosition(true, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION)));
+        assertFalse(StageChromePolicy.floatingHubAtTopRight(top,
+                cfg.withPosition(false, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION)));
+        assertFalse(StageChromePolicy.floatingHubAtTopRight(top, cfg.withPosition(true, 0.5f)));
+        assertTrue(StageChromePolicy.keepHubCenter(top, hub));
+        assertTrue(StageChromePolicy.keepHubCenter(hub, top));
+        assertFalse(StageChromePolicy.keepHubCenter(side, top));
+        assertFalse(StageChromePolicy.keepHubCenter(hub, hub));
+        assertTrue(StageChromePolicy.animateRailChange(side, top, cfg));
+        assertTrue(StageChromePolicy.animateRailChange(top, side, cfg));
+        assertFalse(StageChromePolicy.animateRailChange(top, hub, cfg));
+        assertFalse(StageChromePolicy.animateRailChange(side, hub, cfg));
+        assertFalse(StageChromePolicy.animateRailChange(top, side, cfg.withPlacement(FloatingHubConfig.Placement.TOP_LEFT)));
+        assertFalse(StageChromePolicy.showsFloatingHub(top, false, false, true, true));
+        assertTrue(StageChromePolicy.linksCapsuleToFloatingDock(WorkspaceMode.STAGE, top, cfg,
+                WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
+        assertTrue(StageChromePolicy.linksCapsuleToFloatingDock(WorkspaceMode.STAGE, top, cfg,
+                WorkspaceOptions.DockDisplayMode.ALWAYS, false));
+        assertFalse(StageChromePolicy.linksCapsuleToFloatingDock(WorkspaceMode.STAGE, top,
+                cfg.withIdleStyle(IdleStyle.TRANSLUCENT_CAPSULE), WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
+        assertEquals("右侧边缘 · 顶部菜单", StageChromePolicy.livePlacementSummary(
+                WorkspaceMode.STAGE, true, false, true, cfg.withPosition(true, 0.5f)));
     }
 
     @Test
@@ -863,8 +896,8 @@ public final class StageChromePolicyTest {
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, true,
                         FloatingHubConfig.Placement.BOTTOM_LEFT, true));
 
-        // Horizontal (top/bottom) rail: AUTO keeps TOP_HANDLE; explicit corner or FREE_EDGE shows FLOATING_HUB.
-        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE,
+        // Horizontal (top/bottom) rail: AUTO keeps TOP_HANDLE_WITH_HUB; explicit corner or FREE_EDGE shows FLOATING_HUB.
+        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, false,
                         FloatingHubConfig.Placement.AUTO, true));
         for (FloatingHubConfig.Placement explicit : new FloatingHubConfig.Placement[]{

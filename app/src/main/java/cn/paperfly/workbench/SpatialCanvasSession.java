@@ -255,6 +255,29 @@ final class SpatialCanvasSession {
         fly(x, y, zoom, false);
     }
 
+    /** A held tilt should never send the camera indefinitely into empty space. Touch stays unbounded. */
+    boolean panByTilt(float dx, float dy) {
+        if (order.isEmpty() || !Float.isFinite(dx) || !Float.isFinite(dy)) return false;
+        float x = centerX(), y = centerY();
+        // Include the current centre so resuming from a manual pan never snaps back to a window.
+        float left = x, top = y, right = x, bottom = y;
+        for (int i = 0; i < size(); i++) {
+            Tile tile = at(i);
+            left = Math.min(left, tile.x - tile.width * .5f);
+            right = Math.max(right, tile.x + tile.width * .5f);
+            top = Math.min(top, tile.y - tile.height * .5f);
+            bottom = Math.max(bottom, tile.y + tile.height * .5f);
+        }
+        float nextX = Math.max(left, Math.min(right, x + dx / scale()));
+        float nextY = Math.max(top, Math.min(bottom, y + dy / scale()));
+        if (nextX == x && nextY == y) return false;
+        aligned = null;
+        fitAll = false;
+        cameraX.snap(nextX);
+        cameraY.snap(nextY);
+        return true;
+    }
+
     boolean beginMapDrag(float screenX, float screenY, float mapOriginX, float mapOriginY, float mapScale) {
         endMapDrag();
         if (!(mapScale > 0f && Float.isFinite(mapScale)

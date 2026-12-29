@@ -1,5 +1,7 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.WorkspaceStyle;
+
 /**
  * Pure-Java eligibility and caching policy for the low-latency SurfaceControl display mirror
  * fast-path on settled flat windows.
@@ -92,13 +94,60 @@ final class LiveMirrorPolicy {
         return attachedAndActive && !waitingForMirror && !screenshot;
     }
 
-    // Restrict suppression to the measured, fully visible ribbon path. Other
-    // modes keep their existing TextureView pacing, including during swaps.
-    static boolean suppressTexture(boolean covered, boolean ribbon, boolean needsCadence,
+    // A mirror may only replace the texture's pixels after the handoff is complete.
+    static boolean canSkipTextureDraw(boolean covered, boolean ribbon, boolean requiresPixels,
             boolean protectedContent, boolean readySurface, boolean reclaiming, boolean waking,
             boolean requestedCanvas, boolean resizingInput, boolean pendingCommit) {
-        return covered && ribbon && !needsCadence && !protectedContent && readySurface
+        return covered && ribbon && !requiresPixels && !protectedContent && readySurface
                 && !reclaiming && !waking && !requestedCanvas && !resizingInput && !pendingCommit;
+    }
+
+    enum TextureMode { DRAW, SAMPLE_ONLY, HIDDEN }
+
+    // A panel capable of 120 Hz may be delivering 60 Hz. Keep the original
+    // path at high or unknown rates, even with no preferred-rate vote.
+    static boolean canSampleAtRate(float currentHz) {
+        return currentHz > 0f && currentHz < StageRefreshRatePolicy.MIN_HIGH_REFRESH_HZ;
+    }
+
+    // One per stage. Recheck the effective rate only on entry to auto refresh
+    // or a display notification, even when the previous reading was too high.
+    static abstract class RibbonBacking {
+        private boolean idle, touchBoost, sampling;
+
+        abstract float currentRateHz();
+
+        boolean onHostChanged(boolean activeRibbon, boolean external, float requestedHz, boolean quiet) {
+            boolean localIdle = activeRibbon && !external && requestedHz == 0f;
+            if (idle == localIdle && touchBoost == quiet) return false;
+            idle = localIdle;
+            return update(quiet);
+        }
+
+        boolean onDefaultDisplayChanged() {
+            return idle && update(false);
+        }
+
+        private boolean update(boolean quiet) {
+            boolean sample = idle && canSampleAtRate(currentRateHz());
+            if (touchBoost == quiet && sampling == sample) return false;
+            touchBoost = quiet;
+            sampling = sample;
+            return true;
+        }
+
+        boolean touchBoost() { return touchBoost; }
+        boolean sampling() { return sampling; }
+    }
+
+    static TextureMode textureMode(boolean canSkipDraw, boolean highRefresh, boolean touchBoost,
+                                   boolean scrolling, boolean allowSampling) {
+        if (!canSkipDraw) return TextureMode.DRAW;
+        // Preserve the existing quiet period for taps, never extend it into a fling.
+        if (!highRefresh || (touchBoost && !scrolling)) return TextureMode.HIDDEN;
+        // A boost outlasts the quiet period. Preserve the original display path
+        // until scrolling and high-fps content no longer request a higher rate.
+        return allowSampling && !scrolling && !touchBoost ? TextureMode.SAMPLE_ONLY : TextureMode.DRAW;
     }
 
     static boolean shouldMirror(Inputs in) {
@@ -118,6 +167,16 @@ final class LiveMirrorPolicy {
             return false;
         }
         return true;
+    }
+
+    // The host already clips the hole to the AppWindow outline. Only an opaque
+    // backdrop can hide the rectangular mirror behind the four outer corners.
+    // Image decodes can be delayed or contain alpha. Never infer opacity from
+    // the temporary gradient displayed during decoding.
+    static boolean hostClipsCorners(boolean localRibbon, boolean clipToOutline, WorkspaceStyle style) {
+        return localRibbon && clipToOutline && style != null
+                && !style.wallpaperBackground && style.backgroundUri.isEmpty()
+                && (style.backgroundStart & style.backgroundMiddle & style.backgroundEnd) >>> 24 == 255;
     }
 
     static float localCornerRadiusPx(float screenCornerRadiusPx, float scaleX, float scaleY) {

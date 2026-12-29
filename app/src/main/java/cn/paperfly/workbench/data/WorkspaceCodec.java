@@ -63,7 +63,8 @@ public final class WorkspaceCodec {
     private static final int ONE_STEP_THEME = 47;
     private static final int WINDOW_PREFERENCES = 48;
     private static final int DESKTOP_WINDOW_FORM = 49;
-    public static final int SCHEMA_VERSION = DESKTOP_WINDOW_FORM;
+    private static final int SCREEN_ORIENTATION = 50;
+    public static final int SCHEMA_VERSION = SCREEN_ORIENTATION;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -705,6 +706,7 @@ public final class WorkspaceCodec {
         for (WindowPreferences.AppKey app : preferences.preserveLongPress)
             preserved.put(new JSONObject().put("package", app.packageName()).put("userId", app.userId()));
         return new JSONObject().put("options", options).put("iconSize", preferences.iconSize.name())
+                .put("screenOrientation", preferences.screenOrientation.name())
                 .put("desktopRatios", ratios).put("preserveLongPress", preserved);
     }
 
@@ -747,8 +749,13 @@ public final class WorkspaceCodec {
             if (!preserved.add(new WindowPreferences.AppKey(requiredString(item, "package"), requiredInt(item, "userId"))))
                 throw new IllegalArgumentException("Duplicate long press preference");
         }
+        if ((version >= SCREEN_ORIENTATION) != value.has("screenOrientation"))
+            throw new IllegalArgumentException("Unexpected screen orientation format");
+        WindowPreferences.ScreenOrientation orientation = version >= SCREEN_ORIENTATION
+                ? WindowPreferences.ScreenOrientation.valueOf(requiredString(value, "screenOrientation"))
+                : WindowPreferences.ScreenOrientation.AUTO;
         return new WindowPreferences(options, WindowPreferences.IconSize.valueOf(requiredString(value, "iconSize")),
-                ratios, preserved);
+                ratios, preserved, orientation);
     }
 
     private static double jsonFloat(float value) {

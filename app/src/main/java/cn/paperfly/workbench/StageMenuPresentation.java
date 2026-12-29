@@ -413,7 +413,7 @@ final class StageMenuPresentation {
                 case OPEN_CANVAS -> heroes.add(new Row(Command.OPEN_CANVAS_LAYOUT, "全景排布", null,
                         hasApp ? layout.canvasHint() : "打开应用后可排布", false, false, hasApp, false));
                 case SPATIAL_CANVAS -> heroes.add(new Row(Command.SPATIAL_SETTINGS,
-                        WorkspaceModeSpec.SPATIAL_LABEL + "设置", null, "缩放 · 小地图 · 外屏", false, false, true, false));
+                        WorkspaceModeSpec.SPATIAL_LABEL + "设置", null, "体感 · 缩放 · 小地图", false, false, true, false));
                 case ONE_STEP -> heroes.add(railActivityRow(railActive, false, sdkInt));
             }
         }

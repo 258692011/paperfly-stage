@@ -1,5 +1,7 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.WindowPreferences.ScreenOrientation;
+
 import android.app.Activity;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
@@ -21,7 +23,7 @@ import android.view.Surface;
 
 /**
  * Applies {@link RotationHysteresisPolicy} to {@link StageActivity} on compact phones (&lt; 600 dp)
- * so slight tilts do not trigger expensive full-stage rotations, while leaving large-screen tablets
+ * so slight tilts do not trigger expensive full-stage rotations, while by default leaving large-screen tablets
  * on {@code SCREEN_ORIENTATION_UNSPECIFIED} to avoid {@code ignoreOrientationRequest} letterboxing.
  */
 final class StageRotationController {
@@ -36,7 +38,9 @@ final class StageRotationController {
     private final DisplayManager displayManager;
     private final DisplayManager.DisplayListener displayListener;
     private final boolean foldableDevice;
+    private final Runnable verifyManualRotation = this::onConfigurationChanged;
 
+    private ScreenOrientation choice = ScreenOrientation.AUTO;
     private boolean active;
     private boolean observerRegistered;
     private boolean displayListenerRegistered;
@@ -49,7 +53,6 @@ final class StageRotationController {
     private AppOrientationPolicy.Request appRequest = AppOrientationPolicy.Request.NONE;
     private int lastAppWindowId = -1;
     private boolean appOverrideActive;
-    private AppOrientationPolicy.Direction direction = AppOrientationPolicy.Direction.AUTO;
     private int appAxisChangeVersion;
 
     int appAxisChangeVersion() { return appAxisChangeVersion; }
@@ -135,6 +138,7 @@ final class StageRotationController {
 
     void onPause() {
         active = false;
+        mainHandler.removeCallbacks(verifyManualRotation);
         syncGuard.clearInFlight();
         sensorListener.disable();
         policy.reset();
@@ -165,7 +169,6 @@ final class StageRotationController {
             lastSensorRotation = -1;
             return;
         }
-        direction = AppOrientationPolicy.Direction.AUTO;
         appOverrideActive = false;
         if (appRequest == AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT) {
             appRequest = AppOrientationPolicy.Request.NONE;
@@ -176,17 +179,17 @@ final class StageRotationController {
         releaseOrientationLock();
     }
 
-    boolean directionAvailable() {
-        return AppOrientationPolicy.directionAvailable(
-                syncGuard.compactPhone, inMultiWindow, syncGuard.letterboxDetected);
-    }
-
-    AppOrientationPolicy.Direction direction() { return direction; }
-
-    void setDirection(AppOrientationPolicy.Direction next) {
-        if (direction == next || (next != AppOrientationPolicy.Direction.AUTO && !directionAvailable())) return;
-        direction = next;
+    void setScreenOrientation(ScreenOrientation next, boolean fromMenu) {
+        // Only an explicit tap may retry a choice suspended by the system.
+        boolean retry = fromMenu && next != ScreenOrientation.AUTO && syncGuard.letterboxDetected;
+        if (choice == next && !retry) return;
+        choice = next;
+        mainHandler.removeCallbacks(verifyManualRotation);
+        if (choice != ScreenOrientation.AUTO) syncGuard.letterboxDetected = false;
+        appOverrideActive = false;
+        preOverrideRotation = lastSensorRotation = -1;
         syncGuard.clearInFlight();
+        policy.reset();
         if (active) syncState();
     }
 
@@ -197,7 +200,8 @@ final class StageRotationController {
                 appRequest, sameWindow, incoming, syncGuard.naturalLandscape, currentSurfaceRotation());
         if (next == appRequest) return;
         appRequest = next;
-        if (active) syncState();
+        // Remember the current app for a later return to Auto, without rotating during a switch.
+        if (active && choice == ScreenOrientation.AUTO) syncState();
     }
 
     void onConfigurationChanged() {
@@ -222,7 +226,7 @@ final class StageRotationController {
         lastDisplayBounds.set(maxBounds);
         lastDisplayRotation = currentRotation;
         lastDisplayDensity = currentDensity;
-        boolean preserveInFlight = appOverrideActive || direction != AppOrientationPolicy.Direction.AUTO
+        boolean preserveInFlight = appOverrideActive
                 || appRequest == AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT
                 || AppOrientationPolicy.isLandscapeRequest(appRequest);
         int effectiveRotation = syncGuard.sync(
@@ -238,28 +242,48 @@ final class StageRotationController {
                 inMultiWindow,
                 sensorListener.canDetectOrientation(),
                 lockedByController,
-                preserveInFlight,
-                foldableDevice);
+                preserveInFlight, foldableDevice, choice != ScreenOrientation.AUTO);
         if (!wasLetterboxed && syncGuard.letterboxDetected) {
             Log.w(TAG, "LETTERBOX_DETECTED cur=" + curBounds + " max=" + maxBounds + " -> unlocking");
         }
-        if (!directionAvailable()) direction = AppOrientationPolicy.Direction.AUTO;
-        int manualTarget = direction.target(syncGuard.naturalLandscape, currentRotation);
-        boolean overrideNow = manualTarget >= 0 || AppOrientationPolicy.shouldApplyAppOverride(
+        if (choice != ScreenOrientation.AUTO) {
+            sensorListener.disable();
+            int target = AppOrientationPolicy.manualRotation(choice, syncGuard.naturalLandscape,
+                    currentRotation, inMultiWindow, syncGuard.letterboxDetected);
+            if (target < 0) {
+                releaseOrientationLock();
+                if (!wasLetterboxed && syncGuard.letterboxDetected) {
+                    android.widget.Toast.makeText(activity, "系统限制了屏幕方向，已暂时解除锁定",
+                            android.widget.Toast.LENGTH_SHORT).show();
+                }
+            } else {
+                if (target == currentRotation) {
+                    mainHandler.removeCallbacks(verifyManualRotation);
+                } else if (activity.getRequestedOrientation() != screenOrientationFor(syncGuard.naturalLandscape, target)) {
+                    // An OEM may shrink the Activity instead of rotating and never send a final callback.
+                    // Check once after the transition. Intermediate callbacks must not renew the deadline.
+                    syncGuard.markInFlight(target, now);
+                    mainHandler.removeCallbacks(verifyManualRotation);
+                    mainHandler.postAtTime(verifyManualRotation, syncGuard.inFlightUntilUptimeMs);
+                }
+                applySurfaceRotation(target);
+            }
+            return;
+        }
+        boolean overrideNow = AppOrientationPolicy.shouldApplyAppOverride(
                 syncGuard.compactPhone, inMultiWindow, syncGuard.letterboxDetected, appRequest);
         if (overrideNow) {
             if (!appOverrideActive) {
                 appOverrideActive = true;
                 preOverrideRotation = currentRotation;
             }
-            int target = manualTarget >= 0 ? manualTarget : AppOrientationPolicy.targetOverrideRotation(
+            int target = AppOrientationPolicy.targetOverrideRotation(
                     syncGuard.naturalLandscape, appRequest, currentRotation);
             if (target >= 0) {
                 if (currentRotation != target) {
                     if (AppOrientationPolicy.changesAxis(currentRotation, target)) appAxisChangeVersion++;
                     syncGuard.markInFlight(target, now);
-                    Log.i(TAG, (manualTarget >= 0 ? "WORKSPACE_DIRECTION " + direction + " req="
-                            : appRequest == AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT
+                    Log.i(TAG, (appRequest == AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT
                             ? "MINI_PROGRAM_PORTRAIT req=" : "APP_LANDSCAPE_OVERRIDE req=") + appRequest
                             + " target=" + target + " cur=" + currentRotation
                             + " autoRotate=" + autoRotateEnabled);
@@ -312,7 +336,7 @@ final class StageRotationController {
     }
 
     private void handleSensorSample(int orientation) {
-        if (!active) return;
+        if (!active || choice != ScreenOrientation.AUTO) return;
         int mapped = RotationHysteresisPolicy.sensorToSurfaceRotation(orientation, syncGuard.compactPhone);
         if (mapped >= 0) {
             lastSensorRotation = mapped;
@@ -325,7 +349,7 @@ final class StageRotationController {
                 sensorListener.disable();
                 return;
             }
-            if (direction != AppOrientationPolicy.Direction.AUTO
+            if (choice != ScreenOrientation.AUTO
                     || appRequest != AppOrientationPolicy.Request.SENSOR_LANDSCAPE) {
                 // Keep sampling lastSensorRotation while an override is active so exiting
                 // to UNSPECIFIED honors the user's current physical hold without double-rotating.
@@ -406,6 +430,7 @@ final class StageRotationController {
     }
 
     private void releaseOrientationLock() {
+        mainHandler.removeCallbacks(verifyManualRotation);
         syncGuard.clearInFlight();
         if (!lockedByController) return;
         lockedByController = false;

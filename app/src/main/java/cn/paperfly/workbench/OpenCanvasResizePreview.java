@@ -31,8 +31,23 @@ final class OpenCanvasResizePreview extends Drawable {
                 >= Math.abs((float) target.height / oldHeight - 1f);
     }
 
+    // Split panes on narrow displays can scale density and pixel height together to satisfy
+    // the minimum-width floor. Compare aspect ratios so expanding horizontally still keeps
+    // full height while expanding vertically keeps full width.
+    static boolean keepsHeightForAspect(int oldWidth, int oldHeight, CanvasSize target) {
+        if (oldWidth <= 0 || oldHeight <= 0 || target == null || target.width <= 0 || target.height <= 0) {
+            return true;
+        }
+        return (long) target.width * oldHeight >= (long) oldWidth * target.height;
+    }
+
     static float changingAxisScale(boolean keepHeight, float imageAspect, float paneAspect) {
         return keepHeight ? imageAspect / paneAspect : paneAspect / imageAspect;
+    }
+
+    static OpenCanvasResizePreview forStageSplit(
+            Bitmap image, int oldWidth, int oldHeight, CanvasSize target, boolean cover) {
+        return new OpenCanvasResizePreview(image, keepsHeightForAspect(oldWidth, oldHeight, target), cover);
     }
 
     OpenCanvasResizePreview(Bitmap image, int oldWidth, int oldHeight, CanvasSize target) {
@@ -40,11 +55,15 @@ final class OpenCanvasResizePreview extends Drawable {
     }
 
     OpenCanvasResizePreview(Bitmap image, int oldWidth, int oldHeight, CanvasSize target, boolean cover) {
+        this(image, keepsHeight(oldWidth, oldHeight, target), cover);
+    }
+
+    private OpenCanvasResizePreview(Bitmap image, boolean keepHeight, boolean cover) {
         this.cover = cover;
         this.image = image;
         // Keep the less changed axis stable. Use one pixel near the lower margin as a
         // backdrop without reading pixels on the UI thread or extending a cut-off glyph.
-        keepHeight = keepsHeight(oldWidth, oldHeight, target);
+        this.keepHeight = keepHeight;
         int x = image.getWidth() / 32, y = image.getHeight() - 1;
         background = new Rect(x, y, x + 1, y + 1);
         imageAspect = (float) image.getWidth() / image.getHeight();

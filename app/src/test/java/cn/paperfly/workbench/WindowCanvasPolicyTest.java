@@ -20,6 +20,53 @@ public class WindowCanvasPolicyTest {
         assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,true,true,1));
         assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.ONE_STEP,false,true,1));
     }
+    @Test public void stageSplitTransitionAppliesOnlyToLocalTiledPrimaryCards(){
+        for(WorkspaceMode mode:WorkspaceMode.values()){
+            assertEquals(mode==WorkspaceMode.STAGE,
+                    WindowCanvasPolicy.useStageSplitTransition(mode,false,true,false,true,false));
+        }
+        assertFalse(WindowCanvasPolicy.useStageSplitTransition(WorkspaceMode.STAGE,true,true,false,true,false));
+        assertFalse(WindowCanvasPolicy.useStageSplitTransition(WorkspaceMode.STAGE,false,false,false,true,false));
+        assertFalse(WindowCanvasPolicy.useStageSplitTransition(WorkspaceMode.STAGE,false,true,true,true,false));
+        assertFalse(WindowCanvasPolicy.useStageSplitTransition(WorkspaceMode.STAGE,false,true,false,false,false));
+        assertFalse(WindowCanvasPolicy.useStageSplitTransition(WorkspaceMode.STAGE,false,true,false,true,true));
+        assertTrue(WindowCanvasPolicy.stageSplitCover(false));
+        assertFalse(WindowCanvasPolicy.stageSplitCover(true));
+    }
+    @Test public void stageSplitPartialFailureDoesNotRollbackSucceedingSiblingCommit(){
+        // Entering split sets stageSplit=true while fullscreenToggle, outer sceneResize and splitExit are false.
+        boolean stageSplit=WindowCanvasPolicy.useStageSplitTransition(WorkspaceMode.STAGE,false,true,false,true,false);
+        assertTrue(stageSplit);
+        assertFalse(WindowCanvasPolicy.shouldRollbackBatchOnPartialFailure(false,false,stageSplit));
+        CanvasCommitQueue siblingQueue=new CanvasCommitQueue();
+        CanvasSize splitSize=CanvasSize.nativeDisplay(952,3200,420);
+        siblingQueue.add(splitSize,1_000L);
+        assertNull(siblingQueue.ready(999L));
+        assertSame(splitSize,siblingQueue.ready(1_200L));
+    }
+    @Test public void stageSplitSettleSeparatesNoFrameTimeoutFromLateFirstFrameAndStaticApp(){
+        // Late first frame right before the 640ms no-frame timeout gets full 180ms settle + bounded fallback.
+        WindowCanvasPolicy.SplitSettle late=new WindowCanvasPolicy.SplitSettle();
+        late.start(640_000_000L);
+        assertTrue(late.waitingForFrame());
+        long lateReveal=late.onFirstFrame(280_000_000L,600_000_000L,25L);
+        assertEquals(780_000_000L,lateReveal);
+        assertFalse(late.waitingForFrame());
+        assertEquals(205L,late.fallbackDelayMs(600_000_000L));
+
+        // Early first frame (e.g. static app or slow relayout) keeps full original 640ms bounded fallback.
+        WindowCanvasPolicy.SplitSettle earlyStatic=new WindowCanvasPolicy.SplitSettle();
+        earlyStatic.start(640_000_000L);
+        long earlyReveal=earlyStatic.onFirstFrame(280_000_000L,70_000_000L,25L);
+        assertEquals(280_000_000L,earlyReveal);
+        assertFalse(earlyStatic.waitingForFrame());
+        assertEquals(570L,earlyStatic.fallbackDelayMs(70_000_000L));
+
+        // Stalled app with zero frames remains owned by the original no-frame timeout.
+        WindowCanvasPolicy.SplitSettle stalled=new WindowCanvasPolicy.SplitSettle();
+        stalled.start(640_000_000L);
+        assertTrue(stalled.waitingForFrame());
+    }
     @Test public void localOneStepRotationWaitsForMatchingPixelsEvenInImmersiveMode(){
         boolean flipped=WindowCanvasPolicy.axesFlipped(2340,1080,1080,2340);
         boolean hold=WindowCanvasPolicy.holdOneStepRotation(WorkspaceMode.ONE_STEP,false,flipped);

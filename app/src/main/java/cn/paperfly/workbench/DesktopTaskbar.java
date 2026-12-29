@@ -23,6 +23,7 @@ import android.os.Build;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -110,6 +111,11 @@ final class DesktopTaskbar extends FrameLayout {
     DesktopTaskbar(Context context, Actions actions) {
         super(context);
         this.actions = actions;
+        // A maximized window can extend behind the bar when a free window is active.
+        // Consume gaps between buttons without exposing the strip as another action.
+        setClickable(true);
+        setFocusable(false);
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         setWillNotDraw(false);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -239,6 +245,11 @@ final class DesktopTaskbar extends FrameLayout {
 
     private static int textWidth(TextView view, String text) {
         return (int) Math.ceil(view.getPaint().measureText(text));
+    }
+
+    @Override public boolean onGenericMotionEvent(MotionEvent event) {
+        // Children (including the scrollable task list) have already had first refusal.
+        return event.getActionMasked() == MotionEvent.ACTION_SCROLL || super.onGenericMotionEvent(event);
     }
 
     void restoreFrom(DesktopTaskbar previous) {

@@ -66,6 +66,7 @@ final class LiveWindowEngine {
     private final java.util.concurrent.ConcurrentHashMap<Integer, PendingExternalActivation> pendingExternalActivations =
             new java.util.concurrent.ConcurrentHashMap<>();
     private volatile boolean backgroundHandoffInFlight;
+    private volatile long lastBackgroundHandoffEndUptimeMs;
     private volatile long handoffEpoch;
     private java.util.concurrent.ScheduledFuture<?> appLockWatchFuture;
     private final AppLockPolicy.UnlockResult appLockResult = new AppLockPolicy.UnlockResult();
@@ -2140,12 +2141,13 @@ final class LiveWindowEngine {
         List<Long> reclaimedFrameAfter = new ArrayList<>();
         List<Integer> failed = new ArrayList<>();
         boolean hostPending = false;
+        boolean handoffSettling = presented && isBackgroundHandoffSettling();
         for (Window window : windows.values()) {
             int id = window.displayId();
             try {
                 if (presented) {
                     long[] revealAtNanos = { 0L };
-                    ReclaimOutcome outcome = resumePresentation(window, true, revealAtNanos);
+                    ReclaimOutcome outcome = resumePresentation(window, true, handoffSettling, revealAtNanos);
                     if (outcome == ReclaimOutcome.HOST_NOT_VISIBLE) {
                         hostPending = true;
                     } else if (revealAtNanos[0] > 0L) {
@@ -2215,11 +2217,12 @@ final class LiveWindowEngine {
             try {
                 LiveTaskCompat tasks = LiveTaskCompat.connect();
                 boolean hostVisible = isHostVisible(tasks);
+                boolean canReclaim = hostVisible && !isBackgroundHandoffSettling();
                 for (Window window : windows.values()) {
                     int id = window.displayId();
                     try {
                         long[] revealAtNanos = { 0L };
-                        ReclaimOutcome outcome = reclaimWindowTask(window, tasks, hostVisible, revealAtNanos);
+                        ReclaimOutcome outcome = reclaimWindowTask(window, tasks, canReclaim, revealAtNanos);
                         if (outcome == ReclaimOutcome.PRESENT) {
                             window.restorePending = false;
                             if (StageReclaimPolicy.shouldWakeReconciledDisplay(
@@ -2298,6 +2301,13 @@ final class LiveWindowEngine {
         long[] result = new long[values.size()];
         for (int i = 0; i < result.length; i++) result[i] = values.get(i);
         return result;
+    }
+
+    private boolean isBackgroundHandoffSettling() {
+        return StageReclaimPolicy.handoffSettleRemainingMs(
+                Build.VERSION.SDK_INT,
+                lastBackgroundHandoffEndUptimeMs,
+                SystemClock.uptimeMillis()) > 0L;
     }
 
     private boolean isHostVisible(LiveTaskCompat tasks) throws ReflectiveOperationException {
@@ -2578,6 +2588,7 @@ final class LiveWindowEngine {
         backgroundHandoffInFlight = true;
         long now = SystemClock.uptimeMillis();
         for (Window window : windows.values()) window.recordSelfMutation(now);
+        boolean handedOff = false;
         try {
             Map<Integer, Integer> owned = new java.util.HashMap<>();
             java.util.Set<Object> inputTokens = new java.util.HashSet<>();
@@ -2587,6 +2598,7 @@ final class LiveWindowEngine {
                 inputTokens.addAll(window.inputTokens);
             }
             if (!owned.isEmpty()) {
+                handedOff = true;
                 // Keep paused side-rail tasks hidden while moving them behind display 0;
                 // returnBehind clears hidden and restores inputTokens only after ordering them
                 // behind the foreground task, avoiding spurious onRestart/onStart splash ads.
@@ -2607,6 +2619,7 @@ final class LiveWindowEngine {
         } finally {
             backgroundHandoffInFlight = false;
             long endNow = SystemClock.uptimeMillis();
+            if (handedOff) lastBackgroundHandoffEndUptimeMs = endNow;
             for (Window window : windows.values()) window.recordSelfMutation(endNow);
         }
     }
@@ -2630,7 +2643,7 @@ final class LiveWindowEngine {
     }
 
     private ReclaimOutcome resumePresentation(Window window, boolean deferWhenHostHidden,
-                                              long[] revealAtNanos) throws Exception {
+                                              boolean handoffSettling, long[] revealAtNanos) throws Exception {
         if (!window.surfaceAttached) {
             // If the host recreated its TextureView, rebind() will supply the new queue
             // and finish any task recovery while keeping this display.
@@ -2644,7 +2657,8 @@ final class LiveWindowEngine {
         if (!window.restorePending) return ReclaimOutcome.PRESENT;
 
         LiveTaskCompat tasks = LiveTaskCompat.connect();
-        ReclaimOutcome outcome = reclaimWindowTask(window, tasks, isHostVisible(tasks), revealAtNanos);
+        boolean canReclaim = isHostVisible(tasks) && !(deferWhenHostHidden && handoffSettling);
+        ReclaimOutcome outcome = reclaimWindowTask(window, tasks, canReclaim, revealAtNanos);
         if (outcome == ReclaimOutcome.HOST_NOT_VISIBLE && deferWhenHostHidden) return outcome;
         if (outcome != ReclaimOutcome.PRESENT && outcome != ReclaimOutcome.RECLAIMED)
             throw new IllegalStateException("无法核实当前应用任务");
@@ -3397,7 +3411,7 @@ final class LiveWindowEngine {
                 w.surface = surface;
                 adopted = true;
                 old.release();
-                if (stagePresented) resumePresentation(w, false, revealAtNanos);
+                if (stagePresented) resumePresentation(w, false, false, revealAtNanos);
                 result.putBoolean("success",true);result.putBoolean("reusedTask",true);result.putInt("displayId",w.display.getDisplay().getDisplayId());
                 result.putLong("frameAfterNanos", revealAtNanos[0]);
                 result.putInt("bufferEdge",w.area==null?0:w.area.bufferEdge());
@@ -3960,6 +3974,7 @@ final class LiveWindowEngine {
                     if (!hasRemainingWindows) {
                         host = -1;
                         stagePresented = true;
+                        lastBackgroundHandoffEndUptimeMs = 0L;
                         touchTracker.clearAll();
                     }
                     syncWindowWatchers();
@@ -3968,6 +3983,7 @@ final class LiveWindowEngine {
                     host = -1;
                     focusedDisplay = -1;
                     stagePresented = true;
+                    lastBackgroundHandoffEndUptimeMs = 0L;
                     touchTracker.clearAll();
                     pendingExternalActivations.clear();
                     orientationWatcher.clearTrackedTasks();

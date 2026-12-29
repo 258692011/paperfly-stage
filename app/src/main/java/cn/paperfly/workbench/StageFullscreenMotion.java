@@ -10,6 +10,7 @@ final class StageFullscreenMotion {
     private int sceneLeft;
     private int sceneTop;
     private boolean waitingForLayout;
+    private Runnable pendingHandoff;
     private boolean animateLayout;
     private boolean moving;
 
@@ -27,12 +28,37 @@ final class StageFullscreenMotion {
         progress.target(fullscreen ? CHROME_EXTENT : 0);
     }
 
+    interface Mirror {
+        boolean isEngaged();
+        boolean awaitingMove();
+        void beforeMove(Runnable move);
+    }
+
     boolean waitingForLayout() { return waitingForLayout; }
+
+    // A reversal before the host commits its textures shares the same layout.
+    // A rotation or session restore supersedes that callback altogether.
+    boolean waitingForMirrors() { return pendingHandoff != null; }
+    boolean awaitMirror(Mirror mirror, Runnable layout) {
+        if (!waitingForLayout || waitingForMirrors() || mirror == null
+                || !mirror.isEngaged() || mirror.awaitingMove()) return false;
+        pendingHandoff = new Runnable() {
+            @Override public void run() {
+                if (pendingHandoff != this) return;
+                pendingHandoff = null;
+                layout.run();
+            }
+        };
+        mirror.beforeMove(pendingHandoff);
+        return true;
+    }
+
     boolean active() { return waitingForLayout || moving; }
     int shiftX(int left) { return sceneLeft - left; }
     int shiftY(int top) { return sceneTop - top; }
 
     boolean layoutApplied(int shiftY, float targetRailTop, float targetRailBottom) {
+        pendingHandoff = null;
         waitingForLayout = false;
         railTop.value += shiftY;
         railBottom.value += shiftY;
@@ -58,11 +84,13 @@ final class StageFullscreenMotion {
     }
 
     void cancelLayout() {
+        pendingHandoff = null;
         waitingForLayout = false;
         finish();
     }
 
     void snap(boolean fullscreen) {
+        pendingHandoff = null;
         waitingForLayout = false;
         animateLayout = false;
         moving = false;

@@ -1,5 +1,7 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.WindowPreferences.ScreenOrientation;
+
 import cn.paperfly.workbench.model.MenuPreferences.ScreenOnMode;
 
 import android.app.Activity;
@@ -38,6 +40,9 @@ import java.util.function.Consumer;
  */
 final class StageMenu {
     interface Actions {
+        ScreenOrientation screenOrientation();
+        boolean isExternalStage();
+        void setScreenOrientation(ScreenOrientation value);
         void switchMode();
         void scenes();
         void freeform();
@@ -621,6 +626,8 @@ final class StageMenu {
             windowActionSyncHolder[0] = actionStrip(d, target, presentation.windowActionRows(),
                     resolved == WorkspaceMode.SPATIAL_CANVAS && actions.isSliceCropped(), twoColumn, narrow, actions);
         }
+
+        if (!actions.isExternalStage()) orientationRow(d, secondaryCol, actions);
 
         // Stable 2x2 workspace grid + dedicated full-width All Settings bar.
         workspaceGridBlock(d, secondaryCol, presentation.quickActionRows(), presentation.moreEntryRow(),
@@ -1598,6 +1605,39 @@ final class StageMenu {
         return syncHooks.isEmpty() ? null : () -> {
             for (Runnable hook : syncHooks) hook.run();
         };
+    }
+
+    private static void orientationRow(WorkbenchDialog dialog, LinearLayout parent, Actions actions) {
+        Context c = parent.getContext();
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(WorkbenchUi.segmentedTrack(c, 13));
+        int pad = WorkbenchUi.dp(c, 4);
+        row.setPadding(pad, pad, pad, pad);
+        TextView title = WorkbenchUi.text(c, "屏幕方向", 13, WorkbenchUi.MUTED_READABLE);
+        title.setGravity(Gravity.CENTER);
+        row.addView(title, new LinearLayout.LayoutParams(0, -2, 1.15f));
+        for (ScreenOrientation option : ScreenOrientation.values()) {
+            String label = switch (option) {
+                case AUTO -> "自动";
+                case LANDSCAPE -> "锁定横屏";
+                case PORTRAIT -> "锁定竖屏";
+            };
+            boolean selected = option == actions.screenOrientation();
+            Button button = WorkbenchUi.button(c, label, selected);
+            button.setTextSize(13);
+            button.setPadding(0, pad, 0, pad);
+            button.setMinHeight(WorkbenchUi.dp(c, 40));
+            button.setMinimumHeight(WorkbenchUi.dp(c, 40));
+            button.setBackground(WorkbenchUi.touch(c, selected ? WorkbenchUi.ACCENT : 0, 10));
+            button.setSelected(selected);
+            button.setContentDescription("屏幕方向，" + label);
+            button.setOnClickListener(v -> dialog.runAfterDismiss(() -> actions.setScreenOrientation(option)));
+            row.addView(button, new LinearLayout.LayoutParams(0, -2, option == ScreenOrientation.AUTO ? .8f : 1.15f));
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        if (parent.getChildCount() > 0) lp.topMargin = WorkbenchUi.dp(c, 8);
+        parent.addView(row, lp);
     }
 
     private static void workspaceGridBlock(WorkbenchDialog d, LinearLayout parent,

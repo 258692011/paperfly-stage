@@ -323,6 +323,7 @@ public final class MainActivity extends Activity {
     }
     private boolean resumeRetained(){
         if(!StageActivity.hasRetained())return false;
+        StageActivity.cancelDeferredBackgroundHandoff();
         handOffPendingUriToRetainedStage();
         Intent next=stageIntent().addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT|Intent.FLAG_ACTIVITY_SINGLE_TOP);
         // The live panes can have changed while Stage was away. A bare relaunch lets
