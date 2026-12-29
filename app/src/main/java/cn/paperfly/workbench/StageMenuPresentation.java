@@ -151,7 +151,7 @@ final class StageMenuPresentation {
 
     /** Pure primary window aspect-ratio presets (fullscreen is toggled independently via the dedicated toggle). */
     enum AspectOption {
-        AUTO(0f, "自动", "自动铺满"),
+        AUTO(0f, "自动", "自动适配"),
         RATIO_16_9(16f / 9f, "16:9", "16:9 横向居中"),
         RATIO_9_16(9f / 16f, "9:16", "9:16 竖向居中"),
         RATIO_16_10(1.6f, "16:10", "16:10 居中"),
@@ -621,7 +621,7 @@ final class StageMenuPresentation {
             case WORKSPACE_FULLSCREEN:
                 if (!hasApp && !fullscreen) return null;
                 return new Row(Command.WORKSPACE_FULLSCREEN, parallelMode ? "沉浸全屏" : "工作台全屏", null,
-                        fullscreen ? "已铺满全屏并隐藏 Dock" : "隐藏状态栏与 Dock 铺满全屏",
+                        fullscreenDescription(fullscreen),
                         true, fullscreen, true, false);
             case PIN_PARALLEL_MENUS:
                 return new Row(Command.PIN_PARALLEL_MENUS, "窗口三点常驻", null,
@@ -707,8 +707,8 @@ final class StageMenuPresentation {
                 true, stageEnlarged, canEnlarge, false);
     }
     String aspectRatioSummary() {
-        if (fullscreen) return "工作台全屏铺满";
-        if (stageEnlarged) return "临时放大铺满";
+        if (fullscreen) return "工作台全屏";
+        if (stageEnlarged) return "临时放大";
         return aspectOption.summary;
     }
     Row modeRow() { return modeRow; }
@@ -730,6 +730,10 @@ final class StageMenuPresentation {
                 true, railActive, false, false);
     }
 
+    static String fullscreenDescription(boolean fullscreen) {
+        return fullscreen ? "已隐藏系统栏与 Dock" : "隐藏系统栏与 Dock";
+    }
+
     static Row fullscreenRow(boolean fullscreen, boolean hasApp, boolean parallelMode) {
         return fullscreenRow(fullscreen, hasApp, parallelMode, parallelMode ? "沉浸全屏" : "工作台全屏");
     }
@@ -737,7 +741,7 @@ final class StageMenuPresentation {
     static Row fullscreenRow(boolean fullscreen, boolean hasApp, boolean immersive, String label) {
         String sub = immersive
                 ? (fullscreen ? "已隐藏顶部状态栏" : "隐藏顶部状态栏")
-                : (fullscreen ? "已铺满全屏 · Dock 已隐藏" : "隐藏状态栏与 Dock 铺满");
+                : fullscreenDescription(fullscreen);
         return new Row(Command.WORKSPACE_FULLSCREEN, label,
                 fullscreen ? "已开" : "关", sub,
                 true, fullscreen, hasApp || fullscreen, false);

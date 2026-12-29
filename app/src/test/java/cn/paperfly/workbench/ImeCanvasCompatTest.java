@@ -176,6 +176,33 @@ public final class ImeCanvasCompatTest {
     }
 
     @Test
+    public void phoneHeightNoticeWaitsForActualGapsAndOnlyAppearsOnce() {
+        WorkspaceStyle style = WorkspaceStyle.DEFAULT.withRailPosition(false, false, false)
+                .withCardMode(WorkspaceStyle.CARDS_CUSTOM).withCustomRailDimension(false, true, 48);
+        StageLayout layout = new StageLayout(1120, 2236, 3, false, 3, style);
+        ImeCanvasCompat.HeightNotice notice = new ImeCanvasCompat.HeightNotice();
+        ImeCanvasCompat.Resolution aligned = optIn(DOUBAO);
+        for (boolean dock : new boolean[]{true, false}) {
+            layout.dockInset = dock ? layout.dockInsetDp() * 3 : 0;
+            StageLayout.Bounds pane = layout.target(0, 0);
+            int width = (int) pane.width(), height = (int) pane.height();
+            CanvasSize planned = CanvasSize.nativePaneWithin(width, height, 480, width, height);
+            CanvasSize canvas = ImeCanvasCompat.alignWidthIfNeeded(
+                    planned, 1120, 2436, 480, true, true, false, true, aligned);
+            StageLayout.Bounds content = StageLayout.fitCanvas(pane, canvas.width, canvas.height);
+            assertEquals(dock ? 0 : 73, content.top - pane.top, 1f);
+            assertEquals(!dock, ImeCanvasCompat.isHeightClamped(planned, canvas));
+            assertFalse(notice.take(optIn(WETYPE), pane, content));
+            assertFalse(notice.take(ImeCanvasCompat.Resolution.INACTIVE, pane, content));
+            assertFalse(notice.take(aligned, pane, new StageLayout.Bounds(
+                    pane.left, pane.top + 2, pane.right, pane.bottom - 2)));
+            assertEquals(!dock, notice.take(aligned, pane, content));
+            assertEquals(!dock, notice.shown());
+            assertFalse(notice.take(aligned, pane, content));
+        }
+    }
+
+    @Test
     public void doubaoTabletFitsMeasuredPortraitSceneAndWorkspaceFullscreen() {
         WorkspaceStyle style = WorkspaceStyle.DEFAULT.withCardMode(WorkspaceStyle.CARDS_COMPACT);
         for (boolean fullscreen : new boolean[]{false, true}) {

@@ -109,7 +109,8 @@ public final class StageMenuPresentationTest {
         assertTrue(empty.windowActionRows().isEmpty());
 
         StageMenuPresentation full = new StageMenuPresentation(true, false, true, true);
-        assertEquals("工作台全屏铺满", full.aspectRatioSummary());
+        assertEquals("工作台全屏", full.aspectRatioSummary());
+        assertEquals("已隐藏系统栏与 Dock", StageMenuPresentation.fullscreenRow(true, true, false).subtitle);
         assertTrue(full.aspectOptionEnabled(StageMenuPresentation.AspectOption.RATIO_16_9));
     }
 
@@ -533,7 +534,7 @@ public final class StageMenuPresentationTest {
         assertEquals("还原布局", enlargeOn.label);
         assertTrue(enlargeOn.checked);
         assertTrue(enlargeOn.enabled);
-        assertEquals("临时放大铺满", enlarged.aspectRatioSummary());
+        assertEquals("临时放大", enlarged.aspectRatioSummary());
         // Enlarged Stage suspends persistent Dock and keeps the custom Dock hero enabled for floating reveal.
         StageMenuPresentation.Row dockDuringEnlarge = row(enlarged, StageMenuPresentation.Command.REVEAL_DOCK);
         assertTrue(dockDuringEnlarge.enabled);
