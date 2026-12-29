@@ -154,12 +154,16 @@ public class RailActivityPolicyTest {
         assertTrue(gate.canReveal(wake,110L,true));
         int resize=gate.await(300L);
         assertFalse(gate.expire(wake));
+        assertFalse(gate.expired());
         assertFalse(gate.canReveal(wake,310L,true));
         assertFalse(gate.canReveal(resize,299L,true));
         assertTrue(gate.canReveal(resize,300L,true));
         assertTrue(gate.expire(resize));
+        assertTrue(gate.expired());
         assertTrue(gate.canReveal(resize,110L,true));
         assertFalse(gate.canReveal(resize,300L,false));
+        gate.reset();
+        assertFalse(gate.expired());
     }
 
     @Test public void previewTimeoutHandlesZeroDifferentClocksAndStaticFrames(){

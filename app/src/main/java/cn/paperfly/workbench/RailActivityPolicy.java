@@ -65,6 +65,7 @@ final class RailActivityPolicy {
             waiting=expired=held=false;
             after=0L;
         }
+        boolean expired(){return expired;}
         boolean held(){return held;}
         long threshold(){return after;}
         boolean waiting(){return waiting;}

@@ -37,10 +37,31 @@ final class WindowCanvasPolicy {
         return mode==WorkspaceMode.STAGE&&!external&&splitTransition&&!splitCommitting&&primaryCard&&!freeform;
     }
 
-    // Entering split narrows or shortens panes (cover-crop the old full frame); exiting split
-    // expands remaining panes (preserve full content proportion and fill the expanding area).
+    // Only the live fallback without an image preview needs cover-cropping on entry.
     static boolean stageSplitCover(boolean separatingSplit){
         return !separatingSplit;
+    }
+
+    // MagicOS can composite its old layout over correctly sized VD frames. Keep the
+    // complete old image (including the edges of Settings) until that burst ends.
+    static boolean needsSplitFrameCheck(String manufacturer,int sdk){
+        return sdk==37&&"HONOR".equalsIgnoreCase(manufacturer);
+    }
+
+    // The keypad stays against the bottom edge when this calculator reflows.
+    static boolean alignSplitPreviewBottom(boolean honorSplit,String packageName){
+        return honorSplit&&"com.hihonor.calculator".equals(packageName);
+    }
+
+    static final class SplitFrames {
+        private int previous=-1,unchanged;
+        boolean settled(int frames){
+            if(previous!=frames){
+                previous=frames;
+                unchanged=0;
+            }else unchanged++;
+            return unchanged>=3;
+        }
     }
 
     /** One local Stage split preview. Keeps the no-frame fallback distinct from post-first-frame settle. */

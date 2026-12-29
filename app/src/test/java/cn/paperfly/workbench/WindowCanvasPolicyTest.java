@@ -44,6 +44,19 @@ public class WindowCanvasPolicyTest {
         assertNull(siblingQueue.ready(999L));
         assertSame(splitSize,siblingQueue.ready(1_200L));
     }
+    @Test public void honorSplitChecksForEndOfCompositedFrameBurst(){
+        assertTrue(WindowCanvasPolicy.needsSplitFrameCheck("Honor",37));
+        assertFalse(WindowCanvasPolicy.needsSplitFrameCheck("Honor",36));
+        assertFalse(WindowCanvasPolicy.needsSplitFrameCheck("other",37));
+        assertTrue(WindowCanvasPolicy.alignSplitPreviewBottom(true,"com.hihonor.calculator"));
+        assertFalse(WindowCanvasPolicy.alignSplitPreviewBottom(true,"com.android.settings"));
+        assertFalse(WindowCanvasPolicy.alignSplitPreviewBottom(false,"com.hihonor.calculator"));
+        WindowCanvasPolicy.SplitFrames burst=new WindowCanvasPolicy.SplitFrames();
+        for(int i=0;i<3;i++)assertFalse(burst.settled(0));
+        assertTrue(burst.settled(0));
+        for(int frame:new int[]{8,9,10,10,10,11,11,11})assertFalse(burst.settled(frame));
+        assertTrue(burst.settled(11));
+    }
     @Test public void stageSplitSettleSeparatesNoFrameTimeoutFromLateFirstFrameAndStaticApp(){
         // Late first frame right before the 640ms no-frame timeout gets full 180ms settle + bounded fallback.
         WindowCanvasPolicy.SplitSettle late=new WindowCanvasPolicy.SplitSettle();

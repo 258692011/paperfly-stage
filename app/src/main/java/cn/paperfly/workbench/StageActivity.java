@@ -249,6 +249,7 @@ public final class StageActivity extends Activity {
     private boolean stylePreviewing,styleResizeFillPending;
     private WorkspaceStyle styleBeforePreview;
     private boolean physicalHandoffPending;
+    private final boolean checkSplitFrames=WindowCanvasPolicy.needsSplitFrameCheck(Build.MANUFACTURER,Build.VERSION.SDK_INT);
     private final boolean physicalSupported=PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT);
     private WorkbenchFloatingHub floatingHub;
     private FloatingHubConfig floatingHubConfig=FloatingHubConfig.DEFAULT;
@@ -2689,13 +2690,25 @@ public final class StageActivity extends Activity {
                     &&!removed&&!closing&&!ending&&!switchingDefinition&&!paused&&!stopped)
                     &&!stageSurfaceBlocksInput(this)&&!railActivity.isPaused(display);
         }
+        // Check only while a split preview is eligible to clear. Its original timeout
+        // still wins for video/continuous producers. Never remove children in dispatchDraw.
+        void afterSplitBurst(java.util.function.BooleanSupplier checking,Runnable reveal){
+            main.post(new Runnable(){
+                final WindowCanvasPolicy.SplitFrames burst=new WindowCanvasPolicy.SplitFrames();
+                @Override public void run(){
+                    // Both reveal callbacks revalidate ownership, even on expiry or cancellation.
+                    if(!checking.getAsBoolean()||burst.settled(frames))reveal.run();
+                    else scene.postOnAnimation(this);
+                }
+            });
+        }
         void revealRailFrame(){
             if(!railPreviewGate.waiting()||railPreviewClearPosted)return;
             int ticket=railPreviewGate.generation();
             if(!canRevealRailFrame(ticket))return;
             railPreviewClearPosted=true;
             // Texture callbacks run inside dispatchDraw. Recheck after layout/lifecycle changes.
-            main.post(()->{
+            Runnable reveal=()->{
                 if(railPreviewGate.generation()!=ticket)return;
                 railPreviewClearPosted=false;
                 if(canRevealRailFrame(ticket)){
@@ -2703,7 +2716,11 @@ public final class StageActivity extends Activity {
                     clearRailFrame();
                     if(iconVeil)syncResizeVeil();
                 }
-            });
+            };
+            if(checkSplitFrames&&railPreview!=null&&railPreview.hasCanvasPreview()
+                    &&workspaceMode()==WorkspaceMode.STAGE&&!railPreviewGate.expired())
+                afterSplitBurst(()->railPreviewGate.generation()==ticket&&!railPreviewGate.expired(),reveal);
+            else main.post(reveal);
         }
         void clearRailFrame(){
             railPreviewGate.reset();
@@ -2736,7 +2753,7 @@ public final class StageActivity extends Activity {
             fullscreenPreview.setBackgroundColor(fillBounds?Color.TRANSPARENT:Color.rgb(39,48,61));
             if(fillBounds&&update.stageSplit){
                 OpenCanvasResizePreview preview=OpenCanvasResizePreview.forStageSplit(
-                        image,canvasWidth,canvasHeight,update.size,update.splitCover);
+                        image,canvasWidth,canvasHeight,update.size,update.bottomAligned);
                 preview.setPaneSize((float)width.value,(float)height.value);
                 fullscreenPreview.setImageDrawable(preview);
             }else if(fillBounds&&(openCanvasMode()||hyperMode()&&!externalStageActive()||workspaceMode()==WorkspaceMode.STAGE&&externalStageActive())){
@@ -2766,6 +2783,12 @@ public final class StageActivity extends Activity {
             CanvasUpdate update=fullscreenPreviewUpdate;
             if(update==null)return;
             fullscreenPreviewAfter=0;
+            if(checkSplitFrames&&update.stageSplit&&activeSurface!=null){
+                afterSplitBurst(()->fullscreenPreviewUpdate==update,()->{
+                    if(fullscreenPreviewUpdate==update)clearFullscreenPreview();
+                });
+                return;
+            }
             // TextureView delivers its frame callback while its parent is drawing its children.
             // A queued display change can first deliver a WM transition snapshot.
             // Keep its preview through one more transition, without blocking focus-only changes.
@@ -11661,7 +11684,7 @@ public final class StageActivity extends Activity {
                 if(!update.awaitFrame||w.bufferEdge!=0||update.legacyFullscreen)continue;
                 if(update.stageSplit&&w.railPreview!=null&&w.region==null
                         &&w.secureWindow.kind()==SecureWindowPolicy.KIND_NONE){
-                    w.railPreview.beginStageSplitResize(update.size,update.splitCover);
+                    w.railPreview.beginStageSplitResize(update.size,update.bottomAligned);
                     if(w.railPreview.hasCanvasPreview()){
                         w.railPreview.setBackgroundColor(Color.TRANSPARENT);
                         w.applyRailPreviewCrop();
@@ -11870,7 +11893,7 @@ public final class StageActivity extends Activity {
         final AppWindow window;final int display,frames;int effectiveDisplay,framesAtDispatch;final CanvasSize size;final int revision;
         final boolean fromTiles=returningFromTiles;
         final boolean splitExit=separatingSplit!=null;
-        final boolean splitResize,awaitFrame,sceneResize,stageAspectChange,stageSplit,splitCover,legacyFullscreen,veilResize,deferInteraction,ignoreRestrictions,pairResize,settleTrioResize;
+        final boolean splitResize,awaitFrame,sceneResize,stageAspectChange,stageSplit,splitCover,bottomAligned,legacyFullscreen,veilResize,deferInteraction,ignoreRestrictions,pairResize,settleTrioResize;
         final long previewSettleMs;
         final WindowCanvasPolicy.SplitSettle splitSettle;
         boolean spatialPreview;
@@ -11884,6 +11907,7 @@ public final class StageActivity extends Activity {
                     workspaceMode(),externalStageActive(),stageSplitTransition,splitCommitting,
                     slots.primaryCard(w.id),card!=null&&card.effectiveFreeform());
             splitCover=stageSplit&&WindowCanvasPolicy.stageSplitCover(separatingSplit!=null);
+            bottomAligned=stageSplit&&WindowCanvasPolicy.alignSplitPreviewBottom(checkSplitFrames,w.packageName);
             splitSettle=stageSplit?new WindowCanvasPolicy.SplitSettle():null;
             window=w;display=w.display;effectiveDisplay=w.display;frames=w.frames;framesAtDispatch=w.frames;
             size=w.requestedCanvas!=null?w.requestedCanvas:CanvasSize.nativeDisplay(w.canvasWidth,w.canvasHeight,w.canvasDensity);

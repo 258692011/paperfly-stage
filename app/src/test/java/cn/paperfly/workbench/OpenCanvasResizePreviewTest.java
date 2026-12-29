@@ -19,6 +19,14 @@ public final class OpenCanvasResizePreviewTest {
         checkFit(1800, 2448, 1800, 1216, false);
     }
 
+    @Test public void narrowingStagePreviewKeepsEntireAppBarAcrossDensityChange() {
+        CanvasSize narrow = CanvasSize.nativeDisplay(952, 3200, 420);
+        boolean keepHeight = OpenCanvasResizePreview.keepsHeightForAspect(1170, 1944, narrow);
+        assertFalse(keepHeight);
+        float factor = OpenCanvasResizePreview.changingAxisScale(keepHeight, 1170f / 1944, 952f / 3200);
+        assertEquals(952f * 1944 / 1170, 3200 * factor, .001f);
+    }
+
     @Test public void stageSplitAspectKeepsHeightEvenWhenNarrowSplitScalesUpDensity() {
         // Honor portrait: narrow split scales to 952x3200 (higher density) -> standalone 1170x1944.
         CanvasSize honorSingle = CanvasSize.nativeDisplay(1170, 1944, 420);

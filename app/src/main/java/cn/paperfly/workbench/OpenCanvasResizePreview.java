@@ -17,6 +17,7 @@ final class OpenCanvasResizePreview extends Drawable {
     private final RectF destination = new RectF();
     private final boolean keepHeight;
     private final boolean cover;
+    private final boolean bottomAligned;
     private final float imageAspect;
     private float aspect;
 
@@ -46,8 +47,10 @@ final class OpenCanvasResizePreview extends Drawable {
     }
 
     static OpenCanvasResizePreview forStageSplit(
-            Bitmap image, int oldWidth, int oldHeight, CanvasSize target, boolean cover) {
-        return new OpenCanvasResizePreview(image, keepsHeightForAspect(oldWidth, oldHeight, target), cover);
+            Bitmap image, int oldWidth, int oldHeight, CanvasSize target, boolean bottomAligned) {
+        // A narrowing pane must shrink the old app bar with its width. Cover-cropping
+        // would show only its enlarged middle until the new layout replaces it.
+        return new OpenCanvasResizePreview(image, keepsHeightForAspect(oldWidth, oldHeight, target), false, bottomAligned);
     }
 
     OpenCanvasResizePreview(Bitmap image, int oldWidth, int oldHeight, CanvasSize target) {
@@ -55,10 +58,11 @@ final class OpenCanvasResizePreview extends Drawable {
     }
 
     OpenCanvasResizePreview(Bitmap image, int oldWidth, int oldHeight, CanvasSize target, boolean cover) {
-        this(image, keepsHeight(oldWidth, oldHeight, target), cover);
+        this(image, keepsHeight(oldWidth, oldHeight, target), cover, false);
     }
 
-    private OpenCanvasResizePreview(Bitmap image, boolean keepHeight, boolean cover) {
+    private OpenCanvasResizePreview(Bitmap image, boolean keepHeight, boolean cover, boolean bottomAligned) {
+        this.bottomAligned = bottomAligned;
         this.cover = cover;
         this.image = image;
         // Keep the less changed axis stable. Use one pixel near the lower margin as a
@@ -86,7 +90,8 @@ final class OpenCanvasResizePreview extends Drawable {
         float width = matchHeight ? bounds.width() * factor : bounds.width();
         float height = matchHeight ? bounds.height() : bounds.height() * factor;
         float left = bounds.exactCenterX() - width * .5f;
-        destination.set(left, bounds.top, left + width, bounds.top + height);
+        float top = bottomAligned ? bounds.bottom - height : bounds.top;
+        destination.set(left, top, left + width, top + height);
         if (width < bounds.width() || height < bounds.height()) {
             canvas.drawBitmap(image, background, bounds, paint);
         }
