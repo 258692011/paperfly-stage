@@ -7,6 +7,16 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ViewportPlannerTest {
+    @Test public void alignedPhoneTurnRetainsOnlySafeReadingScale() {
+        CanvasSize wide = CanvasSize.nativeDisplay(2436, 1228, 517);
+        assertTrue(ViewportPlanner.canRetainAlignedDensity(wide, 497, 2436, 1120, 480));
+        assertFalse(ViewportPlanner.canRetainAlignedDensity(wide, 410, 2436, 1120, 480));
+        assertFalse(ViewportPlanner.canRetainAlignedDensity(wide, 497, 2560, 1800, 320));
+        assertFalse(ViewportPlanner.canRetainAlignedDensity(wide, 530, 2436, 1120, 480));
+        assertFalse(ViewportPlanner.canRetainAlignedDensity(
+                CanvasSize.nativeDisplay(1120, 2436, 497), 517, 1120, 2436, 480));
+    }
+
     @Test public void spatialProfileTurnsTheCanvasWithoutOverridingGameRestrictions() {
         AppCapabilitySignals game = new AppCapabilitySignals("game", "game/.Main",
                 false, true, false, false, true, 35, 0);

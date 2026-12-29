@@ -7,6 +7,28 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class RailActivityPolicyTest {
+    @Test public void rotationWakeHoldsOutgoingDisplayOnlyUntilReadyOrBoundedExpiry(){
+        var gate=new RailActivityPolicy.PreviewGate();
+        int ordinary=gate.await(1L);
+        assertFalse(gate.deferSidePause());
+        int turn=gate.await(300L,true);
+        assertFalse(gate.expire(ordinary));
+        assertTrue(gate.deferSidePause());
+        assertFalse(gate.canReveal(turn,299L,true));
+        assertTrue(gate.canReveal(turn,301L,true));
+        gate.reset();
+        assertFalse(gate.deferSidePause());
+        int next=gate.await(600L,true);
+        assertFalse(gate.expire(turn));
+        assertTrue(gate.deferSidePause());
+        assertTrue(gate.expire(next));
+        assertFalse(gate.deferSidePause());
+        assertTrue(gate.canReveal(next,0L,true));
+        gate.await(700L,true);
+        gate.await(800L);
+        assertFalse(gate.deferSidePause());
+    }
+
     @Test public void failedPreviewCopiesWaitForWholeCardAndDispatchOnce(){
         var gate=new RailActivityPolicy.CopyGate();
         gate.add();

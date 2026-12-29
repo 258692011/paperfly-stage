@@ -4,6 +4,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LiveCanvasPolicyTest {
+    @Test public void projectionWaitIncludesTimeAlreadySpentQueryingWindowManager(){
+        assertEquals(48L,LiveCanvasPolicy.remainingProjectionWaitMs(0L,37));
+        assertEquals(40L,LiveCanvasPolicy.remainingProjectionWaitMs(8L,37));
+        assertEquals(0L,LiveCanvasPolicy.remainingProjectionWaitMs(55L,37));
+        assertEquals(16L,LiveCanvasPolicy.remainingProjectionWaitMs(8L,36));
+    }
+
     @Test public void onlyOrdinaryAndroid16BackgroundRestoresNeedInsetsRefresh() {
         assertTrue(LiveCanvasPolicy.refreshInsetsOnResume(36, true, false, false));
         assertFalse(LiveCanvasPolicy.refreshInsetsOnResume(35, true, false, false));

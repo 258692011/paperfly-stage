@@ -18,6 +18,7 @@ final class OpenCanvasResizePreview extends Drawable {
     private final boolean keepHeight;
     private final boolean cover;
     private final boolean bottomAligned;
+    private boolean centerInside;
     private final float imageAspect;
     private float aspect;
 
@@ -44,6 +45,12 @@ final class OpenCanvasResizePreview extends Drawable {
 
     static float changingAxisScale(boolean keepHeight, float imageAspect, float paneAspect) {
         return keepHeight ? imageAspect / paneAspect : paneAspect / imageAspect;
+    }
+
+    static OpenCanvasResizePreview forRotation(Bitmap image) {
+        OpenCanvasResizePreview preview = new OpenCanvasResizePreview(image, false, false, false);
+        preview.centerInside = true;
+        return preview;
     }
 
     static OpenCanvasResizePreview forStageSplit(
@@ -85,14 +92,17 @@ final class OpenCanvasResizePreview extends Drawable {
         if (bounds.isEmpty()) return;
         // ImageView fills the app buffer. Counteract its parent's animated X/Y scales
         // and keep the app bar pinned to the top during vertical expansion and restore.
-        boolean matchHeight = cover ? imageAspect > aspect : keepHeight;
+        boolean matchHeight = centerInside ? imageAspect < aspect : cover ? imageAspect > aspect : keepHeight;
         float factor = changingAxisScale(matchHeight, imageAspect, aspect);
         float width = matchHeight ? bounds.width() * factor : bounds.width();
         float height = matchHeight ? bounds.height() : bounds.height() * factor;
         float left = bounds.exactCenterX() - width * .5f;
-        float top = bottomAligned ? bounds.bottom - height : bounds.top;
+        float top = centerInside ? bounds.exactCenterY() - height * .5f
+                : bottomAligned ? bounds.bottom - height : bounds.top;
         destination.set(left, top, left + width, top + height);
-        if (width < bounds.width() || height < bounds.height()) {
+        if (centerInside) {
+            canvas.drawColor(0xff27303d);
+        } else if (width < bounds.width() || height < bounds.height()) {
             canvas.drawBitmap(image, background, bounds, paint);
         }
         canvas.drawBitmap(image, null, destination, paint);

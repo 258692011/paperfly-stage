@@ -73,6 +73,8 @@ final class LiveWindowEngine {
     private java.util.concurrent.ScheduledFuture<?> appLockWatchFuture;
     private final AppLockPolicy.UnlockResult appLockResult = new AppLockPolicy.UnlockResult();
     private static final class PendingExternalActivation {
+        // A recovery queued ahead of this callback may take longer than self-mutation suppression.
+        final long receivedAtMs = SystemClock.uptimeMillis();
         volatile ExternalTaskActivationPolicy.EventKind kind;
         PendingExternalActivation(ExternalTaskActivationPolicy.EventKind kind) { this.kind = kind; }
         void merge(ExternalTaskActivationPolicy.EventKind next) {
@@ -114,6 +116,9 @@ final class LiveWindowEngine {
         boolean reusedTask, frameRecoveryRequested, ignoreSizeRestrictions;
         volatile LiveImePolicy imePolicy = LiveImePolicy.SYSTEM;
         volatile boolean active=true;
+        private volatile LiveWindowActivity.PausedOverlay overlay;
+        @Override public LiveWindowActivity.PausedOverlay pausedOverlay(){return overlay;}
+        @Override public void rememberOverlay(LiveWindowActivity.PausedOverlay value){overlay=value;}
         Window(VirtualDisplay d, Surface s, String c,int w,int h,int dpi,int user) {
             display=d; surface=s; component=c; width=w; height=h; density=dpi; this.user=user;
             displaySecure=LiveDisplay.isSecure(d);
@@ -136,7 +141,7 @@ final class LiveWindowEngine {
             return !restorePending && !restoringPhysicalRoot && !physicalHandoffInProgress
                     && physicalHandoff == null && hasUsableSurface();
         }
-        @Override public void setActive(boolean value){active=value;}
+        @Override public void setActive(boolean value){active=value;if(value)overlay=null;}
         @Override public java.util.Set<Object> inputTokens(){return inputTokens;}
         synchronized boolean matchesAppliedTopInset(Object token, int w, int top) {
             return appliedInsetToken != null
@@ -1234,7 +1239,7 @@ final class LiveWindowEngine {
                 if (window.displayId == sourceDisplayId || window.userId != root.userId
                         || !window.packageName.equals(root.baseActivity.getPackageName())) continue;
                 if (window.taskId == root.id || (root.baseActivity.getClassName().equals(window.entryClass)
-                        && LiveActivityLayout.isLauncherTask(root.taskInfo()))) return true;
+                        && (LiveActivityLayout.isLauncherTask(root.taskInfo()) || LiveActivityLayout.soleActivity(root)))) return true;
             }
         }
         return false;
@@ -1285,10 +1290,12 @@ final class LiveWindowEngine {
                             Build.MANUFACTURER, Build.DEVICE, Build.VERSION.SDK_INT)
                     && !LiveCanvasPolicy.needsTaskRevealTransition(
                             Build.MANUFACTURER, Build.DEVICE, Build.VERSION.SDK_INT);
+            // A static replacement can publish its only frame during the move.
+            long moveStarted = System.nanoTime();
             boolean moved;
             if (keepVisible) {
                 moved = recentTasks.returnVisibleTask(tasks, targetComponent, plan.taskId, plan.taskToken,
-                        plan.sourceDisplayId, plan.targetDisplayId, targetUser);
+                        plan.sourceDisplayId, plan.targetDisplayId, targetUser, plan.requireSoleEntry);
             } else {
                 moved = recentTasks.returnToEmptyDisplay(targetComponent, plan, targetArea, targetUser);
             }
@@ -1343,7 +1350,8 @@ final class LiveWindowEngine {
             result.putString("handoffWindowId", targetWindowId);
             result.putInt("handoffDisplayId", plan.targetDisplayId);
             result.putBoolean("handoffResumed", resumedFromPause);
-            result.putLong("handoffFrameAfterNanos", System.nanoTime());
+            result.putBoolean("handoffReplaced", plan.requireSoleEntry);
+            result.putLong("handoffFrameAfterNanos", plan.requireSoleEntry ? moveStarted : System.nanoTime());
             Log.i("WorkbenchLive", "CROSS_APP_HANDOFF from=" + sourceDisplayId
                     + " to=" + plan.targetDisplayId + " window=" + targetWindowId
                     + " task=" + plan.taskId + " resumed=" + resumedFromPause + " visible=" + keepVisible);
@@ -1382,9 +1390,7 @@ final class LiveWindowEngine {
                 boolean moved = displaced.displayId == 0
                         ? recentTasks.moveHiddenTaskToEmptyOwnedDisplay(component, displaced.taskId, displaced.token,
                                 0, displayId, window.area, window.user)
-                        : recentTasks.returnToEmptyDisplay(component, new CrossAppLaunchPolicy.HandoffPlan(
-                                window.windowId, displayId, displaced.displayId, displaced.taskId, displaced.token,
-                                !window.active), window.area, window.user);
+                        : recentTasks.returnToEmptyDisplay(component, new CrossAppLaunchPolicy.HandoffPlan(targetSnapshot, displaced), window.area, window.user);
                 if (!moved) continue;
                 LiveTaskCompat.Root arrivedRoot = null;
                 for (LiveTaskCompat.Root root : tasks.rootsOnDisplay(displayId)) {
@@ -1465,6 +1471,8 @@ final class LiveWindowEngine {
                     root.topActivity == null ? null : root.topActivity.getPackageName(),
                     root.token, isolated, checkLauncher && isolated && root.displayId > 0 && root.visible
                             && root.baseActivity != null && LiveActivityLayout.isLauncherTask(root.taskInfo())
+                            ? root.baseActivity.getClassName() : null,
+                    checkLauncher && isolated && root.displayId > 0 && LiveActivityLayout.soleActivity(root)
                             ? root.baseActivity.getClassName() : null));
         }
         return result;
@@ -3175,7 +3183,7 @@ final class LiveWindowEngine {
             recoveryScheduler.schedule(() -> {
                 PendingExternalActivation entry = pendingExternalActivations.remove(taskId);
                 if (entry != null) {
-                    processExternalTaskActivation(taskId, entry.kind);
+                    processExternalTaskActivation(taskId, entry.kind, entry.receivedAtMs);
                 }
             }, ExternalTaskActivationPolicy.EVENT_COALESCE_DELAY_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (RuntimeException rejected) {
@@ -3183,7 +3191,7 @@ final class LiveWindowEngine {
         }
     }
 
-    private void processExternalTaskActivation(int taskId, ExternalTaskActivationPolicy.EventKind kind) {
+    private void processExternalTaskActivation(int taskId, ExternalTaskActivationPolicy.EventKind kind, long receivedAtMs) {
         synchronized (handoffLock) {
             final Window target;
             final ExternalTaskActivationPolicy.WindowState state;
@@ -3216,9 +3224,8 @@ final class LiveWindowEngine {
                         target.lastSelfMutationUptimeMs, target.lastActivationNotifyUptimeMs);
             }
             boolean requireToken = PlatformCapabilities.requiresStackToken(Build.VERSION.SDK_INT);
-            long nowMs = SystemClock.uptimeMillis();
             if (!ExternalTaskActivationPolicy.canProceed(
-                    presentedSnapshot, handoffInFlightSnapshot, nowMs, requireToken, state)) {
+                    presentedSnapshot, handoffInFlightSnapshot, receivedAtMs, requireToken, state)) {
                 return;
             }
             try {
@@ -3227,7 +3234,7 @@ final class LiveWindowEngine {
                 List<LiveTaskCompat.Root> allRoots = tasks.roots();
                 ExternalTaskActivationPolicy.Decision decision = ExternalTaskActivationPolicy.decide(
                         presentedSnapshot, hostVisible, handoffInFlightSnapshot, focusedSnapshot,
-                        kind, SystemClock.uptimeMillis(), requireToken, state, snapshotRoots(allRoots));
+                        kind, receivedAtMs, requireToken, state, snapshotRoots(allRoots));
                 if (decision.action == ExternalTaskActivationPolicy.Action.IGNORE) return;
 
                 if (decision.action == ExternalTaskActivationPolicy.Action.RETURN_FROM_FOCUSED) {
@@ -3337,6 +3344,8 @@ final class LiveWindowEngine {
                                 || (requireToken && !Objects.equals(target.taskToken, decision.taskToken))) {
                             return;
                         }
+                        if (target.lastSelfMutationUptimeMs != state.lastSelfMutationUptimeMs
+                                || target.active != state.active || focusedDisplay != focusedSnapshot) return;
                         if (decision.needsResume && !target.active) {
                             ensureWindowWatchers();
                             Bundle wake = changeActive(new int[]{decision.displayId}, true, true, false);
@@ -3401,7 +3410,7 @@ final class LiveWindowEngine {
         try{
             int[] target=displayIds==null?null:displayIds.clone();
             List<LiveWindowActivity.Window> list=new ArrayList<LiveWindowActivity.Window>(windows.values());
-            LiveTaskVisibility visibility = new LiveTaskVisibility();
+            LiveTaskVisibility visibility = new LiveTaskVisibility(null,null,windows);
             if (active && stagePresented && !force) {
                 changed = LiveWindowActivity.resume(list, target, visibility,
                         () -> reclaimDisplacedTasksBeforeResume(target));
@@ -3823,7 +3832,7 @@ final class LiveWindowEngine {
     // Subscribe before it becomes visible, including when the last active peer just closed.
     private final LiveWindowActivity.BackendFactory resizeVisibility = () -> {
         ensureWindowWatchers();
-        return new LiveTaskVisibility();
+        return new LiveTaskVisibility(null,null,windows);
     };
 
     private LiveWindowActivity.Result runResize(List<Window> owned, int[] ids,
@@ -4245,20 +4254,23 @@ final class LiveWindowEngine {
     // ON display change. Its transition snapshot then flashes at (0,0) on display 0.
     // Only the resize worker waits, and the caller restores the surface in finally.
     private static void awaitDetachedDisplaySize(Object wm,int displayId,int width,int height){
-        long deadline=android.os.SystemClock.uptimeMillis()+24;
+        long started=SystemClock.uptimeMillis();
         if(wm!=null)try{
             android.graphics.Point size=new android.graphics.Point();
             Method readSize=wm.getClass().getMethod("getBaseDisplaySize",int.class,android.graphics.Point.class);
             for(int attempt=0;attempt<3;attempt++){
                 readSize.invoke(wm,displayId,size);
-                if(size.x==width&&size.y==height)return;
-                if(android.os.SystemClock.uptimeMillis()>=deadline)return;
+                if(size.x==width&&size.y==height){
+                    if(Build.VERSION.SDK_INT<37)return;
+                    break;
+                }
+                if(SystemClock.uptimeMillis()-started>=24)break;
                 if(attempt<2)android.os.SystemClock.sleep(4);
             }
         }catch(ReflectiveOperationException|RuntimeException|LinkageError unavailable){
             // A vendor without this query still needs a traversal before reattaching.
         }
-        long remaining=deadline-android.os.SystemClock.uptimeMillis();
+        long remaining=LiveCanvasPolicy.remainingProjectionWaitMs(SystemClock.uptimeMillis()-started,Build.VERSION.SDK_INT);
         if(remaining>0)android.os.SystemClock.sleep(remaining);
     }
     private long reattachResizedSurface(Window window,int width,int height,int density)throws Exception{

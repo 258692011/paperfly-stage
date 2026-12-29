@@ -165,6 +165,14 @@ public final class ExternalTaskActivationPolicyTest {
         assertEquals(Action.IGNORE, decision.action);
     }
 
+    @Test public void queuedPauseCallbackIsNotANewActivationAfterSlowRecovery() {
+        WindowState paused = window(false, false, false, false, 1080L, 0L);
+        // setHidden triggered a callback before the visibility transaction finished.
+        assertFalse(ExternalTaskActivationPolicy.canProceed(true, false, 1077L, true, paused));
+        assertFalse(ExternalTaskActivationPolicy.canProceed(true, false, 1085L, true, paused));
+        assertTrue(ExternalTaskActivationPolicy.canProceed(true, false, 2430L, true, paused));
+    }
+
     @Test public void suppressesSelfMutationsCooldownAndLifecycleGuards() {
         RootSnapshot hiddenOnZero = new RootSnapshot(63, 0, 0, false,
                 "com.tencent.mm", "com.tencent.mm", TOKEN, true);

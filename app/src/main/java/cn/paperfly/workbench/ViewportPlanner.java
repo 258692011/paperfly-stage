@@ -400,6 +400,15 @@ final class ViewportPlanner {
                 : CanvasSize.nativeDisplay(planned.width, planned.height, clampedPrevious);
     }
 
+    static boolean canRetainAlignedDensity(CanvasSize size, int previous, int width, int height, int dpi) {
+        return size != null && !size.portraitCompatibility && previous >= 100 && dpi > 0
+                && width > 0 && height > 0 && Math.min(width, height) * 160L < TABLET_BREAKPOINT_DP * (long) dpi
+                && Math.abs(size.density - previous) * 10L <= previous
+                && size.width * 160L >= PHONE_WIDTH_DP * (long) previous
+                && size.height * 160L >= (size.width > size.height
+                        ? FULL_LANDSCAPE_MIN_HEIGHT_DP : FULL_PORTRAIT_MIN_HEIGHT_DP) * (long) previous;
+    }
+
     private static int clampDpi(int dpi) {
         return Math.max(100, Math.min(640, dpi));
     }

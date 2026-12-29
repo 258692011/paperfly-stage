@@ -181,6 +181,7 @@ final class ExternalTaskActivationPolicy {
     }
 
     private static boolean withinWindow(long nowMs, long sinceMs, long windowMs) {
-        return sinceMs > 0L && nowMs >= sinceMs && (nowMs - sinceMs) < windowMs;
+        // A mutation completed after the callback arrived also supersedes that callback.
+        return sinceMs > 0L && (nowMs - sinceMs) < windowMs;
     }
 }

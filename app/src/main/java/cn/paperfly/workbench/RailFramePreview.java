@@ -80,6 +80,13 @@ final class RailFramePreview extends View {
         invalidate();
     }
 
+    void beginRotation() {
+        if (image == null || source.width() != image.getWidth() || source.height() != image.getHeight()) return;
+        canvasPreview = OpenCanvasResizePreview.forRotation(image);
+        canvasPreview.setCallback(this);
+        invalidate();
+    }
+
     void beginStageSplitResize(CanvasSize target, boolean bottomAligned) {
         if (image == null || source.width() != image.getWidth() || source.height() != image.getHeight()) return;
         canvasPreview = OpenCanvasResizePreview.forStageSplit(image, contentWidth, contentHeight, target, bottomAligned);

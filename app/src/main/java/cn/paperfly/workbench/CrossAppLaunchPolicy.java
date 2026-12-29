@@ -46,6 +46,7 @@ final class CrossAppLaunchPolicy {
         final Object token;
         final boolean isolated;
         final String launcherClass;
+        final String soleActivityClass;
 
         RootSnapshot(int taskId, int displayId, int userId, boolean visible,
                      String basePackageName, String topPackageName, Object token, boolean isolated) {
@@ -54,6 +55,14 @@ final class CrossAppLaunchPolicy {
 
         RootSnapshot(int taskId, int displayId, int userId, boolean visible,
                      String basePackageName, String topPackageName, Object token, boolean isolated, String launcherClass) {
+            this(taskId, displayId, userId, visible, basePackageName, topPackageName, token, isolated,
+                    launcherClass, null);
+        }
+
+        RootSnapshot(int taskId, int displayId, int userId, boolean visible,
+                     String basePackageName, String topPackageName, Object token, boolean isolated,
+                     String launcherClass, String soleActivityClass) {
+            this.soleActivityClass = soleActivityClass;
             this.launcherClass = launcherClass;
             this.taskId = taskId;
             this.displayId = displayId;
@@ -64,6 +73,10 @@ final class CrossAppLaunchPolicy {
             this.token = token;
             this.isolated = isolated;
         }
+
+        boolean isLauncherFor(WindowSnapshot window) {
+            return launcherClass != null && launcherClass.equals(window.entryClass);
+        }
     }
 
     static final class HandoffPlan {
@@ -73,9 +86,21 @@ final class CrossAppLaunchPolicy {
         final int taskId;
         final Object taskToken;
         final boolean targetWasPaused;
+        final boolean requireSoleEntry;
 
         HandoffPlan(String targetWindowId, int targetDisplayId, int sourceDisplayId,
                     int taskId, Object taskToken, boolean targetWasPaused) {
+            this(targetWindowId, targetDisplayId, sourceDisplayId, taskId, taskToken, targetWasPaused, false);
+        }
+
+        HandoffPlan(WindowSnapshot target, RootSnapshot root) {
+            this(target.windowId, target.displayId, root.displayId, root.taskId, root.token, !target.active,
+                    root.taskId != target.taskId && (!root.visible || !root.isLauncherFor(target)));
+        }
+
+        private HandoffPlan(String targetWindowId, int targetDisplayId, int sourceDisplayId,
+                            int taskId, Object taskToken, boolean targetWasPaused, boolean requireSoleEntry) {
+            this.requireSoleEntry = requireSoleEntry;
             this.targetWindowId = targetWindowId;
             this.targetDisplayId = targetDisplayId;
             this.sourceDisplayId = sourceDisplayId;
@@ -128,8 +153,7 @@ final class CrossAppLaunchPolicy {
             // A displaced paused task can still be hidden. Do not switch away from a visible
             // receiver to reveal an underlying task while the receiver is handling the request.
             if (!root.visible && (target.active || hasVisibleReceiver(root, roots))) continue;
-            return new HandoffPlan(target.windowId, target.displayId, sourceDisplayId,
-                    root.taskId, root.token, !target.active);
+            return new HandoffPlan(target, root);
         }
         return null;
     }
@@ -196,15 +220,34 @@ final class CrossAppLaunchPolicy {
         for (RootSnapshot root : roots) {
             if (root == null || root.userId != target.userId
                     || !target.packageName.equals(root.basePackageName)) continue;
-            if (replacement != null || root.displayId <= 0 || !root.visible || !root.isolated
-                    || (requireToken && root.token == null) || !target.entryClass.equals(root.launcherClass)
+            if (replacement != null || root.displayId <= 0 || !root.isolated
+                    || (requireToken && root.token == null)
                     || !target.packageName.equals(root.topPackageName)) return null;
             WindowSnapshot host = findWindowByDisplay(windows, root.displayId);
             if (host == null || host.userId != target.userId || root.taskId == host.taskId
                     || (root.token != null && root.token.equals(host.taskToken))) return null;
+            if (!root.visible || !root.isLauncherFor(target)) {
+                // A completed share can replace both the receiver and the old resident with
+                // a single home activity, while retaining the original non-MAIN base intent.
+                // Never infer this from a package name, a picker or a nested home activity.
+                if (root.taskId < 0 || root.token == null || target.taskId < 0 || target.taskToken == null
+                        || !target.entryClass.equals(root.soleActivityClass)
+                        || (!root.visible && (host.active || target.active))
+                        || !hasCallerRoot(host, roots)) return null;
+            }
             replacement = root;
         }
         return replacement;
+    }
+
+    private static boolean hasCallerRoot(WindowSnapshot host, List<RootSnapshot> roots) {
+        if (host.taskToken == null || host.taskId < 0 || host.packageName == null) return false;
+        for (RootSnapshot root : roots) {
+            if (root != null && root.displayId == host.displayId && root.userId == host.userId
+                    && root.taskId == host.taskId && host.taskToken.equals(root.token)
+                    && host.packageName.equals(root.basePackageName) && root.isolated) return true;
+        }
+        return false;
     }
 
     static WindowSnapshot findWindowByDisplay(List<WindowSnapshot> windows, int displayId) {
