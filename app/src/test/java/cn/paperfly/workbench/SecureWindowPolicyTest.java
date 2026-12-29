@@ -86,6 +86,21 @@ public final class SecureWindowPolicyTest {
         assertTrue(tracker.shouldShow());
     }
 
+    @Test public void dismissingSecureKeyboardDoesNotMuteProtectionOfWholePage() {
+        SecureWindowPolicy.Tracker tracker = new SecureWindowPolicy.Tracker();
+        String page = "example.app/.Form";
+        tracker.observe(SecureWindowPolicy.KIND_SECURE_IME, page);
+        tracker.dismiss();
+        tracker.observe(SecureWindowPolicy.KIND_SECURE_IME, page);
+        assertFalse(tracker.shouldShow());
+        tracker.observe(SecureWindowPolicy.KIND_APP_WINDOW, page);
+        assertTrue(tracker.shouldShow());
+        assertFalse(tracker.permitsPreview(tracker.previewTicket()));
+        tracker.dismiss();
+        tracker.observe(SecureWindowPolicy.KIND_SECURE_IME, page);
+        assertTrue(tracker.shouldShow());
+    }
+
     @Test public void queuedPreviewCannotSurviveEvenBriefProtectionOrSecureIme() {
         SecureWindowPolicy.Tracker tracker = new SecureWindowPolicy.Tracker();
         for (int kind : new int[] { SecureWindowPolicy.KIND_APP_WINDOW, SecureWindowPolicy.KIND_SECURE_IME }) {

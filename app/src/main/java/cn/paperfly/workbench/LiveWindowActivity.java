@@ -13,6 +13,8 @@ final class LiveWindowActivity {
         int displayId();
         int userId();
         default boolean matchesRememberedTask(Task task) { return false; }
+        default PausedOverlay pausedOverlay(){return null;}
+        default void rememberOverlay(PausedOverlay overlay){}
         boolean isActive();
         void setActive(boolean active);
         Set<Object> inputTokens();
@@ -21,14 +23,70 @@ final class LiveWindowActivity {
     static final class Task {
         final int id,display,user;
         final Object token;
+        final Object topComponent;
         final boolean focused;
-        final boolean hasTopActivity;
+        final boolean hasTopActivity, visible;
         Task(int id,int display,int user,Object token,boolean focused){
             this(id,display,user,token,focused,true);
         }
         Task(int id,int display,int user,Object token,boolean focused,boolean hasTopActivity){
+            this(id,display,user,token,focused,hasTopActivity,true);
+        }
+        Task(int id,int display,int user,Object token,boolean focused,boolean hasTopActivity,boolean visible){
+            this(id,display,user,token,focused,hasTopActivity,visible,null);
+        }
+        Task(int id,int display,int user,Object token,boolean focused,boolean hasTopActivity,boolean visible,Object topComponent){
+            this.topComponent=topComponent;
+            this.visible=visible;
             this.id=id;this.display=display;this.user=user;this.token=token;this.focused=focused;
             this.hasTopActivity=hasTopActivity;
+        }
+    }
+
+    // HyperOS can move the visible receiver behind its caller when both roots
+    // are hidden. Only restore a verified pair on this same owned display.
+    static final class PausedOverlay {
+        private final Task receiver;
+        private PausedOverlay(Task receiver){this.receiver=receiver;}
+
+        // A batch may span several displays. Visit each unambiguous pair once,
+        // keeping the common single-display case allocation-free.
+        static List<Task> pairAt(List<Task> roots,int index){
+            Task first=roots.get(index);
+            if(roots.size()==2)return index==0&&first.display==roots.get(1).display?roots:null;
+            Task second=null;
+            for(int i=0;i<roots.size();i++){
+                Task candidate=roots.get(i);
+                if(i==index||candidate.display!=first.display)continue;
+                if(i<index||second!=null)return null;
+                second=candidate;
+            }
+            return second==null?null:java.util.Arrays.asList(first,second);
+        }
+
+        static PausedOverlay capture(Window window,List<Task> roots){
+            if(window==null||!window.isActive()||roots.size()!=2)return null;
+            Task top=roots.get(0).visible?roots.get(0):roots.get(1);
+            Task caller=top==roots.get(0)?roots.get(1):roots.get(0);
+            if(!top.visible||caller.visible||top.topComponent==null||!pair(window,top,caller))return null;
+            return new PausedOverlay(top);
+        }
+
+        Object restore(Window window,List<Task> roots){
+            if(window==null||window.isActive()||roots.size()!=2)return null;
+            Task first=roots.get(0),second=roots.get(1);
+            if(first.visible||second.visible)return null;
+            Task top=first.id==receiver.id?first:second;
+            return top.id==receiver.id&&receiver.display==top.display&&receiver.user==top.user
+                    &&receiver.token.equals(top.token)&&receiver.topComponent.equals(top.topComponent)
+                    &&pair(window,top,top==first?second:first)?top.token:null;
+        }
+
+        private static boolean pair(Window window,Task top,Task caller){
+            return top.display>0&&top.display==caller.display&&top.display==window.displayId()
+                    &&top.user==caller.user&&top.user==window.userId()&&top.id!=caller.id
+                    &&top.token!=null&&caller.token!=null&&!top.token.equals(caller.token)
+                    &&top.hasTopActivity&&caller.hasTopActivity&&window.matchesRememberedTask(caller);
         }
     }
 
@@ -181,6 +239,18 @@ final class LiveWindowActivity {
         return setActive(paused,displays,true,backend,false,false,null,true);
     }
 
+    static Result resumeAfterHandoff(Window target, Object incomingToken, Backend backend) {
+        // Only grant the incoming task input for this transaction. It may be a short-lived
+        // relay. Tokens already managed by the window still belong to its pause lifecycle.
+        boolean temporary = incomingToken != null && target.inputTokens().add(incomingToken);
+        try {
+            return setActive(java.util.Collections.singletonList(target),
+                    new int[]{target.displayId()}, true, backend);
+        } finally {
+            if (temporary) target.inputTokens().remove(incomingToken);
+        }
+    }
+
     static Result reapplyActive(List<? extends Window> windows,int[] displayIds,boolean active,Backend backend){
         return setActive(windows,displayIds,active,backend,true,true,null,false);
     }
@@ -295,6 +365,11 @@ final class LiveWindowActivity {
             inputTokens.addAll(window.inputTokens());
         }
         boolean unchanged=changedList.isEmpty();
+        // A relay can finish between handoff and the host's resume. Visibility also
+        // reflects occlusion, so reassert the reveal without reordering any roots.
+        if(unchanged && active && !force){
+            for(Task task:selectedTasks)if(!task.visible){force=true;break;}
+        }
         if(unchanged&&!force)return new Result(true,active?"窗口已经处于恢复状态":"窗口已经处于暂停状态",
                 new int[0],new int[0],new int[0],new int[0],false);
         try{backend.apply(selectedTasks,active,inputTokens);}

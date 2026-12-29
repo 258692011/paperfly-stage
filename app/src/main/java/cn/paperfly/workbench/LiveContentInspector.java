@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.app.UiAutomation;
 import android.content.Context;
 import android.graphics.Rect;
+import android.graphics.Region;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.HandlerThread;
@@ -111,6 +112,7 @@ final class LiveContentInspector {
 
                 try {
                     long tWalk0 = android.os.SystemClock.uptimeMillis();
+                    if (inputMethodOwnsPress(windows, clampedX, clampedY)) return keepKeyboardGesture(result);
                     int hitCount = inspectWindows(result, windows, expectedPackage, clampedX, clampedY, displayWidth, displayHeight);
                     // Right after UiAutomation.connect(), AMS may publish window shells before the target
                     // app finishes binding IAccessibilityInteractionConnection. Retry once after 45ms.
@@ -122,6 +124,7 @@ final class LiveContentInspector {
                                 try { w.recycle(); } catch (RuntimeException ignored) {}
                             }
                             windows = refreshed;
+                            if (inputMethodOwnsPress(windows, clampedX, clampedY)) return keepKeyboardGesture(result);
                         }
                         hitCount = inspectWindows(result, windows, expectedPackage, clampedX, clampedY, displayWidth, displayHeight);
                     }
@@ -277,6 +280,31 @@ final class LiveContentInspector {
             }
         }
         return matched;
+    }
+
+    // An IME may cover a message or a picture. Never read through it (including on the
+    // zero-hit retry), or a voice/spacebar hold can cancel the keyboard's native gesture.
+    private static boolean inputMethodOwnsPress(List<AccessibilityWindowInfo> windows, int x, int y) {
+        for (AccessibilityWindowInfo window : windows) {
+            if (window == null || window.getType() != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
+            if (Build.VERSION.SDK_INT >= 30) {
+                Region region = new Region();
+                window.getRegionInScreen(region);
+                if (region.contains(x, y)) return true;
+            } else {
+                Rect bounds = new Rect();
+                window.getBoundsInScreen(bounds);
+                if (bounds.contains(x, y)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static Bundle keepKeyboardGesture(Bundle result) {
+        result.clear();
+        result.putBoolean(KEY_BLOCKED, true);
+        result.putString(KEY_REASON, "保留输入法长按");
+        return result;
     }
 
     private static int inspectWindows(Bundle out, List<AccessibilityWindowInfo> windows,

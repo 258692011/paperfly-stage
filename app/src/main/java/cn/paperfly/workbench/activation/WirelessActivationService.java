@@ -32,6 +32,12 @@ public final class WirelessActivationService extends Service implements Wireless
     }
     @Override public int onStartCommand(Intent intent,int flags,int id){
         startForeground(NOTIFICATION,notification(activation.snapshot()));
+        if (!WirelessActivation.primaryUser()) {
+            // A stale notification must not start discovery or pair in another user's space.
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if(!listening){listening=true;activation.discover(this,true);activation.observe(this);}
         main.removeCallbacks(expire);main.postDelayed(expire,180000);
         String action=intent==null?PREPARE:intent.getAction();

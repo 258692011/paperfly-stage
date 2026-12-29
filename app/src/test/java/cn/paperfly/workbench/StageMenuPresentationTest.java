@@ -96,6 +96,7 @@ public final class StageMenuPresentationTest {
         assertEquals(Arrays.asList(
                 StageMenuPresentation.AspectOption.AUTO,
                 StageMenuPresentation.AspectOption.RATIO_16_9,
+                StageMenuPresentation.AspectOption.RATIO_9_16,
                 StageMenuPresentation.AspectOption.RATIO_16_10,
                 StageMenuPresentation.AspectOption.RATIO_4_3,
                 StageMenuPresentation.AspectOption.RATIO_1_1),
@@ -108,7 +109,8 @@ public final class StageMenuPresentationTest {
         assertTrue(empty.windowActionRows().isEmpty());
 
         StageMenuPresentation full = new StageMenuPresentation(true, false, true, true);
-        assertEquals("工作台全屏铺满", full.aspectRatioSummary());
+        assertEquals("工作台全屏", full.aspectRatioSummary());
+        assertEquals("已隐藏系统栏与 Dock", StageMenuPresentation.fullscreenRow(true, true, false).subtitle);
         assertTrue(full.aspectOptionEnabled(StageMenuPresentation.AspectOption.RATIO_16_9));
     }
 
@@ -324,12 +326,16 @@ public final class StageMenuPresentationTest {
     @Test public void responsiveViewportRulesAdaptShortLandscapeAndTallTablets() {
         // Short wide phone landscape uses two-column layout and keeps drawer collapsed.
         assertTrue(StageMenuPresentation.useTwoColumnLayout(760, 340));
+        assertTrue(StageMenuPresentation.useCompactSpacing(340, true, false));
         assertFalse(StageMenuPresentation.shouldAutoExpandDirectControls(340, true));
 
         // Portrait phones and tablets auto-expand Rail direct controls in single-column layout.
         assertFalse(StageMenuPresentation.useTwoColumnLayout(360, 620));
         assertTrue(StageMenuPresentation.shouldAutoExpandDirectControls(620, false));
         assertTrue(StageMenuPresentation.shouldAutoExpandDirectControls(780, false));
+        assertTrue(StageMenuPresentation.useCompactSpacing(818, false, true));
+        assertFalse(StageMenuPresentation.useCompactSpacing(818, false, false));
+        assertFalse(StageMenuPresentation.useCompactSpacing(960, false, true));
 
         // Tall tablet portrait also auto-expands the rail drawer.
         assertFalse(StageMenuPresentation.useTwoColumnLayout(720, 960));
@@ -528,7 +534,7 @@ public final class StageMenuPresentationTest {
         assertEquals("还原布局", enlargeOn.label);
         assertTrue(enlargeOn.checked);
         assertTrue(enlargeOn.enabled);
-        assertEquals("临时放大铺满", enlarged.aspectRatioSummary());
+        assertEquals("临时放大", enlarged.aspectRatioSummary());
         // Enlarged Stage suspends persistent Dock and keeps the custom Dock hero enabled for floating reveal.
         StageMenuPresentation.Row dockDuringEnlarge = row(enlarged, StageMenuPresentation.Command.REVEAL_DOCK);
         assertTrue(dockDuringEnlarge.enabled);

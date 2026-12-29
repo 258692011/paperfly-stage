@@ -37,6 +37,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
     interface Listener {
         void onAction(FloatingHubConfig.Action action, View anchor);
         void onRestoreLayout();
+        boolean onDismissStageRestore();
         void onOpenEditor(View anchor);
         void onPositionChanged(boolean dockedRight, float verticalFraction);
         void onExpandedChanged(boolean expanded);
@@ -180,6 +181,8 @@ final class WorkbenchFloatingHub extends FrameLayout {
         lblLp.leftMargin = dp(5);
         restorePill.addView(restoreLabel, lblLp);
         restorePill.setOnClickListener(v -> listener.onRestoreLayout());
+        restorePill.setOnLongClickListener(v -> listener.onDismissStageRestore());
+        restorePill.setLongClickable(false);
 
         imeExpandPill = new LinearLayout(context);
         imeExpandPill.setOrientation(LinearLayout.HORIZONTAL);
@@ -208,6 +211,23 @@ final class WorkbenchFloatingHub extends FrameLayout {
 
     void setQuickNavHost(QuickNavHost host) {
         this.quickNavHost = host;
+    }
+
+    // The edge hit box, buttons, pill labels and slide distances share one display density.
+    // Carry presentation state across display changes, never a partial gesture or snap.
+    WorkbenchFloatingHub forDisplay(Context context) {
+        WorkbenchFloatingHub next = new WorkbenchFloatingHub(context, listener);
+        next.setQuickNavHost(quickNavHost);
+        next.setHorizontal(preferHorizontal);
+        next.expanded = expanded;
+        next.applyConfig(config);
+        next.setRailActiveState(railActiveOn, railActiveEditable, railActiveDescription);
+        next.setRestoreState(restoreVisible, restoreOnly, restorePill.isLongClickable());
+        next.setImeExpandVisible(imeExpandVisible);
+        next.resetCapsuleTransforms();
+        next.syncVisibility();
+        next.setVisibility(getVisibility());
+        return next;
     }
 
     void setImeExpandVisible(boolean visible) {
@@ -392,7 +412,11 @@ final class WorkbenchFloatingHub extends FrameLayout {
         if (snapImmediately && !dragging && !snapDeferred) snapToConfig(false);
     }
 
-    void setRestoreState(boolean showRestore, boolean onlyRestore) {
+    void setRestoreState(boolean showRestore, boolean onlyRestore, boolean canDismiss) {
+        if (restorePill.isLongClickable() != canDismiss) {
+            restorePill.setLongClickable(canDismiss);
+            restorePill.setContentDescription(canDismiss ? "回到原布局，长按收起本次按钮" : "回到原布局");
+        }
         if (restoreVisible == showRestore && restoreOnly == onlyRestore) return;
         if (onlyRestore) cancelActiveTouch();
         restoreVisible = showRestore;
@@ -520,13 +544,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
             out.set(0, range[0], Math.min(sceneWidth, w), range[1]);
         }
         return !out.isEmpty();
-    }
-
-    boolean hits(float rawX, float rawY) {
-        if (getVisibility() != VISIBLE) return false;
-        getLocationOnScreen(hitLoc);
-        return rawX >= hitLoc[0] && rawX < hitLoc[0] + getWidth()
-                && rawY >= hitLoc[1] && rawY < hitLoc[1] + getHeight();
     }
 
     private float collapsedTranslationX() {
@@ -1100,6 +1117,24 @@ final class WorkbenchFloatingHub extends FrameLayout {
         }
     }
 
+    // Rebase only the visible pose. The horizontal rail changes the available vertical span.
+    void restoreCenterAfterModeSwitch(float centerY) {
+        if (!(getParent() instanceof View host) || host.getHeight() <= 0 || getHeight() <= 0
+                || dragging || config.placement != FloatingHubConfig.Placement.AUTO) return;
+        float top = centerY - getTop() - getHeight() * 0.5f;
+        applyConfig(config.withPosition(config.dockedRight, fractionForTop(top, host.getHeight())));
+    }
+
+    private float fractionForTop(float finalTy, int hostH) {
+        int height = getHeight();
+        float minY = dockInset(topSafeMarginDp(), insetTopPx, height) - height * 0.5f;
+        float maxY = Math.max(minY, hostH - dockInset(bottomSafeMarginDp(), insetBottomPx, height) - height * 0.5f);
+        float spanY = Math.max(1f, maxY - minY);
+        float ratio = Math.max(0f, Math.min(1f, (finalTy - minY) / spanY));
+        return FloatingHubConfig.MIN_VERTICAL_FRACTION
+                + ratio * (FloatingHubConfig.MAX_VERTICAL_FRACTION - FloatingHubConfig.MIN_VERTICAL_FRACTION);
+    }
+
     private void handleEdgeDragEnd(float rawX, float finalTy) {
         ViewParent parent = getParent();
         if (!(parent instanceof View)) return;
@@ -1111,13 +1146,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
         host.getLocationOnScreen(parentLoc);
         boolean wasRight = effectiveDockedRight();
         boolean nextRight = StageChromePolicy.sidebarDockRight(rawX - parentLoc[0], hostW, wasRight);
-        int height = getHeight();
-        float minY = dockInset(topSafeMarginDp(), insetTopPx, height) - height * 0.5f;
-        float maxY = Math.max(minY, hostH - dockInset(bottomSafeMarginDp(), insetBottomPx, height) - height * 0.5f);
-        float spanY = Math.max(1f, maxY - minY);
-        float ratio = Math.max(0f, Math.min(1f, (finalTy - minY) / spanY));
-        float nextFrac = FloatingHubConfig.MIN_VERTICAL_FRACTION
-                + ratio * (FloatingHubConfig.MAX_VERTICAL_FRACTION - FloatingHubConfig.MIN_VERTICAL_FRACTION);
+        float nextFrac = fractionForTop(finalTy, hostH);
         if (nextRight != wasRight) {
             // Mirroring moves children inside the row. Keep the visible control at the
             // release point, otherwise the first snap frame goes back against the drag.

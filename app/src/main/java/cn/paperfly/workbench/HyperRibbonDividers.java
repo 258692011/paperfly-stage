@@ -33,11 +33,13 @@ final class HyperRibbonDividers extends FrameLayout {
         void onScrollEnd(float velocityX, long releaseTimeMs);
     }
 
-    private enum DragMode { NONE, PENDING, RESIZE, PENDING_PAN, PAN }
+    private enum DragMode { NONE, PENDING, RESIZE, PENDING_PAN, PAN, IME_GUARD }
 
     private final Listener listener;
     interface Tap { void onTap(String firstWindow, String secondWindow, float x); }
     private final Tap tap;
+    interface ImeTouch { HyperImeLayout.Touch target(HyperRibbonSession.LayoutSnapshot layout, float x, float y); }
+    private final ImeTouch imeTouch;
     private final Consumer<String> reveal;
     private String pendingPeek;
     private final Runnable addApp;
@@ -67,10 +69,11 @@ final class HyperRibbonDividers extends FrameLayout {
     private VelocityTracker velocityTracker;
 
     HyperRibbonDividers(Context context, Listener listener, Tap tap,
-                        Consumer<String> reveal, Runnable addApp) {
+                        Consumer<String> reveal, Runnable addApp, ImeTouch imeTouch) {
         super(context);
         this.listener = listener;
         this.tap = tap;
+        this.imeTouch = imeTouch;
         this.reveal = reveal;
         this.addApp = addApp;
         setWillNotDraw(false);
@@ -193,7 +196,7 @@ final class HyperRibbonDividers extends FrameLayout {
     void cancel() {
         recycleVelocityTracker();
         pendingPeek = null;
-        if (dragMode == DragMode.PENDING || dragMode == DragMode.PENDING_PAN) {
+        if (dragMode == DragMode.PENDING || dragMode == DragMode.PENDING_PAN || dragMode == DragMode.IME_GUARD) {
             dragMode = DragMode.NONE;
             activeLeftIndex = activeRightIndex = -1;
         } else if (dragMode == DragMode.RESIZE) {
@@ -292,17 +295,30 @@ final class HyperRibbonDividers extends FrameLayout {
         int action = event.getActionMasked();
         // A lost UP/CANCEL must not leave a texture hidden on the next press.
         if (action == MotionEvent.ACTION_DOWN && dragMode != DragMode.NONE) cancel();
+        if (dragMode == DragMode.IME_GUARD) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) cancel();
+            return true;
+        }
         HyperRibbonSession.LayoutSnapshot s = snapshot;
         if (s == null || s.order.isEmpty()) return false;
         boolean vert = s.vertical;
         if (action == MotionEvent.ACTION_DOWN) {
             float x = event.getX(), y = event.getY();
             if (y >= s.top && y <= s.bottom && x >= 0f && x <= s.viewportWidth) {
+                boolean finger = event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER;
+                if (s.compactPortrait && finger) {
+                    HyperImeLayout.Touch target = imeTouch.target(s, x, y);
+                    if (target == HyperImeLayout.Touch.KEYBOARD) return false;
+                    if (target == HyperImeLayout.Touch.GUARD) {
+                        dragMode = DragMode.IME_GUARD;
+                        return true;
+                    }
+                }
                 if (hitsVerticalWindowDots(s, x, y)) return false;
                 boolean nearGrip = vert
                         ? Math.abs(x - s.viewportWidth * 0.5f) <= dp(32f)
                         : Math.abs(y - (s.top + s.bottom) * 0.5f) <= dp(24f);
-                float hitRadius = nearGrip ? dp(24f) : dp(20f);
+                float hitRadius = s.dividerHitRadius(nearGrip, finger);
                 float axisCoord = vert ? y : x;
                 HyperRibbonSession.DividerHandle best = null;
                 float bestDist = hitRadius;

@@ -2,6 +2,8 @@ package cn.paperfly.workbench;
 
 import static org.junit.Assert.*;
 
+import cn.paperfly.workbench.WindowActionMenu.AspectOption;
+import cn.paperfly.workbench.model.AppDisplayProfile;
 import cn.paperfly.workbench.model.AppTarget;
 import cn.paperfly.workbench.model.FloatingHubConfig;
 import cn.paperfly.workbench.model.FloatingHubConfig.Action;
@@ -81,10 +83,10 @@ public final class StageChromePolicyTest {
         // Stage left/right rail retains open space above the rail in fullscreen, so keep STAGE_BAR instead of collapsing.
         assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, false, false, true));
-        // Stage horizontal (top/bottom) rail uses refined top-center bare three-dot handle (TOP_HANDLE).
-        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE,
+        // Stage horizontal (top/bottom) rail uses refined top-center bare three-dot handle (TOP_HANDLE_WITH_HUB).
+        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, true));
-        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE,
+        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, true, false, true));
         assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, true, true));
@@ -120,10 +122,10 @@ public final class StageChromePolicyTest {
                 StageChromePolicy.GlobalControl.STAGE_BAR, false, false, false, false));
         assertTrue(StageChromePolicy.showsFloatingHub(
                 StageChromePolicy.GlobalControl.STAGE_BAR, false, false, false, true));
-        assertFalse(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.TOP_HANDLE, false, false, false, false));
         assertTrue(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.TOP_HANDLE, false, false, false, true));
+                StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB, false, false, false, false));
+        assertTrue(StageChromePolicy.showsFloatingHub(
+                StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB, false, false, false, true));
 
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.STAGE, true, false, false, false, false));
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.PARALLEL, false, true, false, false, false));
@@ -131,6 +133,39 @@ public final class StageChromePolicyTest {
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.OPEN_CANVAS, false, false, false, true, false));
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.SPATIAL_CANVAS, false, false, false, false, true));
         assertFalse(StageChromePolicy.showsRestorePill(WorkspaceMode.ONE_STEP, true, true, true, true, true));
+    }
+
+    @Test
+    public void horizontalRailKeepsDirectMenuAndUsesTheSameEdgeCapsule() {
+        FloatingHubConfig cfg = FloatingHubConfig.DEFAULT;
+        var side = StageChromePolicy.GlobalControl.STAGE_BAR;
+        var hub = StageChromePolicy.GlobalControl.FLOATING_HUB;
+        var top = StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, true);
+        assertTrue(top.hasFloatingHub());
+        assertFalse(StageChromePolicy.animateRailChange(StageChromePolicy.GlobalControl.NONE, top, cfg));
+        assertTrue(StageChromePolicy.floatingHubAtTopRight(top,
+                cfg.withPosition(true, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION)));
+        assertFalse(StageChromePolicy.floatingHubAtTopRight(top,
+                cfg.withPosition(false, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION)));
+        assertFalse(StageChromePolicy.floatingHubAtTopRight(top, cfg.withPosition(true, 0.5f)));
+        assertTrue(StageChromePolicy.keepHubCenter(top, hub));
+        assertTrue(StageChromePolicy.keepHubCenter(hub, top));
+        assertFalse(StageChromePolicy.keepHubCenter(side, top));
+        assertFalse(StageChromePolicy.keepHubCenter(hub, hub));
+        assertTrue(StageChromePolicy.animateRailChange(side, top, cfg));
+        assertTrue(StageChromePolicy.animateRailChange(top, side, cfg));
+        assertFalse(StageChromePolicy.animateRailChange(top, hub, cfg));
+        assertFalse(StageChromePolicy.animateRailChange(side, hub, cfg));
+        assertFalse(StageChromePolicy.animateRailChange(top, side, cfg.withPlacement(FloatingHubConfig.Placement.TOP_LEFT)));
+        assertFalse(StageChromePolicy.showsFloatingHub(top, false, false, true, true));
+        assertTrue(StageChromePolicy.linksCapsuleToFloatingDock(WorkspaceMode.STAGE, top, cfg,
+                WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
+        assertTrue(StageChromePolicy.linksCapsuleToFloatingDock(WorkspaceMode.STAGE, top, cfg,
+                WorkspaceOptions.DockDisplayMode.ALWAYS, false));
+        assertFalse(StageChromePolicy.linksCapsuleToFloatingDock(WorkspaceMode.STAGE, top,
+                cfg.withIdleStyle(IdleStyle.TRANSLUCENT_CAPSULE), WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
+        assertEquals("右侧边缘 · 顶部菜单", StageChromePolicy.livePlacementSummary(
+                WorkspaceMode.STAGE, true, false, true, cfg.withPosition(true, 0.5f)));
     }
 
     @Test
@@ -399,6 +434,56 @@ public final class StageChromePolicyTest {
     }
 
     @Test
+    public void spatialWindowAdaptationIsIndependentOfFocusAndSliceReadiness() {
+        for (WorkspaceMode mode : WorkspaceMode.values()) {
+            for (boolean focused : new boolean[]{false, true}) {
+                WindowActionSpec menu = WindowActionSpec.build(mode, focused, false, true, true,
+                        false, false, false, false, false, false, false, false, false, PairSync.OFF);
+                assertEquals(mode == WorkspaceMode.SPATIAL_CANVAS, menu.showWindowAdaptation(false));
+                assertFalse(menu.showWindowAdaptation(true));
+            }
+        }
+    }
+
+    @Test public void spatialAspectButtonsGroupAllRatiosAndKeepDockOrder() {
+        AppDisplayProfile.Mode[] modes = {AppDisplayProfile.Mode.AUTO, AppDisplayProfile.Mode.PORTRAIT,
+                AppDisplayProfile.Mode.MODERATE, AppDisplayProfile.Mode.LANDSCAPE, AppDisplayProfile.Mode.FILL};
+        int[] titles = {R.string.window_mode_auto, R.string.window_mode_portrait,
+                R.string.window_mode_moderate, R.string.window_mode_landscape, R.string.window_mode_fill};
+        AspectOption[] options = AspectOption.values();
+        assertEquals(modes.length, options.length);
+        List<String> ratios = new java.util.ArrayList<>(), automatic = new java.util.ArrayList<>();
+        for (int i = 0; i < options.length; i++) {
+            AspectOption option = options[i];
+            assertEquals(modes[i], option.mode);
+            assertEquals(titles[i], option.titleRes);
+            (option.fixedRatio() ? ratios : automatic).add(option.label);
+        }
+        assertEquals(List.of("自动", "铺满"), automatic);
+        assertEquals(List.of("9:16", "3:4", "16:9"), ratios);
+    }
+
+    @Test public void spatialMenuHighlightsOneModeAndKeepsOtherWindowCommands() {
+        WindowActionSpec menu = WindowActionSpec.build(WorkspaceMode.SPATIAL_CANVAS, false, false,
+                false, true, true, true, true, false, false, false, false, false, false, PairSync.OFF);
+        assertTrue(menu.showWindowAdaptation(false));
+        assertEquals(3, menu.quickItems.size());
+        assertEquals(WindowActionSpec.QuickCommand.ENLARGE, menu.quickItems.get(0).command);
+        assertEquals(WindowActionSpec.QuickCommand.RESTORE_SLICE, menu.quickItems.get(1).command);
+        assertEquals(WindowActionSpec.QuickCommand.OPEN_ON_PHYSICAL, menu.quickItems.get(2).command);
+        for (AppDisplayProfile.Mode current : AppDisplayProfile.Mode.values()) {
+            int selected = 0;
+            for (AspectOption option : AspectOption.values()) {
+                if (option.selected(current)) {
+                    assertEquals(current, option.mode);
+                    selected++;
+                }
+            }
+            assertEquals(1, selected);
+        }
+    }
+
+    @Test
     public void onlySpatialCanvasShowsSliceAndRestoreEvenWithSavedCrops() {
         for (WorkspaceMode mode : WorkspaceMode.values()) {
             for (boolean cropped : new boolean[]{false, true}) {
@@ -406,6 +491,7 @@ public final class StageChromePolicyTest {
                         cropped, true, false, false, false, false, false, false, false, PairSync.OFF);
                 if (mode == WorkspaceMode.SPATIAL_CANVAS) {
                     assertEquals(1, menu.quickItems.size());
+                    assertTrue(menu.showWindowAdaptation(false));
                     assertEquals(cropped ? WindowActionSpec.QuickCommand.RESTORE_SLICE
                             : WindowActionSpec.QuickCommand.SLICE, menu.quickItems.get(0).command);
                 } else if (mode == WorkspaceMode.WORKBENCH_WINDOWS) {
@@ -810,8 +896,8 @@ public final class StageChromePolicyTest {
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, true,
                         FloatingHubConfig.Placement.BOTTOM_LEFT, true));
 
-        // Horizontal (top/bottom) rail: AUTO keeps TOP_HANDLE; explicit corner or FREE_EDGE shows FLOATING_HUB.
-        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE,
+        // Horizontal (top/bottom) rail: AUTO keeps TOP_HANDLE_WITH_HUB; explicit corner or FREE_EDGE shows FLOATING_HUB.
+        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, false,
                         FloatingHubConfig.Placement.AUTO, true));
         for (FloatingHubConfig.Placement explicit : new FloatingHubConfig.Placement[]{
@@ -992,5 +1078,108 @@ public final class StageChromePolicyTest {
         assertEquals("右侧栏底部空档", StageChromePolicy.livePlacementSummary(
                 WorkspaceMode.STAGE, false, false, true,
                 FloatingHubConfig.DEFAULT.withPlacement(FloatingHubConfig.Placement.BOTTOM_RIGHT)));
+    }
+
+    @Test
+    public void stageBarAdaptsHorizontallyOnPhoneLandscapeBeforeStackingVertically() {
+        // Use 1px == 1dp for clear exact boundary assertions (38 max, 28 min, 34 normalMin, 5/3 pad, 19/17 icon @ 32).
+        // Phone landscape rail (~127dp) with 3 actions stays horizontal at full 38dp button width instead of stacking vertically.
+        StageChromePolicy.StageBarLayout phoneLandscape3 = StageChromePolicy.resolveStageBarLayout(
+                127, 3, 38, 28, 34, 5, 3, 19, 17, 32);
+        assertFalse(phoneLandscape3.vertical);
+        assertEquals(38, phoneLandscape3.buttonWidthPx);
+        assertEquals(5, phoneLandscape3.stripPadXPx);
+        assertEquals(2, phoneLandscape3.stripInsetXDp);
+        assertEquals(19, phoneLandscape3.iconSizePx);
+
+        // Tablet portrait default rail (112dp) with 3 actions adapts button width to 34dp horizontally.
+        StageChromePolicy.StageBarLayout tabletPortrait3 = StageChromePolicy.resolveStageBarLayout(
+                112, 3, 38, 28, 34, 5, 3, 19, 17, 32);
+        assertFalse(tabletPortrait3.vertical);
+        assertEquals(34, tabletPortrait3.buttonWidthPx);
+        assertEquals(5, tabletPortrait3.stripPadXPx);
+        assertEquals(19, tabletPortrait3.iconSizePx);
+
+        // Compact phone landscape rail (107dp) with 3 actions uses compact padding and stays horizontal.
+        StageChromePolicy.StageBarLayout compactLandscape3 = StageChromePolicy.resolveStageBarLayout(
+                107, 3, 38, 28, 34, 5, 3, 19, 17, 32);
+        assertFalse(compactLandscape3.vertical);
+        assertEquals(33, compactLandscape3.buttonWidthPx);
+        assertEquals(3, compactLandscape3.stripPadXPx);
+        assertEquals(1, compactLandscape3.stripInsetXDp);
+        assertEquals(19, compactLandscape3.iconSizePx);
+
+        // 4 actions on phone landscape rail (127dp) also stay horizontal with compact icon size.
+        StageChromePolicy.StageBarLayout phoneLandscape4 = StageChromePolicy.resolveStageBarLayout(
+                127, 4, 38, 28, 34, 5, 3, 19, 17, 32);
+        assertFalse(phoneLandscape4.vertical);
+        assertEquals(30, phoneLandscape4.buttonWidthPx);
+        assertEquals(3, phoneLandscape4.stripPadXPx);
+        assertEquals(17, phoneLandscape4.iconSizePx);
+
+        // Exact horizontal minimum boundary for 3 actions: 3 * 28 + 3 * 2 = 90dp.
+        StageChromePolicy.StageBarLayout minFit3 = StageChromePolicy.resolveStageBarLayout(
+                90, 3, 38, 28, 34, 5, 3, 19, 17, 32);
+        assertFalse(minFit3.vertical);
+        assertEquals(28, minFit3.buttonWidthPx);
+        assertEquals(17, minFit3.iconSizePx);
+
+        // Narrower than 90dp (e.g. 89dp or 68dp icon-only rail) falls back to vertical stack.
+        StageChromePolicy.StageBarLayout narrow3 = StageChromePolicy.resolveStageBarLayout(
+                89, 3, 38, 28, 34, 5, 3, 19, 17, 32);
+        assertTrue(narrow3.vertical);
+        assertEquals(38, narrow3.buttonWidthPx);
+        assertEquals(19, narrow3.iconSizePx);
+
+        // Single action and unmeasured width (0) stay horizontal at full size.
+        StageChromePolicy.StageBarLayout single = StageChromePolicy.resolveStageBarLayout(
+                60, 1, 38, 28, 34, 5, 3, 19, 17, 32);
+        assertFalse(single.vertical);
+        assertEquals(38, single.buttonWidthPx);
+        assertFalse(StageChromePolicy.resolveStageBarLayout(0, 4, 38, 28, 34, 5, 3, 19, 17, 32).vertical);
+
+        // Zero-allocation helper matches resolveStageBarLayout and horizontal strip never overflows available width
+        // across both integer and fractional densities (including single-button narrow rails like 48dp @ 2.5x).
+        float[] densities = {1f, 1.5f, 2.5f, 2.625f, 3.5f};
+        for (float density : densities) {
+            int maxBtn = Math.round(38f * density);
+            int minBtn = Math.round(28f * density);
+            int normalMinBtn = Math.round(34f * density);
+            int normalPad = Math.round(5f * density);
+            int compactPad = Math.round(3f * density);
+            int iconPx = Math.round(19f * density);
+            int compactIconPx = Math.round(17f * density);
+            int iconThresholdPx = Math.round(32f * density);
+
+            // Explicit regression check for 48dp single-button rail at fractional density (e.g., 120px @ 2.5x).
+            int rail48Px = Math.round(48f * density);
+            StageChromePolicy.StageBarLayout single48 = StageChromePolicy.resolveStageBarLayout(
+                    rail48Px, 1, maxBtn, minBtn, normalMinBtn, normalPad, compactPad,
+                    iconPx, compactIconPx, iconThresholdPx);
+            assertFalse(single48.vertical);
+            assertTrue("single48 overflow density=" + density,
+                    single48.buttonWidthPx + single48.stripPadXPx * 2 <= rail48Px);
+
+            int maxWidth = Math.round(200f * density);
+            for (int count = 1; count <= 4; count++) {
+                for (int width = 0; width <= maxWidth; width++) {
+                    StageChromePolicy.StageBarLayout layout = StageChromePolicy.resolveStageBarLayout(
+                            width, count, maxBtn, minBtn, normalMinBtn, normalPad, compactPad,
+                            iconPx, compactIconPx, iconThresholdPx);
+                    assertEquals("density=" + density + " count=" + count + " width=" + width,
+                            layout.vertical,
+                            StageChromePolicy.shouldStackStageBarVertically(width, count, minBtn, compactPad));
+                    if (!layout.vertical && width > 0) {
+                        int totalStripWidth = count * layout.buttonWidthPx + layout.stripPadXPx * 2;
+                        assertTrue("overflow density=" + density + " count=" + count + " width=" + width
+                                        + " total=" + totalStripWidth,
+                                totalStripWidth <= width);
+                        int expectedIcon = layout.buttonWidthPx < iconThresholdPx ? compactIconPx : iconPx;
+                        assertEquals("icon density=" + density + " count=" + count + " width=" + width,
+                                Math.min(expectedIcon, layout.buttonWidthPx), layout.iconSizePx);
+                    }
+                }
+            }
+        }
     }
 }

@@ -5,6 +5,7 @@ import android.content.res.ColorStateList;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -26,7 +27,11 @@ final class DesktopGestureSettings {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ThreadPoolExecutor WORKER = new ThreadPoolExecutor(0, 1, 5, TimeUnit.SECONDS,
             new LinkedBlockingQueue<>());
-    private static volatile DesktopGestures active = DesktopGestures.OFF;
+    private static final DesktopGestureState STATE = new DesktopGestureState();
+
+    static void disconnected() {
+        STATE.disconnected();
+    }
 
     static void takeEntry(String ticket, java.util.function.Consumer<String> result) {
         WORKER.execute(() -> {
@@ -43,10 +48,20 @@ final class DesktopGestureSettings {
     }
 
     static void attached(Context context) {
+        if (context == null) return;
         Context app = context.getApplicationContext();
-        MAIN.post(() -> WorkspacePersistence.get(app).library(library -> {
-            if (library.desktopGestures != DesktopGestures.OFF) apply(app, library.desktopGestures, false);
-        }, ignored -> {}));
+        int generation = STATE.beginAttach();
+        MAIN.post(() -> {
+            if (!STATE.isCurrent(generation)) return;
+            WorkspacePersistence.get(app).library(library -> {
+                if (!STATE.isCurrent(generation)) return;
+                if (library.desktopGestures != DesktopGestures.OFF) {
+                    apply(app, library.desktopGestures, false, generation);
+                } else {
+                    STATE.finishNoop(generation);
+                }
+            }, ignored -> STATE.finishNoop(generation));
+        });
     }
 
     private static boolean configure(IWorkbenchService service, DesktopGestures mode) {
@@ -61,46 +76,37 @@ final class DesktopGestureSettings {
         }
     }
 
-    private static void apply(Context app, DesktopGestures mode, boolean feedback) {
+    private static void apply(Context app, DesktopGestures mode, boolean feedback, int generation) {
         IWorkbenchService service = BridgeState.readyFrom(BridgeSource.SHELL) ? BridgeState.service() : null;
+        IBinder binder = service == null ? null : service.asBinder();
         WORKER.execute(() -> {
+            if (!STATE.isCurrent(generation)) return;
             DesktopGestures candidate = mode;
             boolean ok = service != null && configure(service, candidate);
             while (!ok && service != null && candidate.hasGlobal()) {
+                if (!STATE.isCurrent(generation)) return;
                 candidate = candidate.narrowerScope();
                 ok = configure(service, candidate);
             }
-            active = ok ? candidate : DesktopGestures.OFF;
+            IWorkbenchService current = BridgeState.readyFrom(BridgeSource.SHELL) ? BridgeState.service() : null;
+            boolean sameHelper = binder != null && current != null && current.asBinder() == binder;
+            if (!STATE.finishApply(generation, sameHelper, ok, candidate)) return;
             if (feedback) {
-                String result = mode == DesktopGestures.OFF ? (ok || service == null ? "快捷手势已关闭" : "关闭结果未确认，请重新激活")
-                        : !ok ? "偏好已保存，当前设备或连接不支持所选手势"
-                        : candidate != mode ? fallbackMessage(candidate)
+                boolean appliedOk = ok && sameHelper;
+                String result = mode == DesktopGestures.OFF
+                        ? (appliedOk || service == null ? "快捷手势已关闭" : "关闭结果未确认，请重新激活")
+                        : !appliedOk ? "偏好已保存，当前设备或连接不支持所选手势"
+                        : candidate != mode ? DesktopGestureState.fallbackMessage(candidate)
                         : mode.hasGlobal() ? "已开启全局手势，可在普通应用中试用" : "已开启，请回到系统桌面试用";
-                MAIN.post(() -> Toast.makeText(app, result, Toast.LENGTH_LONG).show());
+                MAIN.post(() -> {
+                    if (STATE.isCurrent(generation)) Toast.makeText(app, result, Toast.LENGTH_LONG).show();
+                });
             }
         });
     }
 
-    private static String fallbackMessage(DesktopGestures applied) {
-        return applied.hasGlobal() ? "捏合仅桌面生效 · 内滑全局生效" : "全局手势不可用 · 仅桌面生效";
-    }
-
     static String summary(DesktopGestures mode) {
-        if (mode == DesktopGestures.OFF) return "已关闭 · 可选三种手势";
-        DesktopGestures applied = active;
-        if (!BridgeState.readyFrom(BridgeSource.SHELL) || applied == DesktopGestures.OFF)
-            return "偏好已保存 · 当前未启用";
-        if (applied != mode) {
-            if (mode.hasGlobal() && (applied == mode.narrowerScope()
-                    || applied == DesktopGestures.of(mode.three, mode.corner, mode.pinch)))
-                return fallbackMessage(applied);
-            return "偏好已保存 · 等待生效";
-        }
-        java.util.StringJoiner names = new java.util.StringJoiner("、");
-        if (mode.pinch) names.add(mode.pinchScope == Scope.GLOBAL ? "全局四指捏合" : "四指捏合");
-        if (mode.corner) names.add(mode.cornerScope == Scope.GLOBAL ? "全局内滑" : "右下角内滑");
-        if (mode.three) names.add("三指上滑");
-        return names.toString();
+        return STATE.summary(mode, BridgeState.readyFrom(BridgeSource.SHELL));
     }
 
     private record ScopeButtons(RadioButton off, RadioButton global) {
@@ -156,9 +162,10 @@ final class DesktopGestureSettings {
                 connected ? "全局识别会读取应用内触摸，可能增加耗电，也可能与系统或应用手势冲突。"
                         : "需要 Android 13 以上系统及无线或 USB 调试激活。部分设备不支持。", 520).panelSurface();
         Context c = dialog.getContext();
-        ScopeButtons corner = scope(dialog, "右下角内滑", "从导航条上方向屏幕中心斜滑", mode.cornerScope, connected);
+        ScopeButtons corner = scope(dialog, "右下角内滑", "向屏幕中心斜滑。在应用内，请从右下角往左、往上各约一指宽处起滑，避开屏幕边缘和导航条。", mode.cornerScope, connected);
         ScopeButtons pinch = scope(dialog, "四指捏合", "张开四指，同时向内收拢约三分之一", mode.pinchScope, connected);
-        TextView warning = WorkbenchUi.text(c, "全局手势在普通全屏应用中会将当前应用带到工作台主位，在桌面上沿用原来的启动方式。锁屏、弹出键盘或检测到受保护窗口时暂停，不保存触摸轨迹。", 13, WorkbenchUi.MUTED);
+        TextView warning = WorkbenchUi.text(c, "全局手势会将普通全屏应用带到工作台主位。锁屏、键盘弹出或窗口受保护时暂停，不保存触摸轨迹。\n"
+                + "工作台进程退出后手势会停止。重新打开工作台并确认无线或 USB 调试已连接，系统会尝试恢复已保存的手势。", 13, WorkbenchUi.MUTED);
         int pad = WorkbenchUi.dp(c, 8);
         warning.setPadding(pad, pad, pad, pad);
         warning.setLineSpacing(WorkbenchUi.dp(c, 3), 1f);
@@ -170,7 +177,7 @@ final class DesktopGestureSettings {
         dialog.action("保存", true, () -> {
             DesktopGestures choice = DesktopGestures.of(three.isChecked(), corner.selected(), pinch.selected());
             WorkspacePersistence.get(app).setDesktopGestures(choice, saved -> {
-                apply(app, saved.desktopGestures, true);
+                apply(app, saved.desktopGestures, true, STATE.beginApply());
                 if (dialog.isShowing()) dialog.dismiss();
             }, message -> Toast.makeText(app, message, Toast.LENGTH_LONG).show());
         });

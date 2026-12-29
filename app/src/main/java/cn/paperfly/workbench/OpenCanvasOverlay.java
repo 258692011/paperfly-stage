@@ -630,29 +630,10 @@ final class OpenCanvasOverlay extends FrameLayout {
         invalidate();
     }
 
-    boolean hitsAction(float rawX, float rawY) {
+    boolean hitsAction(StageControlHit hit, float x, float y) {
         if (!active || getVisibility() != VISIBLE) return false;
-        if (picking || overview || isDividerDragging() || isGrabberDragging()) return true;
-        int[] loc = new int[2];
-        for (EmptySlotView empty : emptySlots) {
-            if (!empty.isShown()) continue;
-            empty.getLocationOnScreen(loc);
-            if (rawX >= loc[0] && rawX < loc[0] + empty.getWidth()
-                    && rawY >= loc[1] && rawY < loc[1] + empty.getHeight()) return true;
-        }
-        for (GrabberPill pill : grabbers) {
-            if (!pill.isShown()) continue;
-            pill.getLocationOnScreen(loc);
-            if (rawX >= loc[0] && rawX < loc[0] + pill.getWidth()
-                    && rawY >= loc[1] && rawY < loc[1] + pill.getHeight()) return true;
-        }
-        for (DividerHandle handle : dividerHandles) {
-            if (!handle.isShown()) continue;
-            handle.getLocationOnScreen(loc);
-            if (rawX >= loc[0] && rawX < loc[0] + handle.getWidth()
-                    && rawY >= loc[1] && rawY < loc[1] + handle.getHeight()) return true;
-        }
-        return false;
+        return picking || overview || isDividerDragging() || isGrabberDragging()
+                || hit.any(emptySlots, x, y) || hit.any(grabbers, x, y) || hit.any(dividerHandles, x, y);
     }
 
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {

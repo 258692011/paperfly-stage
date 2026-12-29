@@ -96,7 +96,11 @@ final class BridgeState {
         Connection next = new Connection(incoming, source, canvas);
         incoming.linkToDeath(() -> {
             synchronized (BridgeState.class) {
-                if (connection == next) { connection = null; announce(); }
+                if (connection == next) {
+                    connection = null;
+                    if (next.source == BridgeSource.SHELL) DesktopGestureSettings.disconnected();
+                    announce();
+                }
             }
         }, 0);
         connection = next;
@@ -108,7 +112,11 @@ final class BridgeState {
         if (current == null) return null;
         if (!current.binder.isBinderAlive()) {
             synchronized (BridgeState.class) {
-                if (connection == current) { connection = null; announce(); }
+                if (connection == current) {
+                    connection = null;
+                    if (current.source == BridgeSource.SHELL) DesktopGestureSettings.disconnected();
+                    announce();
+                }
             }
             return null;
         }

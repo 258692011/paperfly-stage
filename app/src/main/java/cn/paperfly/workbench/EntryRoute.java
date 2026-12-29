@@ -13,7 +13,17 @@ final class EntryRoute {
     void allowHomeFallback(){fallbackReady=true;}
     boolean fallbackReady(){return fallbackReady;}
     boolean pending(){return pending;}
+    boolean showPendingEntry(boolean homeVisible,boolean explicitLaunch){
+        return pending&&fallbackReady&&homeVisible&&!explicitLaunch;
+    }
+    // A late connection while leaving Home must wait until this visit resumes.
+    boolean canAutoEnter(boolean active,boolean resumed,boolean explicitLaunch){
+        return active&&(resumed||!fallbackReady||explicitLaunch);
+    }
     void stayHome(){pending=false;}
+    void managementOpened(boolean explicitTarget){
+        if(!explicitTarget)stayHome();
+    }
     boolean take(boolean active,boolean authorized,boolean loaded,boolean busy,boolean shortcut){
         if(!pending||!active||!authorized||!loaded||busy||shortcut)return false;
         pending=false;return true;

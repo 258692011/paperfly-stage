@@ -11,6 +11,8 @@ import android.os.RemoteException;
 
 /** Receives typed capabilities from the user-activated helper. Exposes no data or commands. */
 public final class BridgeProvider extends ContentProvider {
+    // A liveness token only. The helper still verifies package, UID, version and PID on reattach.
+    private final IBinder clientLifetime = new Binder();
     @Override public boolean onCreate() { return true; }
     @Override public Bundle call(String method, String arg, Bundle extras) {
         int version = extras == null ? -1 : extras.getInt("version", -1);
@@ -29,6 +31,7 @@ public final class BridgeProvider extends ContentProvider {
             if (uid == 2000 && result == BridgeState.AttachResult.ATTACHED)
                 DesktopGestureSettings.attached(getContext());
             response.putBoolean("attached", result == BridgeState.AttachResult.ATTACHED);
+            if (result == BridgeState.AttachResult.ATTACHED) response.putBinder("clientLifetime", clientLifetime);
             response.putBoolean("pending", result == BridgeState.AttachResult.PENDING);
             response.putBoolean("in_use", result == BridgeState.AttachResult.IN_USE);
         } catch (RemoteException error) { throw new IllegalStateException(error); }

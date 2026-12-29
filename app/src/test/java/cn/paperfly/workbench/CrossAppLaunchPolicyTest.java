@@ -6,6 +6,8 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import cn.paperfly.workbench.CrossAppLaunchPolicy.RootSnapshot;
+import cn.paperfly.workbench.CrossAppLaunchPolicy.WindowSnapshot;
 import org.junit.Test;
 
 import java.util.Arrays;
@@ -61,16 +63,16 @@ public class CrossAppLaunchPolicyTest {
     }
 
     @Test
-    public void handoffsFreshRootTaskWhenTargetDisplayIsEmpty() {
+    public void handoffsFreshLauncherTaskWhenTargetDisplayIsEmpty() {
         Object browserToken = new Object();
         Object oldBiliToken = new Object();
         Object newBiliToken = new Object();
         List<CrossAppLaunchPolicy.WindowSnapshot> windows = Arrays.asList(
                 new CrossAppLaunchPolicy.WindowSnapshot("w-browser", 10, "com.microsoft.emmx", 0, 101, browserToken, true, false),
-                new CrossAppLaunchPolicy.WindowSnapshot("w-bili", 11, "com.example.piliplus", 0, 202, oldBiliToken, true, false)
+                new CrossAppLaunchPolicy.WindowSnapshot("w-bili", 11, "com.example.piliplus", 0, 202, oldBiliToken, true, false, "Main")
         );
         List<CrossAppLaunchPolicy.RootSnapshot> roots = Arrays.asList(
-                new CrossAppLaunchPolicy.RootSnapshot(305, 10, 0, true, "com.example.piliplus", "com.example.piliplus", newBiliToken, true),
+                new CrossAppLaunchPolicy.RootSnapshot(305, 10, 0, true, "com.example.piliplus", "com.example.piliplus", newBiliToken, true, "Main"),
                 new CrossAppLaunchPolicy.RootSnapshot(101, 10, 0, true, "com.microsoft.emmx", "com.microsoft.emmx", browserToken, true)
         );
 
@@ -81,6 +83,74 @@ public class CrossAppLaunchPolicyTest {
         assertEquals(305, plan.taskId);
         assertEquals(newBiliToken, plan.taskToken);
         assertFalse(plan.targetWasPaused);
+    }
+
+    @Test public void receiverLaunchFlagsAndChangedActivityDoNotIdentifyAnAppLauncher() {
+        String main = "android.intent.action.MAIN";
+        assertFalse(LiveActivityLayout.isLauncherRequest(main, 0x1a000000));
+        assertFalse(LiveActivityLayout.isLauncherRequest(main, 0x1a800000));
+        assertFalse(LiveActivityLayout.isLauncherRequest(null, 0x14000000));
+        assertFalse(LiveActivityLayout.isLauncherRequest(null, 0x40000000));
+        assertFalse(LiveActivityLayout.isLauncherRequest("android.intent.action.SEND", 0x10000000));
+        assertTrue(LiveActivityLayout.isLauncherRequest(main, 0x10200000));
+    }
+
+    @Test public void independentReceiverAndSuccessorsStayWithCallerWhetherResidentIsActiveOrPaused() {
+        Object token = new Object();
+        Object receiver = new Object();
+        for (boolean active : new boolean[]{true, false}) {
+            WindowSnapshot inbox = new WindowSnapshot("inbox", 11, "inbox", 0, 202, token, active, false, "Main");
+            WindowSnapshot caller = new WindowSnapshot("caller", 10, "video", 0, 101, new Object(), true, false);
+            RootSnapshot resident = new RootSnapshot(202, 11, 0, active, "inbox", "inbox", token, true, "Main");
+            RootSnapshot source = new RootSnapshot(101, 10, 0, false, "video", "video", caller.taskToken, true);
+            List<WindowSnapshot> windows = List.of(caller, inbox);
+            for (String activity : List.of("Entry", "Bridge", "RecipientPicker", "Main")) {
+                RootSnapshot incoming = new RootSnapshot(305, 10, 0, true, "inbox", "inbox", receiver, true, activity);
+                List<RootSnapshot> roots = List.of(incoming, source, resident);
+                assertNull(CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, roots));
+                assertNull(CrossAppLaunchPolicy.findDisplacedTask(inbox, windows, roots));
+                // The resident can disappear between probes. A relay is still not a new launcher.
+                if (!activity.equals("Main")) {
+                    assertNull(CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, List.of(source, incoming)));
+                    assertNull(CrossAppLaunchPolicy.findDisplacedTask(inbox, windows, List.of(source, incoming)));
+                }
+            }
+        }
+    }
+
+    @Test public void visibleReceiverKeepsInputUntilItHandsOffToTheTrackedTask() {
+        WindowSnapshot caller = new WindowSnapshot("caller", 10, "video", 0, 101, new Object(), true, false);
+        WindowSnapshot inbox = new WindowSnapshot("inbox", 11, "inbox", 0, 202, new Object(), false, false, "Main");
+        RootSnapshot receiver = new RootSnapshot(305, 10, 0, true, "inbox", "inbox", new Object(), true, "Entry");
+        RootSnapshot original = new RootSnapshot(202, 10, 0, false, "inbox", "inbox", inbox.taskToken, true, "Next");
+        List<WindowSnapshot> windows = List.of(caller, inbox);
+        assertNull(CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, List.of(receiver, original)));
+        assertNull(CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, List.of(original, receiver)));
+        CrossAppLaunchPolicy.HandoffPlan plan = CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, List.of(original));
+        assertNotNull(plan);
+        assertTrue(plan.targetWasPaused);
+        assertEquals(inbox.taskToken, plan.taskToken);
+    }
+
+    @Test public void noPackageFallbackOnIdentityConflictCloneOrVisiblePhysicalTask() {
+        WindowSnapshot caller = new WindowSnapshot("caller", 10, "video", 0, 101, new Object(), true, false);
+        WindowSnapshot inbox = new WindowSnapshot("inbox", 11, "inbox", 0, 202, new Object(), false, false, "Main");
+        List<WindowSnapshot> windows = List.of(caller, inbox);
+        for (RootSnapshot root : List.of(
+                new RootSnapshot(202, 10, 0, true, "inbox", "inbox", new Object(), true, "Main"),
+                new RootSnapshot(305, 10, 0, true, "inbox", "inbox", inbox.taskToken, true, "Main"),
+                new RootSnapshot(202, 10, 0, true, "inbox", "inbox", null, true, "Main"),
+                new RootSnapshot(202, 10, 128, true, "inbox", "inbox", inbox.taskToken, true, "Main"),
+                new RootSnapshot(202, 0, 0, true, "inbox", "inbox", inbox.taskToken, true, "Main"),
+                new RootSnapshot(305, 10, 0, true, "inbox", "other", new Object(), true, "Main"))) {
+            assertNull(CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, List.of(root)));
+            assertNull(CrossAppLaunchPolicy.findDisplacedTask(inbox, windows, List.of(root)));
+        }
+        WindowSnapshot clone = new WindowSnapshot("clone", 12, "inbox", 128, 206, new Object(), false, false, "Main");
+        RootSnapshot fresh = new RootSnapshot(305, 10, 128, true, "inbox", "inbox", new Object(), true, "Main");
+        assertNull(CrossAppLaunchPolicy.findCrossAppHandoff(10, List.of(caller, inbox, clone), List.of(fresh)));
+        RootSnapshot hidden = new RootSnapshot(202, 0, 0, false, "inbox", "inbox", inbox.taskToken, true, "Main");
+        assertEquals(hidden, CrossAppLaunchPolicy.findDisplacedTask(inbox, windows, List.of(hidden)));
     }
 
     @Test
@@ -266,5 +336,39 @@ public class CrossAppLaunchPolicyTest {
         assertEquals(202, displaced.taskId);
         assertEquals(10, displaced.displayId);
         assertNull(displaced.token);
+    }
+
+    @Test public void completedShareCanReplaceTheResidentWithoutAMainIntent() {
+        WindowSnapshot inbox = new WindowSnapshot("inbox", 11, "inbox", 0, 202, new Object(), false, false, "Main");
+        WindowSnapshot video = new WindowSnapshot("video", 10, "video", 0, 101, new Object(), true, false);
+        List<WindowSnapshot> windows = List.of(video, inbox);
+        RootSnapshot caller = new RootSnapshot(101, 10, 0, false, "video", "video", video.taskToken, true);
+        RootSnapshot home = new RootSnapshot(305, 10, 0, true, "inbox", "inbox", new Object(), true, null, "Main");
+        RootSnapshot resident = new RootSnapshot(202, 11, 0, false, "inbox", "inbox", inbox.taskToken, true);
+        assertNull(CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, List.of(home, caller, resident)));
+        assertNull(CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, List.of(home)));
+        for (RootSnapshot invalid : List.of(
+                new RootSnapshot(305, 10, 0, true, "inbox", "inbox", new Object(), true, null, "Picker"),
+                new RootSnapshot(305, 10, 0, true, "inbox", "inbox", new Object(), true),
+                new RootSnapshot(305, 10, 0, true, "inbox", "inbox", null, true, null, "Main"),
+                new RootSnapshot(305, 10, 0, true, "inbox", "inbox", new Object(), false, null, "Main"),
+                new RootSnapshot(305, 10, 999, true, "inbox", "inbox", new Object(), true, null, "Main"),
+                new RootSnapshot(305, 0, 0, true, "inbox", "inbox", new Object(), true, null, "Main"))) {
+            assertNull(CrossAppLaunchPolicy.findDisplacedTask(inbox, windows, List.of(caller, invalid)));
+        }
+        RootSnapshot sibling = new RootSnapshot(306, 10, 0, false, "inbox", "inbox", new Object(), true);
+        assertNull(CrossAppLaunchPolicy.findDisplacedTask(inbox, windows, List.of(caller, home, sibling)));
+        CrossAppLaunchPolicy.HandoffPlan plan = CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, List.of(home, caller));
+        assertNotNull(plan);
+        assertEquals(11, plan.targetDisplayId);
+        assertEquals(home.token, plan.taskToken);
+        assertTrue(plan.requireSoleEntry);
+        assertTrue(plan.targetWasPaused);
+
+        // The user may have already switched away from the source when tapping Inbox.
+        RootSnapshot hidden = new RootSnapshot(305, 10, 0, false, "inbox", "inbox", home.token, true, null, "Main");
+        assertNull(CrossAppLaunchPolicy.findDisplacedTask(inbox, windows, List.of(caller, hidden)));
+        WindowSnapshot paused = new WindowSnapshot("video", 10, "video", 0, 101, video.taskToken, false, false);
+        assertEquals(hidden, CrossAppLaunchPolicy.findDisplacedTask(inbox, List.of(paused, inbox), List.of(hidden, caller)));
     }
 }

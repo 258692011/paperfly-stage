@@ -10,8 +10,9 @@ import java.util.Locale;
 final class LiveLaunchPolicy {
     static final int WINDOWING_MODE_UNDEFINED = 0;
     static final int WINDOWING_MODE_FULLSCREEN = 1;
+    static final int WINDOWING_MODE_PINNED = 2;
     private static final int ACTIVITY_TYPE_STANDARD = 1;
-    private static final int MAX_AOSP_WINDOWING_MODE = 6;
+    static final int MAX_AOSP_WINDOWING_MODE = 6;
     static final int LAUNCH_TIMEOUT_SECONDS = 18;
     static final int SETTLE_MAX_ATTEMPTS = 25;
     static final int RESUMED_SETTLE_MAX_ATTEMPTS = 8;
@@ -87,9 +88,28 @@ final class LiveLaunchPolicy {
                 || lower.contains("embedded");
     }
 
+    static boolean canRestorePictureInPicture(int mode, int activityType, int rootCount, boolean visible,
+                                              int display, int user, int task, Object token,
+                                              int actualDisplay, int actualUser, int actualTask, Object actualToken) {
+        return mode == WINDOWING_MODE_PINNED && activityType == ACTIVITY_TYPE_STANDARD
+                && visible && rootCount == 1 && display > 0 && actualDisplay == display
+                && user >= 0 && actualUser == user && task >= 0 && actualTask == task
+                && token != null && token.equals(actualToken);
+    }
+
     static boolean isResumableFullscreenWindowingMode(int windowingMode, String windowingModeName) {
         return windowingMode == WINDOWING_MODE_FULLSCREEN
                 || isVendorMagicWindowMode(windowingMode, windowingModeName);
+    }
+
+    // PiP can be absent from getRecentTasks even while its root is visible. A new launcher
+    // intent may still reuse that task, carrying its small bounds onto the virtual display.
+    static boolean conflictsWithVisibleWindow(int display, int owner, int user, boolean visible,
+                                               String target, String base, String top,
+                                               int mode, String modeName) {
+        return display == 0 && owner == user && user >= 0 && visible && target != null
+                && (target.equals(base) || target.equals(top))
+                && mode != WINDOWING_MODE_UNDEFINED && !isResumableFullscreenWindowingMode(mode, modeName);
     }
 
     /**

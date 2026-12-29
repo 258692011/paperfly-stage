@@ -242,6 +242,14 @@ public final class LiveTaskTransactionTest {
         }
     }
 
+    public static final class RejectPairOrganizer {
+        public int applyTransaction(SevenArgOnlyTransaction tx) {
+            if (tx.ops.size() > 1) throw new UnsupportedOperationException("inset pair rejected");
+            RECORDED_OPS.addAll(tx.ops);
+            return 0;
+        }
+    }
+
     private static final class RecordingLogger implements LiveTaskTransaction.Logger {
         final List<String> infos = new ArrayList<>();
         final List<String> warns = new ArrayList<>();
@@ -267,6 +275,36 @@ public final class LiveTaskTransactionTest {
         RECORDED_OPS.clear();
         applyFailure = null;
         LiveTaskTransaction.clearTrackedTopInsetsForTest();
+    }
+
+    @Test public void insetRefreshAndRevealAreSubmittedTogetherWithoutChangingPersistentInset() throws Exception {
+        LiveTaskTransaction tx = new LiveTaskTransaction(
+                FakeToken.class, SevenArgOnlyTransaction.class, FakeOrganizer7.class,
+                FakeBinder.class, FakeRect.class, FakeRect::new, new RecordingLogger());
+        FakeToken token = new FakeToken("pane");
+        tx.showWithFreshInsets(token, new FakeBinder());
+        assertEquals(List.of("setHidden:pane:false", "add7:pane:idx=1:type=4:frame=[0,0][0,0]:flags=0",
+                "remove4:pane:idx=1:type=4"), RECORDED_OPS);
+        assertFalse(LiveTaskTransaction.hasTrackedTopInset(token));
+        RECORDED_OPS.clear();
+        LiveTaskTransaction.trackTopInset(token);
+        tx.showWithFreshInsets(token, new FakeBinder());
+        assertEquals(List.of("setHidden:pane:false"), RECORDED_OPS);
+        assertTrue(LiveTaskTransaction.hasTrackedTopInset(token));
+    }
+
+    @Test public void unsupportedOrRejectedRefreshNeverLeavesTheTaskHidden() throws Exception {
+        FakeToken token = new FakeToken("pane");
+        LiveTaskTransaction tx = new LiveTaskTransaction(
+                FakeToken.class, AddOnlyTransaction.class, FakeOrganizerAddOnly.class,
+                FakeBinder.class, FakeRect.class, FakeRect::new, new RecordingLogger());
+        tx.showWithFreshInsets(token, new FakeBinder());
+        assertEquals(List.of("setHidden:pane:false"), RECORDED_OPS);
+        RECORDED_OPS.clear();
+        tx = new LiveTaskTransaction(FakeToken.class, SevenArgOnlyTransaction.class, RejectPairOrganizer.class,
+                FakeBinder.class, FakeRect.class, FakeRect::new, new RecordingLogger());
+        tx.showWithFreshInsets(token, new FakeBinder());
+        assertEquals(List.of("remove4:pane:idx=1:type=4", "setHidden:pane:false"), RECORDED_OPS);
     }
 
     @Test

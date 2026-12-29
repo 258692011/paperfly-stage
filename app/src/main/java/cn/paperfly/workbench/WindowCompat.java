@@ -7,6 +7,7 @@ import android.graphics.Outline;
 import android.graphics.Path;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.util.DisplayMetrics;
 import android.view.Display;
@@ -73,6 +74,53 @@ public final class WindowCompat {
         }
         DisplayMetrics dm = activity.getResources().getDisplayMetrics();
         return new Rect(0, 0, dm.widthPixels, dm.heightPixels);
+    }
+
+    /**
+     * Reads the physical/logical display bounds from {@link DisplayManager} using the application
+     * context so Android 12+ fixed-orientation or size-compat letterboxing on foldable inner
+     * screens cannot sandbox {@code maximumWindowBounds()} down to the letterboxed Activity frame.
+     */
+    @SuppressWarnings("deprecation")
+    public static Rect unsandboxedDisplayBounds(Activity activity) {
+        Display raw = rawDisplay(activity);
+        if (raw != null) {
+            Point size = new Point();
+            raw.getRealSize(size);
+            if (size.x > 0 && size.y > 0) {
+                return new Rect(0, 0, size.x, size.y);
+            }
+        }
+        return maximumWindowBounds(activity);
+    }
+
+    /**
+     * Reads the unsandboxed display density matching {@link #unsandboxedDisplayBounds(Activity)},
+     * falling back to the Activity resources density when unavailable.
+     */
+    @SuppressWarnings("deprecation")
+    public static float unsandboxedDisplayDensity(Activity activity) {
+        Display raw = rawDisplay(activity);
+        if (raw != null) {
+            DisplayMetrics dm = new DisplayMetrics();
+            raw.getRealMetrics(dm);
+            if (dm.density > 0f) {
+                return dm.density;
+            }
+        }
+        return Math.max(1f, activity.getResources().getDisplayMetrics().density);
+    }
+
+    private static Display rawDisplay(Activity activity) {
+        try {
+            DisplayManager dm = activity.getApplicationContext().getSystemService(DisplayManager.class);
+            if (dm == null) return null;
+            Display active = activityDisplay(activity);
+            int displayId = active != null ? active.getDisplayId() : Display.DEFAULT_DISPLAY;
+            return dm.getDisplay(displayId);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     public static WindowInsets currentWindowInsets(Context context, View fallbackView) {

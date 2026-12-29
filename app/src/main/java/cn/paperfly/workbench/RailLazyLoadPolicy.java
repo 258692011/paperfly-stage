@@ -7,6 +7,7 @@ package cn.paperfly.workbench;
  * windows, visible parallel tiles, explicitly activated cards, and active-rail mode.
  */
 final class RailLazyLoadPolicy {
+    static final String DEFERRED_STATUS = "点按打开";
     private RailLazyLoadPolicy() {}
 
     static boolean shouldAutoLoad(
@@ -28,7 +29,7 @@ final class RailLazyLoadPolicy {
 
     static String waitingStatus(boolean available, boolean autoLoad) {
         if (!available) return "应用暂不可用 · 配置已保留";
-        return autoLoad ? "正在打开 · 轻点优先加载" : "点按打开";
+        return autoLoad ? "正在打开 · 轻点优先加载" : DEFERRED_STATUS;
     }
 
     static boolean describesDeferred(boolean visible, boolean side, boolean openedOrLoading, boolean available) {

@@ -87,10 +87,12 @@ final class StageCornerGrips extends View {
             // card (40 dp) and below banners, dividers and the Dock.
             setTranslationZ(Math.round(46 * density));
             arc.rewind();
-            arc.moveTo(6, -left.reach);
-            arc.lineTo(6, -18);
-            arc.quadTo(6, -6, 18, -6);
-            arc.lineTo(left.reach, -6);
+            // Use the card's circle center, keeping a uniform inset throughout the bend.
+            float center = StagePresentation.PRIMARY_CORNER_DP;
+            float inset = 6, far = 2 * center - inset;
+            arc.moveTo(inset, -left.reach);
+            arc.arcTo(inset, -far, far, -inset, 180, -90, false);
+            arc.lineTo(left.reach, -inset);
             setVisibility(VISIBLE);
             invalidate();
             if (!tracking()) host.exclusionsChanged();

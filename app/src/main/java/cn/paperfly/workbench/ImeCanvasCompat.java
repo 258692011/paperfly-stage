@@ -153,6 +153,21 @@ final class ImeCanvasCompat {
             Rule.exact("com.bytedance.android.doubaoime", Scope.PORTRAIT_AND_TABLET_LANDSCAPE, true)
     ));
 
+    /** One explanation per Stage session, only for visible gaps inside the chosen pane. */
+    static final class HeightNotice {
+        private boolean shown;
+
+        boolean take(Resolution policy, StageLayout.Bounds pane, StageLayout.Bounds content) {
+            if (shown || policy.source != Source.USER_ENABLED || !policy.clampHeightToDisplay
+                    || content.top - pane.top <= OVERFLOW_TOLERANCE_PX
+                    || pane.bottom - content.bottom <= OVERFLOW_TOLERANCE_PX) return false;
+            shown = true;
+            return true;
+        }
+
+        boolean shown() { return shown; }
+    }
+
     private ImeCanvasCompat() {}
 
     static String packageOf(String defaultInputMethod) {
@@ -301,7 +316,7 @@ final class ImeCanvasCompat {
         ImeWidthCompatChoice effective = choice == null ? ImeWidthCompatChoice.AUTO : choice;
         if (effective == ImeWidthCompatChoice.ALIGN_WIDTH) {
             if (recommended != null && recommended.clampHeightToDisplay) {
-                return "已对齐屏幕宽度。竖屏时平板键盘下方可能留空，手机单卡可能上下留边。";
+                return "手机竖屏时，即使收起键盘，主窗也可能上下留边。选「默认」可取消对齐。平板键盘下方可能留空。";
             }
             return "已开启：将主窗口逻辑宽度对齐物理屏宽，解决键盘超宽裁切";
         }

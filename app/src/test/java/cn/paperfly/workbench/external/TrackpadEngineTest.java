@@ -15,17 +15,33 @@ public final class TrackpadEngineTest {
         RecordingListener listener = new RecordingListener();
         TrackpadEngine pad = new TrackpadEngine(8, 1, listener);
         pad.setDisplaySize(3408, 2272);
-        assertFalse(pad.positionMouse(0, 0, 0, 10));
-        assertTrue(pad.positionMouse(2435, 1119, 2436, 1120));
+        assertFalse(pad.positionMouse(0, 0, 0, 0, 0, 10));
+        assertTrue(pad.positionMouse(2435, 1119, 0, 0, 2436, 1120));
         assertEquals(3407, pad.cursorX(), 0);
         assertEquals(2271, pad.cursorY(), 0);
-        assertTrue(pad.positionMouse(-1, 501, 501, 1003));
+        assertTrue(pad.positionMouse(-1, 501, 0, 0, 501, 1003));
         pad.onDown(10, 10, 1, 100);
-        assertFalse(pad.positionMouse(400, 0, 501, 1003));
+        assertFalse(pad.positionMouse(400, 0, 0, 0, 501, 1003));
         pad.onUp(140);
         assertEquals(0, listener.lastX, 0);
         assertEquals(1135.5f, listener.lastY, 0);
         assertTrue(listener.events.contains("CLICK"));
+    }
+
+    @Test public void mouseReachesExternalEdgesWithoutEnteringThePhoneStatusBarOrKeyboard() {
+        TrackpadEngine pad = new TrackpadEngine(8, 1, new RecordingListener());
+        pad.setDisplaySize(1920, 1080);
+        assertTrue(pad.positionMouse(32, 97, 32, 97, 1000, 1512));
+        assertEquals(0f, pad.cursorX(), 0f);
+        assertEquals(0f, pad.cursorY(), 0f);
+        assertTrue(pad.positionMouse(1031, 1608, 32, 97, 1000, 1512));
+        assertEquals(1919f, pad.cursorX(), 0f);
+        assertEquals(1079f, pad.cursorY(), 0f);
+        assertTrue(pad.positionMouse(0, 2012, 32, 97, 1000, 1512));
+        assertEquals(0f, pad.cursorX(), 0f);
+        assertEquals(1079f, pad.cursorY(), 0f);
+        assertFalse(pad.positionMouse(42, 53, 32, 97, 1000, 1));
+        assertEquals(1079f, pad.cursorY(), 0f);
     }
 
     @Test public void desktopMouseSharesCoordinatesAndDefersToAnActiveFinger() {

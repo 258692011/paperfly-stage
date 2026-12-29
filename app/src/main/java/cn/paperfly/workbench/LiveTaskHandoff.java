@@ -32,6 +32,14 @@ final class LiveTaskHandoff implements TaskHandoff.Backend {
     private final java.util.Set<Object> focusedTokens=new java.util.HashSet<>();
     private final java.util.Set<Object> pausedInput=new java.util.HashSet<>();
     private final java.util.Set<Object> topInsetTokens=new java.util.HashSet<>();
+    private List<LiveTaskCompat.Root> observedRoots=Collections.emptyList();
+
+    /** Releasing a display with a live pinned task can put that task above Home. */
+    static final class PinnedTaskBlocked extends IllegalStateException {
+        PinnedTaskBlocked(Throwable cause){
+            super(LiveStageCleanup.PINNED_TASK_BLOCKED,cause);
+        }
+    }
     private LiveTaskHandoff()throws Exception{
         this(LiveTaskCompat.connect(),new LiveTaskTransaction(),
                 LiveTaskHandoff::moveTaskToFrontViaActivityManager,
@@ -51,14 +59,11 @@ final class LiveTaskHandoff implements TaskHandoff.Backend {
     }
     static void returnBehind(Map<Integer,Integer> ownedDisplays,java.util.Set<Object> inputTokens)throws Exception{
         LiveTaskHandoff backend=new LiveTaskHandoff();backend.focusedTokens.addAll(inputTokens);
-        // Let the engine release the display normally if background ordering is unavailable.
-        if (!backend.transactions.canReorder()) throw new NoSuchMethodException("WindowContainerTransaction.reorder");
         TaskHandoff.returnBehind(ownedDisplays,backend);
     }
     static void returnTasksBehind(List<TaskHandoff.Task> verifiedTasks)throws Exception{
         if(verifiedTasks==null||verifiedTasks.isEmpty())return;
         LiveTaskHandoff backend=new LiveTaskHandoff();
-        if (!backend.transactions.canReorder()) throw new NoSuchMethodException("WindowContainerTransaction.reorder");
         TaskHandoff.returnVerifiedTasksBehind(verifiedTasks,backend);
     }
     static TaskHandoff.ForegroundResult openOnPhysicalDisplay(int displayId,int expectedUserId,String expectedPackage,
@@ -184,7 +189,8 @@ final class LiveTaskHandoff implements TaskHandoff.Backend {
     }
     @Override public List<TaskHandoff.Task> snapshot()throws Exception{
         List<TaskHandoff.Task> result=new ArrayList<>();
-        for (LiveTaskCompat.Root root : tasks.roots(true)) {
+        observedRoots=tasks.roots(true);
+        for (LiveTaskCompat.Root root : observedRoots) {
             // A focused task is known to be focusable; don't overwrite an unknown task setting.
             if (root.focused && root.token != null) focusedTokens.add(root.token);
             String pkg = packageNameOf(root);
@@ -199,9 +205,34 @@ final class LiveTaskHandoff implements TaskHandoff.Backend {
         }
         return result;
     }
+    private boolean wasPinned(TaskHandoff.Task task){
+        LiveTaskCompat.Root previous=find(observedRoots,task);
+        return previous!=null&&task.display>0&&previous.displayId==task.display
+                &&previous.userId==task.user&&isPinned(previous);
+    }
     @Override public void hide(List<TaskHandoff.Task> tasks)throws Exception{
-        apply(tasks,true,false);
-        clearSyntheticTopInsets(tasks);
+        // Check capabilities after selecting owned tasks. Even a failure before the
+        // PiP exit transaction must keep a known pinned task on its original display.
+        try{
+            if(!transactions.canReorder())throw new NoSuchMethodException("WindowContainerTransaction.reorder");
+            apply(tasks,true,false);
+            clearSyntheticTopInsets(tasks);
+        }catch(Exception|LinkageError failure){
+            for(TaskHandoff.Task task:tasks)if(wasPinned(task))throw new PinnedTaskBlocked(failure);
+            throw failure;
+        }
+        // In a batch, resolve known PiP blockers before moving any peers. A snapshot is
+        // only a hint. Recheck the token, user and display on the live root before exit.
+        if(tasks.size()>1)for(TaskHandoff.Task task:tasks){
+            if(!wasPinned(task))continue;
+            try{
+                LiveTaskCompat.Root current=find(task);
+                if(current==null)continue;
+                if(current.displayId!=task.display||current.userId!=task.user)throw new PinnedTaskBlocked(null);
+                if(isPinned(current))leavePinned(task);
+            }catch(PinnedTaskBlocked blocked){throw blocked;}
+            catch(Exception|LinkageError failure){throw new PinnedTaskBlocked(failure);}
+        }
     }
     private void clearSyntheticTopInsets(List<TaskHandoff.Task> tasks) throws IllegalStateException {
         if(topInsetTokens.isEmpty())return;
@@ -249,12 +280,51 @@ final class LiveTaskHandoff implements TaskHandoff.Backend {
             topInsetTokens.remove(current.token);
         }
     }
+    private static boolean isPinned(LiveTaskCompat.Root task){
+        try{return task.windowingMode()==LiveLaunchPolicy.WINDOWING_MODE_PINNED;}
+        catch(ReflectiveOperationException|RuntimeException|LinkageError unavailable){return false;}
+    }
+    private LiveTaskCompat.Root leavePinned(TaskHandoff.Task task){
+        Throwable rejected=null;
+        try{
+            if(!transactions.exitPictureInPicture(task.token,false))
+                rejected=new UnsupportedOperationException("PiP exit unavailable");
+        }catch(ReflectiveOperationException|RuntimeException|LinkageError failure){
+            rejected=failure;
+        }
+        // Some systems dissolve the root even when the call reports failure. Only
+        // the original token may be moved. An unverifiable result cannot authorize release.
+        LiveTaskCompat.Root current;
+        boolean pinned;
+        try{
+            current=find(task);
+            if(current==null)return null;
+            pinned=current.windowingMode()==LiveLaunchPolicy.WINDOWING_MODE_PINNED;
+        }catch(Exception|LinkageError failure){throw new PinnedTaskBlocked(failure);}
+        if(current.userId!=task.user||pinned)throw new PinnedTaskBlocked(rejected);
+        if(current.displayId==0)return null;
+        if(current.displayId!=task.display||rejected!=null)throw new PinnedTaskBlocked(rejected);
+        return current;
+    }
     @Override public void moveToMain(TaskHandoff.Task task)throws Exception{
         // Resolve immediately before moving; a stale task ID alone is not authority.
-        LiveTaskCompat.Root current=find(task);
-        if(current==null)return;
-        if(current.displayId!=task.display||current.userId!=task.user)throw new IllegalStateException("交还前任务归属已变化");
-        clearTrackedTopInsetIfNeeded(current);
+        LiveTaskCompat.Root current=null;
+        try{
+            current=find(task);
+            if(current==null)return;
+            if(current.displayId!=task.display||current.userId!=task.user)throw new IllegalStateException("交还前任务归属已变化");
+            clearTrackedTopInsetIfNeeded(current);
+        }catch(Exception|LinkageError failure){
+            if(wasPinned(task)||(current!=null&&current.displayId==task.display
+                    &&current.userId==task.user&&isPinned(current)))throw new PinnedTaskBlocked(failure);
+            throw failure;
+        }
+        // A pinned task remains above Home even after reorder(false). Exit PiP while still
+        // hidden on the owned display. This may dissolve the root into its former parent.
+        if(task.display>0&&isPinned(current)){
+            current=leavePinned(task);
+            if(current==null)return;
+        }
         tasks.moveRootToDisplay(current,0);
         current=find(task);
         if(current!=null&&current.displayId!=0)throw new IllegalStateException("系统未交还应用任务");
@@ -315,6 +385,7 @@ final class LiveTaskHandoff implements TaskHandoff.Backend {
         return null;
     }
     @Override public void restoreBehind(List<TaskHandoff.Task> tasks)throws Exception{
+        if(!transactions.canReorder())return; // hide() rejected the batch before touching visibility.
         try{restoreBatch(tasks);}
         catch(Exception batchFailure){
             // A disappearing task/vendor transaction failure must not leave its peers hidden.

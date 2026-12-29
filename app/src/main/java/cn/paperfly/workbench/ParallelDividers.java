@@ -29,6 +29,7 @@ final class ParallelDividers extends FrameLayout {
         void end(boolean commit);
         void step(Axis axis, int direction);
         default void reset(Axis axis) {}
+        default boolean insideKeyboard(float x, float y) { return false; }
     }
 
     private final View tapAnchor;
@@ -353,7 +354,8 @@ final class ParallelDividers extends FrameLayout {
                 if (active != null || layout == null) return false;
                 ParallelDividers.this.getLocationOnScreen(sceneOrigin);
                 float x = event.getRawX() - sceneOrigin[0], y = event.getRawY() - sceneOrigin[1];
-                if (layout.dividerAt(x, y) != axis) return false;
+                boolean finger = event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER;
+                if (layout.dividerAt(x, y, finger, finger && listener.insideKeyboard(x, y)) != axis) return false;
                 removeCallbacks(singleTap);
                 active = this;
                 downSceneX = x;

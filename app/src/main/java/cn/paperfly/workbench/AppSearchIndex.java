@@ -28,9 +28,11 @@ final class AppSearchIndex {
     };
 
     static {
-        PACKAGE_ALIASES.put("tv.danmaku.bili", "b站 bzhan bilibili");
-        PACKAGE_ALIASES.put("tv.danmaku.bilibilihd", "b站 bzhan b站hd bilibili");
-        PACKAGE_ALIASES.put("com.bilibili.app.in", "b站 bzhan bilibili");
+        // Launcher aliases and fallback package labels need not contain the Chinese name.
+        String bilibili = "哔哩哔哩 b站 bzhan bilibili blbl";
+        PACKAGE_ALIASES.put("tv.danmaku.bili", bilibili);
+        PACKAGE_ALIASES.put("tv.danmaku.bilibilihd", bilibili + " b站hd 哔哩哔哩hd");
+        PACKAGE_ALIASES.put("com.bilibili.app.in", bilibili);
         PACKAGE_ALIASES.put("com.tencent.mm", "wechat wx");
         PACKAGE_ALIASES.put("com.eg.android.AlipayGphone", "zfb alipay");
         PACKAGE_ALIASES.put("com.xunmeng.pinduoduo", "pdd");

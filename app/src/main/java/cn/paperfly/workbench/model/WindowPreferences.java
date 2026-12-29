@@ -15,6 +15,8 @@ public final class WindowPreferences {
         HIDE_DESKTOP_ADD, COMPACT_DESKTOP_TITLE, LIGHTEN_WALLPAPER
     }
 
+    public enum ScreenOrientation { AUTO, LANDSCAPE, PORTRAIT }
+
     public enum IconSize { SMALL, STANDARD, LARGE }
 
     public record AppKey(String packageName, int userId) {
@@ -67,11 +69,18 @@ public final class WindowPreferences {
 
     public final Set<Option> options;
     public final IconSize iconSize;
+    public final ScreenOrientation screenOrientation;
     public final Map<AppKey, Ratio> desktopRatios;
     public final Set<AppKey> preserveLongPress;
 
     public WindowPreferences(Set<Option> options, IconSize iconSize, Map<AppKey, Ratio> ratios,
                              Set<AppKey> preserveLongPress) {
+        this(options, iconSize, ratios, preserveLongPress, ScreenOrientation.AUTO);
+    }
+
+    public WindowPreferences(Set<Option> options, IconSize iconSize, Map<AppKey, Ratio> ratios,
+                             Set<AppKey> preserveLongPress, ScreenOrientation screenOrientation) {
+        this.screenOrientation = Objects.requireNonNull(screenOrientation);
         EnumSet<Option> copy = EnumSet.noneOf(Option.class);
         copy.addAll(options);
         this.options = Collections.unmodifiableSet(copy);
@@ -93,11 +102,16 @@ public final class WindowPreferences {
         next.addAll(options);
         if (enabled) next.add(option);
         else next.remove(option);
-        return new WindowPreferences(next, iconSize, desktopRatios, preserveLongPress);
+        return new WindowPreferences(next, iconSize, desktopRatios, preserveLongPress, screenOrientation);
+    }
+
+    public WindowPreferences withScreenOrientation(ScreenOrientation value) {
+        return value == screenOrientation ? this
+                : new WindowPreferences(options, iconSize, desktopRatios, preserveLongPress, value);
     }
 
     public WindowPreferences withIconSize(IconSize value) {
-        return value == iconSize ? this : new WindowPreferences(options, value, desktopRatios, preserveLongPress);
+        return value == iconSize ? this : new WindowPreferences(options, value, desktopRatios, preserveLongPress, screenOrientation);
     }
 
     public WindowPreferences withRatio(AppKey key, Ratio value) {
@@ -106,7 +120,7 @@ public final class WindowPreferences {
         Map<AppKey, Ratio> next = new LinkedHashMap<>(desktopRatios);
         if (value == null) next.remove(key);
         else next.put(key, value);
-        return new WindowPreferences(options, iconSize, next, preserveLongPress);
+        return new WindowPreferences(options, iconSize, next, preserveLongPress, screenOrientation);
     }
 
     public WindowPreferences withPreservedLongPress(AppKey key, boolean preserve) {
@@ -115,14 +129,15 @@ public final class WindowPreferences {
         Set<AppKey> next = new LinkedHashSet<>(preserveLongPress);
         if (preserve) next.add(key);
         else next.remove(key);
-        return new WindowPreferences(options, iconSize, desktopRatios, next);
+        return new WindowPreferences(options, iconSize, desktopRatios, next, screenOrientation);
     }
 
     @Override public boolean equals(Object other) {
         return this == other || other instanceof WindowPreferences that
+                && screenOrientation == that.screenOrientation
                 && options.equals(that.options) && iconSize == that.iconSize
                 && desktopRatios.equals(that.desktopRatios) && preserveLongPress.equals(that.preserveLongPress);
     }
 
-    @Override public int hashCode() { return Objects.hash(options, iconSize, desktopRatios, preserveLongPress); }
+    @Override public int hashCode() { return Objects.hash(options, iconSize, desktopRatios, preserveLongPress, screenOrientation); }
 }

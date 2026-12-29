@@ -8,7 +8,7 @@ public class TaskHandoffTest {
     private static TaskHandoff.Task task(int id,int display,int user){return new TaskHandoff.Task(id,display,user,new Object());}
     private static final class Fake implements TaskHandoff.Backend {
         final List<TaskHandoff.Task> tasks;final Set<Integer> hidden=new HashSet<>(),background=new HashSet<>();
-        final List<Integer> moved=new ArrayList<>();int failMove=-1;boolean failHide,failRestore;
+        final List<Integer> moved=new ArrayList<>();int failMove=-1;boolean failHide,failRestore,failRestoreLinkage;
         Fake(TaskHandoff.Task...tasks){this.tasks=Arrays.asList(tasks);}
         public List<TaskHandoff.Task> snapshot(){return tasks;}
         public void hide(List<TaskHandoff.Task> selected)throws Exception{
@@ -21,6 +21,7 @@ public class TaskHandoffTest {
         }
         public void restoreBehind(List<TaskHandoff.Task> selected)throws Exception{
             for(TaskHandoff.Task task:selected){background.add(task.id);hidden.remove(task.id);}
+            if(failRestoreLinkage)throw new NoSuchMethodError("restore unavailable");
             if(failRestore)throw new Exception("restore failed");
         }
     }
@@ -54,6 +55,14 @@ public class TaskHandoffTest {
         Fake f=new Fake(task(1,10,0));f.failMove=1;f.failRestore=true;
         Exception e=assertThrows(Exception.class,()->TaskHandoff.returnBehind(Map.of(10,0),f));
         assertEquals("move failed",e.getMessage());assertEquals("restore failed",e.getSuppressed()[0].getMessage());
+    }
+    @Test public void restoreLinkageFailureCannotMaskTheOriginalHideFailure(){
+        Fake f=new Fake(task(1,10,0));f.failHide=true;f.failRestoreLinkage=true;
+        Exception e=assertThrows(Exception.class,()->TaskHandoff.returnBehind(Map.of(10,0),f));
+        assertEquals("partial hide",e.getMessage());
+        assertEquals(1,e.getSuppressed().length);
+        assertTrue(e.getSuppressed()[0] instanceof NoSuchMethodError);
+        assertTrue(f.moved.isEmpty());assertTrue(f.hidden.isEmpty());
     }
     @Test public void cleanupFailureIsNotReportedAsSuccessfulReturn(){
         Fake f=new Fake(task(1,10,0));f.failRestore=true;

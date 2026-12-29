@@ -5,6 +5,20 @@ final class DesktopTaskbarLayout {
     static final int COMPACT_BUTTON_DP = 31;
     static final int COMPACT_TASK_DP = 34;
 
+    /** Fit up to three complete targets before scrolling, without shrinking below compact size. */
+    static int taskSlot(int available, int tasks, int regular, int compact) {
+        int target = Math.min(3, tasks);
+        if (target < 1 || target * regular <= available) return regular;
+        int slots = Math.min(target, available / Math.max(1, compact));
+        return slots > 0 ? Math.min(regular, available / slots) : compact;
+    }
+
+    static int taskViewport(int available, int tasks, int slot) {
+        if (tasks <= 0 || available <= 0 || slot <= 0) return 0;
+        if (available < slot) return available;
+        return Math.min(tasks, available / slot) * slot;
+    }
+
     // Leave one task reachable; additional running and pinned icons scroll.
     static int trayBudget(int width, int margins, int controls, int firstTask) {
         return Math.max(0, width - margins - controls - firstTask);

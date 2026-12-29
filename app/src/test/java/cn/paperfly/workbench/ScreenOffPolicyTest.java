@@ -5,6 +5,15 @@ import java.util.Collections;
 import static org.junit.Assert.*;
 
 public class ScreenOffPolicyTest {
+    @Test public void onlyLocalScreenOffWithMemberHidingNeedsTheHostFocusRequest() {
+        assertTrue(ScreenOffPolicy.shouldReturnFocus(30, 0, false));
+        assertTrue(ScreenOffPolicy.shouldReturnFocus(36, 0, false));
+        assertFalse(ScreenOffPolicy.shouldReturnFocus(36, 0, true));
+        assertFalse(ScreenOffPolicy.shouldReturnFocus(36, 7, false));
+        assertFalse(ScreenOffPolicy.shouldReturnFocus(36, -1, false));
+        assertFalse(ScreenOffPolicy.shouldReturnFocus(29, 0, false));
+    }
+
     @Test public void lateDisplayIsIndependentOfPreviouslySubmittedBatches() {
         ScreenOffPolicy lock = new ScreenOffPolicy();
         assertArrayEquals(new int[0], lock.newlyActive(new int[0], -1));

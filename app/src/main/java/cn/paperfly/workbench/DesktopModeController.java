@@ -163,9 +163,9 @@ final class DesktopModeController implements StageModeController {
     @Override public void onEnter() {
         if (bar == null || dp != effectiveDensity()) createTaskbar();
         if (shortcuts != null) shortcuts.activate(true);
-        bar.setVisibility(View.VISIBLE);
-        bar.setTrayActive(true);
         syncWindows();
+        syncTaskbar();
+        bar.setTrayActive(true);
     }
     @Override public void onExit() {
         releasePanelFocus();
@@ -195,8 +195,10 @@ final class DesktopModeController implements StageModeController {
         if (bar != null) bar.shortcuts(items, windowId);
     }
 
-    void showTaskbar(boolean show) {
+    boolean syncTaskbar() {
+        boolean show = desktop.showsTaskbar();
         if (bar != null) bar.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
+        return show;
     }
     void setTrayActive(boolean active) {
         if (!active) releasePanelFocus();

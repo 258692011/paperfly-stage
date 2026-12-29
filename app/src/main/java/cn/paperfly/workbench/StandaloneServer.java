@@ -5,12 +5,19 @@ import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
+import android.os.RemoteException;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.Display;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** Loaded from the installed APK by an authorized ADB shell or Root manager. */
 @SuppressLint({"PrivateApi", "BlockedPrivateApi"})
@@ -51,73 +58,205 @@ public final class StandaloneServer {
         }
     }
 
+    /** Wake the existing watch on process death without shortening its idle polling interval. */
+    private static final class ClientLifetime implements IBinder.DeathRecipient {
+        private final IBinder token;
+        private final CountDownLatch exit = new CountDownLatch(1);
+
+        ClientLifetime(IBinder token) {
+            this.token = token;
+            try { token.linkToDeath(this, 0); }
+            catch (RemoteException alreadyGone) { binderDied(); }
+        }
+
+        @Override public void binderDied() { exit.countDown(); }
+
+        void release() {
+            try { token.unlinkToDeath(this, 0); }
+            catch (java.util.NoSuchElementException alreadyGone) { /* Client exited while attaching. */ }
+        }
+    }
+
+    /** Wakes a detached watch loop immediately when the default display turns back on. */
+    private static final class DisplayWake implements DisplayManager.DisplayListener {
+        record Snapshot(long epoch, boolean displayOn) {}
+
+        private final DisplayManager displays;
+        private final Object lock = new Object();
+        private int lastState = Display.STATE_UNKNOWN;
+        private long wakeEpoch;
+        private boolean registered;
+
+        DisplayWake(Context context) {
+            DisplayManager manager = null;
+            try { manager = context.getSystemService(DisplayManager.class); }
+            catch (RuntimeException | LinkageError ignored) {}
+            displays = manager;
+            if (displays != null) {
+                try {
+                    lastState = currentDefaultState();
+                    displays.registerDisplayListener(this, new Handler(Looper.getMainLooper()));
+                    registered = true;
+                } catch (RuntimeException | LinkageError ignored) {
+                    registered = false;
+                }
+            }
+        }
+
+        private int currentDefaultState() {
+            Display display = displays.getDisplay(Display.DEFAULT_DISPLAY);
+            return display == null ? Display.STATE_UNKNOWN : display.getState();
+        }
+
+        Snapshot snapshot() {
+            synchronized (lock) {
+                return new Snapshot(wakeEpoch, registered && lastState == Display.STATE_ON);
+            }
+        }
+
+        void await(long delayMs, long expectedEpoch) throws InterruptedException {
+            if (delayMs <= 0L) return;
+            if (!registered) {
+                Thread.sleep(delayMs);
+                return;
+            }
+            long deadline = SystemClock.elapsedRealtime() + delayMs;
+            synchronized (lock) {
+                while (wakeEpoch == expectedEpoch) {
+                    long remaining = deadline - SystemClock.elapsedRealtime();
+                    if (remaining <= 0L) break;
+                    lock.wait(remaining);
+                }
+            }
+        }
+
+        private void onDefaultDisplayEvent() {
+            if (displays == null) return;
+            int nextState;
+            try { nextState = currentDefaultState(); }
+            catch (RuntimeException | LinkageError ignored) { return; }
+            synchronized (lock) {
+                int previous = lastState;
+                lastState = nextState;
+                if (StandaloneWatchPolicy.isScreenOnTransition(previous, nextState, Display.STATE_ON)) {
+                    wakeEpoch++;
+                    lock.notifyAll();
+                }
+            }
+        }
+
+        @Override public void onDisplayAdded(int displayId) {
+            if (displayId == Display.DEFAULT_DISPLAY) onDefaultDisplayEvent();
+        }
+
+        @Override public void onDisplayRemoved(int displayId) {
+            if (displayId == Display.DEFAULT_DISPLAY) {
+                synchronized (lock) { lastState = Display.STATE_UNKNOWN; }
+            }
+        }
+
+        @Override public void onDisplayChanged(int displayId) {
+            if (displayId == Display.DEFAULT_DISPLAY) onDefaultDisplayEvent();
+        }
+
+        void close() {
+            if (registered && displays != null) {
+                registered = false;
+                try { displays.unregisterDisplayListener(this); }
+                catch (RuntimeException | LinkageError ignored) {}
+            }
+        }
+    }
+
     private static void watch(Context context, WorkbenchService service, int ownerUid, long installedAt,
                               int uid, String request, long rootDeadline) {
         int deliveredPid = -1;
+        ClientLifetime client = null;
         StandaloneWatchPolicy policy = new StandaloneWatchPolicy();
         java.lang.reflect.Method getPidsMethod = null;
         android.os.PowerManager powerManager = context.getSystemService(android.os.PowerManager.class);
-        while (true) {
-            if (request != null && SystemClock.elapsedRealtime() >= rootDeadline) System.exit(0);
-            long delayMs;
-            try {
-                PackageInfo pkg = context.getPackageManager().getPackageInfo(APP, 0);
-                if (pkg.getLongVersionCode() != BuildConfig.VERSION_CODE || pkg.applicationInfo.uid != ownerUid
-                        || pkg.lastUpdateTime != installedAt) {
-                    service.cleanupLocal();
-                    System.out.println("APK updated; activation is required for the new version.");
+        DisplayWake displayWake = new DisplayWake(context);
+        try {
+            while (true) {
+                if (request != null && SystemClock.elapsedRealtime() >= rootDeadline) System.exit(0);
+                long delayMs;
+                DisplayWake.Snapshot wake = displayWake.snapshot();
+                try {
+                    if (client != null && client.exit.getCount() == 0) {
+                        client = null;
+                        deliveredPid = -1;
+                        service.cleanupLocal();
+                    }
+                    PackageInfo pkg = context.getPackageManager().getPackageInfo(APP, 0);
+                    if (pkg.getLongVersionCode() != BuildConfig.VERSION_CODE || pkg.applicationInfo.uid != ownerUid
+                            || pkg.lastUpdateTime != installedAt) {
+                        service.cleanupLocal();
+                        System.out.println("APK updated; activation is required for the new version.");
+                        System.exit(0);
+                    }
+                    int pid;
+                    // Some ROMs restrict /proc after attachment. A death-linked Binder
+                    // belongs to the exact process we delivered to, even on PID reuse.
+                    if (deliveredPid >= 0 && (client != null || isOwnerProcessAlive(deliveredPid, ownerUid))) {
+                        pid = deliveredPid;
+                    } else {
+                        if (getPidsMethod == null) {
+                            getPidsMethod = android.os.Process.class.getMethod("getPidsForCommands", String[].class);
+                        }
+                        int[] pids = (int[]) getPidsMethod.invoke(null, (Object) new String[]{APP});
+                        pid = resolveOwnerPid(pids, ownerUid);
+                    }
+                    if (pid < 0) {
+                        if (deliveredPid >= 0) service.cleanupLocal();
+                        deliveredPid = -1;
+                    } else if (pid != deliveredPid && (pkg.applicationInfo.flags & ApplicationInfo.FLAG_STOPPED) == 0) {
+                        Bundle extras = new Bundle();
+                        extras.putInt("version", BuildConfig.VERSION_CODE);
+                        extras.putBinder("service", service.asBinder());
+                        if (uid == 2000) extras.putBinder("canvas", new ExternalCanvasCalibration(context, service));
+                        if (request != null) extras.putString("root_request", request);
+                        Bundle response = deliver(extras, uid, ownerUid / 100000);
+                        if (response != null && response.getBoolean("attached")) {
+                            deliveredPid = pid;
+                            request = null;
+                            IBinder token = response.getBinder("clientLifetime");
+                            if (token != null) client = new ClientLifetime(token);
+                            if (uid == 0) Log.i(ROOT_TAG, "Attached to app process " + pid);
+                            else System.out.println("Attached to app process " + pid);
+                        } else if (response != null && response.getBoolean("in_use")) {
+                            System.out.println("Another workbench helper is already attached.");
+                            System.exit(0);
+                        } else if (request != null && response != null && !response.getBoolean("pending")) {
+                            System.exit(0);
+                        }
+                    }
+                    wake = displayWake.snapshot();
+                    boolean interactive = true;
+                    if (powerManager != null) {
+                        try { interactive = powerManager.isInteractive(); } catch (RuntimeException ignored) {}
+                    }
+                    delayMs = policy.onSuccess(pid >= 0 && pid == deliveredPid, interactive || wake.displayOn());
+                } catch (PackageManager.NameNotFoundException removed) {
                     System.exit(0);
-                }
-                int pid;
-                if (deliveredPid >= 0 && isOwnerProcessAlive(deliveredPid, ownerUid)) {
-                    pid = deliveredPid;
-                } else {
-                    if (getPidsMethod == null) {
-                        getPidsMethod = android.os.Process.class.getMethod("getPidsForCommands", String[].class);
-                    }
-                    int[] pids = (int[]) getPidsMethod.invoke(null, (Object) new String[]{APP});
-                    pid = resolveOwnerPid(pids, ownerUid);
-                }
-                if (pid < 0) {
-                    if (deliveredPid >= 0) service.cleanupLocal();
-                    deliveredPid = -1;
-                } else if (pid != deliveredPid && (pkg.applicationInfo.flags & ApplicationInfo.FLAG_STOPPED) == 0) {
-                    Bundle extras = new Bundle();
-                    extras.putInt("version", BuildConfig.VERSION_CODE);
-                    extras.putBinder("service", service.asBinder());
-                    if (uid == 2000) extras.putBinder("canvas", new ExternalCanvasCalibration(context, service));
-                    if (request != null) extras.putString("root_request", request);
-                    Bundle response = deliver(extras, uid, ownerUid / 100000);
-                    if (response != null && response.getBoolean("attached")) {
-                        deliveredPid = pid;
-                        request = null;
-                        if (uid == 0) Log.i(ROOT_TAG, "Attached to app process " + pid);
-                        else System.out.println("Attached to app process " + pid);
-                    } else if (response != null && response.getBoolean("in_use")) {
-                        System.out.println("Another workbench helper is already attached.");
-                        System.exit(0);
-                    } else if (request != null && response != null && !response.getBoolean("pending")) {
-                        System.exit(0);
+                    return;
+                } catch (Throwable error) {
+                    delayMs = policy.onFailure();
+                    if (policy.shouldLogFailure(android.os.SystemClock.elapsedRealtime())) {
+                        if (uid == 0) Log.w(ROOT_TAG, "Waiting for app", error);
+                        else System.err.println("Waiting for app: " + error.getClass().getSimpleName() + ": " + error.getMessage());
                     }
                 }
-                boolean interactive = true;
-                if (powerManager != null) {
-                    try { interactive = powerManager.isInteractive(); } catch (RuntimeException ignored) {}
-                }
-                delayMs = policy.onSuccess(pid >= 0 && pid == deliveredPid, interactive);
-            } catch (PackageManager.NameNotFoundException removed) {
-                System.exit(0);
-                return;
-            } catch (Throwable error) {
-                delayMs = policy.onFailure();
-                if (policy.shouldLogFailure(android.os.SystemClock.elapsedRealtime())) {
-                    if (uid == 0) Log.w(ROOT_TAG, "Waiting for app", error);
-                    else System.err.println("Waiting for app: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                if (request != null) delayMs = Math.min(delayMs, Math.max(1, rootDeadline - SystemClock.elapsedRealtime()));
+                try {
+                    if (client == null) displayWake.await(delayMs, wake.epoch());
+                    else client.exit.await(delayMs, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException stopped) {
+                    if (client != null) client.release();
+                    return;
                 }
             }
-            if (request != null) delayMs = Math.min(delayMs, Math.max(1, rootDeadline - SystemClock.elapsedRealtime()));
-            try { Thread.sleep(delayMs); }
-            catch (InterruptedException stopped) { return; }
+        } finally {
+            displayWake.close();
         }
     }
 

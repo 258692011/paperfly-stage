@@ -143,7 +143,15 @@ final class WorkspaceStylePanel {
             imeHint.setLineSpacing(0f, 1.22f);
             imeChoices = new WorkbenchUi.Choices(c, new String[]{"默认", "宽度对齐", "始终 1:1"},
                     imeChoiceIndex(imeCompat.currentChoice),
-                    index -> imeHint.setText(ImeCanvasCompat.hintFor(imeChoiceAt(index), imeCompat.autoResolution)));
+                    index -> {
+                        ImeWidthCompatChoice selected = imeChoiceAt(index);
+                        String hint = ImeCanvasCompat.hintFor(selected, imeCompat.autoResolution);
+                        if ((selected == ImeWidthCompatChoice.ALIGN_WIDTH)
+                                != (imeCompat.currentChoice == ImeWidthCompatChoice.ALIGN_WIDTH)) {
+                            hint = "切换宽度可能使应用重新加载，请先保存内容。\n" + hint;
+                        }
+                        imeHint.setText(hint);
+                    });
             imeChoices.setContentDescription("当前输入法宽度兼容");
             imePad.addView(imeChoices);
             imePad.addView(imeHint);
