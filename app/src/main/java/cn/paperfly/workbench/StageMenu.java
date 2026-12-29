@@ -401,18 +401,18 @@ final class StageMenu {
                 }
             }
 
-            aspectSummary.setText(fullscreen ? "全屏铺满（点比例退出）"
-                    : (enlarged ? "临时放大铺满（点比例退出）" : aspect.summary));
+            aspectSummary.setText(fullscreen ? "全屏（点比例退出）"
+                    : (enlarged ? "临时放大（点比例退出）" : aspect.summary));
             for (SegmentButton<StageMenuPresentation.AspectOption> btn : aspectButtons) {
                 btn.apply(c, !fillOverride && btn.value == aspect, true);
             }
 
             String scaleText = scaleLabel(scalePct);
-            scaleSummary.setText(fullscreen ? "全屏铺满" : (enlarged ? "临时放大铺满" : scaleText));
+            scaleSummary.setText(fullscreen ? "全屏" : (enlarged ? "临时放大" : scaleText));
             scaleSummary.setTextColor(fillOverride ? WorkbenchUi.MUTED : WorkbenchUi.INK);
             scaleDrawer.setAlpha(fillOverride ? .48f : 1f);
-            scaleHint.setText(fullscreen ? "工作台全屏下自动铺满，退出全屏后可调缩放"
-                    : (enlarged ? "临时放大下自动铺满，还原布局后可调缩放" : "纯画面缩放（不改应用分辨率）"));
+            scaleHint.setText(fullscreen ? "退出工作台全屏后可调缩放"
+                    : (enlarged ? "还原布局后可调缩放" : "纯画面缩放（不改应用分辨率）"));
             scaleSlider.setEnabled(!fillOverride);
             scaleReset.setEnabled(!fillOverride);
             if (!scaleDrag.isDragging()) {

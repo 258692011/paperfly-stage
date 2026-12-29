@@ -106,7 +106,7 @@ final class StageMorePanel {
                 dialog.switchRowLive(group, WorkbenchIcon.Kind.FULLSCREEN, item.title, item.description,
                         item.checked, item.enabled, dividerBelow,
                         on -> on ? "已开启" : "已关闭",
-                        on -> on ? "已铺满全屏并隐藏 Dock" : "隐藏状态栏与 Dock 铺满全屏",
+                        StageMenuPresentation::fullscreenDescription,
                         actions::setFullscreen);
                 break;
             case PIN_PARALLEL_MENUS:

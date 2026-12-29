@@ -471,6 +471,7 @@ public final class StageActivity extends Activity {
     private String activeDefaultIme="";
     private int activeImeGeneration;
     private int imeBannerDisplay = -1;
+    private final ImeCanvasCompat.HeightNotice imeHeightNotice = new ImeCanvasCompat.HeightNotice();
     private java.util.Map<String,cn.paperfly.workbench.model.ImeWidthCompatChoice> imeWidthCompatOverrides=Collections.emptyMap();
     private final java.util.Set<String> runtimeOverflowImes=new java.util.HashSet<>();
     private android.database.ContentObserver defaultImeObserver;
@@ -11913,8 +11914,21 @@ public final class StageActivity extends Activity {
         if(!imeSceneSettled()||(secureWindowBanner!=null&&secureWindowBanner.getVisibility()==View.VISIBLE)){
             imeCompatBanner.hide();return;
         }
-        if(w==null||!canInspectPortrait(w)||!w.portraitImeKnown||!w.portraitImeVisible||w.requestedCanvas!=null){
+        if(w==null||!canInspectPortrait(w)||!w.portraitImeKnown||w.requestedCanvas!=null){
             imeCompatBanner.hide();return;
+        }
+        if(!w.portraitImeVisible){
+            imeCompatBanner.hide();
+            // Reuse the settled, generation-checked IME report. No extra probe on layout or input.
+            if(!w.canvasImeHeightClamped||imeHeightNotice.shown()||workspaceMode()!=WorkspaceMode.STAGE
+                    ||w!=primary()||externalStageActive()||w.canvasStale||w.imeResize.needsProbe()
+                    ||pendingImeCompatResize||savingImeCompatPackages.contains(pkg)||stageSurfaceBlocksInput(w))return;
+            WorkspaceCard primaryCard=slots.card(w.id);
+            if(primaryCard!=null&&primaryCard.apps.size()==1&&!primaryCard.effectiveFreeform()
+                    &&imeHeightNotice.take(currentImeCompat(),target(0),windowTarget(w))){
+                Toast.makeText(this,R.string.ime_compat_height_notice,Toast.LENGTH_LONG).show();
+            }
+            return;
         }
         WorkspaceCard card=slots.card(w.id);
         boolean freeform=card!=null&&card.effectiveFreeform();
