@@ -42,6 +42,45 @@ final class WindowCanvasPolicy {
         return !separatingSplit;
     }
 
+    // Stage side cards fill their rotated slot without letterboxing so paused previews
+    // never expose dark margins after an orientation change.
+    static boolean useStageFullCoverSide(WorkspaceMode mode,boolean portraitCanvas,boolean freeform,int members){
+        return mode==WorkspaceMode.STAGE&&!portraitCanvas&&!freeform&&members==1;
+    }
+
+    // Local Stage rotation fills the target primary pane with a cover-cropped preview
+    // until the new orientation commits, except for aspect-locked or native-only windows.
+    static boolean useStageRotationCover(WorkspaceMode mode,boolean external,boolean stageRotation,
+                                         boolean stageSplit,boolean primaryCard,boolean portraitCanvas,
+                                         boolean targetPortraitCanvas,boolean freeform,
+                                         boolean nativeCanvasOnly,boolean landscape16_9,
+                                         boolean imeHeightClamped){
+        return mode==WorkspaceMode.STAGE&&!external&&stageRotation&&!stageSplit&&primaryCard
+                &&!portraitCanvas&&!targetPortraitCanvas&&!freeform&&!nativeCanvasOnly
+                &&!landscape16_9&&!imeHeightClamped;
+    }
+
+    /** Tracks a local Stage rotation cover request independently of the input-defer timeout. */
+    static final class RotationCover {
+        private CanvasSize pendingSize;
+        private int pendingRevision=-1;
+
+        void arm(CanvasSize size,int revision){
+            pendingSize=size;
+            pendingRevision=size==null?-1:revision;
+        }
+        boolean active(CanvasSize requestedCanvas,int revision,boolean fitted){
+            return pendingSize!=null&&pendingSize==requestedCanvas&&pendingRevision==revision&&!fitted;
+        }
+        void clearIf(CanvasSize size){
+            if(pendingSize==size)clear();
+        }
+        void clear(){
+            pendingSize=null;
+            pendingRevision=-1;
+        }
+    }
+
     // MagicOS can composite its old layout over correctly sized VD frames. Keep the
     // complete old image (including the edges of Settings) until that burst ends.
     static boolean needsSplitFrameCheck(String manufacturer,int sdk){

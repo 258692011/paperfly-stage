@@ -1581,4 +1581,32 @@ public class StageLayoutTest {
             assertEquals(0f, shrunk.clampOffset(endOffset), 0.001f);
         }
     }
+
+    @Test public void fullCoverCropFillsBothOrientationDirectionsWithoutBlackBars() {
+        StageLayout.CoverCrop crop = new StageLayout.CoverCrop();
+
+        // Portrait buffer in landscape slot: fills width, top-aligned, uniform scale, fully opaque.
+        StageLayout.computeFullCoverCrop(320f, 180f, 1080, 2200, crop);
+        assertFalse(crop.isIdentity());
+        assertTrue(crop.opaque);
+        assertEquals(1f, crop.scaleX, .0001f);
+        assertTrue(crop.scaleY > 1f);
+        assertEquals(0f, crop.translateX, .0001f);
+        assertEquals(0f, crop.translateY, .0001f);
+        assertEquals((320f / 1080f) * crop.scaleX, (180f / 2200f) * crop.scaleY, .0001f);
+
+        // Landscape buffer in extreme portrait slot (exceeding 1.6x): still fills full height with zero bars.
+        StageLayout.computeFullCoverCrop(176f, 420f, 2400, 1080, crop);
+        assertFalse(crop.isIdentity());
+        assertTrue(crop.opaque);
+        assertTrue(crop.scaleX > StageLayout.MAX_HORIZONTAL_COVER_CROP);
+        assertEquals(1f, crop.scaleY, .0001f);
+        assertEquals(2400f, 2400f * crop.scaleX + 2f * crop.translateX, .01f);
+        assertEquals(0f, crop.translateY, .0001f);
+        assertEquals((176f / 2400f) * crop.scaleX, (420f / 1080f) * crop.scaleY, .0001f);
+
+        // Matching aspect ratio clears crop back to identity.
+        StageLayout.computeFullCoverCrop(180f, 360f, 1080, 2160, crop);
+        assertTrue(crop.isIdentity());
+    }
 }

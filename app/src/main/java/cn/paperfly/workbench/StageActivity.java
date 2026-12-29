@@ -2025,6 +2025,7 @@ public final class StageActivity extends Activity {
         boolean railPreviewClearPosted,wakeCoverShown,frameTimedOut,asyncRailCapture;
         int earlyFrameRecoveryGeneration;
         final CanvasCommitQueue canvasCommits=new CanvasCommitQueue();
+        final WindowCanvasPolicy.RotationCover rotationCover=new WindowCanvasPolicy.RotationCover();
         final RailActivityPolicy.FrameGate pauseFrameGate=new RailActivityPolicy.FrameGate();
         final RailActivityPolicy.EscapeGuard pauseEscapeGuard=new RailActivityPolicy.EscapeGuard();
         final StageMotion x=new StageMotion(0),y=new StageMotion(0),width=new StageMotion(0),height=new StageMotion(0),sweep=new StageMotion(0),sweepY=new StageMotion(0),tilt=new StageMotion(0);
@@ -2127,9 +2128,10 @@ public final class StageActivity extends Activity {
         }
         final StageLayout.CoverCrop cropScratch=new StageLayout.CoverCrop();
         void syncContentCrop(boolean allowCrop,float targetWidth,float targetHeight){
-            syncContentCrop(allowCrop,targetWidth,targetHeight,false);
+            syncContentCrop(allowCrop,targetWidth,targetHeight,false,false,false);
         }
-        void syncContentCrop(boolean allowCrop,float targetWidth,float targetHeight,boolean fitSide){
+        void syncContentCrop(boolean allowCrop,float targetWidth,float targetHeight,
+                             boolean fitSide,boolean fullCover,boolean onView){
             if(region!=null&&ready&&frames>0){
                 if(slice==null){
                     slice=new SliceGeometry.Transform(region);
@@ -2143,6 +2145,8 @@ public final class StageActivity extends Activity {
             if(slice!=null)clearSliceTransform();
             if(allowCrop&&fitSide){
                 StageLayout.fitSidePreview(targetWidth,targetHeight,canvasWidth,canvasHeight,cropScratch);
+            }else if(allowCrop&&fullCover){
+                StageLayout.computeFullCoverCrop(targetWidth,targetHeight,canvasWidth,canvasHeight,cropScratch);
             }else if(allowCrop){
                 StageLayout.computeCoverCrop(targetWidth,targetHeight,canvasWidth,canvasHeight,cropScratch);
             }else{
@@ -2158,7 +2162,7 @@ public final class StageActivity extends Activity {
                 }
                 return;
             }
-            applyCrop(cropScratch.scaleX,cropScratch.scaleY,cropScratch.translateX,cropScratch.translateY,cropScratch.opaque,fitSide);
+            applyCrop(cropScratch.scaleX,cropScratch.scaleY,cropScratch.translateX,cropScratch.translateY,cropScratch.opaque,onView);
         }
         private void applyCrop(float sx,float sy,float tx,float ty,boolean opaque,boolean onView){
             if(cropApplied&&cropOnView!=onView)clearTextureCrop();
@@ -2592,7 +2596,8 @@ public final class StageActivity extends Activity {
                         &&WindowCanvasPolicy.axesFlipped(canvasWidth,canvasHeight,requestedCanvas.width,requestedCanvas.height);
                 if(oneStepRotation||openCanvasMode()||spatialMode()
                         ||fullscreenPreviewUpdate!=null&&(fullscreenPreviewUpdate.stageFrame!=null||fullscreenPreviewUpdate.stageSplit)
-                        ||inputResize!=null&&inputResize.stageSplit)
+                        ||inputResize!=null&&(inputResize.stageSplit||inputResize.stageRotationCover)
+                        ||rotationCover.active(requestedCanvas,canvasRevision,canvasCommits.fitted(requestedCanvas)))
                     main.post(this::commitCanvasFrame);
                 else commitCanvasFrame(timestamp);
             }
@@ -2747,7 +2752,7 @@ public final class StageActivity extends Activity {
             if(fullscreenPreview!=null){fullscreenPreviewUpdate=update;fullscreenPreviewAfter=0;}
         }
         void showResizePreview(CanvasUpdate update,Bitmap image,boolean fillBounds){
-            if(update.stageSplit)deactivateMirror();
+            if(update.stageSplit||update.stageRotationCover)deactivateMirror();
             fullscreenPreview=new ImageView(StageActivity.this);
             fullscreenPreview.setScaleType(fillBounds?ImageView.ScaleType.FIT_XY:ImageView.ScaleType.FIT_CENTER);
             fullscreenPreview.setBackgroundColor(fillBounds?Color.TRANSPARENT:Color.rgb(39,48,61));
@@ -2756,6 +2761,13 @@ public final class StageActivity extends Activity {
                         image,canvasWidth,canvasHeight,update.size,update.bottomAligned);
                 preview.setPaneSize((float)width.value,(float)height.value);
                 fullscreenPreview.setImageDrawable(preview);
+            }else if(fillBounds&&update.stageRotationCover){
+                OpenCanvasResizePreview preview=new OpenCanvasResizePreview(image,canvasWidth,canvasHeight,update.size,true);
+                float paneW=update.stageFrame!=null?update.stageFrame.width():(float)width.value;
+                float paneH=update.stageFrame!=null?update.stageFrame.height():(float)height.value;
+                preview.setPaneSize(paneW,paneH);
+                fullscreenPreview.setImageDrawable(preview);
+                if(cropApplied)syncContentCrop(false,0f,0f);
             }else if(fillBounds&&(openCanvasMode()||hyperMode()&&!externalStageActive()||workspaceMode()==WorkspaceMode.STAGE&&externalStageActive())){
                 OpenCanvasResizePreview preview=new OpenCanvasResizePreview(image,canvasWidth,canvasHeight,update.size,pairPreview);
                 preview.setPaneSize((float)width.value,(float)height.value);
@@ -2872,7 +2884,7 @@ public final class StageActivity extends Activity {
                 }
             }
             if(!alreadyFitted)layoutCanvas(size);
-            if(requestedCanvas==size)requestedCanvas=null;
+            if(requestedCanvas==size){requestedCanvas=null;rotationCover.clearIf(size);}
             if(inputResize!=null&&(inputResize.awaitFrame||inputResize.veilResize)&&inputResize.size==size)inputResize=null;
             // Retarget from the current pane as matching pixels and canvas dimensions arrive.
             boolean dragging=splitDivider.dragging()||parallelDividers.dragging()||(hyperDividers!=null&&hyperDividers.dragging());
@@ -6417,12 +6429,15 @@ public final class StageActivity extends Activity {
             CanvasUpdate held=w.fullscreenPreviewUpdate;
             if(held==null)held=w.inputResize;
             boolean holdingStageFrame=held!=null&&held.stageFrame!=null&&!side&&!previewing(w);
+            boolean liveRotationCover=!side&&!previewing(w)&&workspaceMode()==WorkspaceMode.STAGE
+                    &&!externalStageActive()&&w.fullscreenPreview==null
+                    &&w.rotationCover.active(w.requestedCanvas,w.canvasRevision,w.canvasCommits.fitted(w.requestedCanvas));
             if(holdingStageFrame){
                 // Keep the old visible rectangle until the same draw that uncovers the new
                 // buffer. In particular, never paint its lower-edge pixel over the new area.
                 StageLayout.Bounds content=held.stageFrame;
                 x=content.left;y=content.top;width=content.width();height=content.height();
-            }else if(card.id.equals(fullscreenContentCard)&&!previewing(w)){
+            }else if(!liveRotationCover&&card.id.equals(fullscreenContentCard)&&!previewing(w)){
                 // The pane follows the layout spring. Its live image still has the aspect ratio
                 // of the last committed buffer until the new one is presented.
                 float fit=StageLayout.fitScale(width,height,w.canvasWidth,w.canvasHeight);
@@ -6440,20 +6455,26 @@ public final class StageActivity extends Activity {
             }else if(sharedSplit)w.pose.applyWindow(w,x,y,width,height,w.canvasWidth,w.canvasHeight,(float)w.tilt.value,frameHorizon,groupBounds.width(),style.railRight?groupBounds.right:groupBounds.left);
             else w.pose.applyWindow(w,x,y,width,height,w.canvasWidth,w.canvasHeight,(float)w.tilt.value,frameHorizon);
             boolean coverCropEligible=!w.portraitCanvas&&!card.effectiveFreeform();
-            boolean fitRailFrame=side&&!horizontalRailMode&&(oneStep||coverCropEligible&&card.apps.size()==1);
+            boolean fitRailFrame=side&&oneStep&&!horizontalRailMode;
+            boolean stageFullCoverSide=side&&WindowCanvasPolicy.useStageFullCoverSide(
+                    workspaceMode(),w.portraitCanvas,card.effectiveFreeform(),card.apps.size());
             boolean holdingSplitPreview=w.fullscreenPreviewUpdate!=null&&w.fullscreenPreviewUpdate.stageSplit
                     ||w.railPreview!=null&&w.railPreview.hasCanvasPreview();
             boolean liveSplitCover=!side&&!holdingSplitPreview&&coverCropEligible
                     &&w.inputResize!=null&&w.inputResize.stageSplit&&w.inputResize.splitCover;
             // The overlay owns the old aspect. Cropping the new static buffer
             // to that rectangle can leave it zoomed after the overlay clears.
-            boolean allowCoverCrop=!holdingStageFrame&&!holdingSplitPreview&&!previewing(w)&&!iconCard&&!railHiddenSide
-                    &&((side&&(fitRailFrame||horizontalRailMode)&&(w.canvasStale||coverCropEligible))
+            boolean holdingStageOverlay=holdingStageFrame&&!liveRotationCover;
+            boolean allowCoverCrop=!holdingStageOverlay&&!holdingSplitPreview&&!previewing(w)&&!iconCard&&!railHiddenSide
+                    &&((side&&(fitRailFrame||stageFullCoverSide||horizontalRailMode)&&(w.canvasStale||coverCropEligible))
                        ||liveSplitCover
+                       ||liveRotationCover
                        ||(!side&&oneStepProgress>=1f&&(w.canvasStale||(coverCropEligible&&(card.apps.size()==1||w.cropApplied)))&&!presentation.workspaceFullscreen()));
             if(w.railPreview!=null)w.railPreview.fillOneStepPane(oneStep&&!side&&oneStepVideo.active()
                     &&!oneStepVideo.owns(w.id));
-            w.syncContentCrop(allowCoverCrop,width,height,fitRailFrame);
+            boolean fullCover=stageFullCoverSide||liveRotationCover;
+            boolean cropOnView=fitRailFrame||stageFullCoverSide||liveRotationCover;
+            w.syncContentCrop(allowCoverCrop,width,height,fitRailFrame,fullCover,cropOnView);
             w.syncOutline();
             boolean settledSide=side&&!railHiddenMode&&!oneStep&&!w.railDragging&&!radialHighlighted&&Math.abs(w.width.value-windowTarget(w).width())<1;
             if(settledSide){
@@ -9792,6 +9813,7 @@ public final class StageActivity extends Activity {
         if(w.inputResize!=null)w.inputResize.obsolete=true;
         w.canvasRevision++;
         w.canvasCommits.clear();
+        w.rotationCover.clear();
         w.requestedCanvas=null;
         w.inputResize=null;
         w.bufferEdge=0;
@@ -9842,6 +9864,7 @@ public final class StageActivity extends Activity {
             if(interrupted){
                 if(w.inputResize!=null)w.inputResize.obsolete=true;
                 w.canvasRevision++;
+                w.rotationCover.clear();
                 w.inputResize=null;
                 w.requestedCanvas=null;
                 w.clearFullscreenPreview();
@@ -11596,7 +11619,9 @@ public final class StageActivity extends Activity {
             boolean waitForStageAspect=stageAspectChange&&slots.primaryCard(w.id);
             boolean detached=w.detachedCanvas!=null&&w.detachedCanvas==w.requestedCanvas;
             CanvasUpdate update=new CanvasUpdate(w,parallelTransition,fullscreenToggle,
-                    sceneResize||detached,waitForStageAspect,keepLive,changedWindows.size()>1);
+                    sceneResize||detached,waitForStageAspect,stageRotation,keepLive,changedWindows.size()>1);
+            if(update.stageRotationCover)w.rotationCover.arm(update.size,update.revision);
+            else w.rotationCover.clear();
             if(update.legacyFullscreen)w.retainFullscreenFrame(update,false);
             else w.clearFullscreenPreview();
             if(update.veilResize){
@@ -11648,7 +11673,10 @@ public final class StageActivity extends Activity {
                     if(WindowCanvasPolicy.shouldRollbackBatchOnPartialFailure(fullscreenToggle,sceneResize,
                             updates.get(0).splitExit||stageSplitBatch)){
                         logicalWidth=oldWidth;logicalHeight=oldHeight;density=oldDensity;
-                        for(CanvasUpdate update:updates)if(update.window.requestedCanvas==update.size)update.window.requestedCanvas=null;
+                        for(CanvasUpdate update:updates)if(update.window.requestedCanvas==update.size){
+                            update.window.requestedCanvas=null;
+                            update.window.rotationCover.clearIf(update.size);
+                        }
                         if(wholeScene)for(AppWindow w:windows)if(w.bufferEdge==0)resizeSurface(w,false,false);
                     }
                     Toast.makeText(this,fullscreenToggle?"部分应用未能调整窗口尺寸":"应用方向调整失败。若画面异常，请重新进入工作台",Toast.LENGTH_LONG).show();
@@ -11679,7 +11707,7 @@ public final class StageActivity extends Activity {
             for(CanvasUpdate update:updates){
                 AppWindow w=update.window;
                 // Present the texture or veil over the old mirror before resizing it.
-                if((canvasResize||update.stageSplit||update.veilResize)&&(ribbonRebalancing||w.mirror!=null&&w.mirror.isEngaged()))
+                if((canvasResize||update.stageSplit||update.stageRotationCover||update.veilResize)&&(ribbonRebalancing||w.mirror!=null&&w.mirror.isEngaged()))
                     hyperResize.waitForPreviewFrame();
                 if(!update.awaitFrame||w.bufferEdge!=0||update.legacyFullscreen)continue;
                 if(update.stageSplit&&w.railPreview!=null&&w.region==null
@@ -11701,14 +11729,16 @@ public final class StageActivity extends Activity {
                 }
                 if(ribbonToggle&&!isFlatNonOverlappingWindow(w))continue;
                 if((stageToggle||stageSplitResize)&&!slots.primaryCard(w.id))continue;
-                if(!w.canPreviewResize(update.stageSplit)||(externalResize||stageToggle||ribbonToggle||update.stageSplit)&&(!w.isShown()||w.getAlpha()<=0f
+                if(!w.canPreviewResize(update.stageSplit||update.stageRotationCover)||(externalResize||stageToggle||ribbonToggle||update.stageSplit)&&(!w.isShown()||w.getAlpha()<=0f
                         ||desktopMode()&&!desktop.visible(w.windowId)))continue;
                 if(stageToggle&&!update.stageSplit){
                     StageLayout.Bounds pane=stageRotation?windowTarget(w):new StageLayout.Bounds(
                             (float)w.x.value,(float)w.y.value,(float)(w.x.value+w.width.value),(float)(w.y.value+w.height.value));
                     // The fullscreen pane has already filled the scene during the
                     // swap. Fitting it back to the rail aspect here exposes wallpaper.
-                    update.stageFrame=deferredStageFit&&fullscreenCanvas?pane
+                    // Local Stage rotation fills the rotated pane via a cover-cropped preview.
+                    update.stageFrame=update.stageRotationCover||(deferredStageFit&&fullscreenCanvas)
+                            ?(pane.width()>0f&&pane.height()>0f?pane:null)
                             :layout().transitionFrame(pane,w.canvasWidth,w.canvasHeight);
                     if(update.stageFrame==null)continue;
                 }
@@ -11719,7 +11749,7 @@ public final class StageActivity extends Activity {
                             :(stageToggle||update.stageSplit)?workspaceMode()==WorkspaceMode.STAGE&&!externalStageActive()
                             :externalResize?externalStageActive():canvasResize?openCanvasMode():hyperMode();
                     if(!ending&&!update.obsolete&&sameMode
-                            &&w.canPreviewResize(update.stageSplit)&&w.activeSurface==source&&w.secureWindow.permitsPreview(protection)
+                            &&w.canPreviewResize(update.stageSplit||update.stageRotationCover)&&w.activeSurface==source&&w.secureWindow.permitsPreview(protection)
                             &&w.display==update.display&&w.inputResize==update&&w.canvasRevision==update.revision){
                         w.showResizePreview(update,image,true);
                     }else image.recycle();
@@ -11749,7 +11779,10 @@ public final class StageActivity extends Activity {
                 AppWindow w=update.window;
                 if(w.removed||w.inputResize!=update)continue;
                 w.inputResize=null;
-                if(w.requestedCanvas==update.size)w.requestedCanvas=null;
+                if(w.requestedCanvas==update.size){
+                    w.requestedCanvas=null;
+                    w.rotationCover.clearIf(update.size);
+                }
                 if(w.railPreview!=null){w.railPreview.endOpenCanvasResize();w.applyRailPreviewCrop();}
                 if(w.fullscreenPreviewUpdate==update)w.clearFullscreenPreview();
                 if(w.resizeVeilUpdate==update)w.clearResizeVeil(update);
@@ -11878,6 +11911,7 @@ public final class StageActivity extends Activity {
                         w.sizeRenderTarget();
                     }
                     w.requestedCanvas=null;
+                    w.rotationCover.clearIf(update.size);
                     if(!success&&w.railPreview!=null){w.railPreview.endOpenCanvasResize();w.applyRailPreviewCrop();}
                     if(w.fullscreenPreviewUpdate==update)w.clearFullscreenPreview();
                     if(w.resizeVeilUpdate==update)w.clearResizeVeil(update);
@@ -11893,14 +11927,14 @@ public final class StageActivity extends Activity {
         final AppWindow window;final int display,frames;int effectiveDisplay,framesAtDispatch;final CanvasSize size;final int revision;
         final boolean fromTiles=returningFromTiles;
         final boolean splitExit=separatingSplit!=null;
-        final boolean splitResize,awaitFrame,sceneResize,stageAspectChange,stageSplit,splitCover,bottomAligned,legacyFullscreen,veilResize,deferInteraction,ignoreRestrictions,pairResize,settleTrioResize;
+        final boolean splitResize,awaitFrame,sceneResize,stageAspectChange,stageSplit,splitCover,stageRotationCover,bottomAligned,legacyFullscreen,veilResize,deferInteraction,ignoreRestrictions,pairResize,settleTrioResize;
         final long previewSettleMs;
         final WindowCanvasPolicy.SplitSettle splitSettle;
         boolean spatialPreview;
         WindowCanvasPolicy.RotationPreview rotationPreview; // Set only when the old buffer was successfully copied.
         StageLayout.Bounds stageFrame; // UI thread only, never persisted.
         CanvasUpdate(AppWindow w,boolean parallelTransition,boolean fullscreenToggle,boolean sceneResize,
-                     boolean stageAspectChange,boolean keepLive,boolean multiple){
+                     boolean stageAspectChange,boolean stageRotation,boolean keepLive,boolean multiple){
             this.stageAspectChange=stageAspectChange;
             WorkspaceCard card=slots.card(w.id);
             stageSplit=WindowCanvasPolicy.useStageSplitTransition(
@@ -11911,6 +11945,13 @@ public final class StageActivity extends Activity {
             splitSettle=stageSplit?new WindowCanvasPolicy.SplitSettle():null;
             window=w;display=w.display;effectiveDisplay=w.display;frames=w.frames;framesAtDispatch=w.frames;
             size=w.requestedCanvas!=null?w.requestedCanvas:CanvasSize.nativeDisplay(w.canvasWidth,w.canvasHeight,w.canvasDensity);
+            stageRotationCover=WindowCanvasPolicy.useStageRotationCover(
+                    workspaceMode(),externalStageActive(),stageRotation,stageSplit,
+                    slots.primaryCard(w.id),w.portraitCanvas,size.portraitCompatibility,
+                    card!=null&&card.effectiveFreeform(),
+                    WindowCanvasPolicy.requiresNativeCanvas(android.os.Build.MANUFACTURER,w.component),
+                    w.plannedShape==ViewportPlanner.Shape.LANDSCAPE_16_9,
+                    w.canvasImeHeightClamped||w.requestedImeHeightClamped);
             revision=w.canvasRevision;splitResize=w.bufferEdge>0&&splitCommitting&&previewing(w);
             ignoreRestrictions=w.plannedIgnoreRestrictions;
             // Wait for matching pixels when changing layout, including Open Canvas expansion.
@@ -11968,6 +12009,7 @@ public final class StageActivity extends Activity {
             return;
         }
         w.layoutCanvas(update.size);
+        w.rotationCover.clearIf(update.size);
         if((stagePrimary||returning)&&movingWindow==null&&!splitDivider.dragging())w.fitReturningPane();
         applyFrame();
         // A previously paused side pane can still carry its old portrait preview.
@@ -15134,7 +15176,7 @@ public final class StageActivity extends Activity {
                     if(w.canvasCommits.interactionDeferred()){
                         // This is a fresh producer. Open it at the current layout instead of
                         // applying a frame condition that belonged to the released display.
-                        w.canvasRevision++;w.canvasCommits.clear();w.requestedCanvas=null;
+                        w.canvasRevision++;w.canvasCommits.clear();w.rotationCover.clear();w.requestedCanvas=null;
                         w.cover.showStatus("正在接续");
                         resizeSurface(w,false,presentation.workspaceFullscreen());
                         // The old producer never committed its scale. Recompute it for the new canvas.

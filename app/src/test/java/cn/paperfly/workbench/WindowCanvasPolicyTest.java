@@ -240,6 +240,61 @@ public class WindowCanvasPolicyTest {
     @Test public void portraitFollowsDeviceRatherThanCard(){CanvasSize s=WindowCanvasPolicy.resolve("honor","com.tencent.mm/.ui.LauncherUI",pane,1440,2304,360);assertEquals(1440,s.width);assertEquals(2304,s.height);}
     @Test public void honorWechatWorkspaceFullscreenKeepsNativeCanvasAndRequiresAspectFit(){CanvasSize s=WindowCanvasPolicy.resolve("HONOR","com.tencent.mm/.ui.LauncherUI",pane,2304,1440,360);assertEquals(2304,s.width);assertEquals(1440,s.height);assertTrue(WindowCanvasPolicy.requiresNativeCanvas("HONOR","com.tencent.mm/.ui.LauncherUI"));}
     @Test public void unrelatedAppsDoNotRequireNativeAspectFit(){assertFalse(WindowCanvasPolicy.requiresNativeCanvas("HONOR","tv.danmaku.bili/.MainActivityV2"));assertFalse(WindowCanvasPolicy.requiresNativeCanvas("vivo","com.tencent.mm/.ui.LauncherUI"));}
+    @Test public void stageFullCoverSideAppliesOnlyToNormalSingleStageCards(){
+        assertTrue(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.STAGE,false,false,1));
+        assertFalse(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.ONE_STEP,false,false,1));
+        assertFalse(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.STAGE,true,false,1));
+        assertFalse(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.STAGE,false,true,1));
+        assertFalse(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.STAGE,false,false,2));
+    }
+    @Test public void stageRotationCoverAppliesOnlyToLocalFillablePrimaryPanes(){
+        assertTrue(WindowCanvasPolicy.useStageRotationCover(
+                WorkspaceMode.STAGE,false,true,false,true,false,false,false,false,false,false));
+        assertFalse(WindowCanvasPolicy.useStageRotationCover(
+                WorkspaceMode.ONE_STEP,false,true,false,true,false,false,false,false,false,false));
+        assertFalse(WindowCanvasPolicy.useStageRotationCover(
+                WorkspaceMode.STAGE,true,true,false,true,false,false,false,false,false,false));
+        assertFalse(WindowCanvasPolicy.useStageRotationCover(
+                WorkspaceMode.STAGE,false,false,false,true,false,false,false,false,false,false));
+        assertFalse(WindowCanvasPolicy.useStageRotationCover(
+                WorkspaceMode.STAGE,false,true,true,true,false,false,false,false,false,false));
+        assertFalse(WindowCanvasPolicy.useStageRotationCover(
+                WorkspaceMode.STAGE,false,true,false,false,false,false,false,false,false,false));
+        assertFalse(WindowCanvasPolicy.useStageRotationCover(
+                WorkspaceMode.STAGE,false,true,false,true,true,false,false,false,false,false));
+        assertFalse(WindowCanvasPolicy.useStageRotationCover(
+                WorkspaceMode.STAGE,false,true,false,true,false,true,false,false,false,false));
+        assertFalse(WindowCanvasPolicy.useStageRotationCover(
+                WorkspaceMode.STAGE,false,true,false,true,false,false,true,false,false,false));
+        assertFalse(WindowCanvasPolicy.useStageRotationCover(
+                WorkspaceMode.STAGE,false,true,false,true,false,false,false,true,false,false));
+        assertFalse(WindowCanvasPolicy.useStageRotationCover(
+                WorkspaceMode.STAGE,false,true,false,true,false,false,false,false,true,false));
+        assertFalse(WindowCanvasPolicy.useStageRotationCover(
+                WorkspaceMode.STAGE,false,true,false,true,false,false,false,false,false,true));
+    }
+    @Test public void rotationCoverSurvivesInputDeferTimeoutUntilCommitFitOrReset(){
+        WindowCanvasPolicy.RotationCover cover=new WindowCanvasPolicy.RotationCover();
+        CanvasSize rotated=CanvasSize.nativeDisplay(1800,1080,320);
+        CanvasSize next=CanvasSize.nativeDisplay(1080,1800,320);
+        assertFalse(cover.active(rotated,1,false));
+
+        // Armed for rotation revision 3: stays active even after inputResize clears at 1200ms timeout.
+        cover.arm(rotated,3);
+        assertTrue(cover.active(rotated,3,false));
+
+        // Becomes inactive once fitted, committed (requestedCanvas cleared), superseded, or reset.
+        assertFalse(cover.active(rotated,3,true));
+        assertFalse(cover.active(null,3,false));
+        assertFalse(cover.active(next,3,false));
+        assertFalse(cover.active(rotated,4,false));
+
+        // Clearing an unrelated size leaves the current rotation cover intact; clearing matching size disarms it.
+        cover.clearIf(next);
+        assertTrue(cover.active(rotated,3,false));
+        cover.clearIf(rotated);
+        assertFalse(cover.active(rotated,3,false));
+    }
     @Test public void unrelatedAppsAndManufacturersKeepPaneSize(){assertSame(pane,WindowCanvasPolicy.resolve("HONOR","com.tencent.mm.fake/.Main",pane,2304,1440,360));assertSame(pane,WindowCanvasPolicy.resolve("vivo","com.tencent.mm/.Main",pane,2304,1440,360));}
     @Test public void unsupportedNativeDimensionsKeepValidPane(){assertSame(pane,WindowCanvasPolicy.resolve("HONOR","com.tencent.mm/.Main",pane,4096,2560,360));}
 }
