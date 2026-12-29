@@ -471,6 +471,77 @@ final class StageChromePolicy {
                 && available >= hubRowWidth(hubActionSpan(buttons, buttonSize, gap) + padding, handle, pill);
     }
 
+    /** Resolved layout metrics for the embedded Stage rail control capsule. */
+    static final class StageBarLayout {
+        final boolean vertical;
+        final int buttonWidthPx;
+        final int stripPadXPx;
+        final int stripInsetXDp;
+        final int buttonInsetXDp;
+        final int iconSizePx;
+
+        StageBarLayout(boolean vertical, int buttonWidthPx, int stripPadXPx,
+                       int stripInsetXDp, int buttonInsetXDp, int iconSizePx) {
+            this.vertical = vertical;
+            this.buttonWidthPx = buttonWidthPx;
+            this.stripPadXPx = stripPadXPx;
+            this.stripInsetXDp = stripInsetXDp;
+            this.buttonInsetXDp = buttonInsetXDp;
+            this.iconSizePx = iconSizePx;
+        }
+
+        boolean sameMetrics(StageBarLayout other) {
+            return other != null
+                    && vertical == other.vertical
+                    && buttonWidthPx == other.buttonWidthPx
+                    && stripPadXPx == other.stripPadXPx
+                    && stripInsetXDp == other.stripInsetXDp
+                    && buttonInsetXDp == other.buttonInsetXDp
+                    && iconSizePx == other.iconSizePx;
+        }
+    }
+
+    /**
+     * Zero-allocation check matching {@link #resolveStageBarLayout}: only stack the rail capsule
+     * vertically when the rail cannot fit the actions horizontally even at compact button width.
+     */
+    static boolean shouldStackStageBarVertically(int availableWidthPx, int actionCount,
+                                                 int minButtonPx, int compactPadXPx) {
+        int count = Math.max(1, actionCount);
+        return count > 1 && availableWidthPx > 0
+                && availableWidthPx < count * minButtonPx + compactPadXPx * 2;
+    }
+
+    static StageBarLayout resolveStageBarLayout(
+            int availableWidthPx, int actionCount,
+            int maxButtonPx, int minButtonPx, int normalMinButtonPx,
+            int normalPadXPx, int compactPadXPx,
+            int iconPx, int compactIconPx, int compactIconThresholdPx) {
+        int count = Math.max(1, actionCount);
+        if (availableWidthPx <= 0) {
+            return new StageBarLayout(false, maxButtonPx, normalPadXPx, 2, 2, iconPx);
+        }
+        int normalWidth = (availableWidthPx - normalPadXPx * 2) / count;
+        if (normalWidth >= normalMinButtonPx) {
+            int btnW = Math.min(maxButtonPx, normalWidth);
+            return new StageBarLayout(false, btnW, normalPadXPx, 2, 2, iconPx);
+        }
+        int compactWidth = (availableWidthPx - compactPadXPx * 2) / count;
+        if (compactWidth >= minButtonPx) {
+            int btnW = Math.min(maxButtonPx, compactWidth);
+            int icon = btnW < compactIconThresholdPx ? compactIconPx : iconPx;
+            return new StageBarLayout(false, btnW, compactPadXPx, 1, 1, icon);
+        }
+        if (count == 1) {
+            int pad = Math.min(compactPadXPx, Math.max(0, (availableWidthPx - 1) / 2));
+            int btnW = Math.max(1, Math.min(maxButtonPx, availableWidthPx - pad * 2));
+            int icon = Math.min(btnW < compactIconThresholdPx ? compactIconPx : iconPx, btnW);
+            int insetX = pad >= compactPadXPx ? 1 : 0;
+            return new StageBarLayout(false, btnW, pad, insetX, insetX, icon);
+        }
+        return new StageBarLayout(true, maxButtonPx, 0, 0, 0, iconPx);
+    }
+
     /** Clamp vertical exclusion band for the slim edge bar inside [0, sceneHeightPx]. */
     static int[] edgeExclusionVerticalRange(int centerY, int exclusionHeightPx, int sceneHeightPx) {
         if (sceneHeightPx <= 0 || exclusionHeightPx <= 0) return new int[]{0, 0};

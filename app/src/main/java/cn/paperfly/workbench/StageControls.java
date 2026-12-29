@@ -47,8 +47,13 @@ final class StageControls extends FrameLayout {
     private static final int STRIP_INSET_X_DP = 2;
     private static final int STRIP_INSET_Y_DP = 6;
     private static final int STRIP_PAD_DP = 5;
+    private static final int COMPACT_STRIP_PAD_DP = 3;
     private static final int ACTION_SIZE_DP = 38;
+    private static final int NORMAL_MIN_ACTION_DP = 34;
+    private static final int MIN_HORIZONTAL_ACTION_DP = 28;
     private static final int ICON_DP = 19;
+    private static final int COMPACT_ICON_DP = 17;
+    private static final int COMPACT_ICON_THRESHOLD_DP = 32;
 
     private final LinearLayout strip;
     private final BiConsumer<FloatingHubConfig.Action, View> onAction;
@@ -59,6 +64,7 @@ final class StageControls extends FrameLayout {
     private DragListener dragListener;
     private FloatingHubConfig config = FloatingHubConfig.DEFAULT;
     private List<FloatingHubConfig.Action> builtActions;
+    private StageChromePolicy.StageBarLayout builtLayout;
     private boolean chromeInteractive = true;
     private boolean verticalLayout;
     private int lastAvailableWidthPx;
@@ -85,7 +91,7 @@ final class StageControls extends FrameLayout {
         strip.setGravity(Gravity.CENTER);
         strip.setElevation(dp(4));
         addView(strip, new LayoutParams(-2, -2, Gravity.CENTER));
-        rebuild(false);
+        rebuild(resolveLayout(0));
     }
 
     void setDragListener(DragListener listener) {
@@ -259,7 +265,7 @@ final class StageControls extends FrameLayout {
         }
         config = resolved;
         if (lastAvailableWidthPx > 0) fit(lastAvailableWidthPx);
-        else rebuild(verticalLayout);
+        else rebuild(resolveLayout(0));
     }
 
     // Animate the strip independently of layout and corner snapping on its parent.
@@ -483,7 +489,8 @@ final class StageControls extends FrameLayout {
     }
 
     int desiredHeightPx(int availableWidthPx) {
-        boolean vertical = shouldStackVertically(availableWidthPx, config.actions.size());
+        boolean vertical = StageChromePolicy.shouldStackStageBarVertically(
+                availableWidthPx, config.actions.size(), dp(MIN_HORIZONTAL_ACTION_DP), dp(COMPACT_STRIP_PAD_DP));
         if (!vertical) return dp(STRIP_HEIGHT_DP);
         int count = config.actions.size();
         return count * dp(ACTION_SIZE_DP) + dp(STRIP_PAD_DP * 2 + 8);
@@ -491,21 +498,24 @@ final class StageControls extends FrameLayout {
 
     void fit(int widthPx) {
         lastAvailableWidthPx = widthPx;
-        boolean vertical = shouldStackVertically(widthPx, config.actions.size());
-        rebuild(vertical);
+        rebuild(resolveLayout(widthPx));
     }
 
-    private boolean shouldStackVertically(int availableWidthPx, int count) {
-        if (count <= 1) return false;
-        int neededHorizontal = count * dp(ACTION_SIZE_DP) + dp(STRIP_PAD_DP * 2 + STRIP_INSET_X_DP * 2);
-        return availableWidthPx > 0 && availableWidthPx < neededHorizontal;
+    private StageChromePolicy.StageBarLayout resolveLayout(int availableWidthPx) {
+        return StageChromePolicy.resolveStageBarLayout(
+                availableWidthPx, config.actions.size(),
+                dp(ACTION_SIZE_DP), dp(MIN_HORIZONTAL_ACTION_DP), dp(NORMAL_MIN_ACTION_DP),
+                dp(STRIP_PAD_DP), dp(COMPACT_STRIP_PAD_DP),
+                dp(ICON_DP), dp(COMPACT_ICON_DP), dp(COMPACT_ICON_THRESHOLD_DP));
     }
 
-    private void rebuild(boolean vertical) {
-        if (builtActions != null && builtActions.equals(config.actions) && verticalLayout == vertical) {
+    private void rebuild(StageChromePolicy.StageBarLayout layout) {
+        if (builtActions != null && builtActions.equals(config.actions) && layout.sameMetrics(builtLayout)) {
             return;
         }
         builtActions = new ArrayList<>(config.actions);
+        builtLayout = layout;
+        boolean vertical = layout.vertical;
         verticalLayout = vertical;
         Context c = getContext();
         strip.removeAllViews();
@@ -515,14 +525,15 @@ final class StageControls extends FrameLayout {
             strip.setPadding(dp(3), dp(STRIP_PAD_DP), dp(3), dp(STRIP_PAD_DP));
             strip.setLayoutParams(new LayoutParams(dp(VERTICAL_WIDTH_DP), -2, Gravity.CENTER));
         } else {
-            strip.setBackground(insetChrome(WorkbenchUi.glassBorderless(c, PILL_RADIUS_DP), STRIP_INSET_X_DP, STRIP_INSET_Y_DP));
-            strip.setPadding(dp(STRIP_PAD_DP), 0, dp(STRIP_PAD_DP), 0);
+            strip.setBackground(insetChrome(WorkbenchUi.glassBorderless(c, PILL_RADIUS_DP),
+                    layout.stripInsetXDp, STRIP_INSET_Y_DP));
+            strip.setPadding(layout.stripPadXPx, 0, layout.stripPadXPx, 0);
             strip.setLayoutParams(new LayoutParams(-2, dp(STRIP_HEIGHT_DP), Gravity.CENTER));
         }
 
         List<FloatingHubConfig.Action> actions = vertical ? config.verticalOrderedActions() : config.actions;
         boolean single = actions.size() == 1;
-        int btnW = dp(ACTION_SIZE_DP);
+        int btnW = layout.buttonWidthPx;
         int btnH = vertical ? dp(ACTION_SIZE_DP) : dp(STRIP_HEIGHT_DP);
         for (int i = 0; i < actions.size(); i++) {
             FloatingHubConfig.Action action = actions.get(i);
@@ -532,7 +543,7 @@ final class StageControls extends FrameLayout {
             int fill = (isMenu && !single) ? 0x1cffffff : 0;
             btn.setBackground(vertical
                     ? WorkbenchUi.touch(c, fill, BUTTON_RADIUS_DP)
-                    : insetChrome(WorkbenchUi.touch(c, fill, BUTTON_RADIUS_DP), 2, 9));
+                    : insetChrome(WorkbenchUi.touch(c, fill, BUTTON_RADIUS_DP), layout.buttonInsetXDp, 9));
             btn.setFocusable(true);
             String desc = action.label;
             if (isMenu && !currentAppName.isEmpty()) {
@@ -541,7 +552,7 @@ final class StageControls extends FrameLayout {
             btn.setContentDescription(desc);
             btn.setTooltipText(action.label);
             ImageView icon = WorkbenchUi.icon(c, WorkbenchFloatingHub.iconFor(action), WorkbenchUi.INK);
-            btn.addView(icon, new LayoutParams(dp(ICON_DP), dp(ICON_DP), Gravity.CENTER));
+            btn.addView(icon, new LayoutParams(layout.iconSizePx, layout.iconSizePx, Gravity.CENTER));
             btn.setOnClickListener(v -> {
                 if (onAction != null) onAction.accept(action, strip);
             });
@@ -585,9 +596,10 @@ final class StageControls extends FrameLayout {
             View child = strip.getChildAt(i);
             if (child.getTag() != FloatingHubConfig.Action.RAIL_ACTIVE || !(child instanceof FrameLayout)) continue;
             FrameLayout btn = (FrameLayout) child;
+            int btnInsetX = builtLayout != null ? builtLayout.buttonInsetXDp : STRIP_INSET_X_DP;
             btn.setBackground(verticalLayout
                     ? WorkbenchUi.touch(c, fill, BUTTON_RADIUS_DP)
-                    : insetChrome(WorkbenchUi.touch(c, fill, BUTTON_RADIUS_DP), 2, 9));
+                    : insetChrome(WorkbenchUi.touch(c, fill, BUTTON_RADIUS_DP), btnInsetX, 9));
             btn.setAlpha(railActiveEditable ? 1f : 0.45f);
             btn.setContentDescription(railActiveDescription);
             btn.setTooltipText(railActiveDescription);

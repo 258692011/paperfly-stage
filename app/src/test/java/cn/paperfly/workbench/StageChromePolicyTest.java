@@ -1079,4 +1079,107 @@ public final class StageChromePolicyTest {
                 WorkspaceMode.STAGE, false, false, true,
                 FloatingHubConfig.DEFAULT.withPlacement(FloatingHubConfig.Placement.BOTTOM_RIGHT)));
     }
+
+    @Test
+    public void stageBarAdaptsHorizontallyOnPhoneLandscapeBeforeStackingVertically() {
+        // Use 1px == 1dp for clear exact boundary assertions (38 max, 28 min, 34 normalMin, 5/3 pad, 19/17 icon @ 32).
+        // Phone landscape rail (~127dp) with 3 actions stays horizontal at full 38dp button width instead of stacking vertically.
+        StageChromePolicy.StageBarLayout phoneLandscape3 = StageChromePolicy.resolveStageBarLayout(
+                127, 3, 38, 28, 34, 5, 3, 19, 17, 32);
+        assertFalse(phoneLandscape3.vertical);
+        assertEquals(38, phoneLandscape3.buttonWidthPx);
+        assertEquals(5, phoneLandscape3.stripPadXPx);
+        assertEquals(2, phoneLandscape3.stripInsetXDp);
+        assertEquals(19, phoneLandscape3.iconSizePx);
+
+        // Tablet portrait default rail (112dp) with 3 actions adapts button width to 34dp horizontally.
+        StageChromePolicy.StageBarLayout tabletPortrait3 = StageChromePolicy.resolveStageBarLayout(
+                112, 3, 38, 28, 34, 5, 3, 19, 17, 32);
+        assertFalse(tabletPortrait3.vertical);
+        assertEquals(34, tabletPortrait3.buttonWidthPx);
+        assertEquals(5, tabletPortrait3.stripPadXPx);
+        assertEquals(19, tabletPortrait3.iconSizePx);
+
+        // Compact phone landscape rail (107dp) with 3 actions uses compact padding and stays horizontal.
+        StageChromePolicy.StageBarLayout compactLandscape3 = StageChromePolicy.resolveStageBarLayout(
+                107, 3, 38, 28, 34, 5, 3, 19, 17, 32);
+        assertFalse(compactLandscape3.vertical);
+        assertEquals(33, compactLandscape3.buttonWidthPx);
+        assertEquals(3, compactLandscape3.stripPadXPx);
+        assertEquals(1, compactLandscape3.stripInsetXDp);
+        assertEquals(19, compactLandscape3.iconSizePx);
+
+        // 4 actions on phone landscape rail (127dp) also stay horizontal with compact icon size.
+        StageChromePolicy.StageBarLayout phoneLandscape4 = StageChromePolicy.resolveStageBarLayout(
+                127, 4, 38, 28, 34, 5, 3, 19, 17, 32);
+        assertFalse(phoneLandscape4.vertical);
+        assertEquals(30, phoneLandscape4.buttonWidthPx);
+        assertEquals(3, phoneLandscape4.stripPadXPx);
+        assertEquals(17, phoneLandscape4.iconSizePx);
+
+        // Exact horizontal minimum boundary for 3 actions: 3 * 28 + 3 * 2 = 90dp.
+        StageChromePolicy.StageBarLayout minFit3 = StageChromePolicy.resolveStageBarLayout(
+                90, 3, 38, 28, 34, 5, 3, 19, 17, 32);
+        assertFalse(minFit3.vertical);
+        assertEquals(28, minFit3.buttonWidthPx);
+        assertEquals(17, minFit3.iconSizePx);
+
+        // Narrower than 90dp (e.g. 89dp or 68dp icon-only rail) falls back to vertical stack.
+        StageChromePolicy.StageBarLayout narrow3 = StageChromePolicy.resolveStageBarLayout(
+                89, 3, 38, 28, 34, 5, 3, 19, 17, 32);
+        assertTrue(narrow3.vertical);
+        assertEquals(38, narrow3.buttonWidthPx);
+        assertEquals(19, narrow3.iconSizePx);
+
+        // Single action and unmeasured width (0) stay horizontal at full size.
+        StageChromePolicy.StageBarLayout single = StageChromePolicy.resolveStageBarLayout(
+                60, 1, 38, 28, 34, 5, 3, 19, 17, 32);
+        assertFalse(single.vertical);
+        assertEquals(38, single.buttonWidthPx);
+        assertFalse(StageChromePolicy.resolveStageBarLayout(0, 4, 38, 28, 34, 5, 3, 19, 17, 32).vertical);
+
+        // Zero-allocation helper matches resolveStageBarLayout and horizontal strip never overflows available width
+        // across both integer and fractional densities (including single-button narrow rails like 48dp @ 2.5x).
+        float[] densities = {1f, 1.5f, 2.5f, 2.625f, 3.5f};
+        for (float density : densities) {
+            int maxBtn = Math.round(38f * density);
+            int minBtn = Math.round(28f * density);
+            int normalMinBtn = Math.round(34f * density);
+            int normalPad = Math.round(5f * density);
+            int compactPad = Math.round(3f * density);
+            int iconPx = Math.round(19f * density);
+            int compactIconPx = Math.round(17f * density);
+            int iconThresholdPx = Math.round(32f * density);
+
+            // Explicit regression check for 48dp single-button rail at fractional density (e.g., 120px @ 2.5x).
+            int rail48Px = Math.round(48f * density);
+            StageChromePolicy.StageBarLayout single48 = StageChromePolicy.resolveStageBarLayout(
+                    rail48Px, 1, maxBtn, minBtn, normalMinBtn, normalPad, compactPad,
+                    iconPx, compactIconPx, iconThresholdPx);
+            assertFalse(single48.vertical);
+            assertTrue("single48 overflow density=" + density,
+                    single48.buttonWidthPx + single48.stripPadXPx * 2 <= rail48Px);
+
+            int maxWidth = Math.round(200f * density);
+            for (int count = 1; count <= 4; count++) {
+                for (int width = 0; width <= maxWidth; width++) {
+                    StageChromePolicy.StageBarLayout layout = StageChromePolicy.resolveStageBarLayout(
+                            width, count, maxBtn, minBtn, normalMinBtn, normalPad, compactPad,
+                            iconPx, compactIconPx, iconThresholdPx);
+                    assertEquals("density=" + density + " count=" + count + " width=" + width,
+                            layout.vertical,
+                            StageChromePolicy.shouldStackStageBarVertically(width, count, minBtn, compactPad));
+                    if (!layout.vertical && width > 0) {
+                        int totalStripWidth = count * layout.buttonWidthPx + layout.stripPadXPx * 2;
+                        assertTrue("overflow density=" + density + " count=" + count + " width=" + width
+                                        + " total=" + totalStripWidth,
+                                totalStripWidth <= width);
+                        int expectedIcon = layout.buttonWidthPx < iconThresholdPx ? compactIconPx : iconPx;
+                        assertEquals("icon density=" + density + " count=" + count + " width=" + width,
+                                Math.min(expectedIcon, layout.buttonWidthPx), layout.iconSizePx);
+                    }
+                }
+            }
+        }
+    }
 }
