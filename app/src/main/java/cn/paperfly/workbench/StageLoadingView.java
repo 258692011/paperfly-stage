@@ -80,10 +80,8 @@ final class StageLoadingView extends View {
     void reveal(Runnable onHidden){
         if(getVisibility()!=VISIBLE||revealing)return;
         revealing=true;int expected=++generation;
-        // A task restored across orientation can emit its plain transition buffer
-        // before the new layout. Only hold the image, never the slot or launch.
-        boolean rotated=hasPreview()&&(preview.source().width()>preview.source().height())!=(getWidth()>getHeight());
-        animate().alpha(0f).setStartDelay(rotated?160:0).setDuration(hasPreview()?100:200).setInterpolator(new DecelerateInterpolator())
+        // The window owns first-frame readiness, including cross-orientation restores.
+        animate().alpha(0f).setDuration(hasPreview()?100:200).setInterpolator(new DecelerateInterpolator())
                 .withEndAction(()->{if(generation==expected){setVisibility(GONE);preview=null;revealing=false;if(onHidden!=null)onHidden.run();}}).start();
     }
     private void updateBackground(int w,int h){
@@ -114,6 +112,7 @@ final class StageLoadingView extends View {
                 sx=Math.max(.001f,Math.abs(parent.getScaleX()));
                 sy=Math.max(.001f,Math.abs(parent.getScaleY()));
             }
+            drawnScaleX=sx;drawnScaleY=sy;
             float scale=Math.min(getWidth()*sx/src.width(),getHeight()*sy/src.height());
             float dx=src.width()*scale/(2*sx),dy=src.height()*scale/(2*sy);
             plateRect.set(cx-dx,cy-dy,cx+dx,cy+dy);

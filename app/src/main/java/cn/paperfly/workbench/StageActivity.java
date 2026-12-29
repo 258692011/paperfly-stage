@@ -1929,8 +1929,9 @@ public final class StageActivity extends Activity {
         boolean describingPausedIdentity;
         final RailActivityPolicy.PreviewGate railPreviewGate=new RailActivityPolicy.PreviewGate();
         final RailActivityPolicy.WakeGate wakeGate=new RailActivityPolicy.WakeGate();
+        ColdCardHandoff coldHandoff;
         PreviewCopy<Surface,Bitmap> wakePixelProbe;
-        boolean railPreviewClearPosted,wakeCoverShown,frameTimedOut;
+        boolean railPreviewClearPosted,wakeCoverShown,frameTimedOut,asyncRailCapture;
         int earlyFrameRecoveryGeneration;
         final CanvasCommitQueue canvasCommits=new CanvasCommitQueue();
         final RailActivityPolicy.FrameGate pauseFrameGate=new RailActivityPolicy.FrameGate();
@@ -1939,8 +1940,21 @@ public final class StageActivity extends Activity {
         final float[] badgeAnchor=new float[2];
         final StageCardPose pose=new StageCardPose();
         final StageRefreshRatePolicy.FrameSample refreshSample;
+        void cancelColdHandoff(){
+            if(coldHandoff!=null)coldHandoff.cancel();
+            coldHandoff=null;
+        }
+        void showSurfaceFailure(){
+            pendingPhysicalReturn=false;
+            if(cover.hasPreview()||coldHandoff!=null)discardExitFrame(this);
+            cover.showStatus("画面未接续 · 点按重试");
+            syncTextureOpacity();
+        }
         void resetFrameCount(){
             frames=0;
+            // An armed tap survives the launch's counter reset. A sampled buffer
+            // belongs exclusively to the old Surface and must never do so.
+            if(coldHandoff!=null&&coldHandoff.started())cancelColdHandoff();
             refreshSample.reset();
         }
         final android.graphics.Rect cachedClip=new android.graphics.Rect();
@@ -1957,11 +1971,15 @@ public final class StageActivity extends Activity {
         void syncTextureOpacity(){
             if(texture==null)return;
             boolean coverVisible=cover!=null&&cover.getVisibility()==View.VISIBLE;
+            if(coldHandoff!=null&&coldHandoff.replacedFallback(frames)){
+                coldHandoff=null;
+                if(!coverVisible)main.post(()->syncDisplayMirror(this));
+            }
             boolean desired=StageReenterPolicy.shouldUseOpaqueTexture(
                     cropOpaque,ready,frames,coverVisible,
                     stageBackgroundPrepared||stageSurfacesParked,
                     stageReclaimPending||stageReclaimRunning||stageSurfaceResumePending,
-                    postReclaimPending,wakeGate.pending());
+                    postReclaimPending,wakeGate.pending()||coldHandoff!=null);
             if(textureOpaque!=desired){
                 textureOpaque=desired;
                 texture.setOpaque(desired);
@@ -2267,7 +2285,8 @@ public final class StageActivity extends Activity {
             return waitingForResizePixels()?0:frames;
         }
         boolean wakeBlocksInput(){
-            return wakeGate.blocksInput(wakeCoverShown,cover.getVisibility()==View.VISIBLE)
+            return ready&&(cover.hasPreview()||coldHandoff!=null&&coldHandoff.waiting())
+                    ||wakeGate.blocksInput(wakeCoverShown,cover.getVisibility()==View.VISIBLE)
                     ||wakeGate.pending()&&waitingForResizePixels();
         }
         boolean canPresentWakeFrame(){
@@ -2363,6 +2382,50 @@ public final class StageActivity extends Activity {
             syncDisplayMirror(this);
             main.post(StageActivity.this::syncRailActivity);
         }
+        // The last frame may be static. Revocation must not depend on another
+        // buffer or on a queued copy getting to run before the fallback deadline.
+        void revokeColdProbe(ColdCardHandoff gate){
+            if(gate==null||coldHandoff!=gate||!gate.waiting())return;
+            cancelColdHandoff();
+            if(!ending&&!removed&&!closing)showFrame();
+        }
+        boolean waitForColdPixels(){
+            ColdCardHandoff gate=coldHandoff;
+            if(gate==null||!gate.waiting())return false;
+            long ticket=secureWindow.previewTicket();
+            if(ticket<0||activeSurface==null||workspaceMode()!=WorkspaceMode.STAGE
+                    ||!slots.primaryCard(id)||railPresentationBlocked()||icons.isShutdown()){
+                cancelColdHandoff();
+                return false;
+            }
+            boolean first=!gate.started();
+            if(!gate.beginProbe(frames))return true;
+            if(first)main.postDelayed(()->{
+                if(coldHandoff!=gate||ending||removed||closing||!gate.expire(frames))return;
+                showFrame();
+            },ColdCardHandoff.TIMEOUT_MS);
+            SurfaceTexture surface=activeSurface;
+            int source=display,revision=canvasRevision,width=canvasWidth,height=canvasHeight;
+            int generation=stageSurfaceGeneration;
+            icons.execute(()->{
+                if(!gate.waiting())return;
+                if(!secureWindow.permitsPreview(ticket)){
+                    main.post(()->revokeColdProbe(gate));
+                    return;
+                }
+                StageFrameCopy.copy(surface,width,height,ColdCardHandoff.PROBE_EDGE,main,image->{
+                    boolean valid=coldHandoff==gate&&gate.waiting()&&generation==stageSurfaceGeneration&&activeSurface==surface
+                            &&display==source&&canvasRevision==revision&&secureWindow.permitsPreview(ticket);
+                    boolean content=valid&&image!=null&&RailFramePreview.hasRibbonContent(
+                            image.getWidth(),image.getHeight(),image::getPixel);
+                    if(image!=null)image.recycle();
+                    if(coldHandoff!=gate||!gate.waiting()||ending||removed||closing)return;
+                    if(gate.finishProbe(content))coldHandoff=null;
+                    showFrame();
+                });
+            });
+            return true;
+        }
         void showFrame(){
             if(region!=null&&slice==null&&ready&&frames>0){
                 syncContentCrop(false,0f,0f);
@@ -2374,6 +2437,7 @@ public final class StageActivity extends Activity {
             boolean surfaceFailed=!stageSurfaceFailures.isEmpty()&&stageSurfaceFailures.contains(display);
             if(StageReenterPolicy.canRevealCover(cover.getVisibility()==View.VISIBLE,ready,loadInFlight,
                     frames,resizing,canvasCommits.blocksPresentation(requestedCanvas),surfaceFailed,wakeGate.pending())){
+                if(waitForColdPixels())return;
                 OneStepReplacement replacement=oneStepReplacement;
                 if(selection.needsFirstFrame(id)){
                     // The old occupant is still visible. Finish the exchange after
@@ -2475,13 +2539,15 @@ public final class StageActivity extends Activity {
             applyRailPreviewCrop();
         }
         RailFramePreview captureRailFrame(){
+            boolean copyOffThread=asyncRailCapture;
+            asyncRailCapture=false;
             deactivateMirror();
             if(SecureWindowPolicy.isProtected(secureWindow.kind()))return null;
             if(railPreview!=null&&railPreview.hasImage()&&!railPreviewClearPosted)return railPreview;
             RailFramePreview frame=takePreparedFrame(this);
-            // An icon-only Stage rail never needed a synchronous readback. In One Step
-            // let RailPauseRetry copy the visible side pane off the UI thread instead.
-            if(frame==null&&iconRail())return null;
+            // A cold swap can still miss the prefetch (e.g. a playing video).
+            // Like the icon rail, use RailPauseRetry instead of getBitmap.
+            if(frame==null&&(iconRail()||copyOffThread))return null;
             if(frame==null)frame=RailFramePreview.capture(texture,canvasWidth,canvasHeight);
             if(frame!=null)return frame;
             android.util.Log.w("WorkbenchScene","RAIL_PREVIEW_UNAVAILABLE id="+id+" display="+display+" pkg="+packageName);
@@ -2798,7 +2864,7 @@ public final class StageActivity extends Activity {
             opened=false;
             w.failed=false;w.ready=false;
             if(!rebind&&w.display<0&&resizeSurface(w,false,presentation.workspaceFullscreen())
-                    &&workspaceMode()==WorkspaceMode.STAGE&&slots.primaryCard(w.id)&&w.cover.hasPreview()
+                    &&workspaceMode()==WorkspaceMode.STAGE&&slots.primaryCard(w.id)&&(w.cover.hasPreview()||w.coldHandoff!=null)
                     &&!animating&&!resizing&&w.width.value>0&&w.height.value>0){
                 // A cold launch can replace the provisional rail canvas after the slot
                 // has settled. Keep the cover in its pane through that layout pass.
@@ -2913,6 +2979,8 @@ public final class StageActivity extends Activity {
                         if(w.windowId.equals(pendingAppLockWindowId))pendingAppLockWindowId=null;
                         if(w.activeSurface==texture){
                             w.ready=true;
+                            if(!rebind&&w.coldHandoff==null&&w.cover.hasPreview()&&workspaceMode()==WorkspaceMode.STAGE&&slots.primaryCard(w.id))
+                                w.coldHandoff=new ColdCardHandoff();
                             w.showFrame();syncKeepScreenOn();
                             if(w.frames==0){
                                 int recoveryGen=++w.earlyFrameRecoveryGeneration;
@@ -4382,10 +4450,20 @@ public final class StageActivity extends Activity {
         }else selected=slots.select(w.id);
         if(selected&&oneStepVideo.active())oneStepController.syncWindows();
         if(selected){
+            if(coldTap){
+                // An open result can post a fullscreen relayout mid-flight. Retarget
+                // the current springs instead of snapping both cards to rest.
+                liveReflow=true;
+                for(AppWindow member:cardMembers(w)){
+                    if(!member.ready&&member.display<0&&member.available&&!member.failed)
+                        member.coldHandoff=new ColdCardHandoff();
+                }
+            }
             if(!wasPrimary&&previous!=null){
                 for(AppWindow outgoing:cardMembers(previous)){
-                    // Keep the old SurfaceView hole backed until the host submits
-                    // the new cover. Slot selection and launch do not wait for it.
+                    outgoing.asyncRailCapture=coldTap;
+                    // Keep the old SurfaceView hole backed through the first draw
+                    // of the moving texture. Selection and launch do not wait for it.
                     if(coldTap&&outgoing.mirror!=null&&outgoing.mirror.isActive()){
                         outgoing.mirror.beforeMove(()->{
                             if(ending||outgoing.removed)return;
@@ -4413,10 +4491,9 @@ public final class StageActivity extends Activity {
                 else presentation.deferPrimaryCanvas(wasPrimary,stale&&!orientationChanged);
             }
             int turn=orientationChanged?rotationController.appAxisChangeVersion():0;
-            // A recovered first lower pane has no outgoing app to animate away.
-            // Give a cold cover the full main bounds before its first draw. Keep an
-            // in-flight swap redirectable rather than snapping unrelated motion.
-            arrange((!coldTap||animating)&&(previous==null||!oneStepVideo.owns(previous.id)));
+            // Move the cover with the same springs as a live card, starting on
+            // the tap. Only a recovered first lower pane has no app to move away.
+            arrange(previous==null||!oneStepVideo.owns(previous.id));
             if(!wasPrimary)finishSplitPreview();
             if(orientationChanged&&workspaceMode()==WorkspaceMode.STAGE&&!externalStageActive()
                     &&turn!=rotationController.appAxisChangeVersion()){
@@ -4533,7 +4610,7 @@ public final class StageActivity extends Activity {
         // A lock prompt revokes permission to close the old card. The selection
         // itself can survive until unlock, unless another request supersedes it.
         if(oneStepReplacement!=null&&oneStepReplacement.incoming==w.id)oneStepReplacement=null;
-        if(waitingForUnlock)discardProtectedFrames(w);
+        if(waitingForUnlock){w.cancelColdHandoff();discardProtectedFrames(w);}
         else discardExitFrame(w);
         selection.openFailed(w.id,waitingForUnlock);
         if(parallelSelection==null||!sameCardWindow(parallelSelection.window(),w))return;
@@ -4852,7 +4929,11 @@ public final class StageActivity extends Activity {
             @Override public boolean requiresNativeCanvas(){
                 return WindowCanvasPolicy.requiresNativeCanvas(Build.MANUFACTURER,window.component);
             }
-            @Override public void adaptWindow(){showSpatialDisplayProfileMenu(window);}
+            @Override public AppDisplayProfile.Mode displayMode(){return window.displayProfile.mode;}
+            @Override public void setDisplayMode(AppDisplayProfile.Mode mode){
+                if(activeDialog==null&&canAdaptSpatialWindow(window))
+                    saveDisplayProfile(window.packageName,window.displayProfile.withMode(mode),window);
+            }
             @Override public void adjustSlice(){editSlice(window);}
             @Override public void toggleSlice(){
                 if(window.region==null)editSlice(window); else restoreSlice(window);
@@ -4865,15 +4946,6 @@ public final class StageActivity extends Activity {
     }
     private boolean canAdaptSpatialWindow(AppWindow w){
         return spatialMode()&&!ending&&!paused&&!stopped&&!switchingDefinition&&!w.closing&&byWindowId(w.windowId)==w;
-    }
-    private void showSpatialDisplayProfileMenu(AppWindow w){
-        if(!canAdaptSpatialWindow(w)||activeDialog!=null)return;
-        WorkbenchDialog menu=new WorkbenchDialog(this,getString(R.string.window_adapt_title),w.name,300);
-        for(DockPopover.Action action:displayModeActions(w.displayProfile,profile->{
-            if(canAdaptSpatialWindow(w))saveDisplayProfile(w.packageName,profile,w);
-        }))menu.row(action.icon,action.label,null,false,false,action.run);
-        spatialWindowMenu=menu;
-        showWorkbenchDialog(menu);
     }
     private void focusSpatial(AppWindow w){
         spatial.focus(w.windowId);
@@ -9236,6 +9308,7 @@ public final class StageActivity extends Activity {
         }
     }
     private void discardExitFrame(AppWindow w){
+        w.cancelColdHandoff();
         w.cover.preview(null);
         if(slots.card(w.id)!=null)ColdCardFrames.cache.forget(frameKey(w));
     }
@@ -9715,7 +9788,7 @@ public final class StageActivity extends Activity {
                 coverVisible,
                 hasOverlayPreview,
                 pendingResize,
-                stageSurfaceBlocksInput(w)||w.postReclaimPending||w.wakeGate.pending(),
+                stageSurfaceBlocksInput(w)||w.postReclaimPending||w.wakeGate.pending()||w.coldHandoff!=null,
                 isDisplayMirrorHostSettled(),
                 usesTextureBackdrop(),
                 flatNonOverlapping,
@@ -9764,6 +9837,7 @@ public final class StageActivity extends Activity {
         for(int i=0;i<windows.size();i++){
             AppWindow w=windows.get(i);
             if(w.mirror==null||!w.mirror.isEngaged())continue;
+            if(w.mirror.awaitingMove()){anyDisplayMirrorActive=true;continue;}
             if(stationaryPrimaryMirror(w))anyDisplayMirrorActive=true;
             // Swapping split panes moves both mirrors. Cover their SurfaceView holes
             // with the next texture frame before retiring either mirror.
@@ -9813,7 +9887,9 @@ public final class StageActivity extends Activity {
             w.mirror=new LiveDisplayMirror(this,w,w::setTextureCovered);
             w.mirror.setScreenshotFrame(externalScreenshotFrame);
         }
-        if(workspaceMode()==WorkspaceMode.STAGE&&!w.mirror.isEngaged()&&slots.directedTarget(w.id)==w.id)
+        // The newly opened primary can be at its final bounds before the
+        // bufferless SurfaceView has a mirror behind it, just like a directed swap.
+        if(workspaceMode()==WorkspaceMode.STAGE&&!w.mirror.isEngaged())
             w.mirror.keepTextureUntilAttached();
         float localRadius=LiveMirrorPolicy.localCornerRadiusPx(
                 w.effectiveCornerRadiusPx(),w.getScaleX(),w.getScaleY());
@@ -10648,7 +10724,7 @@ public final class StageActivity extends Activity {
                     }
                 }
                 for(AppWindow window:windows){
-                    if(stageSurfaceFailures.contains(window.display)){window.pendingPhysicalReturn=false;window.cover.showStatus("画面未接续 · 点按重试");window.syncTextureOpacity();}
+                    if(stageSurfaceFailures.contains(window.display))window.showSurfaceFailure();
                     else{
                         Long after=reclaimedAfter.get(window.display);
                         window.markPostReclaimPending(after!=null?after:fallbackAfter);
@@ -10707,9 +10783,7 @@ public final class StageActivity extends Activity {
                 }
                 for(AppWindow window:windows){
                     if(stageSurfaceFailures.contains(window.display)){
-                        window.pendingPhysicalReturn=false;
-                        window.cover.showStatus("画面未接续 · 点按重试");
-                        window.syncTextureOpacity();
+                        window.showSurfaceFailure();
                     }else{
                         Long after=reclaimedAfter.get(window.display);
                         if(after!=null)window.markPostReclaimPending(after);
@@ -12106,6 +12180,7 @@ public final class StageActivity extends Activity {
                         if(w.secureWindow.kind()!=SecureWindowPolicy.KIND_NONE){
                             w.clearFullscreenPreview();
                             discardProtectedFrames(w);
+                            w.revokeColdProbe(w.coldHandoff);
                         }
                         if(w.secureWindow.kind()!=SecureWindowPolicy.KIND_NONE&&(hyperMode()||openCanvasMode())){
                             if(hyperMode()&&w.railPreview!=null){
@@ -13664,27 +13739,16 @@ public final class StageActivity extends Activity {
         AppWindow window=byId(item.id);
         AppDisplayProfile profile=window!=null?window.displayProfile
                 :displayProfiles.getOrDefault(packageName,AppDisplayProfile.DEFAULT);
-        List<DockPopover.Action> actions=new ArrayList<>(displayModeActions(profile,
-                choice->saveDisplayProfile(packageName,choice)));
+        List<DockPopover.Action> actions=new ArrayList<>();
+        for(WindowActionMenu.AspectOption option:WindowActionMenu.AspectOption.values()){
+            WorkbenchIcon.Kind icon=option.selected(profile.mode)?WorkbenchIcon.Kind.CHECK:WorkbenchIcon.Kind.APPEARANCE;
+            actions.add(new DockPopover.Action(icon,getString(option.titleRes),
+                    ()->saveDisplayProfile(packageName,profile.withMode(option.mode))));
+        }
         actions.add(new DockPopover.Action(WorkbenchIcon.Kind.APPEARANCE,
                 getString(R.string.window_scale_entry,scaleLabel(profile.scale)),false,false,
                 ()->showDockScaleChoices(item,anchor,packageName)));
         showDockMenu(anchor,getString(R.string.window_adapt_title),item.icon,actions);
-    }
-    private List<DockPopover.Action> displayModeActions(AppDisplayProfile profile,
-            java.util.function.Consumer<AppDisplayProfile> save){
-        return List.of(
-                modeAction(profile,save,AppDisplayProfile.Mode.AUTO,R.string.window_mode_auto),
-                modeAction(profile,save,AppDisplayProfile.Mode.PORTRAIT,R.string.window_mode_portrait),
-                modeAction(profile,save,AppDisplayProfile.Mode.MODERATE,R.string.window_mode_moderate),
-                modeAction(profile,save,AppDisplayProfile.Mode.LANDSCAPE,R.string.window_mode_landscape),
-                modeAction(profile,save,AppDisplayProfile.Mode.FILL,R.string.window_mode_fill));
-    }
-    private DockPopover.Action modeAction(AppDisplayProfile current,java.util.function.Consumer<AppDisplayProfile> save,
-            AppDisplayProfile.Mode mode,int labelRes){
-        boolean selected=current.mode==mode;
-        return new DockPopover.Action(selected?WorkbenchIcon.Kind.CHECK:WorkbenchIcon.Kind.APPEARANCE,
-                getString(labelRes),()->save.accept(current.withMode(mode)));
     }
     private void showDockScaleChoices(StageDock.Item item,View anchor,String packageName){
         AppWindow window=byId(item.id);

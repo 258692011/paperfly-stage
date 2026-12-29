@@ -2,6 +2,8 @@ package cn.paperfly.workbench;
 
 import static org.junit.Assert.*;
 
+import cn.paperfly.workbench.WindowActionMenu.AspectOption;
+import cn.paperfly.workbench.model.AppDisplayProfile;
 import cn.paperfly.workbench.model.AppTarget;
 import cn.paperfly.workbench.model.FloatingHubConfig;
 import cn.paperfly.workbench.model.FloatingHubConfig.Action;
@@ -407,6 +409,44 @@ public final class StageChromePolicyTest {
                 assertEquals(mode == WorkspaceMode.SPATIAL_CANVAS, menu.showWindowAdaptation(false));
                 assertFalse(menu.showWindowAdaptation(true));
             }
+        }
+    }
+
+    @Test public void spatialAspectButtonsGroupAllRatiosAndKeepDockOrder() {
+        AppDisplayProfile.Mode[] modes = {AppDisplayProfile.Mode.AUTO, AppDisplayProfile.Mode.PORTRAIT,
+                AppDisplayProfile.Mode.MODERATE, AppDisplayProfile.Mode.LANDSCAPE, AppDisplayProfile.Mode.FILL};
+        int[] titles = {R.string.window_mode_auto, R.string.window_mode_portrait,
+                R.string.window_mode_moderate, R.string.window_mode_landscape, R.string.window_mode_fill};
+        AspectOption[] options = AspectOption.values();
+        assertEquals(modes.length, options.length);
+        List<String> ratios = new java.util.ArrayList<>(), automatic = new java.util.ArrayList<>();
+        for (int i = 0; i < options.length; i++) {
+            AspectOption option = options[i];
+            assertEquals(modes[i], option.mode);
+            assertEquals(titles[i], option.titleRes);
+            (option.fixedRatio() ? ratios : automatic).add(option.label);
+        }
+        assertEquals(List.of("自动", "铺满"), automatic);
+        assertEquals(List.of("9:16", "3:4", "16:9"), ratios);
+    }
+
+    @Test public void spatialMenuHighlightsOneModeAndKeepsOtherWindowCommands() {
+        WindowActionSpec menu = WindowActionSpec.build(WorkspaceMode.SPATIAL_CANVAS, false, false,
+                false, true, true, true, true, false, false, false, false, false, false, PairSync.OFF);
+        assertTrue(menu.showWindowAdaptation(false));
+        assertEquals(3, menu.quickItems.size());
+        assertEquals(WindowActionSpec.QuickCommand.ENLARGE, menu.quickItems.get(0).command);
+        assertEquals(WindowActionSpec.QuickCommand.RESTORE_SLICE, menu.quickItems.get(1).command);
+        assertEquals(WindowActionSpec.QuickCommand.OPEN_ON_PHYSICAL, menu.quickItems.get(2).command);
+        for (AppDisplayProfile.Mode current : AppDisplayProfile.Mode.values()) {
+            int selected = 0;
+            for (AspectOption option : AspectOption.values()) {
+                if (option.selected(current)) {
+                    assertEquals(current, option.mode);
+                    selected++;
+                }
+            }
+            assertEquals(1, selected);
         }
     }
 
