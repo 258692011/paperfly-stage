@@ -822,4 +822,50 @@ public class RailActivityPolicyTest {
         assertTrue("过期清理不能破坏更新中的 B 选择代次",policy.finish(newerB,true).current());
         assertFalse(policy.isPaused(30));
     }
+
+    @Test public void remapDisplayPreservesPausedStateAcrossDisplayRecreation(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        policy.setKeepActive(false);
+        RailActivityPolicy.Card main=card("main",true,true,10);
+        RailActivityPolicy.Card side=card("side",false,true,20);
+        complete(policy,policy.sync(cards(main,side),true));
+        assertTrue(policy.isPaused(20));
+
+        policy.remapDisplay(20,55);
+        assertFalse(policy.isPaused(20));
+        assertTrue("重映射后的新显示器应保持已暂停状态",policy.isPaused(55));
+        assertNull("同卡新显示器仍已暂停，sync 不应重复发暂停请求",
+                policy.sync(cards(card("main",true,true,10),card("side",false,true,55)),true));
+        RailActivityPolicy.Request promote=policy.resume(card("side",false,true,55));
+        assertNotNull("重映射后的暂停侧栏升为主窗时必须生成恢复请求",promote);
+        assertTrue(promote.active());
+        assertArrayEquals(new int[]{55},promote.displays());
+    }
+
+    @Test public void remapDisplayClearsInFlightPausingSoNextSyncConvergesCleanly(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        policy.setKeepActive(false);
+        RailActivityPolicy.Card main=card("main",true,true,10);
+        RailActivityPolicy.Card side=card("side",false,true,20);
+        RailActivityPolicy.Request inFlightPause=policy.sync(cards(main,side),true);
+        assertNotNull(inFlightPause);
+        assertTrue(policy.pendingPause(inFlightPause,20));
+
+        policy.remapDisplay(20,66);
+        assertFalse("旧在途暂停请求代次应失效",policy.pendingPause(inFlightPause,20));
+        assertFalse("不能将无对应请求的新显示器遗留在 pausing 集合中",policy.inactive(66));
+
+        // Regardless of whether the stale old-display request finishes (success/fail) or cancels,
+        // newDisplay 66 is never stuck and sync() cleanly issues a fresh pause request for 66.
+        assertFalse(policy.finish(inFlightPause,false).current());
+        policy.cancelUndispatchedPause(inFlightPause);
+        assertFalse(policy.inactive(66));
+
+        RailActivityPolicy.Request freshPause=policy.sync(cards(card("main",true,true,10),card("side",false,true,66)),true);
+        assertNotNull("重映射后的侧栏新显示器应能重新发起暂停",freshPause);
+        assertFalse(freshPause.active());
+        assertArrayEquals(new int[]{66},freshPause.displays());
+        complete(policy,freshPause);
+        assertTrue(policy.isPaused(66));
+    }
 }

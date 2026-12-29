@@ -152,4 +152,150 @@ public class StageReclaimPolicyTest {
         assertEquals(1L, StageReclaimPolicy.handoffSettleRemainingMs(36, 1000L, 1000L + settle - 1L));
         assertEquals(0L, StageReclaimPolicy.handoffSettleRemainingMs(36, 1000L, 1000L + settle));
     }
+
+    @Test
+    public void backgroundHibernateSchedulingRespectsSdkExternalStageAndPresentation() {
+        assertTrue(StageReclaimPolicy.shouldScheduleBackgroundHibernate(30, false, true, true));
+        assertTrue(StageReclaimPolicy.shouldScheduleBackgroundHibernate(37, false, true, true));
+        assertFalse("Android 10 keeps tasks on virtual displays in background",
+                StageReclaimPolicy.shouldScheduleBackgroundHibernate(29, false, true, true));
+        assertFalse("External display sessions must never hibernate",
+                StageReclaimPolicy.shouldScheduleBackgroundHibernate(36, true, true, true));
+        assertFalse("Parked-surface sessions stay on their dedicated path",
+                StageReclaimPolicy.shouldScheduleBackgroundHibernate(36, false, false, true));
+        assertFalse("No live displays to hibernate",
+                StageReclaimPolicy.shouldScheduleBackgroundHibernate(36, false, true, false));
+    }
+
+    @Test
+    public void scheduledHibernateFailsClosedOnStaleSessionEpochHostVisibilityOrInvalidRoots() {
+        assertTrue(StageReclaimPolicy.shouldRunScheduledHibernate(true, true, true, false, false, true));
+        assertFalse(StageReclaimPolicy.shouldRunScheduledHibernate(false, true, true, false, false, true));
+        assertFalse(StageReclaimPolicy.shouldRunScheduledHibernate(true, false, true, false, false, true));
+        assertFalse(StageReclaimPolicy.shouldRunScheduledHibernate(true, true, false, false, false, true));
+        assertFalse(StageReclaimPolicy.shouldRunScheduledHibernate(true, true, true, true, false, true));
+        assertFalse("Visible host must never hibernate",
+                StageReclaimPolicy.shouldRunScheduledHibernate(true, true, true, false, true, true));
+        assertFalse("Invalid or empty root snapshot must fail closed",
+                StageReclaimPolicy.shouldRunScheduledHibernate(true, true, true, false, false, false));
+    }
+
+    @Test
+    public void canHibernateWindowEnforcesAllSafetyGuards() {
+        assertTrue(StageReclaimPolicy.canHibernateWindow(
+                true, false, true, false, false, false, true, true, true));
+        assertFalse("No live display",
+                StageReclaimPolicy.canHibernateWindow(false, false, true, false, false, false, true, true, true));
+        assertFalse("Stable canvas area excluded",
+                StageReclaimPolicy.canHibernateWindow(true, true, true, false, false, false, true, true, true));
+        assertFalse("Must have completed background snapshot",
+                StageReclaimPolicy.canHibernateWindow(true, false, false, false, false, false, true, true, true));
+        assertFalse("Restoring physical root",
+                StageReclaimPolicy.canHibernateWindow(true, false, true, true, false, false, true, true, true));
+        assertFalse("Physical handoff in progress",
+                StageReclaimPolicy.canHibernateWindow(true, false, true, false, true, false, true, true, true));
+        assertFalse("Tracked top inset not yet cleared",
+                StageReclaimPolicy.canHibernateWindow(true, false, true, false, false, true, true, true, true));
+        assertFalse("Missing verified task identity",
+                StageReclaimPolicy.canHibernateWindow(true, false, true, false, false, false, false, true, true));
+        assertFalse("Non-empty display (e.g. PiP or failed handoff)",
+                StageReclaimPolicy.canHibernateWindow(true, false, true, false, false, false, true, false, true));
+        assertFalse("Invalid surface",
+                StageReclaimPolicy.canHibernateWindow(true, false, true, false, false, false, true, true, false));
+    }
+
+    @Test
+    public void hibernationStatePreservesIdempotentLiveMappingsAcrossDroppedReconcileReply() {
+        StageReclaimPolicy.HibernationState<String> state = new StageReclaimPolicy.HibernationState<>();
+        state.putLive(10, "win-a", "calc");
+        state.putLive(11, "win-b", "notes");
+
+        // Hibernate both windows after background handoff.
+        assertNotNull(state.hibernate(10, "win-a"));
+        assertNotNull(state.hibernate(11, "win-b"));
+        assertFalse(state.hasLive());
+        assertTrue(state.hasHibernated());
+        assertTrue(state.hasAny());
+        assertEquals(2, state.totalCount());
+        assertTrue(state.containsWindowId("win-a"));
+        assertTrue(state.containsWindowId("win-b"));
+        assertTrue(state.liveWindowDisplays().isEmpty());
+
+        // First resume materializes win-a -> 20 and win-b -> 21, but client drops the reply.
+        assertEquals(10, state.materialize("win-a", 20).oldDisplayId);
+        assertEquals(11, state.materialize("win-b", 21).oldDisplayId);
+        assertFalse(state.hasHibernated());
+
+        // Second quick resume (<1.5s, no re-hibernation) still reports authoritative live mappings.
+        java.util.Map<String, Integer> authoritative = state.liveWindowDisplays();
+        assertEquals(Integer.valueOf(20), authoritative.get("win-a"));
+        assertEquals(Integer.valueOf(21), authoritative.get("win-b"));
+        assertEquals(2, authoritative.size());
+    }
+
+    @Test
+    public void hibernationStateSupportsReturnReleaseRollbackAndPeerEnumeration() {
+        StageReclaimPolicy.HibernationState<String> state = new StageReclaimPolicy.HibernationState<>();
+        state.putLive(10, "win-1", "pkg-inst-1");
+        state.putLive(11, "win-2", "pkg-inst-2");
+        state.putLive(12, "win-3", "other");
+
+        // Hibernate win-2 and win-3 while win-1 stays live -> allWindows() still protects peer win-2.
+        state.hibernate(11, "win-2");
+        state.hibernate(12, "win-3");
+        assertEquals(3, state.allWindows().size());
+        assertTrue(state.allWindows().contains("pkg-inst-1"));
+        assertTrue(state.allWindows().contains("pkg-inst-2"));
+        assertTrue(state.allWindows().contains("other"));
+
+        // Non-destructive returnWindow / releaseEmpty lookup by oldDisplayId & stable windowId.
+        assertNull("Mismatched oldDisplayId must not match hibernated window",
+                state.findHibernated(99, "win-2"));
+        StageReclaimPolicy.HibernationState.Entry<String> foundByBoth = state.findHibernated(11, "win-2");
+        assertNotNull(foundByBoth);
+        assertEquals("pkg-inst-2", foundByBoth.window);
+        assertNotNull(state.removeHibernated("win-2"));
+        assertFalse("Removed hibernated window must not block re-open with same windowId",
+                state.containsWindowId("win-2"));
+        assertNull(state.findHibernated(11, null));
+
+        // Rollback after rebind materialization failure restores hibernated entry under old displayId.
+        StageReclaimPolicy.HibernationState.Entry<String> mat = state.materialize("win-3", 35);
+        assertNotNull(mat);
+        assertEquals("other", state.getLive(35));
+        assertTrue(state.rollbackMaterialize("win-3", 35, mat.oldDisplayId));
+        assertNull(state.getLive(35));
+        StageReclaimPolicy.HibernationState.Entry<String> restored = state.findHibernated(12, "win-3");
+        assertNotNull(restored);
+        assertEquals(12, restored.oldDisplayId);
+        assertEquals("other", restored.window);
+
+        // Full close drains hibernated windows cleanly.
+        assertEquals(1, state.drainHibernated().size());
+        assertFalse(state.hasHibernated());
+        state.removeLive(10);
+        assertFalse(state.hasAny());
+        assertEquals(0, state.totalCount());
+    }
+
+    @Test
+    public void hibernationStateRetainsDroppedWindowIdsUntilReopenedOrExplicitlyCleared() {
+        StageReclaimPolicy.HibernationState<String> state = new StageReclaimPolicy.HibernationState<>();
+        state.putLive(10, "win-fail", "calc");
+        state.hibernate(10, "win-fail");
+
+        // Materialization fails and server drops the window -> failure ID stays readable for next reconcile.
+        assertNotNull(state.recordDropped("win-fail"));
+        assertFalse(state.containsWindowId("win-fail"));
+        assertEquals(java.util.List.of("win-fail"), state.droppedWindowIdsSnapshot());
+
+        // Even after a dropped reply and another reconcile, droppedWindowIds still includes win-fail.
+        assertEquals(java.util.List.of("win-fail"), state.droppedWindowIdsSnapshot());
+
+        // Re-opening win-fail clears the dropped record automatically.
+        state.putLive(44, "win-fail", "calc-reopened");
+        assertTrue(state.droppedWindowIdsSnapshot().isEmpty());
+        assertTrue("Reopened live window must block stale old-displayId return",
+                state.containsWindowId("win-fail"));
+    }
 }

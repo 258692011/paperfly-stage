@@ -32,7 +32,8 @@ final class LiveWindowEngine {
     private final Context context;
     private final int ownerUid;
     private final int ownerUser;
-    private final Map<Integer, Window> windows = new java.util.concurrent.ConcurrentHashMap<>();
+    private final StageReclaimPolicy.HibernationState<Window> windowState = new StageReclaimPolicy.HibernationState<>();
+    private final Map<Integer, Window> windows = windowState.liveMap();
     private Object inputManager;
     private Method inject, setDisplay;
     private MethodHandle injectHandle, setDisplayHandle;
@@ -68,6 +69,7 @@ final class LiveWindowEngine {
     private volatile boolean backgroundHandoffInFlight;
     private volatile long lastBackgroundHandoffEndUptimeMs;
     private volatile long handoffEpoch;
+    private long hibernateEpoch;
     private java.util.concurrent.ScheduledFuture<?> appLockWatchFuture;
     private final AppLockPolicy.UnlockResult appLockResult = new AppLockPolicy.UnlockResult();
     private static final class PendingExternalActivation {
@@ -93,6 +95,8 @@ final class LiveWindowEngine {
         String windowId;
         cn.paperfly.workbench.model.AppTarget additionalTarget;
         int width,height,density;
+        float outputHz;
+        int hibernatedFromDisplayId = -1;
         int taskId = -1;
         Object taskToken;
         TaskHandoff.Task physicalHandoff;
@@ -180,6 +184,220 @@ final class LiveWindowEngine {
         return host;
     }
 
+    synchronized long hibernateEpoch() {
+        return hibernateEpoch;
+    }
+
+    synchronized boolean hasLiveDisplays() {
+        return !windows.isEmpty();
+    }
+
+    boolean isExternalStage() {
+        return externalStage;
+    }
+
+    boolean isStagePresented() {
+        return stagePresented;
+    }
+
+    synchronized void hibernateBackgroundDisplays(long expectedEpoch) {
+        if (hibernateEpoch != expectedEpoch || !stagePresented || externalStage || windows.isEmpty()
+                || !PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)) {
+            return;
+        }
+        long identity = android.os.Binder.clearCallingIdentity();
+        try {
+            LiveTaskCompat tasks = LiveTaskCompat.connect();
+            List<LiveTaskCompat.Root> roots = tasks.roots();
+            boolean legacy = PlatformCapabilities.usesLegacyStackApi(Build.VERSION.SDK_INT);
+            boolean rootsValid = roots != null && !roots.isEmpty()
+                    && LiveTaskCompat.evaluateHostTaskPresence(roots, host, legacy)
+                            != LiveStageCleanup.HostTaskCheck.UNVERIFIABLE;
+            boolean hostVisible = false;
+            if (roots != null) {
+                for (LiveTaskCompat.Root candidate : roots) {
+                    if (candidate != null && isVisibleHost(candidate, host)) {
+                        hostVisible = true;
+                        break;
+                    }
+                }
+            }
+            if (!StageReclaimPolicy.shouldRunScheduledHibernate(
+                    true, hibernateEpoch == expectedEpoch, stagePresented, externalStage, hostVisible, rootsValid)) {
+                return;
+            }
+            List<Integer> hibernatedIds = new ArrayList<>();
+            for (Window w : new ArrayList<>(windows.values())) {
+                if (w == null || w.display == null) continue;
+                int id = w.displayId();
+                boolean displayEmpty = true;
+                for (LiveTaskCompat.Root r : roots) {
+                    if (r != null && r.displayId == id) {
+                        displayEmpty = false;
+                        break;
+                    }
+                }
+                if (displayEmpty && !legacy) {
+                    displayEmpty = tasks.rootsOnDisplay(id).isEmpty();
+                }
+                boolean hasTrackedInset = w.appliedInsetToken != null
+                        || (w.taskToken != null && LiveTaskTransaction.hasTrackedTopInset(w.taskToken));
+                if (!StageReclaimPolicy.canHibernateWindow(
+                        w.display != null,
+                        w.area != null,
+                        w.restorePending,
+                        w.restoringPhysicalRoot,
+                        w.physicalHandoffInProgress,
+                        hasTrackedInset,
+                        w.taskId >= 0 && w.taskToken != null,
+                        displayEmpty,
+                        w.surface != null && w.surface.isValid())) {
+                    continue;
+                }
+                cancelActiveTouches(id);
+                touchTracker.forget(id);
+                cancelPostResizeRecovery(w);
+                if (focusedDisplay == id) focusedDisplay = -1;
+                if (power != null) power.forget(id);
+                secureWindowWatcher.untrackDisplay(id);
+                if (w.surfaceAttached) {
+                    try { w.display.setSurface(null); } catch (Exception ignored) {}
+                    w.surfaceAttached = false;
+                }
+                try {
+                    w.display.release();
+                } catch (RuntimeException | LinkageError error) {
+                    Log.w("WorkbenchLive", "Hibernate display release failed display=" + id, error);
+                }
+                w.display = null;
+                w.hibernatedFromDisplayId = id;
+                windowState.hibernate(id, w.windowId);
+                hibernatedIds.add(id);
+            }
+            if (!hibernatedIds.isEmpty()) {
+                Log.i("WorkbenchLive", "BACKGROUND_HIBERNATE displays=" + hibernatedIds
+                        + " remaining=" + windows.size());
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            Log.w("WorkbenchLive", "Unable to hibernate background displays", error);
+        } finally {
+            android.os.Binder.restoreCallingIdentity(identity);
+        }
+    }
+
+    private int materializeHibernatedWindow(Window w) {
+        ComponentName component = ComponentName.unflattenFromString(w.component);
+        if (component == null) throw new IllegalStateException("应用无效");
+        if (w.surface == null || !w.surface.isValid()) throw new IllegalStateException("画面 Surface 不可用");
+        DisplayManager dm = context.getSystemService(DisplayManager.class);
+        if (dm == null) throw new IllegalStateException("系统显示服务不可用");
+        LiveDisplay.Created created = LiveDisplay.createResult(
+                dm,
+                component.getPackageName(),
+                w.width,
+                w.height,
+                w.density,
+                w.surface,
+                virtualDisplayFlagsForDevice(),
+                w.ignoreSizeRestrictions,
+                playerSession,
+                w.outputHz);
+        VirtualDisplay newDisplay = created == null ? null : created.display;
+        if (newDisplay == null) throw new IllegalStateException("系统未创建应用显示器");
+        int newId = newDisplay.getDisplay().getDisplayId();
+        try {
+            boolean trusted = LiveDisplay.isTrusted(newDisplay);
+            Object wm = windowManagerCached();
+            LiveImePolicy newIme = LiveImePolicy.configure(trusted, imeOnPhone,
+                    policy -> setDisplayImePolicy(wm, newId, policy.value));
+            secureWindowWatcher.trackDisplay(newId);
+            int previousId = w.hibernatedFromDisplayId;
+            w.display = newDisplay;
+            w.surfaceAttached = true;
+            w.displaySecure = LiveDisplay.isSecure(newDisplay);
+            w.ignoreSizeRestrictions = created.ignoreSizeRestrictionsApplied && trusted && w.area == null;
+            w.imePolicy = newIme;
+            w.hibernatedFromDisplayId = -1;
+            if (w.physicalHandoff != null) {
+                w.physicalHandoff = new TaskHandoff.Task(
+                        w.physicalHandoff.id, newId, w.physicalHandoff.user, w.physicalHandoff.token);
+            }
+            windowState.materialize(w.windowId, newId);
+            Log.i("WorkbenchLive", "HIBERNATE_RESTORE old=" + previousId + " new=" + newId
+                    + " window=" + w.windowId);
+            return newId;
+        } catch (RuntimeException | LinkageError error) {
+            secureWindowWatcher.untrackDisplay(newId);
+            try { newDisplay.setSurface(null); } catch (Exception ignored) {}
+            try { newDisplay.release(); } catch (Exception ignored) {}
+            throw error;
+        }
+    }
+
+    private void rollbackMaterializedWindow(Window w, int newId, int previousDisplayId,
+                                            TaskHandoff.Task previousPhysicalHandoff) {
+        if (w == null || w.display == null || newId <= 0 || windowState.getLive(newId) != w) return;
+        try {
+            LiveTaskCompat tasks = LiveTaskCompat.connect();
+            if (!tasks.rootsOnDisplay(newId).isEmpty()) {
+                if (!PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)) return;
+                LiveTaskHandoff.returnBehind(java.util.Collections.singletonMap(newId, w.user), w.inputTokens);
+                if (!tasks.rootsOnDisplay(newId).isEmpty()) return;
+            }
+        } catch (Exception | LinkageError error) {
+            // Keep the display tracked if we cannot verify/return tasks cleanly; next reconcile resyncs IDs.
+            Log.w("WorkbenchLive", "Rollback of materialized display deferred display=" + newId, error);
+            return;
+        }
+        cancelActiveTouches(newId);
+        touchTracker.forget(newId);
+        cancelPostResizeRecovery(w);
+        if (focusedDisplay == newId) focusedDisplay = -1;
+        if (power != null) power.forget(newId);
+        secureWindowWatcher.untrackDisplay(newId);
+        if (w.surfaceAttached) {
+            try { w.display.setSurface(null); } catch (Exception ignored) {}
+            w.surfaceAttached = false;
+        }
+        try { w.display.release(); } catch (RuntimeException | LinkageError error) {
+            Log.w("WorkbenchLive", "Rollback display release failed display=" + newId, error);
+        }
+        w.display = null;
+        w.restorePending = true;
+        w.hibernatedFromDisplayId = previousDisplayId;
+        w.physicalHandoff = previousPhysicalHandoff;
+        windowState.rollbackMaterialize(w.windowId, newId, previousDisplayId);
+        syncWindowWatchers();
+        Log.i("WorkbenchLive", "HIBERNATE_ROLLBACK new=" + newId + " old=" + previousDisplayId
+                + " window=" + w.windowId);
+    }
+
+    private void dropHibernatedWindow(Window w, boolean recordForClientSync) {
+        if (w == null) return;
+        if (recordForClientSync) windowState.recordDropped(w.windowId);
+        else windowState.removeHibernated(w.windowId);
+        orientationWatcher.forget(w.taskId);
+        if (w.surface != null) {
+            try { w.surface.release(); } catch (Exception ignored) {}
+        }
+        if (w.additionalTarget != null) {
+            recentTasks.returnedInstances.remember(w.additionalTarget, w.taskId, w.taskToken);
+        }
+    }
+
+    private void releaseAllHibernatedWindows() {
+        for (StageReclaimPolicy.HibernationState.Entry<Window> entry : windowState.drainHibernated()) {
+            Window w = entry.window;
+            orientationWatcher.forget(w.taskId);
+            if (w.surface != null) {
+                try { w.surface.release(); } catch (Exception ignored) {}
+            }
+            if (w.additionalTarget != null) {
+                recentTasks.returnedInstances.remember(w.additionalTarget, w.taskId, w.taskToken);
+            }
+        }
+    }
+
     LiveStageCleanup.HostTaskCheck checkHostTaskPresence(int expectedHostTaskId) {
         if (expectedHostTaskId < 0) return LiveStageCleanup.HostTaskCheck.REMOVED;
         long identity = android.os.Binder.clearCallingIdentity();
@@ -232,7 +450,8 @@ final class LiveWindowEngine {
             ActivityInfo info = targetUser==ownerUser?AppLaunchEntries.find(context.getPackageManager(),component):cloneApps.find(component,targetUser);
             if (info == null) throw new SecurityException("此应用入口不可用");
             if(additional&&!InstancePolicy.supports(info.launchMode))throw new IllegalArgumentException("此应用不支持独立多窗口");
-            for(Window window:windows.values())if(windowId.equals(window.windowId))throw new IllegalArgumentException("窗口已在工作台中");
+            hibernateEpoch++;
+            if(windowState.containsWindowId(windowId))throw new IllegalArgumentException("窗口已在工作台中");
             LiveTaskCompat tasks = LiveTaskCompat.connect();
             List<LiveTaskCompat.Root> beforeLaunch = tasks.roots();
             boolean hostFound = false;
@@ -441,12 +660,13 @@ final class LiveWindowEngine {
             }
             Window window = new Window(display, surface, value, width, height, density, targetUser);
             window.windowId = windowId;
+            window.outputHz = outputHz;
             if (additional) window.additionalTarget = target;
             window.area = area;
             window.imePolicy = imePolicy;
             window.ignoreSizeRestrictions = ignoreSizeApplied && trusted && area == null;
             rememberTask(window, found);
-            windows.put(id, window);
+            windowState.putLive(id, windowId, window);
             recentTasks.returnedInstances.attached(target, found.id, found.token);
             syncWindowStatusBarInset(window, found);
             focusedDisplay = -1;
@@ -784,6 +1004,7 @@ final class LiveWindowEngine {
     }
 
     int setImeRoute(boolean extended, boolean enabled) {
+        if (extended) hibernateEpoch++;
         externalStage = extended;
         imeOnPhone = enabled;
         int result = 0;
@@ -2159,6 +2380,7 @@ final class LiveWindowEngine {
     private enum ReclaimOutcome { PRESENT, RECLAIMED, HOST_NOT_VISIBLE, MISSING }
 
     synchronized Bundle setStagePresented(boolean presented) {
+        hibernateEpoch++;
         if (!presented) handoffEpoch++;
         stagePresented = presented;
         focusedDisplay = -1;
@@ -2219,6 +2441,7 @@ final class LiveWindowEngine {
 
     synchronized Bundle reconcileStage(boolean snapshotOnly) {
         Bundle result = new Bundle();
+        hibernateEpoch++;
         if (snapshotOnly) {
             handoffEpoch++;
             unregisterWindowWatchers();
@@ -2227,6 +2450,9 @@ final class LiveWindowEngine {
                 LiveTaskCompat.Root root = ownedRoot(window, roots);
                 if (root != null) rememberTask(window, root);
                 window.restorePending = true;
+            }
+            for (StageReclaimPolicy.HibernationState.Entry<Window> entry : windowState.hibernatedSnapshot()) {
+                entry.window.restorePending = true;
             }
             focusedDisplay = -1;
             result.putBoolean("success", true);
@@ -2240,12 +2466,40 @@ final class LiveWindowEngine {
         List<Long> reclaimedFrameAfter = new ArrayList<>();
         List<Integer> failed = new ArrayList<>();
         List<Integer> wakeDisplays = new ArrayList<>();
+        List<String> droppedWindowIds = new ArrayList<>();
+        boolean anyMaterialized = false;
+        boolean phoneImeFailed = false;
         boolean hostPending = false;
-        if (stagePresented && !windows.isEmpty()) {
+        if (stagePresented && windowState.hasAny()) {
             try {
                 LiveTaskCompat tasks = LiveTaskCompat.connect();
                 boolean hostVisible = isHostVisible(tasks);
                 boolean canReclaim = hostVisible && !isBackgroundHandoffSettling();
+                if (windowState.hasHibernated()) {
+                    if (!canReclaim) {
+                        hostPending = true;
+                    } else {
+                        for (StageReclaimPolicy.HibernationState.Entry<Window> entry : windowState.hibernatedSnapshot()) {
+                            Window hibernated = entry.window;
+                            if (hibernated.surface == null || !hibernated.surface.isValid()) {
+                                continue;
+                            }
+                            int oldDisplayId = entry.oldDisplayId;
+                            try {
+                                materializeHibernatedWindow(hibernated);
+                                anyMaterialized = true;
+                                if (hibernated.imePolicy.phoneImeFailed(imeOnPhone)) phoneImeFailed = true;
+                            } catch (RuntimeException | LinkageError error) {
+                                Log.w("WorkbenchLive", "Failed to materialize hibernated window="
+                                        + hibernated.windowId + " oldDisplay=" + oldDisplayId, error);
+                                dropHibernatedWindow(hibernated, true);
+                                droppedWindowIds.add(hibernated.windowId);
+                                if (oldDisplayId > 0) failed.add(oldDisplayId);
+                            }
+                        }
+                        if (anyMaterialized) syncWindowWatchers();
+                    }
+                }
                 for (Window window : windows.values()) {
                     int id = window.displayId();
                     try {
@@ -2284,6 +2538,10 @@ final class LiveWindowEngine {
                     window.restorePending = true;
                     failed.add(window.displayId());
                 }
+                for (StageReclaimPolicy.HibernationState.Entry<Window> entry : windowState.hibernatedSnapshot()) {
+                    entry.window.restorePending = true;
+                    if (entry.oldDisplayId > 0) failed.add(entry.oldDisplayId);
+                }
                 Log.w("WorkbenchLive", "Stage task reconcile failed", error);
             }
         }
@@ -2292,14 +2550,36 @@ final class LiveWindowEngine {
                 power.focus(displayId);
             }
         }
-        if (!reclaimed.isEmpty() || !failed.isEmpty()) focusedDisplay = -1;
-        result.putBoolean("success", failed.isEmpty() && !hostPending);
+        if (!reclaimed.isEmpty() || !failed.isEmpty() || anyMaterialized || !droppedWindowIds.isEmpty()) {
+            focusedDisplay = -1;
+        }
+        result.putBoolean("success", failed.isEmpty() && !hostPending && droppedWindowIds.isEmpty());
         result.putBoolean("hostPending", hostPending);
         if (!failed.isEmpty()) markPhysicalRecovery(result, failed);
         if (batchFrameAfterNanos > 0L) result.putLong("frameAfterNanos", batchFrameAfterNanos);
         result.putIntArray("reclaimedDisplays", toIntArray(reclaimed));
         result.putLongArray("reclaimedFrameAfterNanos", toLongArray(reclaimedFrameAfter));
         result.putIntArray("failedDisplays", toIntArray(failed));
+        // Always include all active windowId -> displayId mappings so clients recover idempotently
+        // even if a previous reconcile reply was dropped on a quick stop/resume bounce.
+        Map<String, Integer> liveMappings = windowState.liveWindowDisplays();
+        if (!liveMappings.isEmpty()) {
+            String[] mappedIds = new String[liveMappings.size()];
+            int[] mappedDisplays = new int[liveMappings.size()];
+            int idx = 0;
+            for (Map.Entry<String, Integer> entry : liveMappings.entrySet()) {
+                mappedIds[idx] = entry.getKey();
+                mappedDisplays[idx] = entry.getValue();
+                idx++;
+            }
+            result.putStringArray("remappedWindowIds", mappedIds);
+            result.putIntArray("remappedDisplayIds", mappedDisplays);
+        }
+        List<String> persistentDropped = windowState.droppedWindowIdsSnapshot();
+        if (!persistentDropped.isEmpty()) {
+            result.putStringArray("droppedWindowIds", persistentDropped.toArray(new String[0]));
+        }
+        if (phoneImeFailed) result.putBoolean("phoneImeFailed", true);
         if (!hostPending) reportAppLockResult(result);
         if (!failed.isEmpty()) result.putString("detail", "部分应用窗口暂时无法接续");
         if (!reclaimed.isEmpty() || !failed.isEmpty() || hostPending) {
@@ -3183,9 +3463,20 @@ final class LiveWindowEngine {
     /** Return one owned window to the background without terminating any application tasks. */
     synchronized boolean returnWindow(int id, String expectedWindowId) {
         handoffEpoch++;
+        hibernateEpoch++;
         if (id <= 0 || expectedWindowId == null || expectedWindowId.isEmpty()) return false;
         Window window = windows.get(id);
-        if (window == null) return true;
+        if (window == null) {
+            StageReclaimPolicy.HibernationState.Entry<Window> hibernated =
+                    windowState.findHibernated(id, expectedWindowId);
+            if (hibernated != null) {
+                dropHibernatedWindow(hibernated.window, false);
+                Log.i("WorkbenchLive", "RETURN_HIBERNATED oldDisplay=" + id + " window=" + expectedWindowId);
+                return true;
+            }
+            windowState.clearDropped(expectedWindowId);
+            return !windowState.containsWindowId(expectedWindowId);
+        }
         if (!expectedWindowId.equals(window.windowId)) return false;
         cancelActiveTouches(id);
         if (!clearWindowStatusBarInset(window, id)) return false;
@@ -3218,6 +3509,18 @@ final class LiveWindowEngine {
     synchronized Bundle releaseEmpty(int id) {
         Bundle result = new Bundle();
         Window window = windows.get(id);
+        if (window == null) {
+            StageReclaimPolicy.HibernationState.Entry<Window> hibernated = windowState.findHibernated(id, null);
+            if (hibernated != null) {
+                dropHibernatedWindow(hibernated.window, false);
+                Log.i("WorkbenchLive", "RELEASE_EMPTY_HIBERNATED oldDisplay=" + id
+                        + " window=" + hibernated.windowId);
+                result.putBoolean("success", true);
+                result.putBoolean("released", true);
+                result.putBoolean("alreadyRemoved", false);
+                return result;
+            }
+        }
         EmptyDisplayRecovery.ReleaseStatus status = EmptyDisplayRecovery.releaseIfEmpty(
                 new EmptyDisplayRecovery.ReleaseBackend() {
                     @Override public boolean ownsDisplay() {
@@ -3242,7 +3545,7 @@ final class LiveWindowEngine {
                     @Override public void releaseDisplayOnly() {
                         cancelActiveTouches(id);
                         touchTracker.forget(id);
-                        windows.remove(id);
+                        windowState.removeLive(id);
                         cancelPostResizeRecovery(window);
                         if (focusedDisplay == id) focusedDisplay = -1;
                         if (power != null) power.forget(id);
@@ -3288,14 +3591,47 @@ final class LiveWindowEngine {
         cancelActiveTouches(id);
         touchTracker.forget(id);
         Window window=windows.get(id);
-        if (window == null) return LiveStageCleanup.WINDOW_REMOVED;
+        if (window == null) {
+            StageReclaimPolicy.HibernationState.Entry<Window> hibernatedEntry = windowState.findHibernated(id, null);
+            if (hibernatedEntry != null) {
+                Window hibernated = hibernatedEntry.window;
+                if (keepHost) {
+                    ComponentName component = ComponentName.unflattenFromString(hibernated.component);
+                    String targetPackage = component == null ? null : component.getPackageName();
+                    boolean sharedTask = false;
+                    if (hibernated.taskId >= 0) {
+                        for (Window other : windowState.allWindows()) {
+                            if (other != hibernated && other.taskId == hibernated.taskId) {
+                                sharedTask = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!sharedTask && hibernated.taskId >= 0 && targetPackage != null
+                            && !TaskTerminationPolicy.isProtectedWorkbenchPackage(targetPackage)) {
+                        LiveTaskTermination.removeTask(hibernated.taskId);
+                    }
+                    windowState.removeHibernated(hibernated.windowId);
+                    orientationWatcher.forget(hibernated.taskId);
+                    if (hibernated.surface != null) {
+                        try { hibernated.surface.release(); } catch (Exception ignored) {}
+                    }
+                    Log.i("WorkbenchLive", "CLOSE_HIBERNATED oldDisplay=" + id + " window=" + hibernated.windowId);
+                    return LiveStageCleanup.WINDOW_CLOSED;
+                }
+                dropHibernatedWindow(hibernated, false);
+                Log.i("WorkbenchLive", "RETURN_HIBERNATED oldDisplay=" + id + " window=" + hibernated.windowId);
+                return LiveStageCleanup.WINDOW_RETURNED;
+            }
+            return LiveStageCleanup.WINDOW_REMOVED;
+        }
         boolean insetCleared=clearWindowStatusBarInset(window,id);
         if(!keepHost){
             if(LiveCanvasPolicy.shouldAbortDisplayReleaseOnInsetFailure(insetCleared,true)){
                 Log.w("WorkbenchLive","ABORT_CLOSE display="+id+" reason=synthetic top inset removal failed");
                 return LiveStageCleanup.INSET_CLEAR_FAILED;
             }
-            windows.remove(id);
+            windowState.removeLive(id);
             cancelPostResizeRecovery(window);
             if(focusedDisplay==id)focusedDisplay=-1;
             if(power!=null)power.forget(id);
@@ -3314,9 +3650,8 @@ final class LiveWindowEngine {
         String targetPackage=component==null?null:component.getPackageName();
         List<TaskTerminationPolicy.PeerWindow> peers=new ArrayList<>();
         java.util.Set<Integer> remainingTaskIds=new java.util.HashSet<>();
-        for(Map.Entry<Integer,Window> entry:windows.entrySet()){
-            if(entry.getKey()==id)continue;
-            Window other=entry.getValue();
+        for(Window other:windowState.allWindows()){
+            if(other==window)continue;
             ComponentName otherComponent=ComponentName.unflattenFromString(other.component);
             String otherPkg=otherComponent==null?null:otherComponent.getPackageName();
             if(otherPkg!=null)peers.add(new TaskTerminationPolicy.PeerWindow(otherPkg,other.user));
@@ -3354,7 +3689,7 @@ final class LiveWindowEngine {
                 Log.w("WorkbenchLive","Unable to return remaining task behind host",error);
             }
         }
-        windows.remove(id);
+        windowState.removeLive(id);
         cancelPostResizeRecovery(window);
         if(focusedDisplay==id)focusedDisplay=-1;
         if(power!=null)power.forget(id);
@@ -3382,7 +3717,7 @@ final class LiveWindowEngine {
         if (window == null) return LiveStageCleanup.WINDOW_REMOVED;
         try { cancelActiveTouches(id); } catch (Exception | LinkageError error) { Log.w("WorkbenchLive", "Force touch cleanup failed", error); }
         touchTracker.forget(id);
-        windows.remove(id);
+        windowState.removeLive(id);
         try { cancelPostResizeRecovery(window); } catch (Exception | LinkageError error) { Log.w("WorkbenchLive", "Force resize cleanup failed", error); }
         if (focusedDisplay == id) focusedDisplay = -1;
         if (power != null) power.forget(id);
@@ -3422,6 +3757,7 @@ final class LiveWindowEngine {
 
     synchronized Bundle rebind(String component,Surface surface){
         Bundle result=new Bundle();boolean adopted=false;
+        hibernateEpoch++;
         try{
             if(surface==null||!surface.isValid())throw new IllegalArgumentException("画面 Surface 不可用");
             for(Window w:windows.values())if(w.windowId.equals(component)){
@@ -3444,6 +3780,39 @@ final class LiveWindowEngine {
                 result.putLong("frameAfterNanos", revealAtNanos[0]);
                 result.putInt("bufferEdge",w.area==null?0:w.area.bufferEdge());
                 result.putString("detail","已恢复应用画面");System.out.println("REBIND display="+w.display.getDisplay().getDisplayId()+" "+component);return result;
+            }
+            StageReclaimPolicy.HibernationState.Entry<Window> hibernatedEntry =
+                    windowState.getHibernatedByWindowId(component);
+            if (hibernatedEntry != null) {
+                Window hibernated = hibernatedEntry.window;
+                Surface old = hibernated.surface;
+                hibernated.surface = surface;
+                adopted = true;
+                if (old != null) old.release();
+                long[] revealAtNanos = { System.nanoTime() };
+                int previousDisplayId = hibernatedEntry.oldDisplayId;
+                TaskHandoff.Task previousPhysicalHandoff = hibernated.physicalHandoff;
+                int targetDisplayId = previousDisplayId;
+                if (stagePresented) {
+                    targetDisplayId = materializeHibernatedWindow(hibernated);
+                    syncWindowWatchers();
+                    try {
+                        resumePresentation(hibernated, false, false, revealAtNanos);
+                    } catch (Exception | LinkageError resumeError) {
+                        rollbackMaterializedWindow(hibernated, targetDisplayId, previousDisplayId,
+                                previousPhysicalHandoff);
+                        throw resumeError;
+                    }
+                    if (hibernated.imePolicy.phoneImeFailed(imeOnPhone)) result.putBoolean("phoneImeFailed", true);
+                }
+                result.putBoolean("success", true);
+                result.putBoolean("reusedTask", true);
+                result.putInt("displayId", targetDisplayId);
+                result.putLong("frameAfterNanos", revealAtNanos[0]);
+                result.putInt("bufferEdge", hibernated.area == null ? 0 : hibernated.area.bufferEdge());
+                result.putString("detail", "已恢复应用画面");
+                System.out.println("REBIND_HIBERNATED display=" + targetDisplayId + " " + component);
+                return result;
             }
             throw new IllegalStateException("应用窗口已移出");
         }catch(Exception | LinkageError e){result.putString("detail",e.toString());Log.e("WorkbenchLive","Surface rebind failed",e);return result;}
@@ -3573,7 +3942,7 @@ final class LiveWindowEngine {
                                 }
                             }).run(LiveTaskTransaction.ANDROID_LOGGER);
                             synchronized(LiveWindowEngine.this){
-                                windows.remove(id);
+                                windowState.removeLive(id);
                                 w.display=newDisplay;
                                 w.displaySecure=newSecure;
                                 w.surfaceAttached=wasAttached;
@@ -3581,7 +3950,7 @@ final class LiveWindowEngine {
                                 w.ignoreSizeRestrictions=ignoreSizeApplied&&newTrusted;
                                 w.imePolicy=newIme;
                                 rememberTask(w,migratedRoot);
-                                windows.put(newId,w);
+                                windowState.putLive(newId,w.windowId,w);
                                 secureWindowWatcher.untrackDisplay(id);
                                 focusedDisplay=-1;
                                 if(power!=null)power.forget(id);
@@ -3904,11 +4273,11 @@ final class LiveWindowEngine {
         }finally{window.display.setSurface(window.surface);}
     }
     synchronized boolean hasWindows() {
-        return !windows.isEmpty();
+        return windowState.hasAny();
     }
 
     synchronized int windowCount() {
-        return windows.size();
+        return windowState.totalCount();
     }
 
     synchronized Bundle liveWindowsSnapshot() {
@@ -3929,11 +4298,13 @@ final class LiveWindowEngine {
 
     synchronized String close() {
         handoffEpoch++;
+        hibernateEpoch++;
         return closeInternal(false);
     }
 
     synchronized String forceClose() {
         handoffEpoch++;
+        hibernateEpoch++;
         return closeInternal(PlatformCapabilities.usesLegacyForcedCleanup(Build.VERSION.SDK_INT));
     }
 
@@ -3993,8 +4364,9 @@ final class LiveWindowEngine {
                 }
                 @Override public void forceRemoveDisplay(int displayId) { forceRemove(displayId); }
                 @Override public boolean containsDisplay(int displayId) { return windows.containsKey(displayId); }
-                @Override public boolean hasWindows() { return !windows.isEmpty(); }
+                @Override public boolean hasWindows() { return windowState.hasAny(); }
                 @Override public void finishHandoff() {
+                    releaseAllHibernatedWindows();
                     if (legacyHandoff[0] != null) restoreLegacyForeground(legacyHandoff[0]);
                 }
                 @Override public void resetPartialClose(boolean hasRemainingWindows) {
@@ -4008,6 +4380,7 @@ final class LiveWindowEngine {
                     syncWindowWatchers();
                 }
                 @Override public void resetAllState() {
+                    releaseAllHibernatedWindows();
                     host = -1;
                     focusedDisplay = -1;
                     stagePresented = true;
@@ -4020,7 +4393,8 @@ final class LiveWindowEngine {
                     secureWindowWatcher.unregister();
                 }
                 @Override public void clearAllWindowsAndResetState() {
-                    windows.clear();
+                    releaseAllHibernatedWindows();
+                    windowState.clearLive();
                     resetAllState();
                 }
                 @Override public void logReleaseFailure(int displayId, Throwable error) {

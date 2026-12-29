@@ -379,6 +379,17 @@ final class RailActivityPolicy {
     void forget(int display){if(paused.remove(display)|pausing.remove(display)|resumeRequired.remove(display)|rejectedPauses.remove(display))generation++;}
     /** Clears stale/missing display state without invalidating a newer in-flight card selection. */
     void forgetQuietly(int display){paused.remove(display);pausing.remove(display);resumeRequired.remove(display);rejectedPauses.remove(display);}
+    void remapDisplay(int oldDisplay,int newDisplay){
+        if(oldDisplay<=0||newDisplay<=0||oldDisplay==newDisplay)return;
+        boolean changed=false;
+        if(paused.remove(oldDisplay)){paused.add(newDisplay);changed=true;}
+        // Never leave an orphaned newDisplay in pausing: the in-flight Request still targets
+        // oldDisplay, so clearing pausing lets the next sync() converge cleanly on newDisplay.
+        if(pausing.remove(oldDisplay)){changed=true;}
+        if(resumeRequired.remove(oldDisplay)){resumeRequired.add(newDisplay);changed=true;}
+        if(rejectedPauses.remove(oldDisplay)){rejectedPauses.add(newDisplay);changed=true;}
+        if(changed){signature="";generation++;}
+    }
     private boolean eligible(Card card){return card!=null&&card.ready&&card.displays.length>0;}
     private boolean resumable(Card card){return card!=null&&resumableDisplays(card).length>0;}
     private int[] resumableDisplays(Card card){return card.ready?card.displays:card.readyDisplays;}

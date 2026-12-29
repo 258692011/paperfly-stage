@@ -63,6 +63,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
 
     private volatile IBinder session;
     private IBinder.DeathRecipient sessionDeath;
+    private java.util.concurrent.ScheduledFuture<?> pendingHibernateFuture;
 
     WorkbenchService(int ownerUid, Context serviceContext, boolean legacyWindows) {
         this.ownerUid = ownerUid;
@@ -227,12 +228,14 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         if (stageEngine != null) stageEngine.recover();
     }
     synchronized void cleanupLocal() {
+        cancelPendingBackgroundHibernate();
         surfaceHandoff.awaitIdle();
         monitorMode.release();
         if (trackpadGuard != null) trackpadGuard.release();
         LiveStageCleanup.cleanupTerminal(Build.VERSION.SDK_INT, cleanupBackend);
     }
     private void detachSession() {
+        cancelPendingBackgroundHibernate();
         hostTaskWatcher.clear();
         monitorMode.release();
         if (session != null && sessionDeath != null) session.unlinkToDeath(sessionDeath, 0);
@@ -242,6 +245,38 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         session = null;
         sessionDeath = null;
         if (trackpadGuard != null) trackpadGuard.release();
+    }
+    private void cancelPendingBackgroundHibernate() {
+        java.util.concurrent.ScheduledFuture<?> pending = pendingHibernateFuture;
+        pendingHibernateFuture = null;
+        if (pending != null) pending.cancel(false);
+    }
+    private void scheduleBackgroundHibernateIfEligible(IBinder expectedSession) {
+        cancelPendingBackgroundHibernate();
+        if (expectedSession == null
+                || !StageReclaimPolicy.shouldScheduleBackgroundHibernate(
+                        Build.VERSION.SDK_INT,
+                        liveEngine.isExternalStage(),
+                        liveEngine.isStagePresented(),
+                        liveEngine.hasLiveDisplays())) {
+            return;
+        }
+        long expectedEpoch = liveEngine.hibernateEpoch();
+        pendingHibernateFuture = hostTaskCleanupExecutor.schedule(
+                () -> runDelayedBackgroundHibernate(expectedSession, expectedEpoch),
+                StageReclaimPolicy.BACKGROUND_HIBERNATE_DELAY_MS,
+                TimeUnit.MILLISECONDS);
+    }
+    private void runDelayedBackgroundHibernate(IBinder expectedSession, long expectedEpoch) {
+        try {
+            synchronized (this) {
+                surfaceHandoff.awaitIdle();
+                if (session != expectedSession || session == null) return;
+                liveEngine.hibernateBackgroundDisplays(expectedEpoch);
+            }
+        } catch (Throwable error) {
+            android.util.Log.w("WorkbenchLive", "Delayed background display hibernation failed", error);
+        }
     }
     private void onHostTaskBound(int hostTask) {
         IBinder active = session;
@@ -447,6 +482,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     @Override public synchronized Bundle openLiveWindow(String component, android.view.Surface surface,
             int width, int height, int density, int hostTask, IBinder token) throws RemoteException {
         checkCaller();
+        cancelPendingBackgroundHibernate();
         attachSession(token);
         long identity = Binder.clearCallingIdentity();
         try { return liveEngine.open(component, surface, width, height, density, hostTask); }
@@ -454,15 +490,15 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
 
     @Override public synchronized Bundle openLiveInstance(String windowId,String component,android.view.Surface surface,int width,int height,int density,int hostTask,IBinder token)throws RemoteException{
-        checkCaller();attachSession(token);long identity=Binder.clearCallingIdentity();
+        checkCaller();cancelPendingBackgroundHibernate();attachSession(token);long identity=Binder.clearCallingIdentity();
         try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask);}finally{syncHostTaskWatcher();Binder.restoreCallingIdentity(identity);}
     }
     @Override public synchronized Bundle openLiveInstanceWithBuffer(String windowId,String component,android.view.Surface surface,int width,int height,int density,int hostTask,int bufferEdge,IBinder token)throws RemoteException{
-        checkCaller();attachSession(token);long identity=Binder.clearCallingIdentity();
+        checkCaller();cancelPendingBackgroundHibernate();attachSession(token);long identity=Binder.clearCallingIdentity();
         try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge);}finally{syncHostTaskWatcher();Binder.restoreCallingIdentity(identity);}
     }
     @Override public synchronized Bundle openLiveInstanceForUser(String windowId,String component,int userId,android.view.Surface surface,int width,int height,int density,int hostTask,int bufferEdge,IBinder token)throws RemoteException{
-        checkCaller();attachSession(token);long identity=Binder.clearCallingIdentity();
+        checkCaller();cancelPendingBackgroundHibernate();attachSession(token);long identity=Binder.clearCallingIdentity();
         try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge,userId);}finally{syncHostTaskWatcher();Binder.restoreCallingIdentity(identity);}
     }
     @Override public synchronized Bundle openLiveInstanceConfigured(String windowId,String component,int userId,android.view.Surface surface,int width,int height,int density,int hostTask,int bufferEdge,boolean ignoreSizeRestrictions,IBinder token)throws RemoteException{
@@ -470,7 +506,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
     @Override public synchronized Bundle openLiveInstanceForOutput(String windowId,String component,int userId,android.view.Surface surface,
             int width,int height,int density,int hostTask,int bufferEdge,boolean ignoreSizeRestrictions,float outputHz,IBinder token)throws RemoteException{
-        checkCaller();attachSession(token);long identity=Binder.clearCallingIdentity();
+        checkCaller();cancelPendingBackgroundHibernate();attachSession(token);long identity=Binder.clearCallingIdentity();
         try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge,userId,ignoreSizeRestrictions,outputHz);}
         finally{syncHostTaskWatcher();Binder.restoreCallingIdentity(identity);}
     }
@@ -486,6 +522,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     }
     @Override public synchronized Bundle rebindInstanceSurface(String windowId,android.view.Surface surface,IBinder token){
         checkWindowCaller();if(token==null||!token.equals(session))throw new SecurityException("工作台会话已结束");
+        cancelPendingBackgroundHibernate();
         long identity=Binder.clearCallingIdentity();try{return liveEngine.rebind(windowId,surface);}finally{Binder.restoreCallingIdentity(identity);}
     }
     @Override public void liveTouch(int displayId, android.view.MotionEvent event, IBinder token) {
@@ -581,6 +618,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     @Override public synchronized String closeLiveStage(IBinder token) {
         checkWindowCaller();
         if (token == null || !token.equals(session)) return "会话已结束";
+        cancelPendingBackgroundHibernate();
         long identity = Binder.clearCallingIdentity();
         try {
             if (trackpadGuard != null) trackpadGuard.release();
@@ -805,6 +843,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         if (token == null || (session != null && !token.equals(session)))
             throw new SecurityException("工作台会话已结束");
         // A saved combination may start a fresh session on an already extended stage.
+        if (extended) cancelPendingBackgroundHibernate();
         if (session == null) {
             if (!extended) return LiveImePolicy.ROUTE_SUPPORTED;
             if (liveEngine.hasWindows()) throw new SecurityException("工作台会话已结束");
@@ -819,6 +858,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         checkWindowCaller();
         if (token == null || (session != null && !token.equals(session)))
             throw new SecurityException("工作台会话已结束");
+        cancelPendingBackgroundHibernate();
         if (!presented && trackpadGuard != null) trackpadGuard.release();
         if (!presented) monitorMode.release();
         if (session == null) {
@@ -839,6 +879,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         checkWindowCaller();
         if (token == null || (session != null && !token.equals(session)))
             throw new SecurityException("工作台会话已结束");
+        cancelPendingBackgroundHibernate();
         if (session == null) {
             Bundle result = new Bundle();
             result.putBoolean("success", true);
@@ -848,7 +889,9 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         }
         long identity = Binder.clearCallingIdentity();
         try {
-            return liveEngine.reconcileStage(snapshotOnly);
+            Bundle result = liveEngine.reconcileStage(snapshotOnly);
+            if (snapshotOnly) scheduleBackgroundHibernateIfEligible(session);
+            return result;
         } finally {
             Binder.restoreCallingIdentity(identity);
         }

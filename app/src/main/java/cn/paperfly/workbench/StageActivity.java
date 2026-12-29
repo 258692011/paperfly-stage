@@ -3101,15 +3101,28 @@ public final class StageActivity extends Activity {
                     if(result.getBoolean("success")){
                         if(externalPresenter!=null)externalPresenter.onSessionReady();
                         if(!rebind)w.openedIgnoreRestrictions=ignoreRestrictions;
-                        int openedDisplay=result.getInt("displayId");if(w.display!=openedDisplay){
+                        int openedDisplay=result.getInt("displayId");
+                        boolean displayChanged=w.display!=openedDisplay;
+                        int previousDisplay=w.display;
+                        if(displayChanged){
                             focusGate.invalidate();
-                            railActivity.forget(w.display);railActivity.forget(openedDisplay);w.activityPaused=false;w.pauseEscapeGuard.onResumedOrReset();railActivityFailed=false;
+                            if(rebind&&previousDisplay>0){
+                                railActivity.remapDisplay(previousDisplay,openedDisplay);
+                                w.activityPaused=railActivity.isPaused(openedDisplay);
+                                if(w.supportsPlayerBrightness)playerBrightness.cancel(previousDisplay);
+                            }else{
+                                railActivity.forget(previousDisplay);railActivity.forget(openedDisplay);w.activityPaused=false;w.pauseEscapeGuard.onResumedOrReset();railActivityFailed=false;
+                            }
                             w.clearRailFrame();
                             w.portraitLayout.reset();w.portraitSourceValid=false;w.portraitImeKnown=false;
                             w.portraitImeVisible=false;w.portraitProbedAt=0;
                             w.secureWindow.reset();
                         }
                         w.setLiveDisplay(openedDisplay);
+                        if(displayChanged&&rebind){
+                            syncPlayerBrightness();
+                            syncTransferCatchers();
+                        }
                         w.pendingCloseDisplay=-1;
                         w.emptyReleaseOnly=false;
                         if(screenOffPaused)reconcileScreenOffDisplays();
@@ -11127,6 +11140,7 @@ public final class StageActivity extends Activity {
             main.post(()->{
                 if(ending||stopped||generation!=stageSurfaceGeneration||remote!=service)return;
                 stageReclaimRunning=false;
+                applyReconciledDisplayChanges(reply);
                 StageReclaimPolicy.Decision decision=StageReclaimPolicy.decide(
                         reply.getBoolean("success"),reply.getBoolean("hostPending"),reply.getBoolean("physicalRootPending"),attempt,
                         reply.getIntArray("failedDisplays"),openStageDisplays());
@@ -11155,7 +11169,9 @@ public final class StageActivity extends Activity {
                     }
                 }
                 for(AppWindow window:windows){
-                    if(stageSurfaceFailures.contains(window.display)){
+                    if(window.display<0){
+                        if(window.failed)window.showSurfaceFailure();
+                    }else if(stageSurfaceFailures.contains(window.display)){
                         window.showSurfaceFailure();
                     }else{
                         Long after=reclaimedAfter.get(window.display);
@@ -11173,6 +11189,51 @@ public final class StageActivity extends Activity {
                 syncAllTextureOpacity();
             });
         });
+    }
+    private void applyReconciledDisplayChanges(Bundle reply){
+        boolean anyChanged=false;
+        String[] remappedWindows=reply.getStringArray("remappedWindowIds");
+        int[] remappedDisplays=reply.getIntArray("remappedDisplayIds");
+        if(remappedWindows!=null&&remappedDisplays!=null){
+            int count=Math.min(remappedWindows.length,remappedDisplays.length);
+            for(int i=0;i<count;i++){
+                AppWindow w=byWindowId(remappedWindows[i]);
+                int nextDisplay=remappedDisplays[i];
+                if(w==null||w.removed||w.closing||nextDisplay<=0||w.display==nextDisplay)continue;
+                int oldDisplay=w.display;
+                railActivity.remapDisplay(oldDisplay,nextDisplay);
+                if(w.supportsPlayerBrightness&&oldDisplay>0)playerBrightness.cancel(oldDisplay);
+                w.setLiveDisplay(nextDisplay);
+                w.portraitImeKnown=false;w.portraitImeVisible=false;w.portraitProbedAt=0;
+                anyChanged=true;
+            }
+        }
+        String[] droppedWindows=reply.getStringArray("droppedWindowIds");
+        if(droppedWindows!=null){
+            for(String droppedId:droppedWindows){
+                AppWindow w=byWindowId(droppedId);
+                if(w==null||w.removed||w.closing)continue;
+                if(w.display<0&&w.failed&&!w.requested)continue;
+                int oldDisplay=w.display;
+                if(oldDisplay>0){
+                    railActivity.forget(oldDisplay);
+                    if(w.supportsPlayerBrightness)playerBrightness.cancel(oldDisplay);
+                }
+                w.setLiveDisplay(-1);
+                w.pendingCloseDisplay=-1;
+                w.requested=false;w.ready=false;w.failed=true;
+                w.activityPaused=false;w.pauseEscapeGuard.onResumedOrReset();
+                canvasBudget.release(w.id);w.qualityChosen=false;w.plannedBufferEdge=0;
+                w.showSurfaceFailure();
+                anyChanged=true;
+            }
+        }
+        if(anyChanged){
+            focusGate.invalidate();
+            syncPlayerBrightness();
+            syncTransferCatchers();
+        }
+        if(reply.getBoolean("phoneImeFailed")&&phoneKeyboardRequested())noticePhoneImeFailure();
     }
     @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(stopped&&level>=TRIM_MEMORY_COMPLETE&&!ending)leave();}
     @Override protected void onSaveInstanceState(Bundle outState){
