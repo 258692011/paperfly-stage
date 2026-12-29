@@ -52,6 +52,13 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     private final CloneApplications cloneApps;
     private final LiveTouchQueue inputQueue = new LiveTouchQueue();
     private final LiveFocusPolicy.ImeHandoff imeHandoff = new LiveFocusPolicy.ImeHandoff();
+    private final HostTaskRemovalWatcher hostTaskWatcher;
+    private final java.util.concurrent.ScheduledExecutorService hostTaskCleanupExecutor =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "workbench-host-task-cleanup");
+                t.setDaemon(true);
+                return t;
+            });
     private final Thread inputWorker;
 
     private volatile IBinder session;
@@ -68,6 +75,8 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         recentTasks = new RecentTaskAccess(serviceContext,ownerUid);
         liveEngine = new LiveWindowEngine(serviceContext,recentTasks,ownerUid);
         cloneApps = new CloneApplications(serviceContext,ownerUid / 100000);
+        hostTaskWatcher = new HostTaskRemovalWatcher(this::scheduleHostTaskRemovedCleanup);
+        liveEngine.setHostTaskBoundListener(this::onHostTaskBound);
         inputWorker = new Thread(this::runInputLoop, "workbench-live-input");
         inputWorker.setDaemon(true);
         inputWorker.start();
@@ -224,6 +233,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         LiveStageCleanup.cleanupTerminal(Build.VERSION.SDK_INT, cleanupBackend);
     }
     private void detachSession() {
+        hostTaskWatcher.clear();
         monitorMode.release();
         if (session != null && sessionDeath != null) session.unlinkToDeath(sessionDeath, 0);
         liveEngine.resetImePreference();
@@ -232,6 +242,76 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         session = null;
         sessionDeath = null;
         if (trackpadGuard != null) trackpadGuard.release();
+    }
+    private void onHostTaskBound(int hostTask) {
+        IBinder active = session;
+        if (active != null && hostTask >= 0 && hostTaskWatcher.watch(active, hostTask)) {
+            schedulePostRegisterHostCheck(active, hostTask);
+        }
+    }
+    private void syncHostTaskWatcher() {
+        IBinder active = session;
+        int hostTask = liveEngine.hostTaskId();
+        if (active != null && hostTask >= 0) {
+            if (hostTaskWatcher.watch(active, hostTask)) {
+                schedulePostRegisterHostCheck(active, hostTask);
+            }
+        } else {
+            hostTaskWatcher.clear();
+        }
+    }
+    private void schedulePostRegisterHostCheck(IBinder expectedSession, int expectedHostTaskId) {
+        hostTaskCleanupExecutor.execute(() -> handleRemovedHostTask(expectedSession, expectedHostTaskId, 0, false));
+    }
+    private void scheduleHostTaskRemovedCleanup(Object expectedSession, int expectedHostTaskId) {
+        if (!(expectedSession instanceof IBinder token)) return;
+        hostTaskCleanupExecutor.execute(() -> handleRemovedHostTask(token, expectedHostTaskId, 0, true));
+    }
+    private void handleRemovedHostTask(IBinder expectedSession, int expectedHostTaskId, int attempt,
+                                       boolean fromRemovalEvent) {
+        try {
+            int maxRetries = LiveStageCleanup.HOST_REMOVAL_RETRY_DELAYS_MS.length;
+            LiveStageCleanup.HostTaskCleanupOutcome outcome;
+            synchronized (this) {
+                surfaceHandoff.awaitIdle();
+                outcome = LiveStageCleanup.handleHostTaskRemoved(
+                        expectedSession,
+                        expectedHostTaskId,
+                        attempt,
+                        maxRetries,
+                        fromRemovalEvent,
+                        new LiveStageCleanup.HostTaskCleanupBackend() {
+                            @Override public boolean matchesSessionAndHost(Object token, int hostTaskId) {
+                                return session == token && liveEngine.hostTaskId() == hostTaskId;
+                            }
+                            @Override public LiveStageCleanup.HostTaskCheck checkHostTaskPresence(int hostTaskId) {
+                                return liveEngine.checkHostTaskPresence(hostTaskId);
+                            }
+                            @Override public void cleanupTerminalForRemovedHost() {
+                                android.util.Log.i("WorkbenchLive",
+                                        (fromRemovalEvent ? "HOST_TASK_REMOVED_CLEANUP" : "HOST_TASK_POST_REGISTER_CLEANUP")
+                                                + " task=" + expectedHostTaskId
+                                                + " windows=" + liveEngine.windowCount());
+                                cleanupLocal();
+                            }
+                        });
+            }
+            if (outcome == LiveStageCleanup.HostTaskCleanupOutcome.RETRY_LATER
+                    && attempt < LiveStageCleanup.HOST_REMOVAL_RETRY_DELAYS_MS.length) {
+                long delayMs = LiveStageCleanup.HOST_REMOVAL_RETRY_DELAYS_MS[attempt];
+                hostTaskCleanupExecutor.schedule(
+                        () -> handleRemovedHostTask(expectedSession, expectedHostTaskId, attempt + 1, fromRemovalEvent),
+                        delayMs, TimeUnit.MILLISECONDS);
+            } else if (outcome == LiveStageCleanup.HostTaskCleanupOutcome.ABORTED_UNVERIFIABLE
+                    || (fromRemovalEvent && outcome == LiveStageCleanup.HostTaskCleanupOutcome.ABORTED_PRESENT)) {
+                android.util.Log.w("WorkbenchLive",
+                        (fromRemovalEvent ? "HOST_TASK_REMOVED_ABORTED" : "HOST_TASK_POST_REGISTER_ABORTED")
+                                + " task=" + expectedHostTaskId + " outcome=" + outcome);
+            }
+        } catch (Throwable error) {
+            android.util.Log.w("WorkbenchLive",
+                    "Host task removal cleanup failed task=" + expectedHostTaskId, error);
+        }
     }
     private void attachSession(IBinder token) throws RemoteException {
         surfaceHandoff.awaitIdle();
@@ -370,20 +450,20 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         attachSession(token);
         long identity = Binder.clearCallingIdentity();
         try { return liveEngine.open(component, surface, width, height, density, hostTask); }
-        finally { Binder.restoreCallingIdentity(identity); }
+        finally { syncHostTaskWatcher(); Binder.restoreCallingIdentity(identity); }
     }
 
     @Override public synchronized Bundle openLiveInstance(String windowId,String component,android.view.Surface surface,int width,int height,int density,int hostTask,IBinder token)throws RemoteException{
         checkCaller();attachSession(token);long identity=Binder.clearCallingIdentity();
-        try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask);}finally{Binder.restoreCallingIdentity(identity);}
+        try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask);}finally{syncHostTaskWatcher();Binder.restoreCallingIdentity(identity);}
     }
     @Override public synchronized Bundle openLiveInstanceWithBuffer(String windowId,String component,android.view.Surface surface,int width,int height,int density,int hostTask,int bufferEdge,IBinder token)throws RemoteException{
         checkCaller();attachSession(token);long identity=Binder.clearCallingIdentity();
-        try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge);}finally{Binder.restoreCallingIdentity(identity);}
+        try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge);}finally{syncHostTaskWatcher();Binder.restoreCallingIdentity(identity);}
     }
     @Override public synchronized Bundle openLiveInstanceForUser(String windowId,String component,int userId,android.view.Surface surface,int width,int height,int density,int hostTask,int bufferEdge,IBinder token)throws RemoteException{
         checkCaller();attachSession(token);long identity=Binder.clearCallingIdentity();
-        try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge,userId);}finally{Binder.restoreCallingIdentity(identity);}
+        try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge,userId);}finally{syncHostTaskWatcher();Binder.restoreCallingIdentity(identity);}
     }
     @Override public synchronized Bundle openLiveInstanceConfigured(String windowId,String component,int userId,android.view.Surface surface,int width,int height,int density,int hostTask,int bufferEdge,boolean ignoreSizeRestrictions,IBinder token)throws RemoteException{
         return openLiveInstanceForOutput(windowId,component,userId,surface,width,height,density,hostTask,bufferEdge,ignoreSizeRestrictions,0f,token);
@@ -392,7 +472,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
             int width,int height,int density,int hostTask,int bufferEdge,boolean ignoreSizeRestrictions,float outputHz,IBinder token)throws RemoteException{
         checkCaller();attachSession(token);long identity=Binder.clearCallingIdentity();
         try{return liveEngine.openInstance(windowId,component,surface,width,height,density,hostTask,bufferEdge,userId,ignoreSizeRestrictions,outputHz);}
-        finally{Binder.restoreCallingIdentity(identity);}
+        finally{syncHostTaskWatcher();Binder.restoreCallingIdentity(identity);}
     }
     @Override public synchronized boolean refreshLiveSurface(int displayId,String windowId,android.view.Surface surface,IBinder token){
         boolean adopted=false;

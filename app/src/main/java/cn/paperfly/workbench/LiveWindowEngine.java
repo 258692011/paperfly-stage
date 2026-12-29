@@ -162,13 +162,39 @@ final class LiveWindowEngine {
     }
 
     private volatile IStageSession playerSession;
+    private volatile java.util.function.IntConsumer hostTaskBoundListener;
 
     void setPlayerSession(IStageSession session) {
         playerSession = session;
     }
 
+    void setHostTaskBoundListener(java.util.function.IntConsumer listener) {
+        hostTaskBoundListener = listener;
+    }
+
     void setScreenOnListener(java.util.function.Consumer<int[]> listener) {
         secureWindowWatcher.setScreenOnListener(listener);
+    }
+
+    synchronized int hostTaskId() {
+        return host;
+    }
+
+    LiveStageCleanup.HostTaskCheck checkHostTaskPresence(int expectedHostTaskId) {
+        if (expectedHostTaskId < 0) return LiveStageCleanup.HostTaskCheck.REMOVED;
+        long identity = android.os.Binder.clearCallingIdentity();
+        try {
+            LiveTaskCompat tasks = LiveTaskCompat.connect();
+            return LiveTaskCompat.evaluateHostTaskPresence(
+                    tasks.roots(),
+                    expectedHostTaskId,
+                    PlatformCapabilities.usesLegacyStackApi(Build.VERSION.SDK_INT));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            Log.w("WorkbenchLive", "Unable to verify removed host task=" + expectedHostTaskId, error);
+            return LiveStageCleanup.HostTaskCheck.UNVERIFIABLE;
+        } finally {
+            android.os.Binder.restoreCallingIdentity(identity);
+        }
     }
 
     Bundle open(String value, Surface surface, int width, int height, int density, int hostTask) {
@@ -220,6 +246,8 @@ final class LiveWindowEngine {
                         "请先退出该应用的系统分屏或小窗，再加入工作台");
             }
             host = hostTask;
+            java.util.function.IntConsumer boundListener = hostTaskBoundListener;
+            if (boundListener != null) boundListener.accept(hostTask);
             synchronized (appLockWatchLock) {
                 appLockResult.opening(windowId);
             }

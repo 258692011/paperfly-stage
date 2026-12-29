@@ -992,4 +992,370 @@ public class LiveStageCleanupTest {
         assertFalse(LiveStageCleanup.isSingleWindowClosedForRetry(LiveStageCleanup.RELEASE_FAILED));
         assertFalse(LiveStageCleanup.isSingleWindowClosedForRetry(null));
     }
+
+    @Test public void hostTaskRemovedTriggersTerminalCleanupWhenVerifiedAbsent() {
+        FakeEngine engine = new FakeEngine(10, 20);
+        FakeServiceSession service = new FakeServiceSession(37, engine, "session-1");
+
+        LiveStageCleanup.HostTaskCleanupOutcome outcome = LiveStageCleanup.handleHostTaskRemoved(
+                "session-1", 42, 0, LiveStageCleanup.HOST_REMOVAL_RETRY_DELAYS_MS.length,
+                new LiveStageCleanup.HostTaskCleanupBackend() {
+                    @Override public boolean matchesSessionAndHost(Object token, int hostTaskId) {
+                        return token.equals(service.activeSession) && engine.host == hostTaskId;
+                    }
+                    @Override public LiveStageCleanup.HostTaskCheck checkHostTaskPresence(int hostTaskId) {
+                        return LiveStageCleanup.HostTaskCheck.REMOVED;
+                    }
+                    @Override public void cleanupTerminalForRemovedHost() {
+                        LiveStageCleanup.cleanupTerminal(service.sdkInt, service);
+                    }
+                });
+
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.CLEANED, outcome);
+        assertEquals(List.of(10, 20), engine.releasedDisplays);
+        assertTrue(engine.windows.isEmpty());
+        assertEquals(-1, engine.host);
+        assertNull(service.activeSession);
+        assertEquals(1, service.detachCalls);
+    }
+
+    @Test public void hostTaskRemovedIgnoresStaleSessionOrDifferentHostTask() {
+        FakeEngine engine = new FakeEngine(10);
+        FakeServiceSession service = new FakeServiceSession(37, engine, "session-2");
+        final int[] presenceChecks = { 0 };
+        final int[] cleanups = { 0 };
+        LiveStageCleanup.HostTaskCleanupBackend backend = new LiveStageCleanup.HostTaskCleanupBackend() {
+            @Override public boolean matchesSessionAndHost(Object token, int hostTaskId) {
+                return token.equals(service.activeSession) && engine.host == hostTaskId;
+            }
+            @Override public LiveStageCleanup.HostTaskCheck checkHostTaskPresence(int hostTaskId) {
+                presenceChecks[0]++;
+                return LiveStageCleanup.HostTaskCheck.REMOVED;
+            }
+            @Override public void cleanupTerminalForRemovedHost() {
+                cleanups[0]++;
+            }
+        };
+
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.IGNORED_STALE,
+                LiveStageCleanup.handleHostTaskRemoved("session-1", 42, 0, 2, backend));
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.IGNORED_STALE,
+                LiveStageCleanup.handleHostTaskRemoved("session-2", 99, 0, 2, backend));
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.IGNORED_STALE,
+                LiveStageCleanup.handleHostTaskRemoved(null, 42, 0, 2, backend));
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.IGNORED_STALE,
+                LiveStageCleanup.handleHostTaskRemoved("session-2", -1, 0, 2, backend));
+
+        assertEquals(0, presenceChecks[0]);
+        assertEquals(0, cleanups[0]);
+        assertEquals("session-2", service.activeSession);
+        assertTrue(engine.windows.contains(10));
+    }
+
+    @Test public void hostTaskRemovedRetriesTransientPresenceAndFailsClosedWhenStillAlive() {
+        FakeEngine engine = new FakeEngine(10);
+        FakeServiceSession service = new FakeServiceSession(36, engine, "session-1");
+        final LiveStageCleanup.HostTaskCheck[] checkResult = { LiveStageCleanup.HostTaskCheck.STILL_PRESENT };
+        LiveStageCleanup.HostTaskCleanupBackend backend = new LiveStageCleanup.HostTaskCleanupBackend() {
+            @Override public boolean matchesSessionAndHost(Object token, int hostTaskId) {
+                return token.equals(service.activeSession) && engine.host == hostTaskId;
+            }
+            @Override public LiveStageCleanup.HostTaskCheck checkHostTaskPresence(int hostTaskId) {
+                return checkResult[0];
+            }
+            @Override public void cleanupTerminalForRemovedHost() {
+                LiveStageCleanup.cleanupTerminal(service.sdkInt, service);
+            }
+        };
+
+        // Still present on attempt 0 and 1 -> retries; still present on final attempt -> aborts safely.
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.RETRY_LATER,
+                LiveStageCleanup.handleHostTaskRemoved("session-1", 42, 0, 2, backend));
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.RETRY_LATER,
+                LiveStageCleanup.handleHostTaskRemoved("session-1", 42, 1, 2, backend));
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.ABORTED_PRESENT,
+                LiveStageCleanup.handleHostTaskRemoved("session-1", 42, 2, 2, backend));
+        assertTrue(engine.releasedDisplays.isEmpty());
+        assertEquals("session-1", service.activeSession);
+
+        // Unverifiable -> retries then fails closed without releasing displays.
+        checkResult[0] = LiveStageCleanup.HostTaskCheck.UNVERIFIABLE;
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.RETRY_LATER,
+                LiveStageCleanup.handleHostTaskRemoved("session-1", 42, 0, 1, backend));
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.ABORTED_UNVERIFIABLE,
+                LiveStageCleanup.handleHostTaskRemoved("session-1", 42, 1, 1, backend));
+        assertTrue(engine.releasedDisplays.isEmpty());
+        assertEquals("session-1", service.activeSession);
+
+        // Transiently present on attempt 0, then absent on retry attempt 1 -> cleans up.
+        checkResult[0] = LiveStageCleanup.HostTaskCheck.REMOVED;
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.CLEANED,
+                LiveStageCleanup.handleHostTaskRemoved("session-1", 42, 1, 2, backend));
+        assertEquals(List.of(10), engine.releasedDisplays);
+        assertNull(service.activeSession);
+    }
+
+    @Test public void hostTaskRemovedPreservesAndroid14InsetProtectionAndLegacyApi29Cleanup() {
+        // Android 14+: inset clear failure on one display must not force-release it.
+        FakeEngine api34Engine = new FakeEngine(10, 20);
+        api34Engine.insetFails.add(20);
+        FakeServiceSession api34Service = new FakeServiceSession(34, api34Engine, "session-1");
+        LiveStageCleanup.HostTaskCleanupOutcome api34Outcome = LiveStageCleanup.handleHostTaskRemoved(
+                "session-1", 42, 0, 2,
+                new LiveStageCleanup.HostTaskCleanupBackend() {
+                    @Override public boolean matchesSessionAndHost(Object token, int hostTaskId) {
+                        return token.equals(api34Service.activeSession) && api34Engine.host == hostTaskId;
+                    }
+                    @Override public LiveStageCleanup.HostTaskCheck checkHostTaskPresence(int hostTaskId) {
+                        return LiveStageCleanup.HostTaskCheck.REMOVED;
+                    }
+                    @Override public void cleanupTerminalForRemovedHost() {
+                        LiveStageCleanup.cleanupTerminal(api34Service.sdkInt, api34Service);
+                    }
+                });
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.CLEANED, api34Outcome);
+        assertEquals(List.of(10), api34Engine.releasedDisplays);
+        assertTrue(api34Engine.forceRemovedDisplays.isEmpty());
+        assertTrue(api34Engine.windows.contains(20));
+        assertNull(api34Service.activeSession);
+
+        // Android 10 (API 29): terminal cleanup keeps forced release behavior.
+        FakeEngine api29Engine = new FakeEngine(10);
+        api29Engine.throwOnPrepareHandoff = true;
+        FakeServiceSession api29Service = new FakeServiceSession(29, api29Engine, "api29-session");
+        LiveStageCleanup.HostTaskCleanupOutcome api29Outcome = LiveStageCleanup.handleHostTaskRemoved(
+                "api29-session", 42, 0, 2,
+                new LiveStageCleanup.HostTaskCleanupBackend() {
+                    @Override public boolean matchesSessionAndHost(Object token, int hostTaskId) {
+                        return token.equals(api29Service.activeSession) && api29Engine.host == hostTaskId;
+                    }
+                    @Override public LiveStageCleanup.HostTaskCheck checkHostTaskPresence(int hostTaskId) {
+                        return LiveStageCleanup.HostTaskCheck.REMOVED;
+                    }
+                    @Override public void cleanupTerminalForRemovedHost() {
+                        LiveStageCleanup.cleanupTerminal(api29Service.sdkInt, api29Service);
+                    }
+                });
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.CLEANED, api29Outcome);
+        assertEquals(List.of(10), api29Engine.forceRemovedDisplays);
+        assertTrue(api29Engine.windows.isEmpty());
+        assertNull(api29Service.activeSession);
+    }
+
+    @Test public void containsTaskIdHandlesAndroid12RootsAndLegacyStackTaskArrays() {
+        // Android 12+: matches either rootId or childTaskIds.
+        assertTrue(LiveStageCleanup.containsTaskId(false, 42, 42, null));
+        assertTrue(LiveStageCleanup.containsTaskId(false, 42, 42, new int[0]));
+        assertTrue(LiveStageCleanup.containsTaskId(false, 42, 99, new int[]{11, 42}));
+        assertFalse(LiveStageCleanup.containsTaskId(false, 42, 99, new int[]{11, 12}));
+        assertFalse(LiveStageCleanup.containsTaskId(false, -1, -1, new int[]{-1}));
+
+        // Android 10/11 legacy StackInfo: leaf taskIds take precedence over distinct stackId.
+        assertTrue(LiveStageCleanup.containsTaskId(true, 42, 7, new int[]{11, 42}));
+        assertFalse("Distinct legacy stackId must not falsely match target taskId when taskIds exist",
+                LiveStageCleanup.containsTaskId(true, 42, 42, new int[]{100, 101}));
+        assertTrue(LiveStageCleanup.containsTaskId(true, 42, 42, null));
+        assertTrue(LiveStageCleanup.containsTaskId(true, 42, 42, new int[0]));
+    }
+
+    @Test public void evaluateHostTaskPresenceTreatsEmptyAndMalformedSnapshotsAsUnverifiable() {
+        // Null or empty root snapshots can never prove the host task disappeared.
+        assertEquals(LiveStageCleanup.HostTaskCheck.UNVERIFIABLE,
+                LiveStageCleanup.evaluateHostTaskPresence(false, 42, null));
+        assertEquals(LiveStageCleanup.HostTaskCheck.UNVERIFIABLE,
+                LiveStageCleanup.evaluateHostTaskPresence(false, 42, Collections.emptyList()));
+        assertEquals(LiveStageCleanup.HostTaskCheck.UNVERIFIABLE,
+                LiveStageCleanup.evaluateHostTaskPresence(true, 42, Collections.emptyList()));
+
+        // Malformed snapshots fail closed when host is not found.
+        assertEquals(LiveStageCleanup.HostTaskCheck.UNVERIFIABLE,
+                LiveStageCleanup.evaluateHostTaskPresence(false, 42,
+                        Arrays.asList(new LiveStageCleanup.TaskRootSnapshot(10, null), null)));
+        assertEquals(LiveStageCleanup.HostTaskCheck.UNVERIFIABLE,
+                LiveStageCleanup.evaluateHostTaskPresence(false, 42,
+                        List.of(new LiveStageCleanup.TaskRootSnapshot(-1, null))));
+        assertEquals(LiveStageCleanup.HostTaskCheck.UNVERIFIABLE,
+                LiveStageCleanup.evaluateHostTaskPresence(true, 42,
+                        List.of(new LiveStageCleanup.TaskRootSnapshot(7, null))));
+        assertEquals(LiveStageCleanup.HostTaskCheck.UNVERIFIABLE,
+                LiveStageCleanup.evaluateHostTaskPresence(true, 42,
+                        List.of(new LiveStageCleanup.TaskRootSnapshot(7, new int[0]))));
+
+        // Valid snapshots confirm presence or absence accurately.
+        assertEquals(LiveStageCleanup.HostTaskCheck.STILL_PRESENT,
+                LiveStageCleanup.evaluateHostTaskPresence(false, 42,
+                        List.of(new LiveStageCleanup.TaskRootSnapshot(1, new int[]{42}))));
+        assertEquals(LiveStageCleanup.HostTaskCheck.REMOVED,
+                LiveStageCleanup.evaluateHostTaskPresence(false, 42,
+                        List.of(new LiveStageCleanup.TaskRootSnapshot(1, new int[]{99}))));
+        assertEquals(LiveStageCleanup.HostTaskCheck.STILL_PRESENT,
+                LiveStageCleanup.evaluateHostTaskPresence(true, 42,
+                        List.of(new LiveStageCleanup.TaskRootSnapshot(7, new int[]{42}))));
+        assertEquals(LiveStageCleanup.HostTaskCheck.REMOVED,
+                LiveStageCleanup.evaluateHostTaskPresence(true, 42,
+                        List.of(new LiveStageCleanup.TaskRootSnapshot(42, new int[]{100}))));
+    }
+
+    @Test public void hostTaskRemovedRecoversFromEmptySnapshotOnRetryAndAbortsIfStillEmpty() {
+        FakeEngine engine = new FakeEngine(10);
+        FakeServiceSession service = new FakeServiceSession(37, engine, "session-1");
+        final List<LiveStageCleanup.TaskRootSnapshot>[] snapshot = new List[] { Collections.emptyList() };
+        LiveStageCleanup.HostTaskCleanupBackend backend = new LiveStageCleanup.HostTaskCleanupBackend() {
+            @Override public boolean matchesSessionAndHost(Object token, int hostTaskId) {
+                return token.equals(service.activeSession) && engine.host == hostTaskId;
+            }
+            @Override public LiveStageCleanup.HostTaskCheck checkHostTaskPresence(int hostTaskId) {
+                return LiveStageCleanup.evaluateHostTaskPresence(false, hostTaskId, snapshot[0]);
+            }
+            @Override public void cleanupTerminalForRemovedHost() {
+                LiveStageCleanup.cleanupTerminal(service.sdkInt, service);
+            }
+        };
+
+        // Empty snapshot on attempt 0 -> UNVERIFIABLE -> retry, never immediate cleanup.
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.RETRY_LATER,
+                LiveStageCleanup.handleHostTaskRemoved("session-1", 42, 0, 2, backend));
+        assertTrue(engine.releasedDisplays.isEmpty());
+
+        // Still empty on final attempt -> ABORTED_UNVERIFIABLE.
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.ABORTED_UNVERIFIABLE,
+                LiveStageCleanup.handleHostTaskRemoved("session-1", 42, 2, 2, backend));
+        assertTrue(engine.releasedDisplays.isEmpty());
+
+        // Valid snapshot without host task on retry -> cleans up.
+        snapshot[0] = List.of(new LiveStageCleanup.TaskRootSnapshot(1, new int[]{1}));
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.CLEANED,
+                LiveStageCleanup.handleHostTaskRemoved("session-1", 42, 1, 2, backend));
+        assertEquals(List.of(10), engine.releasedDisplays);
+        assertNull(service.activeSession);
+    }
+
+    @Test public void postRegisterCheckCleansUpHostRemovedBeforeFirstOpenCompletedWithoutRetrying() {
+        FakeEngine engine = new FakeEngine(10);
+        FakeServiceSession service = new FakeServiceSession(37, engine, "session-1");
+        final List<LiveStageCleanup.TaskRootSnapshot>[] snapshot = new List[] {
+                List.of(new LiveStageCleanup.TaskRootSnapshot(42, new int[]{42}))
+        };
+        LiveStageCleanup.HostTaskCleanupBackend backend = new LiveStageCleanup.HostTaskCleanupBackend() {
+            @Override public boolean matchesSessionAndHost(Object token, int hostTaskId) {
+                return token.equals(service.activeSession) && engine.host == hostTaskId;
+            }
+            @Override public LiveStageCleanup.HostTaskCheck checkHostTaskPresence(int hostTaskId) {
+                return LiveStageCleanup.evaluateHostTaskPresence(false, hostTaskId, snapshot[0]);
+            }
+            @Override public void cleanupTerminalForRemovedHost() {
+                LiveStageCleanup.cleanupTerminal(service.sdkInt, service);
+            }
+        };
+
+        // Host still alive right after registration -> stops immediately without retrying even with retry budget.
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.ABORTED_PRESENT,
+                LiveStageCleanup.handleHostTaskRemoved("session-1", 42, 0, 2, false, backend));
+        assertTrue(engine.releasedDisplays.isEmpty());
+        assertEquals("session-1", service.activeSession);
+
+        // Transiently unverifiable right after registration -> retries, then cleans up when confirmed absent.
+        snapshot[0] = Collections.emptyList();
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.RETRY_LATER,
+                LiveStageCleanup.handleHostTaskRemoved("session-1", 42, 0, 2, false, backend));
+        assertTrue(engine.releasedDisplays.isEmpty());
+
+        // Host removed during pre-register race before cold launch finished -> cleaned on retry.
+        snapshot[0] = List.of(new LiveStageCleanup.TaskRootSnapshot(1, new int[]{1}));
+        assertEquals(LiveStageCleanup.HostTaskCleanupOutcome.CLEANED,
+                LiveStageCleanup.handleHostTaskRemoved("session-1", 42, 1, 2, false, backend));
+        assertEquals(List.of(10), engine.releasedDisplays);
+        assertNull(service.activeSession);
+    }
+
+    @Test public void hostTaskRemovalWatcherRetriesTransientRegistrationAndPreventsDuplicates() {
+        List<String> events = new ArrayList<>();
+        final int[] registerCalls = { 0 };
+        final int[] unregisterCalls = { 0 };
+        final boolean[] failRegisterTransient = { true };
+        final boolean[] failRegisterPermanent = { false };
+        final boolean[] failUnregister = { false };
+
+        HostTaskRemovalWatcher.Logger silentLogger = new HostTaskRemovalWatcher.Logger() {
+            @Override public void info(String message) {}
+            @Override public void warn(String message, Throwable error) {}
+        };
+        HostTaskRemovalWatcher watcher = new HostTaskRemovalWatcher(
+                (session, taskId) -> events.add(session + ":" + taskId),
+                w -> {
+                    registerCalls[0]++;
+                    if (failRegisterPermanent[0]) {
+                        throw new NoSuchMethodException("registerTaskStackListener missing");
+                    }
+                    if (failRegisterTransient[0]) {
+                        throw new java.lang.reflect.InvocationTargetException(
+                                new IllegalStateException("temporary ATM failure"));
+                    }
+                    return new HostTaskRemovalWatcher.RegistrationHandle() {
+                        @Override public int removeTransactionCode() { return 7; }
+                        @Override public void unregister() {
+                            unregisterCalls[0]++;
+                            if (failUnregister[0]) throw new IllegalStateException("transient unregister failure");
+                        }
+                    };
+                },
+                silentLogger);
+
+        // Transient failure on first window -> not registered, returns false.
+        assertFalse(watcher.watch("session-1", 42));
+        assertFalse(watcher.isRegistered());
+        assertFalse(watcher.isPermanentlyUnavailable());
+        assertEquals(1, registerCalls[0]);
+
+        // Subsequent open retries and succeeds -> newly armed (returns true).
+        failRegisterTransient[0] = false;
+        assertTrue(watcher.watch("session-1", 42));
+        assertTrue(watcher.isRegistered());
+        assertEquals(2, registerCalls[0]);
+
+        // Repeated watch for same session + host -> no duplicate registration, returns false.
+        assertFalse(watcher.watch("session-1", 42));
+        assertEquals(2, registerCalls[0]);
+
+        // Matching removal dispatches; unrelated task ignored.
+        watcher.dispatchTaskRemoved(99);
+        assertTrue(events.isEmpty());
+        watcher.dispatchTaskRemoved(42);
+        assertEquals(List.of("session-1:42"), events);
+
+        // Failed unregister retains handle -> next watch reuses it instead of registering a duplicate.
+        failUnregister[0] = true;
+        watcher.clear();
+        assertEquals(1, unregisterCalls[0]);
+        assertTrue(watcher.isRegistered());
+        assertTrue(watcher.watch("session-2", 43));
+        assertEquals(2, registerCalls[0]);
+
+        // Clean unregister detaches handle.
+        failUnregister[0] = false;
+        watcher.clear();
+        assertEquals(2, unregisterCalls[0]);
+        assertFalse(watcher.isRegistered());
+
+        // Three consecutive transient failures stop retrying for the same target; switching target resets budget.
+        failRegisterTransient[0] = true;
+        assertFalse(watcher.watch("session-cap", 50));
+        assertFalse(watcher.watch("session-cap", 50));
+        assertFalse(watcher.watch("session-cap", 50));
+        assertEquals(5, registerCalls[0]);
+        assertFalse(watcher.watch("session-cap", 50));
+        assertEquals("4th attempt for same target must be skipped after hitting cap", 5, registerCalls[0]);
+        failRegisterTransient[0] = false;
+        assertTrue("Switching target resets transient retry counter", watcher.watch("session-next", 51));
+        assertEquals(6, registerCalls[0]);
+        watcher.clear();
+
+        // Permanent failure stops future registration attempts.
+        failRegisterPermanent[0] = true;
+        assertFalse(watcher.watch("session-3", 44));
+        assertTrue(watcher.isPermanentlyUnavailable());
+        assertEquals(7, registerCalls[0]);
+        assertFalse(watcher.watch("session-3", 44));
+        assertEquals(7, registerCalls[0]);
+    }
 }
