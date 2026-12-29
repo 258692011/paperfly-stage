@@ -607,8 +607,7 @@ public final class StageActivity extends Activity {
         addBadgeIcon=WorkbenchUi.icon(this,WorkbenchIcon.Kind.PLUS,WorkbenchUi.ACCENT);
         addBadge.addView(addBadgeIcon,new FrameLayout.LayoutParams(dp(20),dp(20),Gravity.CENTER));
         addCard.addView(addBadge,new FrameLayout.LayoutParams(dp(38),dp(38),Gravity.CENTER));
-        addCard.setContentDescription("添加应用卡片，长按打开主菜单");addCard.setOnClickListener(v->pickApp());
-        addCard.setOnLongClickListener(v->{windowMenu(v);return true;});
+        addCard.setContentDescription("添加应用卡片");addCard.setOnClickListener(v->pickApp());
         addCard.setOnTouchListener((v,e)->{handleRailTouch(null,e,true);return true;});
         addCard.setVisibility(View.INVISIBLE);
         scene.addView(addCard,atOrigin(dp(140),dp(100)));
@@ -7056,11 +7055,7 @@ public final class StageActivity extends Activity {
                     startAnimation();
                 }
             }
-            else if(addChosen&&action==MotionEvent.ACTION_UP&&railGesture.tap()){
-                if(event.getEventTime()-event.getDownTime()>=ViewConfiguration.getLongPressTimeout()){
-                    addCard.performLongClick();
-                }else addCard.performClick();
-            }
+            else if(addChosen&&action==MotionEvent.ACTION_UP&&railGesture.tap())addCard.performClick();
             if(railGesture.axis==(horizontalRailMode?RailGesture.HORIZONTAL:RailGesture.VERTICAL))saveState();
             adaptFullscreenPrimary();
         }
