@@ -28,12 +28,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Mounts lightweight 2x2 px transparent overlay catchers on active public VirtualDisplays
- * inside the host app process to intercept Android global drag-and-drop sessions cleanly.
- * Catchers remain 2x2 px (preserving in-app internal drag) until expanded on cross-window exit.
+ * Listens for global drag starts on active VirtualDisplays. Only the source of a
+ * confirmed cross-window drag temporarily accepts drops.
  */
 final class VirtualDisplayDragCatcher {
     private static final String TAG = "WorkbenchTransfer";
+    private static final long LAYOUT_WAIT_MS = 180L;
 
     interface Listener {
         boolean onNativeDragStarted(int displayId, String windowId, String packageName,
@@ -43,14 +43,67 @@ final class VirtualDisplayDragCatcher {
         void onNativeDragEnded(int displayId, boolean hadDrop);
     }
 
+    enum Placement { READY, WAIT_FOR_LAYOUT, CANCEL }
+
+    // Even a 2x2 touchable overlay can mark taps anywhere in the app as partially obscured.
+    // A transparent View alone is insufficient. Make the idle window itself transparent
+    // and non-touchable while keeping its input channel for ACTION_DRAG_STARTED.
+    // Android 11 still counts its frame, so keep that wholly above the display.
+    enum Mode {
+        IDLE(2, false), POINT(2, true), FULL(WindowManager.LayoutParams.MATCH_PARENT, true);
+
+        final int size;
+        final float alpha;
+        final int y;
+        private static final int IDLE_FLAGS = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+
+        Mode(int size, boolean capturing) {
+            this.size = size;
+            alpha = capturing ? 1f : 0f;
+            y = capturing ? 0 : -size;
+        }
+
+        int flagsFor(int current) {
+            return this == IDLE ? current | IDLE_FLAGS : current & ~IDLE_FLAGS;
+        }
+
+        void apply(WindowManager.LayoutParams lp) {
+            lp.width = lp.height = size;
+            lp.alpha = alpha;
+            lp.y = y;
+            lp.flags = flagsFor(lp.flags);
+        }
+
+        Placement placement(int[] location, int w, int h, int canvasWidth, int canvasHeight,
+                            long elapsedMs) {
+            if (this == IDLE) return Placement.CANCEL;
+            if (resolveCenter(location, w, h, canvasWidth, canvasHeight)) return Placement.READY;
+            return elapsedMs < LAYOUT_WAIT_MS ? Placement.WAIT_FOR_LAYOUT : Placement.CANCEL;
+        }
+
+        // A layout request may still be pending when the drop callback runs.
+        // Never release the drag at the old off-screen position or on the source app.
+        boolean resolveCenter(int[] location, int w, int h, int canvasWidth, int canvasHeight) {
+            if (this == IDLE) return false;
+            if (this == POINT && (w != size || h != size)) return false;
+            if (this == FULL && (w <= POINT.size || h <= POINT.size)) return false;
+            int x = location[0] + w / 2, y = location[1] + h / 2;
+            if (x < 0 || x >= canvasWidth || y < 0 || y >= canvasHeight) return false;
+            location[0] = x;
+            location[1] = y;
+            return true;
+        }
+    }
+
     private static final class Entry {
         final int displayId;
-        String windowId;
-        String packageName;
+        final String windowId;
+        final String packageName;
         final WindowManager wm;
         final View view;
         final WindowManager.LayoutParams lp;
-        boolean expanded;
+        Mode mode = Mode.IDLE;
         boolean droppedInSession;
         int captureGeneration;
 
@@ -100,9 +153,8 @@ final class VirtualDisplayDragCatcher {
             String pkg = displayToPackage.get(displayId);
             Entry existing = entries.get(displayId);
             if (existing != null) {
-                existing.windowId = windowId;
-                existing.packageName = pkg;
-                continue;
+                if (existing.windowId.equals(windowId) && java.util.Objects.equals(existing.packageName, pkg)) continue;
+                detach(displayId);
             }
             Display display = dm.getDisplay(displayId);
             if (display == null) continue;
@@ -115,45 +167,38 @@ final class VirtualDisplayDragCatcher {
     }
 
     /** Use the actual location, including RTL gravity and display insets. */
-    boolean capturePoint(int displayId, String windowId, int[] out) {
+    Placement capturePoint(int displayId, String windowId, int width, int height, int[] out,
+                           long elapsedMs) {
         Entry entry = entries.get(displayId);
         if (destroyed || entry == null || !entry.windowId.equals(windowId)
-                || !entry.view.isShown() || entry.view.getWidth() < 2 || entry.view.getHeight() < 2) return false;
+                || !entry.view.isShown()) return Placement.CANCEL;
         entry.view.getLocationOnScreen(out);
-        out[0] += entry.view.getWidth() / 2;
-        out[1] += entry.view.getHeight() / 2;
-        return true;
+        return entry.mode.placement(out, entry.view.getWidth(), entry.view.getHeight(), width, height, elapsedMs);
     }
 
-    /** Expands the target display's catcher to full screen to receive a synthetic drop. */
-    boolean expandForCapture(int displayId) {
+    boolean prepareForCapture(int displayId, String windowId, boolean paired) {
         Entry entry = entries.get(displayId);
-        if (entry == null || destroyed) return false;
-        if (entry.expanded) return true;
+        return !destroyed && entry != null && entry.windowId.equals(windowId)
+                && setMode(entry, paired ? Mode.POINT : Mode.FULL);
+    }
+
+    private boolean setMode(Entry entry, Mode mode) {
+        if (entry.mode == mode) return true;
         try {
-            entry.lp.width = WindowManager.LayoutParams.MATCH_PARENT;
-            entry.lp.height = WindowManager.LayoutParams.MATCH_PARENT;
+            mode.apply(entry.lp);
             entry.wm.updateViewLayout(entry.view, entry.lp);
-            entry.expanded = true;
+            entry.mode = mode;
             return true;
         } catch (Throwable error) {
-            Log.w(TAG, "expandForCapture failed display=" + displayId + ": " + error.getClass().getSimpleName());
-            detach(displayId);
+            Log.w(TAG, "Catcher update failed display=" + entry.displayId + ": " + error.getClass().getSimpleName());
+            detach(entry.displayId);
             return false;
         }
     }
 
     void shrink(int displayId) {
         Entry entry = entries.get(displayId);
-        if (entry == null || !entry.expanded) return;
-        try {
-            entry.lp.width = 2;
-            entry.lp.height = 2;
-            entry.wm.updateViewLayout(entry.view, entry.lp);
-            entry.expanded = false;
-        } catch (Throwable error) {
-            detach(displayId);
-        }
+        if (entry != null) setMode(entry, Mode.IDLE);
     }
 
     void shrinkAll() {
@@ -194,15 +239,13 @@ final class VirtualDisplayDragCatcher {
             // WMS WindowState.isPotentialDragTarget() skips windows that never drew a frame.
             catcher.setBackgroundColor(0x01000000);
             catcher.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    2, 2, type,
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(type,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT);
+            Mode.IDLE.apply(lp);
             lp.gravity = Gravity.TOP | Gravity.START;
-            lp.x = 0;
-            lp.y = 0;
             lp.setTitle("WorkbenchDragCatcher:" + displayId);
             Entry entry = new Entry(displayId, windowId, packageName, wm, catcher, lp);
             catcher.setOnDragListener((v, event) -> onDrag(entry, event));
@@ -216,6 +259,9 @@ final class VirtualDisplayDragCatcher {
     private boolean onDrag(Entry entry, DragEvent event) {
         if (destroyed) return false;
         int action = event.getAction();
+        if (action != DragEvent.ACTION_DRAG_STARTED && action != DragEvent.ACTION_DROP
+                && action != DragEvent.ACTION_DRAG_ENDED) return true;
+        if (entries.get(entry.displayId) != entry) return false;
         if (action == DragEvent.ACTION_DRAG_STARTED) {
             entry.captureGeneration++;
             entry.droppedInSession = false;
@@ -223,10 +269,10 @@ final class VirtualDisplayDragCatcher {
             String primaryMime = firstMime(desc);
             String label = desc != null && desc.getLabel() != null ? desc.getLabel().toString() : "";
             if (BuildConfig.DEBUG) Log.i(TAG, "DRAG_STARTED display=" + entry.displayId + " win=" + entry.windowId + " mime=" + primaryMime);
-            boolean accepted = listener.onNativeDragStarted(entry.displayId, entry.windowId, entry.packageName, primaryMime, label);
-            return accepted;
+            return listener.onNativeDragStarted(entry.displayId, entry.windowId, entry.packageName, primaryMime, label);
         }
         if (action == DragEvent.ACTION_DROP) {
+            if (entry.mode == Mode.IDLE) return false;
             entry.droppedInSession = true;
             if (BuildConfig.DEBUG) Log.i(TAG, "ACTION_DROP display=" + entry.displayId + " x=" + event.getX() + " y=" + event.getY());
             DragAndDropPermissions perms = null;

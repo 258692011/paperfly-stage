@@ -942,10 +942,8 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
             resetToIdle();
             return;
         }
-        // A pair confirms the transfer while still inside the source. Target the mounted
-        // catcher directly so a slow window resize cannot drop back into the app.
-        boolean paired = fingers.dragging();
-        if (!paired && !catcher.expandForCapture(displayId)) {
+        // A pair confirms the transfer inside the source. It only needs the small target.
+        if (!catcher.prepareForCapture(displayId, armedWindowId, fingers.dragging())) {
             resetToIdle();
             return;
         }
@@ -957,17 +955,24 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         overlay.showShelfTarget(shelf.size());
         overlay.update(x, y, adapter.hitTest(x, y, armedWindowId));
 
-        main.postDelayed(() -> {
-            if (destroyed || generation != myGen || state != TransferPolicy.State.CAPTURING) return;
-            if (paired) {
-                if (!catcher.capturePoint(displayId, armedWindowId, canvas)) {
-                    resetToIdle();
-                    return;
+        // Relayout can take more than one frame. Recheck geometry only, never repeat a drop.
+        int width = canvas[0], height = canvas[1];
+        long started = SystemClock.uptimeMillis();
+        main.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (destroyed || generation != myGen || state != TransferPolicy.State.CAPTURING) return;
+                switch (catcher.capturePoint(displayId, armedWindowId, width, height, canvas,
+                        SystemClock.uptimeMillis() - started)) {
+                    case WAIT_FOR_LAYOUT:
+                        main.postDelayed(this, SYNTHETIC_DROP_DELAY_MS);
+                        break;
+                    case READY:
+                        adapter.completeSyntheticDropOnSource(armedWindowId, displayId, canvas[0], canvas[1]);
+                        break;
+                    case CANCEL:
+                        resetToIdle();
+                        break;
                 }
-                adapter.completeSyntheticDropOnSource(armedWindowId, displayId, canvas[0], canvas[1]);
-            } else {
-                adapter.completeSyntheticDropOnSource(armedWindowId, displayId,
-                        Math.max(1f, canvas[0] * 0.5f), Math.max(1f, canvas[1] * 0.5f));
             }
         }, SYNTHETIC_DROP_DELAY_MS);
 
