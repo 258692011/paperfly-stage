@@ -3806,7 +3806,9 @@ public final class StageActivity extends Activity {
     // A rotation during pause or fullscreen is applied only on a live,
     // normal rail, with current geometry rather than captured dimensions.
     private void fitResumedRail(){
-        for(AppWindow w:windows)if(isAwaitingRotationFrame(w))return;
+        for(AppWindow w:windows)if(w.directRotation.blocksSideRailFit(
+                w.requestedCanvas,w.canvasCommits.fitted(w.requestedCanvas),
+                w.canvasCommits.interactionDeferred(),slots.primaryCard(w.id)))return;
         List<AppWindow> rotated=null;
         for(AppWindow w:windows)if(w.railRotationPending&&w.canvasStale&&canFitRotatedRail(w)){
             if(rotated==null)rotated=new ArrayList<>();
@@ -11715,9 +11717,9 @@ public final class StageActivity extends Activity {
             else w.clearResizeVeil(null);
             w.inputResize=update;
             WorkspaceCard card=slots.card(w.id);
-            w.directRotation.begin(update.size,!update.rotationWake&&WindowCanvasPolicy.useDirectRotationTransition(
+            w.directRotation.begin(update.size,WindowCanvasPolicy.useDirectRotationTransition(
                     workspaceMode(),externalStageActive(),slots.primaryCard(w.id),
-                    card!=null&&card.effectiveFreeform(),update.sceneResize,
+                    card!=null&&card.effectiveFreeform(),update.sceneResize,update.rotationWake,
                     w.canvasWidth,w.canvasHeight,update.size.width,update.size.height));
             if(separatingSplit!=null&&slots.primaryCard(w.id))updates.add(primaryInsert++,update);
             else updates.add(update);

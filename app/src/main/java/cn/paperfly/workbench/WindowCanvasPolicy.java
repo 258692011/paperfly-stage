@@ -15,10 +15,6 @@ final class WindowCanvasPolicy {
                 ||pending&&LiveCanvasPolicy.needsSurfaceDetachForResize(manufacturer,sdk));
     }
 
-    static boolean videoRotationDelay(boolean rotating,boolean video,String manufacturer,int sdk){
-        return rotating&&video&&LiveCanvasPolicy.needsSurfaceDetachForResize(manufacturer,sdk);
-    }
-
     // Insets and the first layout must not trigger a rotation capture.
     static boolean axesFlipped(int oldWidth,int oldHeight,int width,int height){
         return oldWidth>0&&oldHeight>0&&width>0&&height>0
@@ -62,12 +58,14 @@ final class WindowCanvasPolicy {
 
     // Keep the live previous-orientation aspect in place during local Stage and One Step
     // rotations so the first new-orientation frame can spring directly to the target pane.
+    // Paused side-card wake rotations stay on their dedicated railPreview rotationWake path.
     static boolean useDirectRotationTransition(WorkspaceMode mode,boolean external,boolean primaryCard,
-                                               boolean freeform,boolean sceneResize,
+                                               boolean freeform,boolean sceneResize,boolean rotationWake,
                                                int canvasWidth,int canvasHeight,
                                                int requestedWidth,int requestedHeight){
         return (mode==WorkspaceMode.STAGE||mode==WorkspaceMode.ONE_STEP)&&!external&&primaryCard
-                &&!freeform&&sceneResize&&axesFlipped(canvasWidth,canvasHeight,requestedWidth,requestedHeight);
+                &&!freeform&&sceneResize&&!rotationWake
+                &&axesFlipped(canvasWidth,canvasHeight,requestedWidth,requestedHeight);
     }
 
     // Preserve cover-crop while a primary pane springs into its rotated target, including
@@ -92,6 +90,12 @@ final class WindowCanvasPolicy {
         }
         boolean awaiting(CanvasSize requested,boolean fitted){
             return pending!=null&&pending==requested&&!fitted;
+        }
+        // Only the active primary card during its bounded pre-timeout wait defers live rail refits;
+        // once a static app times out (or moves to the rail), side cards resume adapting while the
+        // primary card still tracks any late post-rotation frame.
+        boolean blocksSideRailFit(CanvasSize requested,boolean fitted,boolean interactionDeferred,boolean primaryCard){
+            return primaryCard&&!interactionDeferred&&awaiting(requested,fitted);
         }
         boolean matches(CanvasSize target){
             return pending!=null&&pending==target;

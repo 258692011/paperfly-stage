@@ -3,13 +3,6 @@ import cn.paperfly.workbench.model.WorkspaceMode;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class WindowCanvasPolicyTest {
-    @Test public void videoRotationDelayExcludesOrdinarySwapsAndOtherClients(){
-        assertTrue(WindowCanvasPolicy.videoRotationDelay(true,true,"Xiaomi",37));
-        assertFalse(WindowCanvasPolicy.videoRotationDelay(false,true,"Xiaomi",37));
-        assertFalse(WindowCanvasPolicy.videoRotationDelay(true,false,"Xiaomi",37));
-        assertFalse(WindowCanvasPolicy.videoRotationDelay(true,true,"Xiaomi",35));
-        assertFalse(WindowCanvasPolicy.videoRotationDelay(true,true,"other",37));
-    }
     @Test public void onlyExplicitlyLiveLocalSinglePreviewsFollowStageRotation(){
         for(WorkspaceMode mode:WorkspaceMode.values()){
             assertEquals(mode==WorkspaceMode.STAGE,WindowCanvasPolicy.fitRotatedRail(mode,false,false,1,true,false));
@@ -258,18 +251,21 @@ public class WindowCanvasPolicyTest {
         for(WorkspaceMode mode:WorkspaceMode.values()){
             boolean expected=mode==WorkspaceMode.STAGE||mode==WorkspaceMode.ONE_STEP;
             assertEquals(expected,WindowCanvasPolicy.useDirectRotationTransition(
-                    mode,false,true,false,true,1080,2340,2340,1080));
+                    mode,false,true,false,true,false,1080,2340,2340,1080));
         }
         assertFalse(WindowCanvasPolicy.useDirectRotationTransition(
-                WorkspaceMode.STAGE,true,true,false,true,1080,2340,2340,1080));
+                WorkspaceMode.STAGE,true,true,false,true,false,1080,2340,2340,1080));
         assertFalse(WindowCanvasPolicy.useDirectRotationTransition(
-                WorkspaceMode.STAGE,false,false,false,true,1080,2340,2340,1080));
+                WorkspaceMode.STAGE,false,false,false,true,false,1080,2340,2340,1080));
         assertFalse(WindowCanvasPolicy.useDirectRotationTransition(
-                WorkspaceMode.STAGE,false,true,true,true,1080,2340,2340,1080));
+                WorkspaceMode.STAGE,false,true,true,true,false,1080,2340,2340,1080));
         assertFalse(WindowCanvasPolicy.useDirectRotationTransition(
-                WorkspaceMode.STAGE,false,true,false,false,1080,2340,2340,1080));
+                WorkspaceMode.STAGE,false,true,false,false,false,1080,2340,2340,1080));
+        // Paused side-card rotationWake stays mutually exclusive with DirectRotation.
         assertFalse(WindowCanvasPolicy.useDirectRotationTransition(
-                WorkspaceMode.ONE_STEP,false,true,false,true,1080,2340,1080,2200));
+                WorkspaceMode.STAGE,false,true,false,true,true,1080,2340,2340,1080));
+        assertFalse(WindowCanvasPolicy.useDirectRotationTransition(
+                WorkspaceMode.ONE_STEP,false,true,false,true,false,1080,2340,1080,2200));
     }
     @Test public void primaryCoverCropProtectsFullscreenAndCollapsedOneStepDuringRotationSpring(){
         // Normal uncollapsed layout preserves existing single/cropped/stale behavior.
@@ -297,10 +293,14 @@ public class WindowCanvasPolicyTest {
         rotation.begin(landscape,true);
         queue.add(landscape,1_000L);
         assertTrue(rotation.awaiting(landscape,queue.fitted(landscape)));
+        assertTrue(rotation.blocksSideRailFit(landscape,queue.fitted(landscape),queue.interactionDeferred(),true));
+        assertFalse(rotation.blocksSideRailFit(landscape,queue.fitted(landscape),queue.interactionDeferred(),false));
 
-        // Exceeding 1200ms defers interaction without clearing requestedCanvas or pending rotation wait.
+        // Exceeding 1200ms defers interaction without clearing requestedCanvas or pending rotation wait,
+        // and immediately unblocks active side cards from refitting in fitResumedRail().
         assertTrue(queue.deferInteraction());
         assertTrue(rotation.awaiting(landscape,queue.fitted(landscape)));
+        assertFalse(rotation.blocksSideRailFit(landscape,queue.fitted(landscape),queue.interactionDeferred(),true));
         assertTrue(WindowCanvasPolicy.allowPrimaryCoverCrop(
                 true,false,false,false,true,false,true,rotation.springing(),
                 rotation.awaiting(landscape,queue.fitted(landscape))));
@@ -309,6 +309,7 @@ public class WindowCanvasPolicyTest {
         assertSame(landscape,queue.ready(1_200L));
         assertTrue(rotation.complete(landscape,true));
         assertFalse(rotation.awaiting(null,false));
+        assertFalse(rotation.blocksSideRailFit(null,false,false,true));
         assertTrue(rotation.springing());
         assertTrue(WindowCanvasPolicy.allowPrimaryCoverCrop(
                 true,false,false,false,true,false,true,rotation.springing(),false));
