@@ -134,4 +134,22 @@ public class StageReclaimPolicyTest {
         assertEquals(StageReclaimPolicy.PhysicalHandoffAction.NONE,
                 StageReclaimPolicy.afterPhysicalHandoff(false, true, true, true, true, false, false, false, true, false));
     }
+
+    @Test
+    public void backgroundHandoffSettleWindowAppliesOnlyToRecentApi36PlusHandoffs() {
+        long settle = StageReclaimPolicy.BACKGROUND_HANDOFF_SETTLE_MS;
+        assertEquals(0L, StageReclaimPolicy.handoffSettleRemainingMs(35, 1000L, 1040L));
+        assertEquals(0L, StageReclaimPolicy.handoffSettleRemainingMs(37, 0L, 1040L));
+        assertEquals(0L, StageReclaimPolicy.handoffSettleRemainingMs(37, -1L, 1040L));
+        assertEquals(settle - 40L, StageReclaimPolicy.handoffSettleRemainingMs(36, 1000L, 1040L));
+        assertEquals(settle - 40L, StageReclaimPolicy.handoffSettleRemainingMs(37, 1000L, 1040L));
+        assertEquals(settle, StageReclaimPolicy.handoffSettleRemainingMs(37, 1000L, 1000L));
+        assertEquals(0L, StageReclaimPolicy.handoffSettleRemainingMs(37, 1000L, 1000L + settle));
+        assertEquals(0L, StageReclaimPolicy.handoffSettleRemainingMs(37, 1000L, 1000L + settle + 50L));
+        // Guard against negative elapsed timestamps never stalling reclaim.
+        assertEquals(0L, StageReclaimPolicy.handoffSettleRemainingMs(37, 2000L, 1990L));
+        // Exact boundary: 1ms before settle still defers; at settle releases the whole batch.
+        assertEquals(1L, StageReclaimPolicy.handoffSettleRemainingMs(36, 1000L, 1000L + settle - 1L));
+        assertEquals(0L, StageReclaimPolicy.handoffSettleRemainingMs(36, 1000L, 1000L + settle));
+    }
 }

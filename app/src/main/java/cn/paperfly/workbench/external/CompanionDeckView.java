@@ -337,8 +337,12 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
-        if (activeWorkspaceMode != WorkspaceMode.PC_DESKTOP || !localMouse(event) || privacyCurtainActive)
-            return super.onResolvePointerIcon(event, pointerIndex);
+        PointerIcon icon = forwardedMouseIcon(event);
+        return icon != null ? icon : super.onResolvePointerIcon(event, pointerIndex);
+    }
+
+    public PointerIcon forwardedMouseIcon(MotionEvent event) {
+        if (privacyCurtainActive || !localMouse(event)) return null;
         if (hiddenPointer == null) hiddenPointer = PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_NULL);
         return hiddenPointer;
     }
@@ -370,10 +374,10 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     private boolean positionMouse(MotionEvent event) {
-        if (activeWorkspaceMode != WorkspaceMode.PC_DESKTOP) {
-            return trackpad.positionMouse(event.getX(), event.getY(), getWidth(), getHeight());
-        }
         int width = getWidth() - mouseLeft - mouseRight, height = getHeight() - mouseTop - mouseBottom;
+        if (activeWorkspaceMode != WorkspaceMode.PC_DESKTOP) {
+            return trackpad.positionMouse(event.getX(), event.getY(), mouseLeft, mouseTop, width, height);
+        }
         if (width < 2 || height < 2) return false;
         int device = event.getDeviceId();
         MousePointer pointer = trackpad.beginMouse(device);

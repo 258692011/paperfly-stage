@@ -12,14 +12,18 @@ final class StageChromePolicy {
     enum GlobalControl {
         /** Unified customizable capsule parked in the open space above the left/right Stage rail (normal & fullscreen). */
         STAGE_BAR,
-        /** Main menu centered on the main app top edge when Stage uses a top or bottom rail. */
-        TOP_HANDLE,
+        /** Horizontal Stage rail: edge capsule plus a direct menu on the main app top edge. */
+        TOP_HANDLE_WITH_HUB,
         /** Same customizable capsule collapsed to a slim edge bar when no rail space exists (hidden rail or tiled/spatial modes). */
         FLOATING_HUB,
         /** Dedicated OneStep top header strip. */
         ONE_STEP_HEADER,
         /** Chrome suppressed before scene layout settles. */
-        NONE
+        NONE;
+
+        boolean hasFloatingHub() {
+            return this == FLOATING_HUB || this == TOP_HANDLE_WITH_HUB;
+        }
     }
 
     /** Edge slim-bar gesture exclusion height cap, well within Android's 200dp per-edge budget. */
@@ -95,7 +99,7 @@ final class StageChromePolicy {
             }
             if (horizontalRail) {
                 return p == FloatingHubConfig.Placement.AUTO
-                        ? GlobalControl.TOP_HANDLE : GlobalControl.FLOATING_HUB;
+                        ? GlobalControl.TOP_HANDLE_WITH_HUB : GlobalControl.FLOATING_HUB;
             }
             if (p == FloatingHubConfig.Placement.AUTO || (p.isCorner() && p.isRight() == railRight)) {
                 return GlobalControl.STAGE_BAR;
@@ -103,6 +107,17 @@ final class StageChromePolicy {
             return GlobalControl.FLOATING_HUB;
         }
         return GlobalControl.FLOATING_HUB;
+    }
+
+    static boolean animateRailChange(GlobalControl from, GlobalControl to, FloatingHubConfig config) {
+        return config.placement == FloatingHubConfig.Placement.AUTO
+                && ((from == GlobalControl.STAGE_BAR && to == GlobalControl.TOP_HANDLE_WITH_HUB)
+                || (from == GlobalControl.TOP_HANDLE_WITH_HUB && to == GlobalControl.STAGE_BAR));
+    }
+
+    static boolean keepHubCenter(GlobalControl from, GlobalControl to) {
+        return (from == GlobalControl.TOP_HANDLE_WITH_HUB && to == GlobalControl.FLOATING_HUB)
+                || (from == GlobalControl.FLOATING_HUB && to == GlobalControl.TOP_HANDLE_WITH_HUB);
     }
 
     /** Only the automatic embedded capsule hands its visible position to the floating view. */
@@ -118,7 +133,7 @@ final class StageChromePolicy {
 
     /** True when the floating hub occupies a top-right screen corner and should be cleared by PowerOverlay. */
     static boolean floatingHubAtTopRight(GlobalControl control, FloatingHubConfig config) {
-        if (control != GlobalControl.FLOATING_HUB || config == null) return false;
+        if (config == null || !control.hasFloatingHub()) return false;
         return config.placement == FloatingHubConfig.Placement.TOP_RIGHT
                 || (config.placement == FloatingHubConfig.Placement.AUTO && config.dockedRight
                 && config.verticalFraction == FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION);
@@ -207,8 +222,8 @@ final class StageChromePolicy {
             String side = railRight ? "右侧栏" : "左侧栏";
             return stageBarAtBottom(cfg.placement) ? side + "底部空档" : side + "顶部空档";
         }
-        if (ctrl == GlobalControl.TOP_HANDLE) {
-            return "顶部居中把手";
+        if (ctrl == GlobalControl.TOP_HANDLE_WITH_HUB) {
+            return (cfg.effectiveDockedRight() ? "右侧边缘" : "左侧边缘") + " · 顶部菜单";
         }
         if (ctrl == GlobalControl.ONE_STEP_HEADER) {
             return WorkspaceModeSpec.ONE_STEP_LABEL + "顶栏";
@@ -233,11 +248,7 @@ final class StageChromePolicy {
                                     boolean floatingDockOpen, boolean interactionBusy,
                                     boolean restorePillActive) {
         if (control == GlobalControl.NONE || interactionBusy) return false;
-        if (control == GlobalControl.FLOATING_HUB) {
-            return true;
-        }
-        // In Stage normal/top-handle mode with a temporarily enlarged split pane, show the restore pill only.
-        return (control == GlobalControl.STAGE_BAR || control == GlobalControl.TOP_HANDLE) && restorePillActive;
+        return control.hasFloatingHub() || (control == GlobalControl.STAGE_BAR && restorePillActive);
     }
 
     /**
@@ -256,7 +267,7 @@ final class StageChromePolicy {
                                               boolean persistentDockActive) {
         WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
         if (resolved == WorkspaceMode.ONE_STEP || resolved == WorkspaceMode.PC_DESKTOP) return false;
-        if (control != GlobalControl.FLOATING_HUB || config == null) return false;
+        if (config == null || !control.hasFloatingHub()) return false;
         if (config.idleStyle != FloatingHubConfig.IdleStyle.EDGE_BAR) return false;
         if (persistentDockActive) return false;
         return dockMode == WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE

@@ -67,6 +67,9 @@ interface TransferSceneAdapter {
     /** Displays a concise user-facing status notice. */
     void showNotice(String message);
 
+    /** Shares the existing text/image grab preference with the shortcuts panel. */
+    void setContentGrabEnabled(boolean enabled);
+
     /** Inspects the live UI hierarchy at canvas coordinates (canvasX, canvasY) on a worker thread. */
     void inspectWindowContent(int displayId, String windowId, int canvasX, int canvasY,
                               Consumer<android.os.Bundle> onResult);

@@ -1,5 +1,9 @@
 package cn.paperfly.workbench;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.drawable.Drawable;
@@ -258,6 +262,42 @@ final class StageControls extends FrameLayout {
         else rebuild(verticalLayout);
     }
 
+    // Animate the strip independently of layout and corner snapping on its parent.
+    private ObjectAnimator railSlide;
+
+    void present(boolean embedded, float edgeOffsetPx) {
+        setChromeInteractive(embedded);
+        boolean reversing = railSlide != null;
+        if (reversing) railSlide.cancel();
+        if (edgeOffsetPx == 0f || !isAttachedToWindow()) {
+            strip.setTranslationX(0f);
+            strip.setAlpha(1f);
+            setVisibility(embedded ? VISIBLE : GONE);
+            return;
+        }
+        setVisibility(VISIBLE);
+        if (!reversing && embedded) {
+            strip.setTranslationX(edgeOffsetPx);
+            strip.setAlpha(0f);
+        }
+        railSlide = ObjectAnimator.ofPropertyValuesHolder(strip,
+                PropertyValuesHolder.ofFloat(TRANSLATION_X, embedded ? 0f : edgeOffsetPx),
+                PropertyValuesHolder.ofFloat(ALPHA, embedded ? 1f : 0f));
+        railSlide.setDuration(190);
+        railSlide.setInterpolator(snapDecel);
+        railSlide.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationCancel(Animator animation) {
+                railSlide = null;
+            }
+            @Override public void onAnimationEnd(Animator animation) {
+                if (railSlide != animation) return;
+                railSlide = null;
+                if (!embedded) setVisibility(GONE);
+            }
+        });
+        railSlide.start();
+    }
+
     void setChromeInteractive(boolean value) {
         if (chromeInteractive == value) return;
         chromeInteractive = value;
@@ -276,6 +316,7 @@ final class StageControls extends FrameLayout {
 
     @Override protected void onDetachedFromWindow() {
         cancelDrag();
+        if (railSlide != null) railSlide.end();
         super.onDetachedFromWindow();
     }
 

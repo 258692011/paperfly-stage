@@ -96,6 +96,7 @@ public final class StageMenuPresentationTest {
         assertEquals(Arrays.asList(
                 StageMenuPresentation.AspectOption.AUTO,
                 StageMenuPresentation.AspectOption.RATIO_16_9,
+                StageMenuPresentation.AspectOption.RATIO_9_16,
                 StageMenuPresentation.AspectOption.RATIO_16_10,
                 StageMenuPresentation.AspectOption.RATIO_4_3,
                 StageMenuPresentation.AspectOption.RATIO_1_1),
@@ -324,12 +325,16 @@ public final class StageMenuPresentationTest {
     @Test public void responsiveViewportRulesAdaptShortLandscapeAndTallTablets() {
         // Short wide phone landscape uses two-column layout and keeps drawer collapsed.
         assertTrue(StageMenuPresentation.useTwoColumnLayout(760, 340));
+        assertTrue(StageMenuPresentation.useCompactSpacing(340, true, false));
         assertFalse(StageMenuPresentation.shouldAutoExpandDirectControls(340, true));
 
         // Portrait phones and tablets auto-expand Rail direct controls in single-column layout.
         assertFalse(StageMenuPresentation.useTwoColumnLayout(360, 620));
         assertTrue(StageMenuPresentation.shouldAutoExpandDirectControls(620, false));
         assertTrue(StageMenuPresentation.shouldAutoExpandDirectControls(780, false));
+        assertTrue(StageMenuPresentation.useCompactSpacing(818, false, true));
+        assertFalse(StageMenuPresentation.useCompactSpacing(818, false, false));
+        assertFalse(StageMenuPresentation.useCompactSpacing(960, false, true));
 
         // Tall tablet portrait also auto-expands the rail drawer.
         assertFalse(StageMenuPresentation.useTwoColumnLayout(720, 960));

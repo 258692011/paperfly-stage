@@ -13,6 +13,13 @@ import cn.paperfly.workbench.DesktopModeController.Hit;
 import static org.junit.Assert.*;
 
 public final class DesktopModeControllerTest {
+    @Test public void blankDesktopDragCannotTurnIntoSettingsLongPress() {
+        assertFalse(DesktopShortcutLayer.movedBeyondSlop(0, 0, 12));
+        assertFalse(DesktopShortcutLayer.movedBeyondSlop(12, 0, 12));
+        assertTrue(DesktopShortcutLayer.movedBeyondSlop(-9, 9, 12));
+        assertTrue(DesktopShortcutLayer.movedBeyondSlop(294, 61, 12));
+    }
+
     private static class TestHost implements DesktopModeController.Host {
         @Override public void preview(String id) { fail(); }
         @Override public void changed(String id, boolean sizeChanged) { fail("Unexpected commit"); }

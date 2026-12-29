@@ -80,6 +80,17 @@ final class RailFramePreview extends View {
         invalidate();
     }
 
+    void beginStageSplitResize(CanvasSize target, boolean bottomAligned) {
+        if (image == null || source.width() != image.getWidth() || source.height() != image.getHeight()) return;
+        canvasPreview = OpenCanvasResizePreview.forStageSplit(image, contentWidth, contentHeight, target, bottomAligned);
+        canvasPreview.setCallback(this);
+        invalidate();
+    }
+
+    boolean hasCanvasPreview() {
+        return canvasPreview != null;
+    }
+
     void setPaneSize(float width, float height) {
         if (canvasPreview != null) canvasPreview.setPaneSize(width, height);
     }
@@ -114,7 +125,31 @@ final class RailFramePreview extends View {
         if (isAttachedToWindow()) invalidate();
     }
 
+    ColdCardFrames.Frame retainedFrame() {
+        if (image == null || image.getWidth() > MAX_BUFFER_EDGE || image.getHeight() > MAX_BUFFER_EDGE)
+            return null;
+        return new ColdCardFrames.Frame(image, new Rect(source));
+    }
+
     boolean hasImage() { return image != null; }
+
+    boolean hasTransitionBars() {
+        return image != null && hasTransitionBars(source.width(), source.height(), image::getPixel);
+    }
+
+    // Sample inside the logical image, away from the outline and system insets.
+    // Only a hint to postpone a capture once. Never crop the resulting image.
+    static boolean hasTransitionBars(int width, int height, PixelSampler pixels) {
+        if (width < 8 || height < 8) return false;
+        boolean sides = true, ends = true;
+        int x = width / 8, y = height / 8;
+        for (int i = 1; i <= 3 && (sides || ends); i++) {
+            int column = width * i / 4, row = height * i / 4;
+            sides &= ((pixels.pixelAt(x, row) | pixels.pixelAt(width - 1 - x, row)) & 0xffffff) == 0;
+            ends &= ((pixels.pixelAt(column, y) | pixels.pixelAt(column, height - 1 - y)) & 0xffffff) == 0;
+        }
+        return sides || ends;
+    }
 
     static RailFramePreview capture(TextureView texture, int canvasWidth, int canvasHeight) {
         int width = texture.getWidth(), height = texture.getHeight();

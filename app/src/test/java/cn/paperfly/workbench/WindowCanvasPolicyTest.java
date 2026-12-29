@@ -3,6 +3,83 @@ import cn.paperfly.workbench.model.WorkspaceMode;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class WindowCanvasPolicyTest {
+    @Test public void onlyExplicitlyLiveLocalSinglePreviewsFollowStageRotation(){
+        for(WorkspaceMode mode:WorkspaceMode.values()){
+            assertEquals(mode==WorkspaceMode.STAGE,WindowCanvasPolicy.fitRotatedRail(mode,false,false,1,true,false));
+        }
+        assertFalse(WindowCanvasPolicy.fitRotatedRail(WorkspaceMode.STAGE,true,false,1,true,false));
+        assertFalse(WindowCanvasPolicy.fitRotatedRail(WorkspaceMode.STAGE,false,true,1,true,false));
+        assertFalse(WindowCanvasPolicy.fitRotatedRail(WorkspaceMode.STAGE,false,false,2,true,false));
+        assertFalse(WindowCanvasPolicy.fitRotatedRail(WorkspaceMode.STAGE,false,false,1,false,false));
+        assertFalse(WindowCanvasPolicy.fitRotatedRail(WorkspaceMode.STAGE,false,false,1,true,true));
+    }
+    @Test public void deferredFullscreenFitProtectsOnlyTheChangedLocalStagePane(){
+        assertTrue(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,false,true,1));
+        assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,false,false,1));
+        assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,false,true,2));
+        assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,true,true,1));
+        assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.ONE_STEP,false,true,1));
+    }
+    @Test public void stageSplitTransitionAppliesOnlyToLocalTiledPrimaryCards(){
+        for(WorkspaceMode mode:WorkspaceMode.values()){
+            assertEquals(mode==WorkspaceMode.STAGE,
+                    WindowCanvasPolicy.useStageSplitTransition(mode,false,true,false,true,false));
+        }
+        assertFalse(WindowCanvasPolicy.useStageSplitTransition(WorkspaceMode.STAGE,true,true,false,true,false));
+        assertFalse(WindowCanvasPolicy.useStageSplitTransition(WorkspaceMode.STAGE,false,false,false,true,false));
+        assertFalse(WindowCanvasPolicy.useStageSplitTransition(WorkspaceMode.STAGE,false,true,true,true,false));
+        assertFalse(WindowCanvasPolicy.useStageSplitTransition(WorkspaceMode.STAGE,false,true,false,false,false));
+        assertFalse(WindowCanvasPolicy.useStageSplitTransition(WorkspaceMode.STAGE,false,true,false,true,true));
+        assertTrue(WindowCanvasPolicy.stageSplitCover(false));
+        assertFalse(WindowCanvasPolicy.stageSplitCover(true));
+    }
+    @Test public void stageSplitPartialFailureDoesNotRollbackSucceedingSiblingCommit(){
+        // Entering split sets stageSplit=true while fullscreenToggle, outer sceneResize and splitExit are false.
+        boolean stageSplit=WindowCanvasPolicy.useStageSplitTransition(WorkspaceMode.STAGE,false,true,false,true,false);
+        assertTrue(stageSplit);
+        assertFalse(WindowCanvasPolicy.shouldRollbackBatchOnPartialFailure(false,false,stageSplit));
+        CanvasCommitQueue siblingQueue=new CanvasCommitQueue();
+        CanvasSize splitSize=CanvasSize.nativeDisplay(952,3200,420);
+        siblingQueue.add(splitSize,1_000L);
+        assertNull(siblingQueue.ready(999L));
+        assertSame(splitSize,siblingQueue.ready(1_200L));
+    }
+    @Test public void honorSplitChecksForEndOfCompositedFrameBurst(){
+        assertTrue(WindowCanvasPolicy.needsSplitFrameCheck("Honor",37));
+        assertFalse(WindowCanvasPolicy.needsSplitFrameCheck("Honor",36));
+        assertFalse(WindowCanvasPolicy.needsSplitFrameCheck("other",37));
+        assertTrue(WindowCanvasPolicy.alignSplitPreviewBottom(true,"com.hihonor.calculator"));
+        assertFalse(WindowCanvasPolicy.alignSplitPreviewBottom(true,"com.android.settings"));
+        assertFalse(WindowCanvasPolicy.alignSplitPreviewBottom(false,"com.hihonor.calculator"));
+        WindowCanvasPolicy.SplitFrames burst=new WindowCanvasPolicy.SplitFrames();
+        for(int i=0;i<3;i++)assertFalse(burst.settled(0));
+        assertTrue(burst.settled(0));
+        for(int frame:new int[]{8,9,10,10,10,11,11,11})assertFalse(burst.settled(frame));
+        assertTrue(burst.settled(11));
+    }
+    @Test public void stageSplitSettleSeparatesNoFrameTimeoutFromLateFirstFrameAndStaticApp(){
+        // Late first frame right before the 640ms no-frame timeout gets full 180ms settle + bounded fallback.
+        WindowCanvasPolicy.SplitSettle late=new WindowCanvasPolicy.SplitSettle();
+        late.start(640_000_000L);
+        assertTrue(late.waitingForFrame());
+        long lateReveal=late.onFirstFrame(280_000_000L,600_000_000L,25L);
+        assertEquals(780_000_000L,lateReveal);
+        assertFalse(late.waitingForFrame());
+        assertEquals(205L,late.fallbackDelayMs(600_000_000L));
+
+        // Early first frame (e.g. static app or slow relayout) keeps full original 640ms bounded fallback.
+        WindowCanvasPolicy.SplitSettle earlyStatic=new WindowCanvasPolicy.SplitSettle();
+        earlyStatic.start(640_000_000L);
+        long earlyReveal=earlyStatic.onFirstFrame(280_000_000L,70_000_000L,25L);
+        assertEquals(280_000_000L,earlyReveal);
+        assertFalse(earlyStatic.waitingForFrame());
+        assertEquals(570L,earlyStatic.fallbackDelayMs(70_000_000L));
+
+        // Stalled app with zero frames remains owned by the original no-frame timeout.
+        WindowCanvasPolicy.SplitSettle stalled=new WindowCanvasPolicy.SplitSettle();
+        stalled.start(640_000_000L);
+        assertTrue(stalled.waitingForFrame());
+    }
     @Test public void localOneStepRotationWaitsForMatchingPixelsEvenInImmersiveMode(){
         boolean flipped=WindowCanvasPolicy.axesFlipped(2340,1080,1080,2340);
         boolean hold=WindowCanvasPolicy.holdOneStepRotation(WorkspaceMode.ONE_STEP,false,flipped);
@@ -77,11 +154,29 @@ public class WindowCanvasPolicyTest {
         assertTrue(WindowCanvasPolicy.useFullscreenCanvas(true,true,false,7,true,true));
         assertFalse(WindowCanvasPolicy.useFullscreenCanvas(false,true,false,7,true,true));
     }
+    @Test public void panelSwitchWaitsForDismissalAndResetsWhenReturningToTheOriginalPanel(){
+        WindowCanvasPolicy.ImeResize pane=new WindowCanvasPolicy.ImeResize();
+        pane.defer(1080,1080);
+        pane.defer(0,2112);
+        assertFalse(pane.panelChanged());
+        pane.defer(1080,2112);
+        pane.defer(1080,0);
+        assertTrue(pane.panelChanged());
+        assertFalse(pane.ready(true,true));
+        assertTrue(pane.ready(true,false));
+        pane.defer(1080,1080);
+        assertFalse(pane.panelChanged());
+        pane.defer(2112,1080);
+        assertTrue(pane.panelChanged());
+        pane.clear();
+        assertFalse(pane.panelChanged());
+    }
+
     @Test public void deferredResizeRequiresConfirmedDismissalAndIsPerWindow(){
         WindowCanvasPolicy.ImeResize first=new WindowCanvasPolicy.ImeResize();
         WindowCanvasPolicy.ImeResize second=new WindowCanvasPolicy.ImeResize();
-        first.defer();
-        first.defer();
+        first.defer(0,0);
+        first.defer(0,0);
         assertFalse(second.needsProbe());
         assertTrue(first.needsProbe());
         assertFalse(first.ready(false,false));
@@ -111,6 +206,34 @@ public class WindowCanvasPolicyTest {
         assertFalse(WindowCanvasPolicy.shouldRollbackBatchOnPartialFailure(true,false,false));
         assertFalse(WindowCanvasPolicy.shouldRollbackBatchOnPartialFailure(false,true,false));
         assertFalse(WindowCanvasPolicy.shouldRollbackBatchOnPartialFailure(false,false,true));
+    }
+    @Test public void staticCanvasFallbackRequiresPostResizeFrameForSceneResizeAndPreservesLateCommit(){
+        // Zero new frames since resize dispatch: do not prematurely expose an unrendered buffer.
+        assertFalse(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.STAGE,false,true,true,false));
+        assertFalse(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.ONE_STEP,false,true,true,false));
+
+        // At least one frame arrived after resize dispatch (even if earlier than timestamp fence): allow fit.
+        assertTrue(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.STAGE,false,true,true,true));
+        assertTrue(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.ONE_STEP,false,true,true,true));
+
+        // Explicit stageAspectChange and tiled modes keep existing fallback rules; side cards are skipped.
+        assertTrue(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.STAGE,true,false,true,false));
+        assertFalse(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.STAGE,false,false,true,true));
+        assertFalse(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.STAGE,false,true,false,true));
+        assertFalse(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.ONE_STEP,false,true,false,true));
+        assertTrue(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.PARALLEL,false,false,false,false));
+        assertTrue(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.WORKBENCH_WINDOWS,false,false,false,false));
+
+        // Back-to-back size + density changes clear superseded commits, and a late real frame still commits after timeout.
+        CanvasCommitQueue queue=new CanvasCommitQueue();
+        CanvasSize first=CanvasSize.nativeDisplay(1448,1856,420);
+        CanvasSize second=CanvasSize.nativeDisplay(1448,1856,360);
+        queue.add(first,1_000L);
+        queue.clear();
+        queue.add(second,2_000L);
+        assertNull(queue.ready(1_500L));
+        assertTrue(queue.deferInteraction());
+        assertSame(second,queue.ready(2_500L));
     }
     private final CanvasSize pane=CanvasSize.pane(1766,1104,360);
     @Test public void honorWechatUsesNativeBoundsAndDensity(){CanvasSize s=WindowCanvasPolicy.resolve("HONOR","com.tencent.mm/.ui.LauncherUI",pane,2304,1440,360);assertEquals(2304,s.width);assertEquals(1440,s.height);assertEquals(360,s.density);}

@@ -12,15 +12,17 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Floating inline notice anchored at the top-center of a protected (FLAG_SECURE) app pane.
- * Explains why the virtual display renders black and offers a one-tap handoff to the physical
- * screen, keeping well clear of any bottom soft keyboard.
+ * Inline notice on a protected app pane, also used for a compact recovery button
+ * when a private display has no system picture-in-picture controls.
  */
 final class SecureWindowBanner extends LinearLayout {
     private static final int MIN_WIDTH_DP = 180;
     private static final int MAX_WIDTH_DP = 340;
     private static final int EDGE_INSET_DP = 12;
+    private static final int RESTORE_PICTURE = -1;
 
+    private final LinearLayout header;
+    private final LinearLayout actions;
     private final TextView title;
     private final TextView detail;
     private final Button openButton;
@@ -44,7 +46,7 @@ final class SecureWindowBanner extends LinearLayout {
         setBackground(WorkbenchUi.panel(context, 16));
         setOutlineProvider(null);
 
-        LinearLayout header = new LinearLayout(context);
+        header = new LinearLayout(context);
         header.setOrientation(HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
 
@@ -72,7 +74,7 @@ final class SecureWindowBanner extends LinearLayout {
         header.addView(textColumn, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
         addView(header, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        LinearLayout actions = new LinearLayout(context);
+        actions = new LinearLayout(context);
         actions.setOrientation(HORIZONTAL);
         actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
@@ -97,9 +99,18 @@ final class SecureWindowBanner extends LinearLayout {
         addView(actions, actionsParams);
     }
 
-    @SuppressLint("RtlHardcoded")
     void show(StageLayout.Bounds pane, int topInsetPx, int kind, Runnable onOpenPhysical, Runnable onDismiss) {
-        if (!SecureWindowPolicy.isProtected(kind) || pane == null
+        if (!SecureWindowPolicy.isProtected(kind)) { hide(); return; }
+        showNotice(pane, topInsetPx, kind, onOpenPhysical, onDismiss);
+    }
+
+    void showPictureRestore(StageLayout.Bounds pane, int topInsetPx, Runnable restore) {
+        showNotice(pane, topInsetPx, RESTORE_PICTURE, restore, null);
+    }
+
+    @SuppressLint("RtlHardcoded")
+    private void showNotice(StageLayout.Bounds pane, int topInsetPx, int kind, Runnable onOpenPhysical, Runnable onDismiss) {
+        if (pane == null
                 || pane.width() <= 0 || pane.height() <= 0) {
             hide();
             return;
@@ -118,8 +129,9 @@ final class SecureWindowBanner extends LinearLayout {
         }
         int paneWidth = (int) Math.floor(pane.width());
         int paneHeight = (int) Math.floor(pane.height());
-        int width = Math.min(dp(MAX_WIDTH_DP), paneWidth - 2 * inset);
-        if (width < dp(MIN_WIDTH_DP)) {
+        boolean compact = kind == RESTORE_PICTURE;
+        int width = Math.min(dp(compact ? 144 : MAX_WIDTH_DP), paneWidth - 2 * inset);
+        if (width < dp(compact ? 108 : MIN_WIDTH_DP)) {
             hide();
             return;
         }
@@ -161,6 +173,16 @@ final class SecureWindowBanner extends LinearLayout {
     private void applyLabels(int kind) {
         if (activeKind == kind) return;
         activeKind = kind;
+        boolean compact = kind == RESTORE_PICTURE;
+        header.setVisibility(compact ? GONE : VISIBLE);
+        dismissButton.setVisibility(compact ? GONE : VISIBLE);
+        actions.setGravity(compact ? Gravity.CENTER : Gravity.END | Gravity.CENTER_VERTICAL);
+        ((LayoutParams) actions.getLayoutParams()).topMargin = compact ? 0 : dp(10);
+        ((LayoutParams) openButton.getLayoutParams()).setMarginStart(compact ? 0 : dp(8));
+        int h = dp(compact ? 5 : 14), v = dp(compact ? 5 : 12);
+        setPadding(h, v, h, v);
+        openButton.setText(compact ? "还原到窗口" : getContext().getString(R.string.secure_window_banner_action));
+        if (compact) return;
         int titleRes = kind == SecureWindowPolicy.KIND_SECURE_IME
                 ? R.string.secure_window_banner_ime_title
                 : R.string.secure_window_banner_title;

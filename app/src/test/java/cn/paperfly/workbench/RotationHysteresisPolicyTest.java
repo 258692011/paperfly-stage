@@ -127,6 +127,35 @@ public class RotationHysteresisPolicyTest {
         assertFalse(RotationHysteresisPolicy.shouldLockOrientation(false, false, true, true));
         assertFalse(RotationHysteresisPolicy.shouldLockOrientation(true, true, true, true));
         assertFalse(RotationHysteresisPolicy.shouldLockOrientation(true, false, false, true));
+        assertFalse(RotationHysteresisPolicy.shouldLockOrientation(true, false, true, true, false, true));
+    }
+
+    @Test
+    public void foldableOuterScreenSkipsPassiveLockAndUnlocksOverridesWhenUnfolded() {
+        RotationHysteresisPolicy.SyncGuard foldable = new RotationHysteresisPolicy.SyncGuard();
+        // Passive auto-rotate on a foldable outer screen stays UNSPECIFIED so unfolding never
+        // enters OEM/AOSP portrait letterbox or size-compat sandboxing.
+        assertEquals(-1, foldable.sync(
+                RotationHysteresisPolicy.ROTATION_0, 1000L,
+                1080, 2208, 1080, 2208, 2.625f, 2.625f,
+                true, false, true, false, false, true));
+        assertTrue(foldable.compactPhone);
+        assertFalse(foldable.letterboxDetected);
+
+        // Explicit direction/video override still works on the outer screen.
+        assertEquals(RotationHysteresisPolicy.ROTATION_0, foldable.sync(
+                RotationHysteresisPolicy.ROTATION_0, 1500L,
+                1080, 2208, 1080, 2208, 2.625f, 2.625f,
+                true, false, true, false, true, true));
+
+        // Unfolding onto a landscape inner display while letterboxed (unsandboxed 2208x1768 vs
+        // current letterboxed 1080x2208) immediately clears compactPhone, flags letterbox and unlocks.
+        assertEquals(-1, foldable.sync(
+                RotationHysteresisPolicy.ROTATION_270, 2000L,
+                2208, 1768, 1080, 2208, 2.625f, 2.625f,
+                true, false, true, true, true, true));
+        assertFalse(foldable.compactPhone);
+        assertTrue(foldable.letterboxDetected);
     }
 
     @Test
@@ -186,6 +215,36 @@ public class RotationHysteresisPolicyTest {
     }
 
     @Test
+    public void displayListenerRotationWithLaggingActivityBoundsDoesNotLatchFalseLetterbox() {
+        RotationHysteresisPolicy.SyncGuard guard = new RotationHysteresisPolicy.SyncGuard();
+        assertEquals(RotationHysteresisPolicy.ROTATION_0, guard.sync(
+                RotationHysteresisPolicy.ROTATION_0, 1000L,
+                1080, 2400, 1080, 2400, 2.75f, 2.75f,
+                true, false, true, false));
+
+        guard.markInFlight(RotationHysteresisPolicy.ROTATION_90, 2000L);
+
+        // DisplayListener reports updated surfaceRotation=90 and 2400x1080 display bounds
+        // while Activity.currentWindowBounds() is still lagging at 1080x2400.
+        int lagging = guard.sync(
+                RotationHysteresisPolicy.ROTATION_90, 2040L,
+                2400, 1080, 1080, 2400, 2.75f, 2.75f,
+                true, false, true, true);
+        assertEquals(RotationHysteresisPolicy.ROTATION_90, lagging);
+        assertFalse(guard.letterboxDetected);
+        assertEquals(RotationHysteresisPolicy.ROTATION_90, guard.inFlightTargetRotation);
+
+        // Activity configuration catches up 40ms later -> guard clears cleanly with no false letterbox.
+        int settled = guard.sync(
+                RotationHysteresisPolicy.ROTATION_90, 2080L,
+                2400, 1080, 2400, 1080, 2.75f, 2.75f,
+                true, false, true, true);
+        assertEquals(RotationHysteresisPolicy.ROTATION_90, settled);
+        assertFalse(guard.letterboxDetected);
+        assertEquals(-1, guard.inFlightTargetRotation);
+    }
+
+    @Test
     public void syncGuardUnlocksAfterTimeoutLetterboxAndOnFoldableUnfoldMidTransition() {
         RotationHysteresisPolicy.SyncGuard guard = new RotationHysteresisPolicy.SyncGuard();
         assertEquals(RotationHysteresisPolicy.ROTATION_0, guard.sync(
@@ -215,6 +274,23 @@ public class RotationHysteresisPolicyTest {
                 true, false, true, true));
         assertFalse(foldable.compactPhone);
         assertEquals(-1, foldable.inFlightTargetRotation);
+    }
+
+    @Test
+    public void manualTabletLockProtectsTransientBoundsButReleasesPersistentPillarbox() {
+        RotationHysteresisPolicy.SyncGuard guard = new RotationHysteresisPolicy.SyncGuard();
+        assertEquals(0, guard.sync(0, 1000, 2560, 1800, 2560, 1800, 2f, 2f,
+                false, false, false, false, false, false, true));
+        assertFalse(guard.compactPhone);
+        guard.markInFlight(3, 1000);
+        assertEquals(3, guard.sync(0, 1100, 2560, 1800, 1100, 1800, 2f, 2f,
+                false, false, false, true, false, false, true));
+        assertFalse(guard.letterboxDetected);
+        assertEquals(3, guard.inFlightTargetRotation);
+        assertEquals(-1, guard.sync(0, 1600, 2560, 1800, 1100, 1800, 2f, 2f,
+                false, false, false, true, false, false, true));
+        assertTrue(guard.letterboxDetected);
+        assertEquals(-1, guard.inFlightTargetRotation);
     }
 
     @Test

@@ -22,6 +22,10 @@ final class WallpaperBackdrop implements AutoCloseable {
         // A heavy scrim darkens even a white system wallpaper.
         return (scrim==LIGHT_SCRIM||scrim==SUBTLE_SCRIM)&&lightWallpaper;
     }
+    static boolean protectStatusIcons(int scrim,boolean lightWallpaper){
+        // A dark wallpaper hint describes the whole image. Its top strip can still be white.
+        return !lightWallpaper&&(scrim==SUBTLE_SCRIM||scrim==LIGHT_SCRIM);
+    }
     void applyWorkspace(Window target,WindowManager wm,View scene,boolean lightWallpaper,boolean lighter){
         apply(target,wm,scene,false,lightWallpaper,lighter);
     }
@@ -55,6 +59,7 @@ final class WallpaperBackdrop implements AutoCloseable {
     }
     private static void applyScrim(Window target,View scene,int scrim,boolean lightWallpaper){
         scene.setBackgroundColor(scrim);
+        target.setStatusBarContrastEnforced(protectStatusIcons(scrim,lightWallpaper));
         WindowCompat.setLightStatusBar(target,darkStatusIcons(scrim,lightWallpaper));
     }
     @Override public void close(){
@@ -62,6 +67,7 @@ final class WallpaperBackdrop implements AutoCloseable {
         listener=null;
         if(Build.VERSION.SDK_INT>=31&&manager!=null&&previous!=null)manager.removeCrossWindowBlurEnabledListener(previous);
         if(window!=null){
+            window.setStatusBarContrastEnforced(false);
             window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER|WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
             if(Build.VERSION.SDK_INT>=31){WindowManager.LayoutParams attrs=window.getAttributes();attrs.setBlurBehindRadius(0);window.setAttributes(attrs);}
         }

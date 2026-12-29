@@ -13,6 +13,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
+import cn.paperfly.workbench.model.AppDisplayProfile;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.List;
 
@@ -29,6 +30,10 @@ final class WindowActionMenu {
         default void toggleDirectedSwitch() {}
         default void detachPane() {}
         default void toggleEnlarge() {}
+        default boolean requiresNativeCanvas() { return false; }
+        default AppDisplayProfile.Mode displayMode() { return AppDisplayProfile.Mode.AUTO; }
+        default void setDisplayMode(AppDisplayProfile.Mode mode) {}
+        default void adjustSlice() {}
         default void toggleSlice() {}
         default void togglePin() {}
         default void openOnPhysical() {}
@@ -109,6 +114,11 @@ final class WindowActionMenu {
         }
         dialog.body.addView(header);
 
+        // Keep the ratios above the quick actions, even in a short landscape viewport.
+        if (spec.showWindowAdaptation(callbacks.requiresNativeCanvas())) {
+            addAspectChoices(dialog, callbacks);
+        }
+
         // 2. Hero quick action strip (2-4 equal-width Monochrome Silver glass tiles)
         if (!spec.quickItems.isEmpty()) {
             LinearLayout strip = new LinearLayout(c);
@@ -154,6 +164,12 @@ final class WindowActionMenu {
 
         // 4. Compact grouped action card
         LinearLayout actionCard = createGroupCard(c);
+        for (WindowActionSpec.QuickItem item : spec.quickItems) {
+            if (item.command == WindowActionSpec.QuickCommand.RESTORE_SLICE) {
+                addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.CROP_CAPTURE,
+                        "调整裁切范围", null, true, callbacks::adjustSlice);
+            }
+        }
         if (spec.mode == WorkspaceMode.STAGE) {
             addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.SIDEBAR, "移出分屏", "保留在应用栏", false, callbacks::detachPane);
         }
@@ -189,6 +205,70 @@ final class WindowActionMenu {
         // 5. Distinct compact danger pill for closing the window
         dialog.body.addView(createClosePill(dialog, callbacks::closeWindow), new LinearLayout.LayoutParams(-1, -2));
         return dialog;
+    }
+
+    /** The Dock uses declaration order and full titles. The spatial menu groups fixed ratios together. */
+    enum AspectOption {
+        AUTO(AppDisplayProfile.Mode.AUTO, "自动", R.string.window_mode_auto),
+        PORTRAIT(AppDisplayProfile.Mode.PORTRAIT, "9:16", R.string.window_mode_portrait),
+        MODERATE(AppDisplayProfile.Mode.MODERATE, "3:4", R.string.window_mode_moderate),
+        LANDSCAPE(AppDisplayProfile.Mode.LANDSCAPE, "16:9", R.string.window_mode_landscape),
+        FILL(AppDisplayProfile.Mode.FILL, "铺满", R.string.window_mode_fill);
+
+        final AppDisplayProfile.Mode mode;
+        final String label;
+        final int titleRes;
+
+        AspectOption(AppDisplayProfile.Mode mode, String label, int titleRes) {
+            this.mode = mode;
+            this.label = label;
+            this.titleRes = titleRes;
+        }
+
+        boolean fixedRatio() {
+            return this != AUTO && this != FILL;
+        }
+
+        boolean selected(AppDisplayProfile.Mode current) {
+            return current == mode;
+        }
+    }
+
+    private static void addAspectChoices(WorkbenchDialog dialog, Callbacks callbacks) {
+        Context c = dialog.getContext();
+        LinearLayout modes = new LinearLayout(c);
+        LinearLayout ratios = new LinearLayout(c);
+        modes.setBaselineAligned(false);
+        ratios.setBaselineAligned(false);
+        TextView heading = WorkbenchUi.text(c, c.getString(R.string.window_adapt_title), 12, WorkbenchUi.MUTED_READABLE);
+        heading.setGravity(Gravity.CENTER);
+        heading.setAccessibilityHeading(true);
+        modes.setGravity(Gravity.CENTER_VERTICAL);
+        modes.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        // Three columns keep every target wide enough even on the minimum 240dp panel.
+        AppDisplayProfile.Mode current = callbacks.displayMode();
+        for (AspectOption option : AspectOption.values()) {
+            LinearLayout row = option.fixedRatio() ? ratios : modes;
+            boolean selected = option.selected(current);
+            TextView cell = WorkbenchUi.text(c, option.label, 13, selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK);
+            cell.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            cell.setGravity(Gravity.CENTER);
+            cell.setMinimumHeight(dp(c, 48));
+            cell.setFocusable(true);
+            cell.setSelected(selected);
+            cell.setContentDescription(c.getString(option.titleRes));
+            cell.setBackground(WorkbenchUi.touchBorder(c, selected ? WorkbenchUi.ACCENT : WorkbenchUi.TILE,
+                    selected ? 0x66ffffff : WorkbenchUi.LINE, 11));
+            cell.setOnClickListener(v -> dialog.runAfterDismiss(() -> callbacks.setDisplayMode(option.mode)));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            if (row.getChildCount() > 0) lp.leftMargin = dp(c, 6);
+            row.addView(cell, lp);
+        }
+        dialog.body.addView(modes, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, dp(c, 5), 0, dp(c, 8));
+        dialog.body.addView(ratios, lp);
     }
 
     private static void addHyperLayoutCard(WorkbenchDialog dialog, HyperOptions hyper, Callbacks callbacks) {

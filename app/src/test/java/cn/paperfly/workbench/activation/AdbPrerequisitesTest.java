@@ -4,6 +4,12 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class AdbPrerequisitesTest {
+    @Test public void pairingRequiresTheMainSpaceEvenWhenWirelessDebuggingExists(){
+        assertTrue(AdbPrerequisites.wirelessSupported(true,true));
+        assertFalse(AdbPrerequisites.wirelessSupported(false,true));
+        assertFalse(AdbPrerequisites.wirelessSupported(true,false));
+        assertFalse(AdbPrerequisites.wirelessSupported(false,false));
+    }
     @Test public void pairingAloneOverridesAnEarlierWirelessOffFailure(){
         assertTrue(AdbPrerequisites.showWirelessOff(true,false,0,0));
         assertFalse(AdbPrerequisites.showWirelessOff(true,false,37001,0));

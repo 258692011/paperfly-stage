@@ -1,5 +1,6 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.WorkspaceCard;
 import cn.paperfly.workbench.model.WorkspaceMode;
 
 /** Per-app display compatibility, independent of card geometry, storage and shell privileges. */
@@ -15,6 +16,79 @@ final class WindowCanvasPolicy {
     // The same handoff is needed when a side app first becomes primary after rotation.
     static boolean holdOneStepRotation(WorkspaceMode mode,boolean external,boolean orientationChanged){
         return mode==WorkspaceMode.ONE_STEP&&!external&&orientationChanged;
+    }
+
+    // Switching fullscreen defers the rail's size change until that pane is first
+    // selected. WM can combine its old and new buffers even without an axis flip.
+    static boolean holdDeferredStageFit(WorkspaceMode mode,boolean external,boolean stale,int members){
+        return mode==WorkspaceMode.STAGE&&!external&&stale&&members==1;
+    }
+
+    // Match stable window IDs, including additional instances of the same app.
+    static boolean detachedPreview(WorkspaceCard before,WorkspaceCard after,boolean primary){
+        return !primary&&before.apps.size()>1&&after!=null&&after.apps.size()==1
+                &&before.paneWeights.containsKey(after.apps.get(0).id);
+    }
+
+    // Local Stage tiled split entry and exit animate panes directly to their new geometry
+    // while keeping proportional previews over the asynchronous VirtualDisplay resize.
+    static boolean useStageSplitTransition(WorkspaceMode mode,boolean external,boolean splitTransition,
+                                           boolean splitCommitting,boolean primaryCard,boolean freeform){
+        return mode==WorkspaceMode.STAGE&&!external&&splitTransition&&!splitCommitting&&primaryCard&&!freeform;
+    }
+
+    // Only the live fallback without an image preview needs cover-cropping on entry.
+    static boolean stageSplitCover(boolean separatingSplit){
+        return !separatingSplit;
+    }
+
+    // MagicOS can composite its old layout over correctly sized VD frames. Keep the
+    // complete old image (including the edges of Settings) until that burst ends.
+    static boolean needsSplitFrameCheck(String manufacturer,int sdk){
+        return sdk==37&&"HONOR".equalsIgnoreCase(manufacturer);
+    }
+
+    // The keypad stays against the bottom edge when this calculator reflows.
+    static boolean alignSplitPreviewBottom(boolean honorSplit,String packageName){
+        return honorSplit&&"com.hihonor.calculator".equals(packageName);
+    }
+
+    static final class SplitFrames {
+        private int previous=-1,unchanged;
+        boolean settled(int frames){
+            if(previous!=frames){
+                previous=frames;
+                unchanged=0;
+            }else unchanged++;
+            return unchanged>=3;
+        }
+    }
+
+    /** One local Stage split preview. Keeps the no-frame fallback distinct from post-first-frame settle. */
+    static final class SplitSettle {
+        private boolean committed;
+        private long fallbackDeadlineNanos;
+
+        void start(long fallbackDeadlineNanos){
+            this.fallbackDeadlineNanos=fallbackDeadlineNanos;
+        }
+        boolean waitingForFrame(){return !committed;}
+        long onFirstFrame(long scheduledRevealNanos,long firstFrameNanos,long lateGraceMs){
+            committed=true;
+            long reveal=OpenCanvasResizePreview.pairRevealTime(scheduledRevealNanos,firstFrameNanos);
+            fallbackDeadlineNanos=Math.max(fallbackDeadlineNanos,reveal+lateGraceMs*1_000_000L);
+            return reveal;
+        }
+        long fallbackDelayMs(long nowNanos){
+            return Math.max(0L,(fallbackDeadlineNanos-nowNanos)/1_000_000L);
+        }
+    }
+
+    // A rotated preview can catch up once the user keeps it live. Leave paused
+    // buffers, split layouts and the separate fullscreen canvas alone.
+    static boolean fitRotatedRail(WorkspaceMode mode,boolean external,boolean fullscreen,int members,
+                                  boolean keptActive,boolean inactive){
+        return mode==WorkspaceMode.STAGE&&!external&&!fullscreen&&members==1&&keptActive&&!inactive;
     }
 
     // The device can stay portrait while switching from a wide Stage pane to a tall
@@ -51,9 +125,15 @@ final class WindowCanvasPolicy {
 
     /** A deferred resize belongs to one live window. Replan from current bounds after IME dismissal. */
     static final class ImeResize {
-        private boolean pending;
-        void defer(){pending=true;}
-        void clear(){pending=false;}
+        private boolean pending,panelChanged;
+        // A fold can change display width without flipping axes. Keep the editor
+        // alive until dismissal. IME insets alone never change the display width.
+        void defer(int priorWidth,int currentWidth){
+            pending=true;
+            if(priorWidth>0&&currentWidth>0)panelChanged=priorWidth!=currentWidth;
+        }
+        boolean panelChanged(){return panelChanged;}
+        void clear(){pending=false;panelChanged=false;}
         boolean needsProbe(){return pending;}
         boolean ready(boolean known,boolean visible){return pending&&known&&!visible;}
     }
@@ -74,6 +154,24 @@ final class WindowCanvasPolicy {
     static boolean shouldRollbackBatchOnPartialFailure(
             boolean fullscreenToggle,boolean sceneResize,boolean interactiveResize){
         return !fullscreenToggle&&!sceneResize&&!interactiveResize;
+    }
+
+    /**
+     * Allows a confirmed ordinary VirtualDisplay resize to align the host View when a static app
+     * misses the post-resize frame timestamp fence. Scene resizes on Stage/One Step require proof
+     * that at least one frame arrived after resize dispatch so stalled/recreating displays never
+     * expose half-drawn transparent voids early.
+     */
+    static boolean shouldFitStaticCanvas(WorkspaceMode mode,boolean stageAspectChange,
+                                         boolean sceneResize,boolean primaryCard,
+                                         boolean receivedFrameSinceResize){
+        if(mode==WorkspaceMode.STAGE){
+            if(!primaryCard)return false;
+            if(stageAspectChange)return true;
+            return sceneResize&&receivedFrameSinceResize;
+        }
+        if(mode==WorkspaceMode.ONE_STEP)return primaryCard&&sceneResize&&receivedFrameSinceResize;
+        return true;
     }
     static CanvasSize resolve(String manufacturer,String component,CanvasSize pane,int width,int height,int density){
         if(requiresNativeCanvas(manufacturer,component)&&width>=320&&height>=320&&width<=3200&&height<=3200&&density>=100&&density<=640)

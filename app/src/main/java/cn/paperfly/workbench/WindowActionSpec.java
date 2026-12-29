@@ -67,6 +67,10 @@ final class WindowActionSpec {
         this.showReturnToStage = showReturnToStage;
     }
 
+    boolean showWindowAdaptation(boolean nativeCanvas) {
+        return mode == WorkspaceMode.SPATIAL_CANVAS && !nativeCanvas;
+    }
+
     static WindowActionSpec stageSplit(boolean directed, boolean enlarged) {
         List<QuickItem> quick = new ArrayList<>(2);
         if (enlarged) {

@@ -25,19 +25,38 @@ public final class ExternalDisplayMonitor implements AutoCloseable {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Supplier<Set<Integer>> ownedDisplaysSupplier;
     private final Listener listener;
+    private final Runnable defaultDisplayChanged;
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int displayId) { refresh(); }
-        @Override public void onDisplayRemoved(int displayId) { refresh(); }
-        @Override public void onDisplayChanged(int displayId) { refresh(); }
+        @Override public void onDisplayRemoved(int displayId) {
+            if (closed) return;
+            // A quick replug can already have the same ID and metrics by the time we query.
+            // Deliver the actual disconnection first, even if refresh() would see no change.
+            for (ExternalDisplayPolicy.DisplayInfo info : current) {
+                if (info.displayId != displayId) continue;
+                List<ExternalDisplayPolicy.DisplayInfo> remaining = new ArrayList<>(current);
+                remaining.remove(info);
+                current = Collections.unmodifiableList(remaining);
+                if (listener != null) listener.onExternalDisplaysChanged(current);
+                break;
+            }
+            refresh();
+        }
+        @Override public void onDisplayChanged(int displayId) {
+            if (!closed && displayId == Display.DEFAULT_DISPLAY) defaultDisplayChanged.run();
+            refresh();
+        }
     };
 
     private List<ExternalDisplayPolicy.DisplayInfo> current = Collections.emptyList();
     private boolean registered, closed;
 
-    public ExternalDisplayMonitor(Context context, Supplier<Set<Integer>> ownedDisplaysSupplier, Listener listener) {
+    public ExternalDisplayMonitor(Context context, Supplier<Set<Integer>> ownedDisplaysSupplier,
+                                  Listener listener, Runnable defaultDisplayChanged) {
         this.displayManager = context.getSystemService(DisplayManager.class);
         this.ownedDisplaysSupplier = ownedDisplaysSupplier;
         this.listener = listener;
+        this.defaultDisplayChanged = defaultDisplayChanged;
     }
 
     public void start() {

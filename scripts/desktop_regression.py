@@ -11,7 +11,7 @@ from comparison_regression import A, B, C, APKS, READERS, Comparison
 
 MODE = "PC_DESKTOP"
 # WorkbenchRegression36 is a 320 dpi tablet. PC mode hides the system status and navigation
-# bars by default, so Stage fills the full 2560 x 1800 screen above the 48 dp Windows taskbar.
+# bars by default. Only free and half-snapped windows reserve the 48 dp taskbar.
 W, H, INSET = 2560, 1800, 0
 TITLE = 72
 TASKBAR = 96
@@ -90,6 +90,23 @@ class Desktop(Comparison):
         _, top, right, _ = bounds(windows[A])
         self.tap(right - 2 * offset_dp, top + INSET - TITLE // 2)
 
+    def settle_canvas(self, target, *, taskbar):
+        left, top, right, bottom = target
+        expected = "V" if taskbar else "I"
+
+        def matches():
+            tree = self.shell(f"dumpsys activity {qa.HOST}/.StageActivity")
+            if re.findall(r"DesktopTaskbar\{\S+ ([VIG])", tree) != [expected]:
+                return False
+            sizes = re.findall(r"StageActivity\$AppWindow\{\S+ V\S+ \S+ 0,0-(\d+),(\d+)", tree)
+            return any(abs(int(w) - (right - left)) <= 2 and abs(int(h) - (bottom - top)) <= 2
+                       for w, h in sizes)
+
+        qa.wait_for(f"PC taskbar visible={taskbar}, canvas={target}", matches)
+        # live_scene can retain the letterboxed preview. Select the title after the
+        # actual buffer has changed to sample its final corners without moving it.
+        self.tap(left + 260, top + INSET - TITLE // 2)
+
     def taskbar_center_left(self, count=3):
         # Start(42dp) + Add(40dp) + Arrange(40dp) + Sep(9dp) + count * TaskSlot(46dp) at 320dpi (2px/dp).
         width = (42 + 40 + 40 + (9 if count else 0) + count * 46) * 2
@@ -154,9 +171,23 @@ class Desktop(Comparison):
         left, top, right, bottom = bounds(moved[A])
         x, y = right - 24, bottom + INSET - 24
         self.shell(f"input -d 0 swipe {x} {y} {x - 224} {y - 144} 540")
+        target = (left, top, right - 224, bottom - 144)
+        self.settle_canvas(target, taskbar=True)
         return self.check("resize corner", A, condition=lambda w: unchanged(w, moved, (B, C))
-                          and all(abs(a - b) <= 2 for a, b in zip(
-                              bounds(w[A]), (left, top, right - 224, bottom - 144))))
+                          and all(abs(a - b) <= 2 for a, b in zip(bounds(w[A]), target)))
+
+    def maximize_and_restore(self, resized):
+        self.title_button(resized, 60)
+        target = (0, TITLE, W, H)
+        self.settle_canvas(target, taskbar=False)
+        large = self.check("maximize", A, condition=lambda w: bounds(w[A]) == target
+                           and unchanged(w, resized, (B, C)))
+        self.screenshot("maximized")
+        self.gesture("tap former taskbar", f"input -d 0 tap {W // 2} {H - TASKBAR // 2}",
+                     {A: "01"}, clicked=A)
+        self.title_button(large, 60)
+        self.settle_canvas(bounds(resized[A]), taskbar=True)
+        return self.check("original geometry", A, condition=lambda w: unchanged(w, resized))
 
     def snap_left(self, before):
         left, top, _, _ = bounds(before[A])
@@ -188,11 +219,7 @@ class Desktop(Comparison):
         self.check("dismiss taskbar picker", A, condition=lambda w: unchanged(w, initial))
         self.overlap(initial)
         resized = self.move_and_resize(initial)
-        self.title_button(resized, 60)
-        large = self.check("maximize", A, condition=lambda w: bounds(w[A]) == (0, TITLE, W, H - TASKBAR))
-        self.screenshot("maximized")
-        self.title_button(large, 60)
-        restored = self.check("original geometry", A, condition=lambda w: unchanged(w, resized))
+        restored = self.maximize_and_restore(resized)
         self.title_button(restored, 100)
         self.check("minimize", condition=lambda w: not w[A]["inputFocused"])
         self.visibility(A, False)

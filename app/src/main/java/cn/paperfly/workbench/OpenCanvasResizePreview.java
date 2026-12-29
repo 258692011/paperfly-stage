@@ -17,6 +17,7 @@ final class OpenCanvasResizePreview extends Drawable {
     private final RectF destination = new RectF();
     private final boolean keepHeight;
     private final boolean cover;
+    private final boolean bottomAligned;
     private final float imageAspect;
     private float aspect;
 
@@ -31,8 +32,25 @@ final class OpenCanvasResizePreview extends Drawable {
                 >= Math.abs((float) target.height / oldHeight - 1f);
     }
 
+    // Split panes on narrow displays can scale density and pixel height together to satisfy
+    // the minimum-width floor. Compare aspect ratios so expanding horizontally still keeps
+    // full height while expanding vertically keeps full width.
+    static boolean keepsHeightForAspect(int oldWidth, int oldHeight, CanvasSize target) {
+        if (oldWidth <= 0 || oldHeight <= 0 || target == null || target.width <= 0 || target.height <= 0) {
+            return true;
+        }
+        return (long) target.width * oldHeight >= (long) oldWidth * target.height;
+    }
+
     static float changingAxisScale(boolean keepHeight, float imageAspect, float paneAspect) {
         return keepHeight ? imageAspect / paneAspect : paneAspect / imageAspect;
+    }
+
+    static OpenCanvasResizePreview forStageSplit(
+            Bitmap image, int oldWidth, int oldHeight, CanvasSize target, boolean bottomAligned) {
+        // A narrowing pane must shrink the old app bar with its width. Cover-cropping
+        // would show only its enlarged middle until the new layout replaces it.
+        return new OpenCanvasResizePreview(image, keepsHeightForAspect(oldWidth, oldHeight, target), false, bottomAligned);
     }
 
     OpenCanvasResizePreview(Bitmap image, int oldWidth, int oldHeight, CanvasSize target) {
@@ -40,11 +58,16 @@ final class OpenCanvasResizePreview extends Drawable {
     }
 
     OpenCanvasResizePreview(Bitmap image, int oldWidth, int oldHeight, CanvasSize target, boolean cover) {
+        this(image, keepsHeight(oldWidth, oldHeight, target), cover, false);
+    }
+
+    private OpenCanvasResizePreview(Bitmap image, boolean keepHeight, boolean cover, boolean bottomAligned) {
+        this.bottomAligned = bottomAligned;
         this.cover = cover;
         this.image = image;
         // Keep the less changed axis stable. Use one pixel near the lower margin as a
         // backdrop without reading pixels on the UI thread or extending a cut-off glyph.
-        keepHeight = keepsHeight(oldWidth, oldHeight, target);
+        this.keepHeight = keepHeight;
         int x = image.getWidth() / 32, y = image.getHeight() - 1;
         background = new Rect(x, y, x + 1, y + 1);
         imageAspect = (float) image.getWidth() / image.getHeight();
@@ -67,7 +90,8 @@ final class OpenCanvasResizePreview extends Drawable {
         float width = matchHeight ? bounds.width() * factor : bounds.width();
         float height = matchHeight ? bounds.height() : bounds.height() * factor;
         float left = bounds.exactCenterX() - width * .5f;
-        destination.set(left, bounds.top, left + width, bounds.top + height);
+        float top = bottomAligned ? bounds.bottom - height : bounds.top;
+        destination.set(left, top, left + width, top + height);
         if (width < bounds.width() || height < bounds.height()) {
             canvas.drawBitmap(image, background, bounds, paint);
         }

@@ -622,6 +622,13 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         try { return liveEngine.activityLayout(displayId); }
         finally { Binder.restoreCallingIdentity(identity); }
     }
+    @Override public synchronized boolean restoreLivePictureInPicture(int displayId, String windowId, IBinder token) {
+        checkWindowCaller();
+        if (token == null || !token.equals(session)) return false;
+        long identity = Binder.clearCallingIdentity();
+        try { return liveEngine.restorePictureInPicture(displayId, windowId); }
+        finally { Binder.restoreCallingIdentity(identity); }
+    }
     @Override public synchronized boolean returnLiveWindow(int displayId, String windowId, IBinder token) {
         checkWindowCaller();
         if (token == null || !token.equals(session)) return false;

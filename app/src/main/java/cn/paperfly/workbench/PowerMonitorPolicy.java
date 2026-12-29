@@ -33,6 +33,10 @@ final class PowerMonitorPolicy {
     enum CurrentUnit { UNKNOWN, MICROAMPS, MILLIAMPS }
 
     static final class RawSample {
+        static final RawSample UNAVAILABLE = new RawSample(
+                Long.MIN_VALUE, -1, Integer.MIN_VALUE, STATUS_UNKNOWN, -1, -1,
+                Long.MIN_VALUE, -1, CurrentSource.INSTANT);
+
         final long currentRaw;
         final int voltageMv;
         final int temperatureDeciC;
@@ -103,6 +107,7 @@ final class PowerMonitorPolicy {
     private final double[] recentWatts = new double[SMOOTH_WINDOW];
     private int windowCount;
     private int windowCursor;
+    private long lastValidPowerTimeMs = Long.MIN_VALUE;
     private PowerState lastState = PowerState.UNKNOWN;
     private final CurrentScale instantScale = new CurrentScale();
     private final CurrentScale averageScale = new CurrentScale();
@@ -110,13 +115,18 @@ final class PowerMonitorPolicy {
     private Snapshot latest = Snapshot.EMPTY;
 
     void reset() {
-        windowCount = 0;
-        windowCursor = 0;
+        resetSmoothing();
+        lastValidPowerTimeMs = Long.MIN_VALUE;
         lastState = PowerState.UNKNOWN;
         instantScale.reset();
         averageScale.reset();
         lastScale = null;
         latest = Snapshot.EMPTY;
+    }
+
+    private void resetSmoothing() {
+        windowCount = 0;
+        windowCursor = 0;
     }
 
     Snapshot latest() {
@@ -130,34 +140,55 @@ final class PowerMonitorPolicy {
     Snapshot record(RawSample raw, long timeMs) {
         if (raw == null) return latest;
         PowerState state = classifyPowerState(raw.batteryStatus, raw.plugged);
-        CurrentScale scale = raw.source == CurrentSource.AVERAGE ? averageScale : instantScale;
-        boolean discontinuity = state != lastState || scale != lastScale;
-        if (discontinuity) scale.clearEvidence();
-        CurrentUnit previous = scale.unit;
-        scale.observe(raw, state, timeMs);
-        if (discontinuity || previous != scale.unit) {
-            windowCount = 0;
-            windowCursor = 0;
+        boolean stateChanged = state != lastState;
+        if (stateChanged || state != PowerState.DISCHARGING || raw.plugged != 0) {
+            instantScale.clearEvidence();
+            averageScale.clearEvidence();
         }
-        lastState = state;
-        lastScale = scale;
+        if (stateChanged) {
+            resetSmoothing();
+            lastState = state;
+        }
+        if (raw.chargeCounterRaw >= MICROAMP_HOUR_COUNTER_THRESHOLD) {
+            instantScale.rejectRebound(raw.chargeCounterRaw);
+            averageScale.rejectRebound(raw.chargeCounterRaw);
+        }
         double voltageV = voltageV(raw);
-        double currentMa = normalizeCurrentMa(raw.currentRaw, scale.unit);
+        double currentMa = Double.NaN;
         double instantWatts = Double.NaN;
-        if (!Double.isNaN(voltageV) && !Double.isNaN(currentMa)) {
-            double watts = voltageV * (currentMa / 1000.0);
-            if (watts > 0.0 && watts <= MAX_REASONABLE_WATTS) {
-                instantWatts = watts;
+        if (validCurrent(raw.currentRaw)) {
+            CurrentScale scale = raw.source == CurrentSource.AVERAGE ? averageScale : instantScale;
+            boolean sourceChanged = lastScale != null && scale != lastScale;
+            CurrentUnit previous = scale.unit;
+            scale.observe(raw, state, timeMs);
+            if (sourceChanged || previous != scale.unit) {
+                resetSmoothing();
+            }
+            lastScale = scale;
+            double candidateMa = normalizeCurrentMa(raw.currentRaw, scale.unit);
+            if (!Double.isNaN(voltageV) && !Double.isNaN(candidateMa)) {
+                double watts = voltageV * (candidateMa / 1000.0);
+                if (watts > 0.0 && watts <= MAX_REASONABLE_WATTS) {
+                    currentMa = candidateMa;
+                    instantWatts = watts;
+                }
+            } else if (!Double.isNaN(candidateMa)) {
+                currentMa = candidateMa;
             }
         }
         double smoothedWatts = Double.NaN;
         if (!Double.isNaN(instantWatts)) {
+            if (lastValidPowerTimeMs != Long.MIN_VALUE
+                    && (timeMs < lastValidPowerTimeMs || timeMs - lastValidPowerTimeMs > 3 * INTERVAL_MS)) {
+                resetSmoothing();
+            }
             recentWatts[windowCursor] = instantWatts;
             windowCursor = (windowCursor + 1) % SMOOTH_WINDOW;
             if (windowCount < SMOOTH_WINDOW) windowCount++;
             double sum = 0.0;
             for (int i = 0; i < windowCount; i++) sum += recentWatts[i];
             smoothedWatts = sum / windowCount;
+            lastValidPowerTimeMs = timeMs;
         }
         double tempC = normalizeTemperatureC(raw.temperatureDeciC);
         ThermalLevel thermal = classifyThermal(tempC);
@@ -174,6 +205,10 @@ final class PowerMonitorPolicy {
     static long nextDelayMs(boolean active, boolean immediate) {
         if (!active) return NONE;
         return immediate ? 0L : INTERVAL_MS;
+    }
+
+    static boolean shouldResampleImmediately(boolean stale, boolean active) {
+        return stale && active;
     }
 
     static PowerState classifyPowerState(int batteryStatus, int plugged) {
@@ -233,11 +268,14 @@ final class PowerMonitorPolicy {
             predictedMicroAh = 0;
         }
 
-        void observe(RawSample raw, PowerState state, long timeMs) {
-            if (!validCurrent(raw.currentRaw)) {
+        void rejectRebound(long chargeCounterRaw) {
+            if (lastCharge > 0 && chargeCounterRaw > lastCharge) {
                 clearEvidence();
-                return;
             }
+        }
+
+        void observe(RawSample raw, PowerState state, long timeMs) {
+            if (!validCurrent(raw.currentRaw)) return;
             long magnitude = Math.abs(raw.currentRaw);
             if (unit == CurrentUnit.MICROAMPS || magnitude >= IMPOSSIBLE_MILLIAMP_CURRENT) {
                 unit = CurrentUnit.MICROAMPS;
@@ -257,8 +295,16 @@ final class PowerMonitorPolicy {
             // Other mixed-unit HALs: require two independent drops in remaining charge
             // consistent with mA integration. A single low uA reading or counter tick
             // must never be amplified 1000x. Ignore gaps, resets and external power.
-            if (state != PowerState.DISCHARGING || raw.plugged != 0
-                    || raw.chargeCounterRaw < MICROAMP_HOUR_COUNTER_THRESHOLD) {
+            if (state != PowerState.DISCHARGING || raw.plugged != 0) {
+                clearEvidence();
+                return;
+            }
+            if (raw.chargeCounterRaw <= 0) {
+                // Transiently missing charge counter: preserve evidence across short glitches;
+                // long outages are discarded by the elapsed check once readings return.
+                return;
+            }
+            if (raw.chargeCounterRaw < MICROAMP_HOUR_COUNTER_THRESHOLD) {
                 clearEvidence();
                 return;
             }
@@ -310,11 +356,19 @@ final class PowerMonitorPolicy {
         return ThermalLevel.NORMAL;
     }
 
+    private static String displayPower(Snapshot snapshot, boolean compact) {
+        // A real trickle reading can disappear when rounded to one decimal watt.
+        // Change the display unit only. Never infer the sensor's unit from a low value.
+        double watts = snapshot.smoothedWatts;
+        if (watts < 0.001) return compact ? "<1mW" : "<1 mW";
+        String value = watts < 0.1
+                ? Math.round(watts * 1000) + (compact ? "mW" : " mW")
+                : String.format(Locale.ROOT, compact ? "%.1fW" : "%.1f W", watts);
+        return snapshot.powerState == PowerState.CHARGING ? "+" + value : value;
+    }
+
     static String formatWattsCompact(Snapshot snapshot) {
-        if (snapshot == null || !snapshot.hasPower()) return null;
-        String value = String.format(Locale.ROOT, "%.1fW", snapshot.smoothedWatts);
-        if (snapshot.powerState == PowerState.CHARGING) return "+" + value;
-        return value;
+        return snapshot == null || !snapshot.hasPower() ? null : displayPower(snapshot, true);
     }
 
     static String formatTempCompact(Snapshot snapshot) {
@@ -338,10 +392,10 @@ final class PowerMonitorPolicy {
 
     static String detailPowerValue(Snapshot snapshot) {
         if (snapshot == null || !snapshot.hasPower()) return "暂不可用";
-        String watts = String.format(Locale.ROOT, "%.1f W", snapshot.smoothedWatts);
+        String watts = displayPower(snapshot, false);
         switch (snapshot.powerState) {
             case CHARGING:
-                return "+" + watts + "（充电中）";
+                return watts + "（充电中）";
             case EXTERNAL_POWER:
                 return watts + "（外接供电）";
             case DISCHARGING:
@@ -366,6 +420,7 @@ final class PowerMonitorPolicy {
 
     static String detailElectricalValue(Snapshot snapshot) {
         if (snapshot == null || !snapshot.hasCurrentAndVoltage()) return "暂不可用";
+        if (snapshot.currentMa < 1) return String.format(Locale.ROOT, "<1 mA · %.2f V", snapshot.voltageV);
         return String.format(Locale.ROOT, "%d mA · %.2f V", Math.round(snapshot.currentMa), snapshot.voltageV);
     }
 }

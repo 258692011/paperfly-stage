@@ -265,6 +265,14 @@ final class HyperRibbonSession {
                     || pos >= axisEnd(boundsOf(order.get(order.size() - 1)));
         }
 
+        float dividerHitRadius(boolean nearGrip, boolean finger) {
+            if (nearGrip) return 24f * density;
+            // The keyboard report can arrive after the first edge key is pressed.
+            // Keep the gap draggable but avoid claiming the app's content on a phone.
+            if (finger && compactPortrait && !vertical) return gapPx * .5f;
+            return 20f * density;
+        }
+
         // The extended resize target overlaps narrow peeks and even the entire portrait
         // margin. Only the actual centre grip takes precedence over a ribbon pan.
         boolean prefersPan(float x, float y, float dotsBottom, boolean hitGrip, String peek) {

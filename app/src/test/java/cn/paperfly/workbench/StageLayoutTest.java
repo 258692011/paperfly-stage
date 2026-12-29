@@ -7,6 +7,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StageLayoutTest {
+    @Test public void detachedPaneUsesWholeRailFrameButKeepsBothEdgesOfItsLastImage() {
+        StageLayout.CoverCrop fit = new StageLayout.CoverCrop();
+        // A paused window can have a half-width buffer, a half-height one, or the
+        // old landscape frame. Returning to a matching slot must clear the offset.
+        for (int[] size : new int[][]{{440, 2100}, {880, 1050}, {2100, 880}, {880, 2100}}) {
+            int w = size[0], h = size[1];
+            StageLayout.fitSidePreview(176, 420, w, h, fit);
+            assertEquals(176 * fit.scaleX / w, 420 * fit.scaleY / h, .0001f);
+            assertEquals(1f, Math.max(fit.scaleX, fit.scaleY), .0001f);
+            assertEquals(w, w * fit.scaleX + 2 * fit.translateX, .001f);
+            assertEquals(h, h * fit.scaleY + 2 * fit.translateY, .001f);
+            assertEquals(w == 880 && h == 2100, fit.isIdentity());
+        }
+    }
+
     @Test public void optionalAddDoesNotLeaveGhostSlotOrRemoveOnlyEntry() {
         for (boolean full : new boolean[]{false, true}) {
             for (int count : new int[]{1, 2, 9}) {
@@ -545,6 +560,18 @@ public class StageLayoutTest {
             float projLeft=side.left+(side.width()-projW)/2f;
             float projRight=projLeft+projW;
             if(right)assertTrue(projLeft>=main.right-.01f);else assertTrue(projRight<=main.left+.01f);
+        }
+    }
+
+    @Test public void portraitPresetUsesWidthOverHeightInEitherDeviceOrientation(){
+        WorkspaceStyle style=WorkspaceStyle.DEFAULT.withAspectRatio(9f/16f);
+        assertEquals(StageMenuPresentation.AspectOption.RATIO_9_16,
+                StageMenuPresentation.AspectOption.resolve(style.aspectRatio));
+        for(boolean portrait:new boolean[]{false,true}){
+            int width=portrait?1080:2340,height=portrait?2340:1080;
+            StageLayout.Bounds main=new StageLayout(width,height,2.675f,false,3,style).target(0,0);
+            assertEquals(9f/16f,main.width()/main.height(),.001f);
+            assertTrue(main.left>=0&&main.top>=0&&main.right<=width&&main.bottom<=height);
         }
     }
 

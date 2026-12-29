@@ -21,10 +21,13 @@
     <string name="home_reload_start_empty_detail">每次重新进入都从空白工作台开始，已保存的应用组合与 Dock 保持不变</string>
     <string name="home_reload_restore_last">始终恢复上次工作台</string>
     <string name="home_reload_restore_last_detail">无论后台是否已关闭，都按上次记录恢复全部卡片与分屏</string>
-    <string name="home_activation_detail">首次使用请先连接这台设备；连接成功后，下次打开会直接恢复工作台。</string>
+    <string name="home_activation_detail">首次使用请先连接这台设备。已配对过可稍等服务恢复，仍未连接时请直接重连，无需先重新配对。</string>
     <string name="home_root_activating">正在使用 Root 激活…</string>
     <string name="home_shizuku_activating">正在连接 Shizuku…</string>
     <string name="activation_auto_root">启动时自动 Root 激活</string>
+    <string name="home_pending_entry">正在连接后台服务，连接成功后将自动进入工作台……</string>
+    <string name="home_pending_connection_help">首次使用需点「连接并开始使用」完成激活。已配对过可稍等服务恢复，也可直接重连。</string>
+    <string name="home_stay">留在首页</string>
     <string name="home_connect_title">先连接，再开始使用</string>
     <string name="home_last">上次使用</string>
     <string name="home_workspace">你的工作台</string>

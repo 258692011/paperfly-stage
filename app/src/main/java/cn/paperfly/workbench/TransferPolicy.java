@@ -323,7 +323,7 @@ final class TransferPolicy {
                     ActionOption.Kind.PASTE_TEXT,
                     "直接粘贴到输入框",
                     target.kind == DropTarget.Kind.DOCK_APP ? "打开 " + target.label + " 后尝试粘贴，需有输入焦点"
-                            : "写入剪贴板并向 " + target.label + " 发送粘贴",
+                            : "复制并尝试粘贴，需先点过目标输入框",
                     target.packageName,
                     null,
                     null,
@@ -362,7 +362,7 @@ final class TransferPolicy {
             options.add(new ActionOption(
                     ActionOption.Kind.PASTE_TEXT,
                     "复制并粘贴文本",
-                    "将附带文字粘贴到 " + target.label,
+                    "尝试粘贴附带文字，需先点过目标输入框",
                     target.packageName,
                     null,
                     null,

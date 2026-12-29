@@ -9,6 +9,46 @@ public final class StageSelectionTest {
     private final Runnable first = () -> fail("obsolete continuation");
     private final Runnable latest = () -> {};
 
+    @Test public void firstRailFrameBelongsOnlyToTheCurrentColdSelection() {
+        selection.awaitOpen(8, null);
+        assertTrue(selection.awaitRailFrame(8));
+        assertTrue(selection.awaitingOpen());
+        assertTrue(selection.needsFirstFrame(8));
+        selection.onBackground();
+        assertTrue(selection.needsFirstFrame(8));
+        selection.awaitOpen(9, null);
+        assertFalse(selection.needsFirstFrame(8));
+        assertFalse(selection.awaitRailFrame(8));
+        assertTrue(selection.awaitRailFrame(9));
+        selection.cancel(9);
+        assertFalse(selection.needsFirstFrame(9));
+        assertNull(selection.takeOpened(9));
+    }
+
+    @Test public void railWaitNeverClaimsDirectedExchangeOrExternalContinuation() {
+        selection.awaitOpen(2, latest);
+        assertFalse(selection.awaitRailFrame(2));
+        assertSame(latest, selection.takeOpened(2).after);
+        selection.awaitOpen(3, null, 47);
+        assertFalse(selection.awaitRailFrame(3));
+        assertTrue(selection.needsFirstFrame(3));
+        assertEquals(47, selection.takeOpened(3).directedTarget);
+    }
+
+    @Test public void repeatedRailTapDoesNotBypassTheFirstFrameGate() {
+        assertFalse(selection.keepRailWait(8, null, -1));
+        selection.awaitOpen(8, null);
+        assertFalse(selection.keepRailWait(8, null, -1));
+        assertTrue(selection.awaitRailFrame(8));
+        assertTrue(selection.keepRailWait(8, null, -1));
+        assertFalse(selection.keepRailWait(8, latest, -1));
+        assertFalse(selection.keepRailWait(8, null, 0));
+        assertFalse(selection.keepRailWait(9, null, -1));
+        assertTrue(selection.needsFirstFrame(8));
+        selection.takeOpened(8);
+        assertFalse(selection.keepRailWait(8, null, -1));
+    }
+
     @Test public void laterSelectionOwnsOpenEvenIfBothWindowsEventuallySucceed() {
         selection.awaitOpen(1, first);
         selection.awaitOpen(2, latest);

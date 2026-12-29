@@ -736,6 +736,19 @@ final class StageLayout {
         }
     }
 
+    // A paused app retains the old split or orientation buffer. Fit its contents
+    // inside the whole slot so its card and the rail hit area still agree.
+    static void fitSidePreview(float width, float height, int canvasWidth, int canvasHeight, CoverCrop out) {
+        if (!needsCoverCrop(width, height, canvasWidth, canvasHeight)) {
+            out.setIdentity();
+            return;
+        }
+        float scale = fitScale(width, height, canvasWidth, canvasHeight);
+        float sx = Math.min(1f, scale * canvasWidth / width);
+        float sy = Math.min(1f, scale * canvasHeight / height);
+        out.set(sx, sy, canvasWidth * (1f - sx) / 2f, canvasHeight * (1f - sy) / 2f, false);
+    }
+
     static boolean needsCoverCrop(float targetWidth, float targetHeight, int canvasWidth, int canvasHeight) {
         if (targetWidth <= 0f || targetHeight <= 0f || canvasWidth <= 0 || canvasHeight <= 0) {
             return false;

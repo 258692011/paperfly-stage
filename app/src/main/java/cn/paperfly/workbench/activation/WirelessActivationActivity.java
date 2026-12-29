@@ -64,7 +64,9 @@ public final class WirelessActivationActivity extends Activity implements Wirele
     private LinearLayout connectCard,guide;
     private TextView connectDetail;
     private Boolean appliedFirstPairing;
-    private final boolean wirelessPairingSupported=PlatformCapabilities.supportsWirelessPairing(android.os.Build.VERSION.SDK_INT);
+    private final boolean primaryUser=WirelessActivation.primaryUser();
+    private final boolean wirelessPairingSupported=AdbPrerequisites.wirelessSupported(
+            PlatformCapabilities.supportsWirelessPairing(android.os.Build.VERSION.SDK_INT),primaryUser);
     private static final int FIELD=0xffeef1f5,GUIDE_NORMAL=0xffeceef2,GUIDE_FIRST=0xffe4e9f2;
 
     @Override public void onCreate(Bundle state){
@@ -210,13 +212,16 @@ public final class WirelessActivationActivity extends Activity implements Wirele
 
     private LinearLayout wirelessPanel(){
         LinearLayout panel=methodCard("无线调试");
+        if(!primaryUser){
+            add(panel,text(AdbPrerequisites.PRIMARY_USER_HINT,15,MUTED,false),10);
+            return panel;
+        }
         if(!wirelessPairingSupported){
             add(panel,text("无线配对需要 Android 11 或更高版本。当前系统可通过电脑 USB 或以 ADB 启动的 Shizuku 激活。",15,MUTED,false),10);
             return panel;
         }
         connectDetail=text("",14,MUTED,false);
         add(panel,connectDetail,8);
-        add(panel,text("配对和连接时需连上 Wi-Fi。显示「连接已就绪」后通常可断开 Wi-Fi。重启、更新或系统停止服务后，再点「连接并继续」。",13,MUTED,false),6);
         connectCard=column();
         add(panel,connectCard,0);
         automaticConnect=button("连接并继续",true);
@@ -227,7 +232,9 @@ public final class WirelessActivationActivity extends Activity implements Wirele
         guide.setPadding(dp(16),dp(14),dp(16),dp(14));
         guide.addView(text("首次配对步骤",16,INK,true));
         add(guide,text("1. 先启用开发者选项，再开启「无线调试」\n2. 点「使用配对码配对设备」，保持弹窗打开\n3. 下拉通知栏，在激活通知中输入 6 位配对码",14,INK,false),8);
+        add(guide,text("找不到开发者选项时，可在系统「关于手机」或「关于平板」中连续点按版本号，按系统提示开启。重启、更新或服务停止后需重新连接。",13,MUTED,false),8);
         add(guide,text("不用分屏或切回本页。若未发现端口，在通知里先填弹窗内的端口，再空一格填配对码。看不到通知时请允许「无线激活」通知，或分屏使用「高级选项」。",13,MUTED,false),8);
+        add(guide,text("若 IP 地址和端口显示「不可用（未获允许）」，请先连上可信的 Wi-Fi，再到系统无线调试页面确认允许当前网络。配对选项可用后再继续。",13,MUTED,false),8);
         if(AdbPrerequisites.needsChargingGuide(android.os.Build.MANUFACTURER))
             add(guide,text("荣耀 / 华为还需开启「仅充电模式下允许 ADB 调试」，避免拔线后调试服务停止。",14,INK,false),12);
         addSecurityHint(guide);
@@ -240,6 +247,10 @@ public final class WirelessActivationActivity extends Activity implements Wirele
 
     private LinearLayout usbPanel(){
         LinearLayout panel=methodCard("USB 激活");
+        if(!primaryUser){
+            add(panel,text(AdbPrerequisites.PRIMARY_USER_HINT,15,MUTED,false),10);
+            return panel;
+        }
         add(panel,text("1. 先启用开发者选项，开启「USB 调试」，再用数据线连接电脑并允许调试。\n2. 在电脑上运行配套 USB 激活脚本，或将下方命令复制到装有 ADB 的电脑上执行。\n3. 工作台连接成功后，即可拔线使用。",15,MUTED,false),12);
         addSecurityHint(panel);
         Button settings=button("打开开发者选项",true);
@@ -417,7 +428,8 @@ public final class WirelessActivationActivity extends Activity implements Wirele
     private LinearLayout rootCard(){
         LinearLayout card=methodCard("Root 激活");
         if(!RootActivation.supported()){
-            add(card,text("直接激活需要 Android 14 或更高版本，并在系统主用户中使用。请改用 USB 或兼容的 Shizuku 服务。",15,MUTED,false),10);
+            add(card,text(primaryUser?"直接激活需要 Android 14 或更高版本。请改用 USB 或兼容的 Shizuku 服务。"
+                    :AdbPrerequisites.PRIMARY_USER_HINT,15,MUTED,false),10);
             return card;
         }
         add(card,text("适用于已 Root 的设备。请在 Root 管理器中允许工作台获取权限。",15,MUTED,false),8);

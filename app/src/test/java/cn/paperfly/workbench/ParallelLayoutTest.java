@@ -19,6 +19,23 @@ import static org.junit.Assert.assertTrue;
 public class ParallelLayoutTest {
     private static final float EPSILON = .001f;
 
+    @Test public void phoneFingerKeepsEdgeButtonsAndKeyboardWhileGripAndGapStillWork() {
+        ParallelLayout phone = new ParallelLayout(1080, 2080, 2.675f, 4, .5f, .5f, .5f, PAIR_AUTO);
+        assertNull(phone.dividerAt(517, 185, true, false));
+        assertNull(phone.dividerAt(505, 755, true, false));
+        assertNull(phone.dividerAt(575, 755, true, false));
+        assertEquals(Axis.COLUMNS, phone.dividerAt(540, 755, true, false));
+        assertEquals(Axis.COLUMNS, phone.dividerAt(505, 1020, true, false));
+        assertNull(phone.dividerAt(505, 1020, true, true));
+        assertEquals(Axis.ROWS, phone.dividerAt(261, 1020, true, false));
+        assertNull(phone.dividerAt(261, 1020, true, true));
+        assertNull(phone.dividerAt(112, 1020, true, false));
+        assertEquals(Axis.COLUMNS, phone.dividerAt(517, 185, false, false));
+        ParallelLayout tablet = new ParallelLayout(1200, 1900, 2f, 4, .5f, .5f, .5f, PAIR_AUTO);
+        assertEquals(Axis.COLUMNS, tablet.dividerAt(580, 189, true, false));
+        assertNull(tablet.dividerAt(580, 189, true, true));
+    }
+
     @Test public void singleTileFillsWorkAreaToTheTopAndBottomEdges() {
         ParallelLayout layout = new ParallelLayout(1200, 800, 2, 1, .5f, .5f, .5f, PAIR_AUTO);
 

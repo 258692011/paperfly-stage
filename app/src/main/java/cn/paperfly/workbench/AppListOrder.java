@@ -23,7 +23,7 @@ final class AppListOrder {
         List<AppCatalog.Entry> updated = new ArrayList<>(shown.size());
         for (AppCatalog.Entry entry : shown) {
             AppCatalog.Entry next = byKey.remove(entry.key);
-            if (next == null) return null;
+            if (next == null || !entry.name.equals(next.name)) return null;
             updated.add(next);
         }
         return updated;

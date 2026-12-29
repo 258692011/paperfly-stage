@@ -13,6 +13,26 @@ final class StageReenterPolicy {
 
     private StageReenterPolicy() {}
 
+    static boolean sceneChanged(int oldWidth,int oldHeight,int oldDpi,int width,int height,int dpi) {
+        return oldWidth!=width||oldHeight!=height||oldDpi>0&&dpi>0&&oldDpi!=dpi;
+    }
+
+    /**
+     * Never resize live virtual displays while StageActivity is stopped, screen-off paused, or
+     * mid-reclaim/park; defer layout updates until foreground resume so Keyguard or background
+     * orientation changes cannot wake paused apps or trigger double resizes.
+     */
+    static boolean shouldDeferSceneRelayout(
+            boolean stopped,
+            boolean screenOffPaused,
+            boolean reclaimPending,
+            boolean reclaimRunning,
+            boolean surfacesParked,
+            boolean surfaceResumePending) {
+        return stopped || screenOffPaused || reclaimPending || reclaimRunning
+                || surfacesParked || surfaceResumePending;
+    }
+
     /**
      * Stage must wait for initial non-zero bounds and any pending inset/fullscreen margin
      * layout pass before opening displays or computing initial canvas dimensions.

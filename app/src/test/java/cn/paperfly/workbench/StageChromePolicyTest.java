@@ -2,6 +2,8 @@ package cn.paperfly.workbench;
 
 import static org.junit.Assert.*;
 
+import cn.paperfly.workbench.WindowActionMenu.AspectOption;
+import cn.paperfly.workbench.model.AppDisplayProfile;
 import cn.paperfly.workbench.model.AppTarget;
 import cn.paperfly.workbench.model.FloatingHubConfig;
 import cn.paperfly.workbench.model.FloatingHubConfig.Action;
@@ -81,10 +83,10 @@ public final class StageChromePolicyTest {
         // Stage left/right rail retains open space above the rail in fullscreen, so keep STAGE_BAR instead of collapsing.
         assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, false, false, true));
-        // Stage horizontal (top/bottom) rail uses refined top-center bare three-dot handle (TOP_HANDLE).
-        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE,
+        // Stage horizontal (top/bottom) rail uses refined top-center bare three-dot handle (TOP_HANDLE_WITH_HUB).
+        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, true));
-        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE,
+        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, true, false, true));
         assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, true, true));
@@ -120,10 +122,10 @@ public final class StageChromePolicyTest {
                 StageChromePolicy.GlobalControl.STAGE_BAR, false, false, false, false));
         assertTrue(StageChromePolicy.showsFloatingHub(
                 StageChromePolicy.GlobalControl.STAGE_BAR, false, false, false, true));
-        assertFalse(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.TOP_HANDLE, false, false, false, false));
         assertTrue(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.TOP_HANDLE, false, false, false, true));
+                StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB, false, false, false, false));
+        assertTrue(StageChromePolicy.showsFloatingHub(
+                StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB, false, false, false, true));
 
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.STAGE, true, false, false, false, false));
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.PARALLEL, false, true, false, false, false));
@@ -131,6 +133,39 @@ public final class StageChromePolicyTest {
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.OPEN_CANVAS, false, false, false, true, false));
         assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.SPATIAL_CANVAS, false, false, false, false, true));
         assertFalse(StageChromePolicy.showsRestorePill(WorkspaceMode.ONE_STEP, true, true, true, true, true));
+    }
+
+    @Test
+    public void horizontalRailKeepsDirectMenuAndUsesTheSameEdgeCapsule() {
+        FloatingHubConfig cfg = FloatingHubConfig.DEFAULT;
+        var side = StageChromePolicy.GlobalControl.STAGE_BAR;
+        var hub = StageChromePolicy.GlobalControl.FLOATING_HUB;
+        var top = StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, true);
+        assertTrue(top.hasFloatingHub());
+        assertFalse(StageChromePolicy.animateRailChange(StageChromePolicy.GlobalControl.NONE, top, cfg));
+        assertTrue(StageChromePolicy.floatingHubAtTopRight(top,
+                cfg.withPosition(true, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION)));
+        assertFalse(StageChromePolicy.floatingHubAtTopRight(top,
+                cfg.withPosition(false, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION)));
+        assertFalse(StageChromePolicy.floatingHubAtTopRight(top, cfg.withPosition(true, 0.5f)));
+        assertTrue(StageChromePolicy.keepHubCenter(top, hub));
+        assertTrue(StageChromePolicy.keepHubCenter(hub, top));
+        assertFalse(StageChromePolicy.keepHubCenter(side, top));
+        assertFalse(StageChromePolicy.keepHubCenter(hub, hub));
+        assertTrue(StageChromePolicy.animateRailChange(side, top, cfg));
+        assertTrue(StageChromePolicy.animateRailChange(top, side, cfg));
+        assertFalse(StageChromePolicy.animateRailChange(top, hub, cfg));
+        assertFalse(StageChromePolicy.animateRailChange(side, hub, cfg));
+        assertFalse(StageChromePolicy.animateRailChange(top, side, cfg.withPlacement(FloatingHubConfig.Placement.TOP_LEFT)));
+        assertFalse(StageChromePolicy.showsFloatingHub(top, false, false, true, true));
+        assertTrue(StageChromePolicy.linksCapsuleToFloatingDock(WorkspaceMode.STAGE, top, cfg,
+                WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
+        assertTrue(StageChromePolicy.linksCapsuleToFloatingDock(WorkspaceMode.STAGE, top, cfg,
+                WorkspaceOptions.DockDisplayMode.ALWAYS, false));
+        assertFalse(StageChromePolicy.linksCapsuleToFloatingDock(WorkspaceMode.STAGE, top,
+                cfg.withIdleStyle(IdleStyle.TRANSLUCENT_CAPSULE), WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
+        assertEquals("右侧边缘 · 顶部菜单", StageChromePolicy.livePlacementSummary(
+                WorkspaceMode.STAGE, true, false, true, cfg.withPosition(true, 0.5f)));
     }
 
     @Test
@@ -399,6 +434,56 @@ public final class StageChromePolicyTest {
     }
 
     @Test
+    public void spatialWindowAdaptationIsIndependentOfFocusAndSliceReadiness() {
+        for (WorkspaceMode mode : WorkspaceMode.values()) {
+            for (boolean focused : new boolean[]{false, true}) {
+                WindowActionSpec menu = WindowActionSpec.build(mode, focused, false, true, true,
+                        false, false, false, false, false, false, false, false, false, PairSync.OFF);
+                assertEquals(mode == WorkspaceMode.SPATIAL_CANVAS, menu.showWindowAdaptation(false));
+                assertFalse(menu.showWindowAdaptation(true));
+            }
+        }
+    }
+
+    @Test public void spatialAspectButtonsGroupAllRatiosAndKeepDockOrder() {
+        AppDisplayProfile.Mode[] modes = {AppDisplayProfile.Mode.AUTO, AppDisplayProfile.Mode.PORTRAIT,
+                AppDisplayProfile.Mode.MODERATE, AppDisplayProfile.Mode.LANDSCAPE, AppDisplayProfile.Mode.FILL};
+        int[] titles = {R.string.window_mode_auto, R.string.window_mode_portrait,
+                R.string.window_mode_moderate, R.string.window_mode_landscape, R.string.window_mode_fill};
+        AspectOption[] options = AspectOption.values();
+        assertEquals(modes.length, options.length);
+        List<String> ratios = new java.util.ArrayList<>(), automatic = new java.util.ArrayList<>();
+        for (int i = 0; i < options.length; i++) {
+            AspectOption option = options[i];
+            assertEquals(modes[i], option.mode);
+            assertEquals(titles[i], option.titleRes);
+            (option.fixedRatio() ? ratios : automatic).add(option.label);
+        }
+        assertEquals(List.of("自动", "铺满"), automatic);
+        assertEquals(List.of("9:16", "3:4", "16:9"), ratios);
+    }
+
+    @Test public void spatialMenuHighlightsOneModeAndKeepsOtherWindowCommands() {
+        WindowActionSpec menu = WindowActionSpec.build(WorkspaceMode.SPATIAL_CANVAS, false, false,
+                false, true, true, true, true, false, false, false, false, false, false, PairSync.OFF);
+        assertTrue(menu.showWindowAdaptation(false));
+        assertEquals(3, menu.quickItems.size());
+        assertEquals(WindowActionSpec.QuickCommand.ENLARGE, menu.quickItems.get(0).command);
+        assertEquals(WindowActionSpec.QuickCommand.RESTORE_SLICE, menu.quickItems.get(1).command);
+        assertEquals(WindowActionSpec.QuickCommand.OPEN_ON_PHYSICAL, menu.quickItems.get(2).command);
+        for (AppDisplayProfile.Mode current : AppDisplayProfile.Mode.values()) {
+            int selected = 0;
+            for (AspectOption option : AspectOption.values()) {
+                if (option.selected(current)) {
+                    assertEquals(current, option.mode);
+                    selected++;
+                }
+            }
+            assertEquals(1, selected);
+        }
+    }
+
+    @Test
     public void onlySpatialCanvasShowsSliceAndRestoreEvenWithSavedCrops() {
         for (WorkspaceMode mode : WorkspaceMode.values()) {
             for (boolean cropped : new boolean[]{false, true}) {
@@ -406,6 +491,7 @@ public final class StageChromePolicyTest {
                         cropped, true, false, false, false, false, false, false, false, PairSync.OFF);
                 if (mode == WorkspaceMode.SPATIAL_CANVAS) {
                     assertEquals(1, menu.quickItems.size());
+                    assertTrue(menu.showWindowAdaptation(false));
                     assertEquals(cropped ? WindowActionSpec.QuickCommand.RESTORE_SLICE
                             : WindowActionSpec.QuickCommand.SLICE, menu.quickItems.get(0).command);
                 } else if (mode == WorkspaceMode.WORKBENCH_WINDOWS) {
@@ -810,8 +896,8 @@ public final class StageChromePolicyTest {
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, true,
                         FloatingHubConfig.Placement.BOTTOM_LEFT, true));
 
-        // Horizontal (top/bottom) rail: AUTO keeps TOP_HANDLE; explicit corner or FREE_EDGE shows FLOATING_HUB.
-        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE,
+        // Horizontal (top/bottom) rail: AUTO keeps TOP_HANDLE_WITH_HUB; explicit corner or FREE_EDGE shows FLOATING_HUB.
+        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB,
                 StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, false,
                         FloatingHubConfig.Placement.AUTO, true));
         for (FloatingHubConfig.Placement explicit : new FloatingHubConfig.Placement[]{

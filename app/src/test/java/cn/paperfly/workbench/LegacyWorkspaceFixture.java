@@ -4,6 +4,8 @@ import org.json.*;
 public final class LegacyWorkspaceFixture {
  public static JSONObject downgrade(JSONObject root,int version)throws Exception{
   root.put("schemaVersion",version);
+  if(version<50&&root.has("menuPreferences")&&root.getJSONObject("menuPreferences").has("windows"))
+   root.getJSONObject("menuPreferences").getJSONObject("windows").remove("screenOrientation");
   if(version<49&&root.has("menuPreferences")){
    JSONObject menu=root.getJSONObject("menuPreferences");
    if(menu.has("windows")){

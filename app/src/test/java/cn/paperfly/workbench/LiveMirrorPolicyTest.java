@@ -1,9 +1,30 @@
 package cn.paperfly.workbench;
 
 import org.junit.Test;
+import cn.paperfly.workbench.model.WorkspaceStyle;
 import static org.junit.Assert.*;
 
 public class LiveMirrorPolicyTest {
+    @Test public void hostClippingRequiresOpaqueRibbonBackdropAtBothRequestAndDelivery() {
+        WorkspaceStyle gradient = new WorkspaceStyle(0xff001122, 0xff243649, 0xff2a4157, 80, 80, .25f);
+        assertTrue(LiveMirrorPolicy.hostClipsCorners(true, true, gradient));
+        assertFalse(LiveMirrorPolicy.hostClipsCorners(true, false, gradient));
+        assertFalse(LiveMirrorPolicy.hostClipsCorners(false, true, gradient));
+        assertFalse(LiveMirrorPolicy.hostClipsCorners(true, true, null));
+        assertFalse(LiveMirrorPolicy.hostClipsCorners(true, true,
+                gradient.withBackground(-1, -1, -1, "", true)));
+        assertFalse(LiveMirrorPolicy.hostClipsCorners(true, true,
+                gradient.withBackground(-1, -1, -1, "content://test/background", false)));
+        for (int i = 0; i < 3; i++) {
+            int[] colors = gradient.backgroundColors();
+            colors[i] &= 0xfeffffff;
+            assertFalse(LiveMirrorPolicy.hostClipsCorners(true, true,
+                    gradient.withBackground(colors[0], colors[1], colors[2], "", false)));
+        }
+        assertTrue(LiveMirrorPolicy.needsMirrorFetch(8, 8, 12f, 0f, true));
+        assertTrue(LiveMirrorPolicy.needsMirrorFetch(8, 8, 0f, 12f, true));
+    }
+
     private static LiveMirrorPolicy.Inputs settled(
             int sdkInt, boolean supported, int displayId,
             boolean ready, boolean interactive,
@@ -36,6 +57,128 @@ public class LiveMirrorPolicyTest {
                 0f, 1f,
                 1200, 2200,
                 1f, 1f, 48f);
+    }
+
+    @Test public void textureRemainsLiveUntilAttachmentAndDuringCaptureOrHandoff() {
+        assertFalse(LiveMirrorPolicy.coversTexture(false, false, false));
+        assertFalse(LiveMirrorPolicy.coversTexture(true, true, false));
+        assertTrue(LiveMirrorPolicy.coversTexture(true, false, false));
+        assertFalse(LiveMirrorPolicy.coversTexture(true, false, true));
+        assertFalse(LiveMirrorPolicy.coversTexture(true, true, true));
+    }
+
+    @Test public void onlyReadyCoveredRibbonCanSkipTextureDraw() {
+        assertTrue(LiveMirrorPolicy.canSkipTextureDraw(true,true,false,false,true,false,false,false,false,false));
+        assertFalse(LiveMirrorPolicy.canSkipTextureDraw(false,true,false,false,true,false,false,false,false,false));
+        assertFalse(LiveMirrorPolicy.canSkipTextureDraw(true,false,false,false,true,false,false,false,false,false));
+        assertFalse(LiveMirrorPolicy.canSkipTextureDraw(true,true,true,false,true,false,false,false,false,false));
+        assertFalse(LiveMirrorPolicy.canSkipTextureDraw(true,true,false,true,true,false,false,false,false,false));
+        assertFalse(LiveMirrorPolicy.canSkipTextureDraw(true,true,false,false,false,false,false,false,false,false));
+        assertFalse(LiveMirrorPolicy.canSkipTextureDraw(true,true,false,false,true,true,false,false,false,false));
+        assertFalse(LiveMirrorPolicy.canSkipTextureDraw(true,true,false,false,true,false,true,false,false,false));
+        assertFalse(LiveMirrorPolicy.canSkipTextureDraw(true,true,false,false,true,false,false,true,false,false));
+        assertFalse(LiveMirrorPolicy.canSkipTextureDraw(true,true,false,false,true,false,false,false,true,false));
+        assertFalse(LiveMirrorPolicy.canSkipTextureDraw(true,true,false,false,true,false,false,false,false,true));
+    }
+
+    @Test public void unknownAndHighEffectiveRatesKeepDrawing() {
+        for (float hz : new float[]{0f, -1f, Float.NaN, 65f, 90f, 120f, 144f}) {
+            assertFalse(LiveMirrorPolicy.canSampleAtRate(hz));
+        }
+        for (float hz : new float[]{30f, 59.94f, 60.000004f}) {
+            assertTrue(LiveMirrorPolicy.canSampleAtRate(hz));
+        }
+    }
+
+    private static final class TestBacking extends LiveMirrorPolicy.RibbonBacking {
+        float hz = 60f;
+        int reads;
+        @Override float currentRateHz() { reads++; return hz; }
+    }
+
+    @Test public void idleRibbonRespondsToDisplayChangesWithoutTouchOrRepeatedRateReads() {
+        TestBacking state = new TestBacking();
+        state.hz = 120f;
+        assertFalse(state.onHostChanged(true,false,0f,false));
+        assertFalse(state.onHostChanged(true,false,0f,false));
+        assertEquals(1, state.reads);
+        state.hz = 60f;
+        assertTrue(state.onDefaultDisplayChanged());
+        assertTrue(state.sampling());
+        assertFalse(state.onDefaultDisplayChanged());
+        state.hz = 120f;
+        assertTrue(state.onDefaultDisplayChanged());
+        assertFalse(state.sampling());
+        state.hz = 60f;
+        assertTrue(state.onDefaultDisplayChanged());
+        assertTrue(state.sampling());
+    }
+
+    @Test public void pauseAndExternalOutputDiscardSamplingUntilLocalAutoRefreshReturns() {
+        TestBacking state = new TestBacking();
+        assertTrue(state.onHostChanged(true,false,0f,false));
+        assertTrue(state.onHostChanged(false,false,0f,false));
+        assertFalse(state.sampling());
+        assertFalse(state.onDefaultDisplayChanged());
+        assertFalse(state.onHostChanged(true,false,120f,false)); // Resume boost.
+        assertEquals(1, state.reads);
+        assertTrue(state.onHostChanged(true,false,0f,false));
+        assertTrue(state.onHostChanged(true,true,0f,false));
+        assertFalse(state.sampling());
+        assertFalse(state.onDefaultDisplayChanged());
+        assertEquals(2, state.reads);
+        assertTrue(state.onHostChanged(true,false,0f,false));
+        assertTrue(state.sampling());
+        assertEquals(3, state.reads);
+    }
+
+    @Test public void touchAndContentVotesBlockSamplingEvenIfTheDisplayReportsSixty() {
+        TestBacking state = new TestBacking();
+        assertTrue(state.onHostChanged(true,false,0f,false));
+        assertTrue(state.onHostChanged(true,false,120f,true));
+        assertTrue(state.touchBoost());
+        assertFalse(state.sampling());
+        assertFalse(state.onDefaultDisplayChanged());
+        assertTrue(state.onHostChanged(true,false,120f,false));
+        assertFalse(state.touchBoost());
+        assertFalse(state.sampling());
+        assertFalse(state.onHostChanged(true,false,60f,false));
+        assertEquals(1, state.reads);
+        assertTrue(state.onHostChanged(true,false,0f,false));
+        assertTrue(state.onHostChanged(true,false,120f,false)); // Autonomous content.
+        assertFalse(state.onDefaultDisplayChanged());
+        assertFalse(state.sampling());
+        assertEquals(2, state.reads);
+    }
+
+    @Test public void onlyIdleRibbonAtStandardSpeedSkipsDrawingWhileConsumingFrames() {
+        assertEquals(LiveMirrorPolicy.TextureMode.SAMPLE_ONLY, LiveMirrorPolicy.textureMode(true,true,false,false,true));
+        assertEquals(LiveMirrorPolicy.TextureMode.HIDDEN, LiveMirrorPolicy.textureMode(true,true,true,false,false));
+        assertEquals(LiveMirrorPolicy.TextureMode.DRAW, LiveMirrorPolicy.textureMode(true,true,true,true,false));
+        assertEquals(LiveMirrorPolicy.TextureMode.DRAW, LiveMirrorPolicy.textureMode(true,true,false,true,true));
+        // The final part of the boost has no touch suppression and still needs drawing.
+        assertEquals(LiveMirrorPolicy.TextureMode.DRAW, LiveMirrorPolicy.textureMode(true,true,false,false,false));
+    }
+
+    @Test public void handoffCaptureAndIneligibleWindowsRestoreTextureEvenDuringBoost() {
+        for (boolean boost : new boolean[]{false, true}) {
+            for (boolean high : new boolean[]{false, true}) {
+                assertEquals(LiveMirrorPolicy.TextureMode.DRAW, LiveMirrorPolicy.textureMode(false,high,boost,false,false));
+                assertEquals(LiveMirrorPolicy.TextureMode.DRAW, LiveMirrorPolicy.textureMode(false,high,boost,true,false));
+                assertEquals(LiveMirrorPolicy.TextureMode.DRAW, LiveMirrorPolicy.textureMode(false,high,boost,false,true));
+            }
+        }
+    }
+
+    @Test public void standardRefreshAndExternalMirrorsKeepTheirPreviousPaths() {
+        for (boolean boost : new boolean[]{false, true}) {
+            for (boolean scroll : new boolean[]{false, true}) {
+                assertEquals(LiveMirrorPolicy.TextureMode.HIDDEN,
+                        LiveMirrorPolicy.textureMode(true,false,boost,scroll,true));
+                assertEquals(boost && !scroll ? LiveMirrorPolicy.TextureMode.HIDDEN : LiveMirrorPolicy.TextureMode.DRAW,
+                        LiveMirrorPolicy.textureMode(true,true,boost,scroll,false));
+            }
+        }
     }
 
     @Test public void railMotionDefersNewMirrorsButNotAStationaryHold() {

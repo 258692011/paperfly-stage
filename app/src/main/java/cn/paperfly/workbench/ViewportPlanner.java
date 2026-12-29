@@ -42,6 +42,24 @@ final class ViewportPlanner {
 
     private ViewportPlanner() {}
 
+    // The infinite canvas has no fixed pane aspect. Its camera changes the projection,
+    // never the app's buffer. Only an explicit profile can request a different shape.
+    static Shape spatialShape(AppDisplayProfile.Mode mode) {
+        return switch (mode) {
+            case PORTRAIT -> Shape.PORTRAIT_9_16;
+            case MODERATE -> Shape.MODERATE_3_4;
+            case LANDSCAPE -> Shape.LANDSCAPE_16_9;
+            default -> Shape.FULL_PANE;
+        };
+    }
+
+    static boolean keepSpatialCanvas(boolean hasDisplay, boolean userChange, boolean imeResize,
+            AppDisplayProfile.Mode mode, Shape current, AppCapabilityProfiler.Tier tier) {
+        if (!hasDisplay || userChange || imeResize) return false;
+        Shape requested = spatialShape(mode);
+        return requested == Shape.FULL_PANE || requested == current || tier == AppCapabilityProfiler.Tier.SPECIAL_NATIVE;
+    }
+
     static Plan plan(
             int paneWidth,
             int paneHeight,
@@ -67,6 +85,14 @@ final class ViewportPlanner {
             int deviceWidth, int deviceHeight, int displayDensity, boolean nativePixels, boolean freeformCard,
             String manufacturer, String device, int sdk, AppCapabilitySignals signals, AppDisplayProfile profile,
             PortraitCompatibility.Window runtimeObservation, int nativeEdge) {
+        return plan(paneWidth, paneHeight, cardWidth, cardHeight, deviceWidth, deviceHeight, displayDensity,
+                nativePixels, freeformCard, manufacturer, device, sdk, signals, profile, runtimeObservation, nativeEdge, false);
+    }
+
+    static Plan plan(int paneWidth, int paneHeight, int cardWidth, int cardHeight,
+            int deviceWidth, int deviceHeight, int displayDensity, boolean nativePixels, boolean freeformCard,
+            String manufacturer, String device, int sdk, AppCapabilitySignals signals, AppDisplayProfile profile,
+            PortraitCompatibility.Window runtimeObservation, int nativeEdge, boolean spatial) {
         AppCapabilitySignals safeSignals = signals == null ? AppCapabilitySignals.unknown("", "") : signals;
         AppDisplayProfile safeProfile = profile == null ? AppDisplayProfile.DEFAULT : profile;
         AppCapabilityProfiler.Tier tier = AppCapabilityProfiler.classify(manufacturer, device, sdk, safeSignals);
@@ -82,7 +108,7 @@ final class ViewportPlanner {
             return new Plan(resolved, Shape.FULL_PANE, tier, false);
         }
 
-        if (!freeformCard && safeProfile.mode == AppDisplayProfile.Mode.LANDSCAPE) {
+        if ((spatial || !freeformCard) && safeProfile.mode == AppDisplayProfile.Mode.LANDSCAPE) {
             // A portrait display can still host a landscape app. Respect the service's
             // 320px short edge without clamping one axis of a small split independently.
             int shortEdge = Math.max(320, Math.min(paneHeight, Math.round(paneWidth * PORTRAIT_ASPECT)));
@@ -92,11 +118,17 @@ final class ViewportPlanner {
             return new Plan(landscape, Shape.LANDSCAPE_16_9, tier, ignoreRestrictions);
         }
 
-        Shape shape = selectShape(
+        Shape shape = spatial ? spatialShape(safeProfile.mode) : selectShape(
                 paneWidth, paneHeight, deviceWidth, deviceHeight, displayDensity,
                 freeformCard, safeProfile, runtimeObservation);
         if (shape != Shape.FULL_PANE) {
             float aspect = shape == Shape.PORTRAIT_9_16 ? PORTRAIT_ASPECT : MODERATE_ASPECT;
+            if (spatial) {
+                int shortEdge = Math.max(320, Math.min(paneWidth, Math.round(paneHeight * aspect)));
+                CanvasSize portrait = planPortraitCanvas(shortEdge, Math.round(shortEdge / aspect),
+                        displayDensity, nativePixels, safeProfile.scale, nativeEdge);
+                return new Plan(portrait, shape, tier, ignoreRestrictions);
+            }
             int targetWidth = Math.min(paneWidth, Math.max(320, Math.round(paneHeight * aspect)));
             if (safeProfile.mode == AppDisplayProfile.Mode.AUTO
                     && targetWidth >= paneWidth * SNAP_TO_FULL_WIDTH_RATIO) {
@@ -195,7 +227,7 @@ final class ViewportPlanner {
                 ? CanvasSize.nativeScale(paneWidth, paneHeight, cardWidth, cardHeight, nativeEdge)
                 : Math.min(1f, 1920f / Math.max(1f, maxEdge));
         int scaledNativeDpi = clampDpi(Math.round(displayDensity * pixelScale));
-        int dpi = base.density;
+        int dpi = signals.isGame() ? scaledNativeDpi : base.density;
 
         // Rule 1: Tablet sw600dp breakpoint rescue when Dock/margins shrink a landscape/square
         // tablet pane into 500–599dp. Tall portrait panes keep native density so portrait apps
@@ -213,10 +245,14 @@ final class ViewportPlanner {
         }
 
         // Rule 2: Vertical minimum logical height protection for stacked splits and compact panes.
-        int minHeightDp = base.height >= base.width ? FULL_PORTRAIT_MIN_HEIGHT_DP : FULL_LANDSCAPE_MIN_HEIGHT_DP;
-        int minHeightFloorDpi = Math.max(120, Math.round(scaledNativeDpi * 0.75f));
-        int heightProtectedDpi = Math.max(minHeightFloorDpi, base.height * 160 / minHeightDp);
-        dpi = Math.min(dpi, heightProtectedDpi);
+        // Games render directly to viewport pixels and commonly omit density from configChanges;
+        // dropping density across pane heights triggers avoidable CONFIG_DENSITY activity recreations.
+        if (!signals.isGame()) {
+            int minHeightDp = base.height >= base.width ? FULL_PORTRAIT_MIN_HEIGHT_DP : FULL_LANDSCAPE_MIN_HEIGHT_DP;
+            int minHeightFloorDpi = Math.max(120, Math.round(scaledNativeDpi * 0.75f));
+            int heightProtectedDpi = Math.max(minHeightFloorDpi, base.height * 160 / minHeightDp);
+            dpi = Math.min(dpi, heightProtectedDpi);
+        }
 
         // Rule 3: Per-app user content scale.
         dpi = applyUserScale(dpi, base.width, profile.scale);
@@ -232,8 +268,16 @@ final class ViewportPlanner {
             Plan plan, AppDisplayProfile profile, boolean multiPane, boolean nativeLocalCanvas,
             int paneWidth, int paneHeight, int deviceWidth, int deviceHeight,
             int displayDensity, int stableDensity) {
+        return compactPhonePane(plan, profile, multiPane, nativeLocalCanvas,
+                paneWidth, paneHeight, deviceWidth, deviceHeight, displayDensity, stableDensity, false);
+    }
+
+    static CanvasSize compactPhonePane(
+            Plan plan, AppDisplayProfile profile, boolean multiPane, boolean nativeLocalCanvas,
+            int paneWidth, int paneHeight, int deviceWidth, int deviceHeight,
+            int displayDensity, int stableDensity, boolean isGame) {
         CanvasSize base = plan.canvas();
-        if (!multiPane || !nativeLocalCanvas || (profile != null && !profile.isDefault())
+        if (isGame || !multiPane || !nativeLocalCanvas || (profile != null && !profile.isDefault())
                 || plan.shape() != Shape.FULL_PANE || plan.tier() == AppCapabilityProfiler.Tier.SPECIAL_NATIVE
                 || paneWidth <= 0 || paneHeight <= 0 || deviceWidth <= 0 || deviceHeight <= 0
                 || paneWidth * 160L >= PHONE_WIDTH_DP * displayDensity
@@ -306,9 +350,27 @@ final class ViewportPlanner {
             int deviceWidth,
             int deviceHeight,
             int displayDensity) {
+        return stabilizeDensity(planned, previousDensity, allowDensityChange, preserveExpansionDensity,
+                deviceWidth, deviceHeight, displayDensity, false);
+    }
+
+    static CanvasSize stabilizeDensity(
+            CanvasSize planned,
+            int previousDensity,
+            boolean allowDensityChange,
+            boolean preserveExpansionDensity,
+            int deviceWidth,
+            int deviceHeight,
+            int displayDensity,
+            boolean isGame) {
         if (planned == null || allowDensityChange || previousDensity < 100) return planned;
         int clampedPrevious = clampDpi(previousDensity);
         if (planned.density == clampedPrevious) return planned;
+        if (isGame) {
+            return planned.portraitCompatibility
+                    ? CanvasSize.nativeDisplay(planned.width, planned.height, clampedPrevious).asPortraitCompatibility()
+                    : CanvasSize.nativeDisplay(planned.width, planned.height, clampedPrevious);
+        }
         if (clampedPrevious > planned.density) {
             int minHeightDp = planned.portraitCompatibility
                     ? PORTRAIT_WINDOW_SAFE_HEIGHT_DP

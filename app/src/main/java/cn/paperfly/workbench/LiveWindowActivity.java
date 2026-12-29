@@ -22,11 +22,15 @@ final class LiveWindowActivity {
         final int id,display,user;
         final Object token;
         final boolean focused;
-        final boolean hasTopActivity;
+        final boolean hasTopActivity, visible;
         Task(int id,int display,int user,Object token,boolean focused){
             this(id,display,user,token,focused,true);
         }
         Task(int id,int display,int user,Object token,boolean focused,boolean hasTopActivity){
+            this(id,display,user,token,focused,hasTopActivity,true);
+        }
+        Task(int id,int display,int user,Object token,boolean focused,boolean hasTopActivity,boolean visible){
+            this.visible=visible;
             this.id=id;this.display=display;this.user=user;this.token=token;this.focused=focused;
             this.hasTopActivity=hasTopActivity;
         }
@@ -181,6 +185,18 @@ final class LiveWindowActivity {
         return setActive(paused,displays,true,backend,false,false,null,true);
     }
 
+    static Result resumeAfterHandoff(Window target, Object incomingToken, Backend backend) {
+        // Only grant the incoming task input for this transaction. It may be a short-lived
+        // relay. Tokens already managed by the window still belong to its pause lifecycle.
+        boolean temporary = incomingToken != null && target.inputTokens().add(incomingToken);
+        try {
+            return setActive(java.util.Collections.singletonList(target),
+                    new int[]{target.displayId()}, true, backend);
+        } finally {
+            if (temporary) target.inputTokens().remove(incomingToken);
+        }
+    }
+
     static Result reapplyActive(List<? extends Window> windows,int[] displayIds,boolean active,Backend backend){
         return setActive(windows,displayIds,active,backend,true,true,null,false);
     }
@@ -295,6 +311,11 @@ final class LiveWindowActivity {
             inputTokens.addAll(window.inputTokens());
         }
         boolean unchanged=changedList.isEmpty();
+        // A relay can finish between handoff and the host's resume. Visibility also
+        // reflects occlusion, so reassert the reveal without reordering any roots.
+        if(unchanged && active && !force){
+            for(Task task:selectedTasks)if(!task.visible){force=true;break;}
+        }
         if(unchanged&&!force)return new Result(true,active?"窗口已经处于恢复状态":"窗口已经处于暂停状态",
                 new int[0],new int[0],new int[0],new int[0],false);
         try{backend.apply(selectedTasks,active,inputTokens);}

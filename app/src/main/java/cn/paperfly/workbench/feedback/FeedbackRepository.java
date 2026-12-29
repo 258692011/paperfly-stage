@@ -79,9 +79,7 @@ public final class FeedbackRepository {
                 MAIN.post(()->success.accept(id));
             });
         } catch(Exception error){
-            String message=error instanceof FeedbackClient.Limited?"提交次数过多，请稍后再试。":
-                    error instanceof FeedbackClient.Conflict?"这条反馈已提交，请查看「我的反馈」。":
-                    "未能确认提交结果，草稿已保留。请重试或通过 B 站联系作者。";
+            String message=FeedbackFailure.submission(error);
             MAIN.post(()->failure.accept(message));
         }
     }

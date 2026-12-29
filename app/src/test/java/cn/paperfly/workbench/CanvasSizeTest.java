@@ -112,6 +112,24 @@ public class CanvasSizeTest {
         assertEquals(0,size.width%2);assertEquals(0,size.height%2);
         assertEquals(1920,CanvasSize.paneWithin(4000,2200,480,4000,2200).width);
     }
+    @Test public void narrowSplitPaneBelowMinimumEdgeScalesOtherAxisProportionally(){
+        CanvasSize tall=CanvasSize.nativePaneWithin(200,1900,420,1480,1900);
+        assertEquals(320,tall.width);
+        assertEquals(3040,tall.height);
+        assertTrue(CanvasSize.validLiveBounds(tall.width,tall.height));
+        assertEquals(200d/1900d,tall.width/(double)tall.height,0.002);
+
+        CanvasSize wide=CanvasSize.nativePaneWithin(1900,200,420,1900,1480);
+        assertEquals(3040,wide.width);
+        assertEquals(320,wide.height);
+        assertTrue(CanvasSize.validLiveBounds(wide.width,wide.height));
+        assertEquals(1900d/200d,wide.width/(double)wide.height,0.002);
+
+        CanvasSize legacy=CanvasSize.paneWithin(200,1000,420,1480,1000);
+        assertEquals(320,legacy.width);
+        assertEquals(1600,legacy.height);
+        assertTrue(legacy.height<=1920);
+    }
     @Test public void stableBufferCoversNormalFullscreenAndBothOrientations(){
         cn.paperfly.workbench.model.WorkspaceStyle style=cn.paperfly.workbench.model.WorkspaceStyle.DEFAULT;
         int edge=CanvasSize.stableBufferEdge(3200,2136,2.5f,7,style);

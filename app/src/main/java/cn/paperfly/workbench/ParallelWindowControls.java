@@ -244,16 +244,8 @@ final class ParallelWindowControls extends FrameLayout {
         if (rootChanged) invalidate();
     }
 
-    boolean hitsAction(float x, float y) {
-        if (picking || dragging) return true;
-        int[] location = new int[2];
-        for (GrabberBar bar : grabbers) {
-            if (!bar.isShown()) continue;
-            bar.getLocationOnScreen(location);
-            if (x >= location[0] && x < location[0] + bar.getWidth()
-                    && y >= location[1] && y < location[1] + bar.getHeight()) return true;
-        }
-        return false;
+    boolean hitsAction(StageControlHit hit, float x, float y) {
+        return picking || dragging || hit.any(grabbers, x, y);
     }
 
     @Override protected void onDraw(Canvas canvas) {

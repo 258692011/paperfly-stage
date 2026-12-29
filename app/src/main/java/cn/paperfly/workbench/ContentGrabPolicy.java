@@ -190,8 +190,14 @@ final class ContentGrabPolicy {
     private static final String[] HOLD_KEYWORDS = {
             "按住说话", "松开结束", "松开发送", "按住拍", "按住录制", "按住录音",
             "按住讲话", "按住发语音", "松手发送", "上滑取消发送", "长按倍速", "倍速播放中", "长按加速",
+            "松开发送语音", "松开手指发送语音", "松开手指结束录音", "松手发送语音",
+            "上滑取消，松开发送", "长按空格说话", "长按空格语音输入", "长按点赞", "一键三连",
             "hold to talk", "push to talk", "hold to record", "record voice", "voice message button"
     };
+    private static final Pattern PLAYBACK_HOLD = Pattern.compile(
+            "(?:正在)?[1-9](?:\\.\\d{1,2})?倍速播放中?");
+    private static final Pattern LIKE_BUTTON = Pattern.compile(
+            "(?:已)?点赞(?:[ ，,·]*\\d+(?:\\.\\d+)?[万亿]?)?(?:[ ，,·]*(?:按钮|长按一键三连))?");
     private static final String[] VOICE_ID_HINTS = {
             "voice_btn", "voice_record", "record_btn", "chatting_voice", "ptt_", "audio_record", "hold_talk",
             "btn_voice_record", "hold_to_talk", "push_to_talk", "press_to_talk"
@@ -257,7 +263,7 @@ final class ContentGrabPolicy {
         if (mainHits.isEmpty()) return EMPTY;
 
         long canvasArea = (long) canvasW * (long) canvasH;
-        if (shouldAvoidAutoGrab(mainHits, canvasArea, displayDensity)) {
+        if (shouldAvoidAutoGrab(hitNodes, mainHits, canvasArea, displayDensity)) {
             return AVOIDED;
         }
 
@@ -355,13 +361,17 @@ final class ContentGrabPolicy {
 
     /** Returns true when auto-grab should stand down so push-to-talk, video 2x speed, and games stay intact. */
     static boolean shouldAvoidAutoGrab(List<NodeSnapshot> hits, long canvasArea, float density) {
+        return shouldAvoidAutoGrab(hits, hits, canvasArea, density);
+    }
+
+    private static boolean shouldAvoidAutoGrab(List<NodeSnapshot> allHits, List<NodeSnapshot> hits,
+                                               long canvasArea, float density) {
         if (hits == null || hits.isEmpty()) return true;
         float d = density > 0f ? density : 3f;
-        int checked = Math.min(4, hits.size());
-        for (int i = 0; i < checked; i++) {
-            NodeSnapshot node = hits.get(i);
-            if (node == null) continue;
-            if (isHoldControl(node)) return true;
+        // The app can replace its button with a recording overlay before the probe.
+        // Inspect only direct hits (bounded by LiveContentInspector), never siblings.
+        for (NodeSnapshot node : allHits) {
+            if (node != null && isHoldControl(node)) return true;
         }
 
         NodeSnapshot deepest = hits.get(0);
@@ -397,19 +407,22 @@ final class ContentGrabPolicy {
             if (lowerId.contains(hint)) return true;
         }
         boolean button = node.className.endsWith("Button");
-        return holdLabel(node.text, button) || holdLabel(node.contentDesc, button);
+        boolean interactive = button || node.clickable || node.longClickable;
+        return holdLabel(node.text, button, interactive) || holdLabel(node.contentDesc, button, interactive);
     }
 
-    private static boolean holdLabel(String label, boolean button) {
+    private static boolean holdLabel(String label, boolean button, boolean interactive) {
         // Providers often separate characters on recording buttons. Articles mentioning
         // a gesture are still selectable text, even if the article is long-clickable.
         if (label.isEmpty() || (!button && label.length() > 60)) return false;
-        String lower = label.toLowerCase(Locale.ROOT).replace('　', ' ').trim();
+        String lower = label.toLowerCase(Locale.ROOT).replace('　', ' ').replace('\u00a0', ' ')
+                .replace('\u200b', ' ').replace('\u202f', ' ').replace('\n', ' ').replace('\t', ' ').trim();
         if (button && !lower.isEmpty() && lower.charAt(0) > 127) lower = lower.replace(" ", "");
         for (String kw : HOLD_KEYWORDS) {
             if (button ? lower.contains(kw) : holdPrefix(lower, kw)) return true;
         }
-        return false;
+        return (lower.contains("倍速") && PLAYBACK_HOLD.matcher(lower.replace(" ", "")).matches())
+                || (interactive && lower.contains("点赞") && LIKE_BUTTON.matcher(lower).matches());
     }
 
     // Skip spacing between Chinese characters, but keep the boundary before the next hint.

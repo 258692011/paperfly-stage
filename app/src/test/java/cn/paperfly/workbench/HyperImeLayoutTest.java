@@ -24,6 +24,69 @@ public class HyperImeLayoutTest {
         assertEquals(1f, HyperImeLayout.insetTop(0,0,0,0), 0f);
     }
 
+    @Test public void stableCanvasGuardsLocalKeysEvenWhenExpansionIsDisabled() {
+        HyperImeLayout.LocalIme stable = HyperImeLayout.localIme(1920,true,true);
+        assertEquals(HyperImeLayout.LocalIme.STABLE,stable);
+        assertEquals(HyperImeLayout.LocalIme.EXPANDABLE,HyperImeLayout.localIme(0,true,true));
+        assertEquals(1f,HyperImeLayout.localIme(1920,false,true).touchTop(.75f),0f);
+        assertEquals(1f,HyperImeLayout.localIme(1920,true,false).touchTop(.75f),0f);
+        HyperRibbonSession.LayoutSnapshot v = phone();
+        assertEquals(HyperImeLayout.Touch.GUARD,
+                HyperImeLayout.touch(v,"b",stable.touchTop(.75f),Float.POSITIVE_INFINITY,25,1900));
+    }
+
+    @Test public void hostImeUsesSceneBottomIncludingMarginAndIgnoringDock() {
+        HyperRibbonSession.LayoutSnapshot v = phone();
+        float top = HyperImeLayout.hostTop(2400,36,836);
+        assertEquals(1600f,top,0f);
+        for (float x : new float[]{25,1055}) {
+            assertEquals(HyperImeLayout.Touch.NORMAL,HyperImeLayout.touch(v,"b",1f,top,x,1599));
+            assertEquals(HyperImeLayout.Touch.GUARD,HyperImeLayout.touch(v,"b",1f,top,x,1600));
+            assertEquals(HyperImeLayout.Touch.GUARD,HyperImeLayout.touch(v,"b",.8f,top,x,1600));
+            assertEquals(HyperImeLayout.Touch.GUARD,HyperImeLayout.touch(v,"b",.5f,top,x,1500));
+            assertEquals(HyperImeLayout.Touch.NORMAL,
+                    HyperImeLayout.touch(v,"b",1f,HyperImeLayout.hostTop(2400,36,0),x,1900));
+        }
+        assertEquals(HyperImeLayout.Touch.KEYBOARD,
+                HyperImeLayout.touch(v,"b",0f,top,v.boundsOf("b").right-1,1600));
+    }
+
+    private HyperRibbonSession.LayoutSnapshot phone() {
+        HyperRibbonSession s = new HyperRibbonSession();
+        s.sync(Arrays.asList("a","b","c"),false,true);
+        s.focus("b");
+        s.scrollToReveal("b",1080,2340,2.675f,true);
+        return s.layout(1080,2340,2.675f,true);
+    }
+
+    @Test public void phoneTypingKeepsEdgeKeysAndGuardsOnlyTheExposedNeighbourBelowImeTop() {
+        HyperRibbonSession.LayoutSnapshot v=phone();
+        StageLayout.Bounds pane=v.boundsOf("b");
+        for (float x : new float[]{pane.left+1,pane.right-1})
+            assertEquals(HyperImeLayout.Touch.KEYBOARD,HyperImeLayout.touch(v,"b",.75f,Float.POSITIVE_INFINITY,x,1900));
+        for (float x : new float[]{25,1055}) {
+            assertEquals(HyperImeLayout.Touch.GUARD,HyperImeLayout.touch(v,"b",.75f,Float.POSITIVE_INFINITY,x,1900));
+            assertEquals(HyperImeLayout.Touch.NORMAL,HyperImeLayout.touch(v,"b",.75f,Float.POSITIVE_INFINITY,x,1600));
+            assertEquals(HyperImeLayout.Touch.NORMAL,HyperImeLayout.touch(v,"b",1f,Float.POSITIVE_INFINITY,x,1900));
+            assertEquals(HyperImeLayout.Touch.NORMAL,HyperImeLayout.touch(v,"b",0f,Float.POSITIVE_INFINITY,x,1900));
+            assertEquals(HyperImeLayout.Touch.NORMAL,HyperImeLayout.touch(v,"a",.75f,Float.POSITIVE_INFINITY,x,1900));
+            assertEquals(HyperImeLayout.Touch.NORMAL,HyperImeLayout.touch(v,"missing",.75f,Float.POSITIVE_INFINITY,x,1900));
+        }
+        assertEquals(HyperImeLayout.Touch.NORMAL,
+                HyperImeLayout.touch(pair().layout(1920,1200,1.5f,false),"a",.5f,Float.POSITIVE_INFINITY,960,900));
+    }
+
+    @Test public void beforeImeReportPhoneSeamDoesNotCoverInsideEdgesAwayFromGrip() {
+        HyperRibbonSession session = new HyperRibbonSession();
+        session.sync(Arrays.asList("a", "b"), false, true);
+        HyperRibbonSession.LayoutSnapshot phone = session.layout(1080, 2340, 2.675f, true);
+        assertEquals(phone.gapPx / 2, phone.dividerHitRadius(false, true), .01f);
+        assertEquals(24 * phone.density, phone.dividerHitRadius(true, true), .01f);
+        assertEquals(20 * phone.density, phone.dividerHitRadius(false, false), .01f);
+        HyperRibbonSession.LayoutSnapshot tablet = pair().layout(1920, 1200, 1.5f, false);
+        assertEquals(30f, tablet.dividerHitRadius(false, true), .01f);
+    }
+
     @Test public void onlyOffersTypingSpaceInRevealedPanesThatBenefit() {
         assertTrue(HyperImeLayout.offer(new StageLayout.Bounds(0,0,624,2554),1280,D,.61f));
         StageLayout.Bounds landscape = new StageLayout.Bounds(1326,0,2620,1104);

@@ -154,12 +154,16 @@ public class RailActivityPolicyTest {
         assertTrue(gate.canReveal(wake,110L,true));
         int resize=gate.await(300L);
         assertFalse(gate.expire(wake));
+        assertFalse(gate.expired());
         assertFalse(gate.canReveal(wake,310L,true));
         assertFalse(gate.canReveal(resize,299L,true));
         assertTrue(gate.canReveal(resize,300L,true));
         assertTrue(gate.expire(resize));
+        assertTrue(gate.expired());
         assertTrue(gate.canReveal(resize,110L,true));
         assertFalse(gate.canReveal(resize,300L,false));
+        gate.reset();
+        assertFalse(gate.expired());
     }
 
     @Test public void previewTimeoutHandlesZeroDifferentClocksAndStaticFrames(){
@@ -244,6 +248,29 @@ public class RailActivityPolicyTest {
         assertNotNull("pauseReady 只限制自动暂停，不能阻断 Surface 重建后的主动恢复",resume);
         assertTrue(resume.active());assertArrayEquals(new int[]{20},resume.displays());
         assertTrue(policy.complete(resume,true));assertFalse(policy.isPaused(20));
+    }
+
+    @Test public void detachedSnapshotWaitsForCurrentTransitionAndDoesNotReplaceTheFrameFence(){
+        RailActivityPolicy.FrameGate gate=new RailActivityPolicy.FrameGate();
+        int stale=gate.holdSnapshot(100);
+        int current=gate.holdSnapshot(100);
+        assertFalse(gate.releaseSnapshot(stale));
+        assertFalse(gate.pauseReady(8));
+        gate.resizeResumed(8,8);
+        assertTrue(gate.releaseSnapshot(current));
+        assertFalse(gate.pauseReady(8));
+        assertTrue(gate.onFrame(9));
+        assertTrue(gate.pauseReady(9));
+        int moving=gate.holdSnapshot(100);
+        assertFalse(gate.onFrame(10,99));
+        assertFalse(gate.pauseReady(10));
+        assertTrue(gate.onFrame(11,100));
+        assertTrue(gate.pauseReady(11));
+        assertFalse(gate.releaseSnapshot(moving));
+        int beforeRebind=gate.holdSnapshot(100);
+        gate.reset();
+        assertFalse(gate.releaseSnapshot(beforeRebind));
+        assertTrue(gate.pauseReady(1));
     }
 
     @Test public void frameGateResetAllowsAutomaticPauseAfterSurfaceRebind(){

@@ -88,6 +88,13 @@ final class LiveCanvasPolicy {
                 && "com.tencent.mm".equals(packageName);
     }
 
+    // An unfocused Android 16 task restored from the background can keep display 0's
+    // system bars until the first touch. A real task-level inset already triggers a refresh.
+    static boolean refreshInsetsOnResume(int sdk, boolean fromBackground, boolean stableCanvas,
+                                         boolean hasStatusBarInset) {
+        return sdk == 36 && fromBackground && !stableCanvas && !hasStatusBarInset;
+    }
+
     /**
      * In Honor MagicWindow landscape, WeChat's left {@code LauncherUI} TaskFragment carries a
      * {@code PORTRAIT} override configuration and reads portrait {@code status_bar_height}

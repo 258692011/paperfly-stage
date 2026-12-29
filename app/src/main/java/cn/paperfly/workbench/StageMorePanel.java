@@ -17,6 +17,7 @@ import java.util.function.Consumer;
 final class StageMorePanel {
     interface Actions {
         default void customizeMenu() {}
+        default Runnable feedback() { return null; }
         void openOnPhysicalDisplay();
         default void railActivity() {}
         default void setRailActivity(boolean active) { railActivity(); }
@@ -30,6 +31,8 @@ final class StageMorePanel {
         default void appearance() {}
         void newWindow();
         default void externalDisplay() {}
+        default AppOrientationPolicy.Direction direction() { return null; }
+        default void chooseDirection() {}
         void dock();
         default void floatingHub() {}
         void keepScreenOn();
@@ -60,6 +63,15 @@ final class StageMorePanel {
         List<StageSettingsSpec.Section> sections = StageSettingsSpec.buildMoreSections(rows, resolvedSummary);
         for (StageSettingsSpec.Section section : sections) {
             LinearLayout group = dialog.settingsGroup(section.kind.title, section.kind.scopeTag);
+            if (section.kind == StageSettingsSpec.SectionKind.DISPLAY_POWER) {
+                AppOrientationPolicy.Direction direction = actions.direction();
+                if (direction != null) {
+                    dialog.settingsRow(group, WorkbenchIcon.Kind.REFRESH, "工作台方向",
+                            "记住横竖屏选择，不改变系统旋转设置", direction.label,
+                            direction != AppOrientationPolicy.Direction.AUTO, true, true, true,
+                            actions::chooseDirection);
+                }
+            }
             List<StageSettingsSpec.Item> items = section.items;
             for (int i = 0; i < items.size(); i++) {
                 StageSettingsSpec.Item item = items.get(i);
@@ -79,6 +91,28 @@ final class StageMorePanel {
 
         if (onBack != null) {
             dialog.action("返回主菜单", false, () -> dialog.runAfterDismiss(onBack));
+            Runnable feedback = actions.feedback();
+            if (feedback != null) {
+                dialog.action("意见反馈", false, () -> dialog.runAfterDismiss(feedback));
+            }
+        }
+        return dialog;
+    }
+
+    static WorkbenchDialog directionPicker(Activity activity, View anchor, AppOrientationPolicy.Direction current,
+                                            Consumer<AppOrientationPolicy.Direction> select, Runnable onBack) {
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "工作台方向",
+                "重启后保留设置，切换可能重载应用", 440).panelSurface();
+        if (anchor != null) dialog.anchoredTo(anchor);
+        dialog.backAction("全部设置", onBack);
+        LinearLayout group = dialog.settingsCard();
+        AppOrientationPolicy.Direction[] options = AppOrientationPolicy.Direction.values();
+        for (int i = 0; i < options.length; i++) {
+            AppOrientationPolicy.Direction option = options[i];
+            boolean chosen = current == option;
+            dialog.settingsRow(group, chosen ? WorkbenchIcon.Kind.CHECK : WorkbenchIcon.Kind.REFRESH,
+                    option.label, option.detail, chosen ? "当前生效" : null,
+                    chosen, false, i + 1 < options.length, true, () -> select.accept(option));
         }
         return dialog;
     }

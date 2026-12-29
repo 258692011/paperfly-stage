@@ -36,4 +36,9 @@ final class StandaloneWatchPolicy {
         lastFailureLogMs = nowMs;
         return true;
     }
+
+    /** Only a real transition into STATE_ON should interrupt a detached screen-off sleep. */
+    static boolean isScreenOnTransition(int previousDisplayState, int currentDisplayState, int stateOn) {
+        return currentDisplayState == stateOn && previousDisplayState != stateOn;
+    }
 }

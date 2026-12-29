@@ -24,6 +24,7 @@ final class RecentTaskAccess {
     }
     private final Context context;
     private final int ownerUser;
+    final ReturnedInstanceTasks returnedInstances = new ReturnedInstanceTasks();
     RecentTaskAccess(Context context,int ownerUid){this.context=context;ownerUser=ownerUid/100000;}
 
     private void checkUser()throws Exception{
@@ -43,14 +44,28 @@ final class RecentTaskAccess {
                 &&!TaskTerminationPolicy.isProtectedWorkbenchPackage(task.baseActivity.getPackageName())
                 &&!task.baseActivity.getPackageName().equals("com.android.systemui");
     }
+    private static boolean inSystemWindow(LiveTaskCompat.Root root, int user, String pkg)
+            throws ReflectiveOperationException {
+        if (root.displayId != 0 || root.userId != user || !root.visible) return false;
+        String base = root.baseActivity == null ? null : root.baseActivity.getPackageName();
+        String top = root.topActivity == null ? null : root.topActivity.getPackageName();
+        if (!pkg.equals(base) && !pkg.equals(top)) return false;
+        int mode = root.windowingMode();
+        return LiveLaunchPolicy.conflictsWithVisibleWindow(root.displayId, root.userId, user,
+                root.visible, pkg, base, top, mode,
+                mode > LiveLaunchPolicy.MAX_AOSP_WINDOWING_MODE ? root.windowingModeName() : null);
+    }
     Bundle applications(){
         Bundle result=new Bundle();ArrayList<String> components=new ArrayList<>();
         try{
             HashSet<String> packages=new HashSet<>();
             PackageManager packageManager=context.getPackageManager();
-            for(ActivityManager.RecentTaskInfo task:tasks(ownerUser)){
+            List<ActivityManager.RecentTaskInfo> recent=tasks(ownerUser);
+            List<LiveTaskCompat.Root> roots=LiveTaskCompat.connect().roots();
+            for(ActivityManager.RecentTaskInfo task:recent){
                 if(!eligible(task,ownerUser))continue;
                 String pkg=task.baseActivity.getPackageName();if(!packages.add(pkg))continue;
+                if(inSystemWindow(roots,ownerUser,pkg))continue;
                 Intent launch=packageManager.getLaunchIntentForPackage(pkg);
                 if(launch==null||launch.getComponent()==null)continue;
                 ActivityInfo entry=AppLaunchEntries.find(packageManager,launch.getComponent());
@@ -59,6 +74,12 @@ final class RecentTaskAccess {
             result.putBoolean("success",true);result.putStringArrayList("components",components);
         }catch(Exception|LinkageError error){result.putString("detail","无法读取最近应用，请重试或继续上次工作台");}
         return result;
+    }
+
+    static boolean inSystemWindow(List<LiveTaskCompat.Root> roots, int user, String pkg)
+            throws ReflectiveOperationException {
+        for (LiveTaskCompat.Root root : roots) if (inSystemWindow(root, user, pkg)) return true;
+        return false;
     }
 
     /**
@@ -116,8 +137,27 @@ final class RecentTaskAccess {
                 throw new ActiveMultiWindowException("请先退出该应用的系统分屏或小窗，再加入工作台");
             }
             LiveTaskCompat.Root standalone = findStandalone(liveRoots, component, id, targetUser);
-            if (standalone == null) continue;
+            if (standalone == null || returnedInstances.reserved(id, targetUser, standalone.token)) continue;
             return restoreOnDisplay(tasks, component, standalone, display, area, false, false, targetUser, revealAtNanos);
+        }
+        return -1;
+    }
+
+    /** An additional instance may resume only its own verified, inactive task on display 0. */
+    int resumeInstance(LiveTaskCompat tasks, ComponentName component, ReturnedInstanceTasks.Entry entry,
+                       int display, LiveCanvasArea area, long[] revealAtNanos) throws Exception {
+        if (entry == null) return -1;
+        checkUser();
+        if (!tasks.rootsOnDisplay(display).isEmpty()) throw new IllegalStateException("目标显示器已包含任务");
+        List<LiveTaskCompat.Root> roots = tasks.roots();
+        int user = entry.target.userId;
+        for (LiveTaskCompat.Root root : roots) {
+            if (!entry.matches(root.id, root.userId, root.token)) continue;
+            if (root.visible || root.focused || findStandalone(roots, component, entry.task, user) == null) {
+                throw new ActiveMultiWindowException("原窗口正在其他位置使用，请先退出该窗口的分屏或小窗");
+            }
+            return restoreOnDisplay(tasks, component, root, display, area, true, false, user, revealAtNanos,
+                    false, false, entry);
         }
         return -1;
     }
@@ -194,7 +234,7 @@ final class RecentTaskAccess {
             return false;
         }
         return restoreOnDisplay(tasks, component, source, display, area, true, remainHidden, targetUser,
-                revealAtNanos, hotPhysicalReturn, requireFocusedForeground) >= 0;
+                revealAtNanos, hotPhysicalReturn, requireFocusedForeground, null) >= 0;
     }
 
     /**
@@ -206,6 +246,26 @@ final class RecentTaskAccess {
                                    boolean remainHidden, int targetUser) throws Exception {
         return moveTaskToOwnedDisplay(component, taskId, token, sourceDisplay, targetDisplay,
                 area, remainHidden, targetUser, false, false);
+    }
+
+    boolean returnToEmptyDisplay(ComponentName component, CrossAppLaunchPolicy.HandoffPlan plan,
+                                 LiveCanvasArea area, int targetUser) throws Exception {
+        return moveTaskToOwnedDisplay(component, plan.taskId, plan.taskToken, plan.sourceDisplayId,
+                plan.targetDisplayId, area, false, targetUser, false, true);
+    }
+
+    // Keep an already visible single-task launch visible. Hiding and showing it again
+    // can stop its activity and animate a second launch across both windows.
+    boolean returnVisibleTask(LiveTaskCompat tasks, ComponentName component, int taskId, Object token,
+                              int sourceDisplay, int targetDisplay, int targetUser) throws Exception {
+        if (component == null || taskId < 0 || token == null || sourceDisplay <= 0
+                || targetDisplay <= 0 || sourceDisplay == targetDisplay) return false;
+        checkUser();
+        if (!tasks.rootsOnDisplay(targetDisplay).isEmpty()) return false;
+        LiveTaskCompat.Root fresh = standaloneOnDisplay(tasks, component, taskId, sourceDisplay, targetUser);
+        if (fresh == null || !fresh.visible || !token.equals(fresh.token)) return false;
+        tasks.moveRootToDisplay(fresh, targetDisplay);
+        return awaitTaskArrival(tasks, targetDisplay, taskId, targetUser, token, component);
     }
 
     /**
@@ -296,13 +356,20 @@ final class RecentTaskAccess {
                                  int targetUser, long[] revealAtNanos)
             throws Exception {
         return restoreOnDisplay(tasks, component, source, display, area, requireEmpty, remainHidden, targetUser,
-                revealAtNanos, false, false);
+                revealAtNanos, false, false, null);
+    }
+
+    private static void verifyReturnedInstance(ReturnedInstanceTasks.Entry entry, LiveTaskCompat.Root root) {
+        if (entry != null && (root == null || !entry.canResume(root.id, root.userId, root.token,
+                root.displayId, root.visible, root.focused))) {
+            throw new ActiveMultiWindowException("原窗口已变化或正在使用，请先确认原窗口状态");
+        }
     }
 
     private int restoreOnDisplay(LiveTaskCompat tasks, ComponentName component, LiveTaskCompat.Root source,
                                  int display, LiveCanvasArea area, boolean requireEmpty, boolean remainHidden,
                                  int targetUser, long[] revealAtNanos, boolean hotPhysicalReturn,
-                                 boolean requireFocusedForeground)
+                                 boolean requireFocusedForeground, ReturnedInstanceTasks.Entry returnedInstance)
             throws Exception {
         // Keep the stopped task invisible through intermediate display configurations.
         // Only the final target configuration should be delivered when it becomes visible.
@@ -310,7 +377,10 @@ final class RecentTaskAccess {
         int id = source.id;
         if (!PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)) {
             LiveTaskCompat.Root fresh = standalone(tasks, component, id, targetUser);
-            if (fresh == null) throw new IllegalStateException("接续前后台任务已变化");
+            verifyReturnedInstance(returnedInstance, fresh);
+            if (fresh == null || (source.token != null && !source.token.equals(fresh.token))) {
+                throw new IllegalStateException("接续前后台任务已变化");
+            }
             if (requireFocusedForeground && (fresh.displayId != 0 || !fresh.visible || !fresh.focused)) {
                 return -1;
             }
@@ -382,6 +452,11 @@ final class RecentTaskAccess {
             }
         }
         if (requireFocusedForeground) return -1;
+        // Check before entering TaskRestore. Its finally block would otherwise reveal a task
+        // that was already in use elsewhere. Never rely on visibility after our own hide.
+        if (returnedInstance != null) {
+            verifyReturnedInstance(returnedInstance, standalone(tasks, component, id, targetUser));
+        }
         TaskRestore.run(new TaskRestore.Backend(){
             private boolean moved;
 
@@ -423,8 +498,16 @@ final class RecentTaskAccess {
                     if (moved && revealAtNanos != null && revealAtNanos.length > 0) {
                         revealAtNanos[0] = System.nanoTime();
                     }
-                    // Only reveal through a transition after this task has reached our display.
-                    transactions.show(token, moved && transitionReveal);
+                    if (moved && !transitionReveal && !hotPhysicalReturn
+                            && LiveCanvasPolicy.refreshInsetsOnResume(Build.VERSION.SDK_INT,
+                                    source.displayId == 0 && !source.visible && !source.focused, area != null,
+                                    LiveCanvasPolicy.needsSyntheticStatusBarInset(Build.MANUFACTURER,
+                                            Build.VERSION.SDK_INT, component.getPackageName()))) {
+                        transactions.showWithFreshInsets(token, LiveTaskTransaction.sharedInsetsOwner());
+                    } else {
+                        // Only reveal through a transition after this task has reached our display.
+                        transactions.show(token, moved && transitionReveal);
+                    }
                 }
             }
             private void visibility(boolean hidden)throws Exception{
