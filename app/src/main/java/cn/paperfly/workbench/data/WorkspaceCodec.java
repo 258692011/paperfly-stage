@@ -68,7 +68,8 @@ public final class WorkspaceCodec {
     private static final int SCREEN_ORIENTATION = 50;
     private static final int OPEN_CANVAS_LAYOUT = 51;
     private static final int TASKBAR_HEIGHT = 52;
-    public static final int SCHEMA_VERSION = TASKBAR_HEIGHT;
+    private static final int PC_FOUR_FINGER_BACK = 53;
+    public static final int SCHEMA_VERSION = PC_FOUR_FINGER_BACK;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -730,7 +731,12 @@ public final class WorkspaceCodec {
         java.util.EnumSet<WindowPreferences.Option> options = java.util.EnumSet.noneOf(WindowPreferences.Option.class);
         JSONArray choices = value.getJSONArray("options");
         for (int i = 0; i < choices.length(); i++) {
-            if (!(choices.get(i) instanceof String name) || !options.add(WindowPreferences.Option.valueOf(name)))
+            if (!(choices.get(i) instanceof String name))
+                throw new IllegalArgumentException("Invalid window option");
+            WindowPreferences.Option option = WindowPreferences.Option.valueOf(name);
+            if (option == WindowPreferences.Option.PC_FOUR_FINGER_BACK && version < PC_FOUR_FINGER_BACK)
+                throw new IllegalArgumentException("Unexpected window option for schema version");
+            if (!options.add(option))
                 throw new IllegalArgumentException("Invalid window option");
         }
         Map<WindowPreferences.AppKey, WindowPreferences.Ratio> ratios = new LinkedHashMap<>();
