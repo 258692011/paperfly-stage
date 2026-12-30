@@ -424,8 +424,9 @@ final class StageExternalPresenter {
         return companionDeck != null ? companionDeck.forwardedMouseIcon(event) : null;
     }
 
-    boolean canRecoverPhoneSearch() {
-        return !privacyCurtainEnabled && reconnect == null && touchpadVisible()
+    boolean canRecoverPhoneIme() {
+        return !privacyCurtainEnabled && reconnect == null && companionDeck != null
+                && companionDeck.isAttachedToWindow() && !companionDeck.isGuideVisible()
                 && !editingCompanionText() && usesPhoneKeyboard();
     }
 

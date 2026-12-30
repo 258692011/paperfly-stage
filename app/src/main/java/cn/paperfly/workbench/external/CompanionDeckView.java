@@ -666,6 +666,10 @@ public final class CompanionDeckView extends FrameLayout {
                 && (blackoutActive || activeTab == ExternalDisplayPolicy.DeckTab.TOUCHPAD);
     }
 
+    public boolean isGuideVisible() {
+        return guide != null;
+    }
+
     public boolean isBlackout() {
         return blackoutActive;
     }

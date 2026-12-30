@@ -734,16 +734,16 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         long identity=Binder.clearCallingIdentity();try{return liveEngine.reconfigureOne(displayId,width,height,density,fullscreen,ignoreSizeRestrictions,surfaceHandoff);}finally{Binder.restoreCallingIdentity(identity);}
     }
     @Override public Bundle liveActivityLayout(int displayId, IBinder token) {
-        return liveActivityLayout(displayId, token, false);
+        return liveActivityLayout(displayId, token, false, 0L, 0L);
     }
-    @Override public Bundle liveActivityLayoutAfterTap(int displayId, IBinder token) {
-        return liveActivityLayout(displayId, token, true);
+    @Override public Bundle liveActivityLayoutForPhoneIme(int displayId, long tapElapsedMs, long tapWallMs, IBinder token) {
+        return liveActivityLayout(displayId, token, true, tapElapsedMs, tapWallMs);
     }
-    private Bundle liveActivityLayout(int displayId, IBinder token, boolean afterTap) {
+    private Bundle liveActivityLayout(int displayId, IBinder token, boolean afterTap, long tapElapsedMs, long tapWallMs) {
         checkCaller();
         if (token == null || !token.equals(session)) return new Bundle();
         long identity = Binder.clearCallingIdentity();
-        try { return liveEngine.activityLayout(displayId, afterTap); }
+        try { return liveEngine.activityLayout(displayId, afterTap, tapElapsedMs, tapWallMs); }
         finally { Binder.restoreCallingIdentity(identity); }
     }
     @Override public synchronized boolean restoreLivePictureInPicture(int displayId, String windowId, IBinder token) {
