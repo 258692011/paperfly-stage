@@ -19,6 +19,7 @@ import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.Choreographer;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -73,6 +74,7 @@ final class DesktopModeController implements StageModeController {
         default void workspaceMenu() {}
         default void taskbarSelect(String id) { select(id); }
         default void taskMenu(String id, StageDock.Item shortcut, View anchor) {}
+        default void taskbarMenu(View anchor) {}
         default void openShortcut(StageDock.Item shortcut) {}
         default void showDesktop() {}
         void openSystemPanel(PanelRequest request);
@@ -155,6 +157,7 @@ final class DesktopModeController implements StageModeController {
             @Override public void onTaskMenu(String id, StageDock.Item shortcut, View anchor) {
                 host.taskMenu(id, shortcut, anchor);
             }
+            @Override public void onTaskbarMenu(View anchor) { host.taskbarMenu(anchor); }
             @Override public void onShortcut(StageDock.Item shortcut) { host.openShortcut(shortcut); }
             @Override public void onShowDesktop() { host.showDesktop(); }
             @Override public void onSystemPanel(SystemPanel panel) { requestSystemPanel(panel); }
@@ -220,6 +223,7 @@ final class DesktopModeController implements StageModeController {
 
     boolean gripPressed() { return pressed != null && pressed.hit == Hit.RESIZE; }
     boolean taskbarFocused() { return (bar != null && bar.hasFocus()) || (shortcuts != null && shortcuts.hasFocus()); }
+    boolean handleTaskbarMenuKey(KeyEvent event) { return bar != null && bar.handleMenuKey(event); }
     boolean hasActiveVeil() { return hasActiveVeil; }
 
     void remove(String id) {
@@ -278,6 +282,7 @@ final class DesktopModeController implements StageModeController {
         // Rotation invalidates queued work, but cannot dismiss a panel already sent to SystemUI.
         if (panelRequest != null && panelRequest.claim()) panelRequest = null;
         if (shortcuts != null) shortcuts.cancelDrag();
+        if (bar != null) bar.cancelRightClick();
         Window restored = desktop.cancel();
         if (pressed != null) {
             pressed.clear();

@@ -1068,19 +1068,69 @@ public final class StageActivity extends Activity {
                 else notice("应用暂不可用");
             }
             public void taskMenu(String id,StageDock.Item shortcut,View anchor){
-                if(!desktopMode()||ending||paused||switchingDefinition||draft==null||activeDialog!=null)return;
+                if(!desktopMenuReady())return;
                 AppWindow w=shortcut==null?byWindowId(id):null;
-                if(shortcut==null&&dockCard(w)==null)return;
+                DesktopSession.Window target=w==null?null:desktop.get(w.windowId);
+                if(shortcut==null&&(dockCard(w)==null||target==null))return;
                 String component=w==null?shortcut.component:w.component;
-                List<DockPopover.Action> actions=new ArrayList<>();
-                if(w==null||w.userId==0){
-                    String label=desktopPinLabel(component);
-                    actions.add(new DockPopover.Action(WorkbenchIcon.Kind.CHECK,label,false,()->editDockPin(component)));
+                boolean canOpenOnPhysical=w!=null&&PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)
+                        &&w.display>0&&w.ready&&!w.removed&&!w.closing;
+                boolean canPinToTaskbar=w==null||w.userId==0;
+                List<DesktopTaskbarRightClick.TaskAction> spec=DesktopTaskbarRightClick.taskActions(
+                        w!=null,shortcut!=null&&shortcut.available,
+                        target!=null&&target.minimized,
+                        target!=null&&target==desktop.front(),
+                        target!=null&&target.maximized(),
+                        target!=null&&desktop.pinned(target),
+                        canOpenOnPhysical,canPinToTaskbar);
+                List<DockPopover.Action> actions=new ArrayList<>(spec.size());
+                for(DesktopTaskbarRightClick.TaskAction item:spec){
+                    switch(item){
+                        case OPEN_APP->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.APPS,item.label,false,
+                                ()->openShortcut(shortcut)));
+                        case RESTORE_WINDOW,BRING_TO_FRONT->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.PC_DESKTOP,item.label,false,
+                                ()->withDesktopTaskWindow(w.id,(win,deskWin)->StageActivity.this.select(win))));
+                        case MINIMIZE->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.COLLAPSE,item.label,false,
+                                ()->withDesktopTaskWindow(w.id,(win,deskWin)->{
+                                    if(!deskWin.minimized){
+                                        desktop.minimize(deskWin);
+                                        commitDesktopChange(win.windowId,false);
+                                    }
+                                })));
+                        case MAXIMIZE,RESTORE_SIZE->actions.add(new DockPopover.Action(
+                                item==DesktopTaskbarRightClick.TaskAction.RESTORE_SIZE?WorkbenchIcon.Kind.RESET:WorkbenchIcon.Kind.FULLSCREEN,
+                                item.label,false,
+                                ()->withDesktopTaskWindow(w.id,(win,deskWin)->{
+                                    if(!deskWin.minimized){
+                                        desktop.toggleMax(deskWin);
+                                        rememberDesktopRatio(win,deskWin);
+                                        commitDesktopChange(win.windowId,true);
+                                    }
+                                })));
+                        case PIN_TOP,UNPIN_TOP->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.PIN,item.label,false,
+                                ()->withDesktopTaskWindow(w.id,(win,deskWin)->{
+                                    if(!deskWin.minimized){
+                                        desktop.togglePin(deskWin);
+                                        drawDesktopWindows();
+                                        refreshDock();
+                                    }
+                                })));
+                        case NEW_WINDOW->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.PLUS,item.label,false,
+                                ()->withDesktopTaskWindow(w.id,(win,deskWin)->newInstance(win))));
+                        case OPEN_ON_PHYSICAL->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.PHYSICAL_SCREEN,
+                                getString(R.string.dock_open_on_physical),false,
+                                ()->withDesktopTaskWindow(w.id,(win,deskWin)->openOnPhysicalDisplay(win))));
+                        case TOGGLE_TASKBAR_PIN->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.CHECK,
+                                desktopPinLabel(component),false,()->{
+                                    if(desktopMenuReady())editDockPin(component);
+                                }));
+                        case CLOSE->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.CLOSE,item.label,true,
+                                ()->withDesktopTaskWindow(w.id,(win,deskWin)->remove(win))));
+                    }
                 }
-                if(w!=null)actions.add(new DockPopover.Action(WorkbenchIcon.Kind.CLOSE,"关闭此窗口",true,
-                        ()->withDockWindow(w.id,StageActivity.this::remove)));
                 presentDockMenu(anchor,w==null?shortcut.name:w.name,w==null?shortcut.icon:w.badge.icon.getDrawable(),actions);
             }
+            public void taskbarMenu(View anchor){showDesktopTaskbarMenu(anchor);}
             public void rememberRatio(DesktopSession.Window target){
                 AppWindow w=byWindowId(target.id);
                 if(w!=null&&desktop.get(target.id)==target)rememberDesktopRatio(w,target);
@@ -4999,21 +5049,72 @@ public final class StageActivity extends Activity {
         showWorkbenchDialog(DesktopPanels.start(this,desktopController.menuAnchor(),recent,this::pickApp,
                 desktopController::addShortcuts,this::showTaskbarPins,this::showDesktopAppearance,this::windowMenu));
     }
+    private void withDesktopTaskWindow(int id,java.util.function.BiConsumer<AppWindow,DesktopSession.Window> action){
+        if(!desktopMode()||ending||paused||switchingDefinition)return;
+        AppWindow w=byId(id);
+        if(dockCard(w)==null)return;
+        DesktopSession.Window target=desktop.get(w.windowId);
+        if(target!=null)action.accept(w,target);
+    }
+    private void applyDesktopAppearance(WindowPreferences next){
+        if(!desktopMenuReady())return;
+        boolean heightChanged=next.taskbarHeight!=windowPreferences.taskbarHeight;
+        updateWindowPreferences(next);
+        desktopController.configureAppearance(next);
+        if(heightChanged||next.enabled(Option.COMPACT_DESKTOP_TITLE)!=desktop.compactTitle()){
+            liveReflow=true;
+            layoutDirty=true;
+            applyingTaskbarHeight=heightChanged;
+            try{relayout(true);}finally{applyingTaskbarHeight=false;}
+        }
+    }
+    private void showDesktopTaskbarMenu(View anchor){
+        if(!desktopMenuReady())return;
+        List<DesktopTaskbarRightClick.BarAction> spec=DesktopTaskbarRightClick.barActions(
+                desktop.size()>0,desktop.front()!=null);
+        List<DockPopover.Action> actions=new ArrayList<>(spec.size());
+        for(DesktopTaskbarRightClick.BarAction item:spec){
+            switch(item){
+                case TILE->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.LAYOUT_GRID,item.label,false,
+                        ()->arrangeDesktop(true)));
+                case CASCADE->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.PC_DESKTOP,item.label,false,
+                        ()->arrangeDesktop(false)));
+                case RELOAD->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.REFRESH,item.label,false,
+                        this::reloadDesktop));
+                case SHOW_DESKTOP->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.COLLAPSE,item.label,false,
+                        this::toggleDesktopShowDesktop));
+                case RESTORE_WINDOWS->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.RESET,item.label,false,
+                        this::toggleDesktopShowDesktop));
+                case TASKBAR_HEIGHT->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.SLIDERS,
+                        DesktopTaskbarRightClick.heightEntryLabel(windowPreferences.taskbarHeight),false,false,
+                        ()->showDesktopTaskbarHeightMenu(anchor)));
+                case PIN_APPS->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.PIN,item.label,false,
+                        this::showTaskbarPins));
+                case DESKTOP_SETTINGS->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.APPEARANCE,item.label,false,
+                        this::showDesktopAppearance));
+                case WORKSPACE_MENU->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.MENU,item.label,false,
+                        ()->{if(desktopMenuReady())windowMenu();}));
+            }
+        }
+        presentDockMenu(anchor,"任务栏",new WorkbenchIcon(WorkbenchIcon.Kind.PC_DESKTOP,WorkbenchUi.MUTED),actions);
+    }
+    private void showDesktopTaskbarHeightMenu(View anchor){
+        if(!desktopMenuReady())return;
+        WindowPreferences.TaskbarHeight current=windowPreferences.taskbarHeight;
+        List<DockPopover.Action> actions=new ArrayList<>(WindowPreferences.TaskbarHeight.values().length);
+        for(WindowPreferences.TaskbarHeight height:WindowPreferences.TaskbarHeight.values()){
+            actions.add(new DockPopover.Action(
+                    height==current?WorkbenchIcon.Kind.CHECK:WorkbenchIcon.Kind.SLIDERS,
+                    DesktopTaskbarRightClick.heightLabel(height),false,
+                    ()->applyDesktopAppearance(windowPreferences.withTaskbarHeight(height))));
+        }
+        presentDockMenu(anchor,"任务栏高度",new WorkbenchIcon(WorkbenchIcon.Kind.SLIDERS,WorkbenchUi.MUTED),actions);
+    }
     private void showDesktopAppearance(){
         if(!desktopMenuReady())return;
         showWorkbenchDialog(DesktopPanels.settings(this,()->windowPreferences,desktopController::addShortcuts,
-                this::showTaskbarPins,()->editStyle(null,this::showDesktopAppearance,"桌面设置"),next->{
-                    if(!desktopMenuReady())return;
-                    boolean heightChanged=next.taskbarHeight!=windowPreferences.taskbarHeight;
-                    updateWindowPreferences(next);
-                    desktopController.configureAppearance(next);
-                    if(heightChanged||next.enabled(Option.COMPACT_DESKTOP_TITLE)!=desktop.compactTitle()){
-                        liveReflow=true;
-                        layoutDirty=true;
-                        applyingTaskbarHeight=heightChanged;
-                        try{relayout(true);}finally{applyingTaskbarHeight=false;}
-                    }
-                }));
+                this::showTaskbarPins,()->editStyle(null,this::showDesktopAppearance,"桌面设置"),
+                this::applyDesktopAppearance));
     }
     private void showDesktopSettings(){
         if(!desktopMode()||ending||paused||switchingDefinition||activeDialog!=null)return;
@@ -15508,8 +15609,12 @@ public final class StageActivity extends Activity {
             }
             dispatchHostKey(e);return true;
         }
-        if(dock!=null&&dock.hasFocus()&&(key==KeyEvent.KEYCODE_MENU||key==KeyEvent.KEYCODE_F10&&e.isShiftPressed())){
+        if(dock!=null&&dock.hasFocus()&&StageDock.menuKey(key,e)){
             return dispatchHostKey(e);
+        }
+        if(desktopMode()&&desktopController.handleTaskbarMenuKey(e)){
+            keyboard.discardPending();
+            return true;
         }
         if(spatialMode()&&board.shortcut(e)){
             if(e.getAction()==KeyEvent.ACTION_DOWN){keyboard.commandDown(e);keyboard.release(service,session);}
