@@ -12,7 +12,8 @@ final class WindowCanvasPolicy {
     static boolean prepareOutputSize(boolean awaitFrame,boolean veil,boolean pending,
                                      int bufferEdge,String manufacturer,int sdk){
         return bufferEdge==0&&(awaitFrame||veil
-                ||pending&&LiveCanvasPolicy.needsSurfaceDetachForResize(manufacturer,sdk));
+                ||pending&&(LiveCanvasPolicy.needsSurfaceDetachForResize(manufacturer,sdk)
+                        ||PlatformCapabilities.usesLegacySurfaceReattachOnResize(sdk)));
     }
 
     // Insets and the first layout must not trigger a rotation capture.
@@ -26,10 +27,10 @@ final class WindowCanvasPolicy {
         return mode==WorkspaceMode.ONE_STEP&&!external&&orientationChanged;
     }
 
-    // Switching fullscreen defers the rail's size change until that pane is first
+    // Switching fullscreen or modes defers the rail's size change until that pane is first
     // selected. WM can combine its old and new buffers even without an axis flip.
     static boolean holdDeferredStageFit(WorkspaceMode mode,boolean external,boolean stale,int members){
-        return mode==WorkspaceMode.STAGE&&!external&&stale&&members==1;
+        return (mode==WorkspaceMode.STAGE||mode==WorkspaceMode.ONE_STEP)&&!external&&stale&&members==1;
     }
 
     // Match stable window IDs, including additional instances of the same app.
@@ -50,10 +51,20 @@ final class WindowCanvasPolicy {
         return !separatingSplit;
     }
 
-    // Stage side cards fill their rotated slot without letterboxing so paused previews
-    // never expose dark margins after an orientation change.
+    // Stage and One Step single-app side cards fill their rotated slot without letterboxing
+    // so paused previews never expose dark margins after an orientation change.
     static boolean useStageFullCoverSide(WorkspaceMode mode,boolean portraitCanvas,boolean freeform,int members){
-        return mode==WorkspaceMode.STAGE&&!portraitCanvas&&!freeform&&members==1;
+        return (mode==WorkspaceMode.STAGE||mode==WorkspaceMode.ONE_STEP)&&!portraitCanvas&&!freeform&&members==1;
+    }
+
+    // One Step primary panes fill edge-to-edge only when the live canvas aspect matches the pane
+    // (within 2%) and is not IME-height-clamped; otherwise fit proportionally so normal mode
+    // never cover-crops left/right edges and fullscreen never stretches vertically.
+    static boolean fillOneStepPrimary(boolean freeform,boolean awaitingRotation,boolean nativeCanvas,
+                                      boolean imeHeightClamped,float paneWidth,float paneHeight,
+                                      int canvasWidth,int canvasHeight){
+        return !freeform&&!awaitingRotation&&!nativeCanvas&&!imeHeightClamped
+                &&!StageLayout.needsCoverCrop(paneWidth,paneHeight,canvasWidth,canvasHeight);
     }
 
     // Keep the live previous-orientation aspect in place during local Stage and One Step
@@ -235,12 +246,11 @@ final class WindowCanvasPolicy {
     static boolean shouldFitStaticCanvas(WorkspaceMode mode,boolean stageAspectChange,
                                          boolean sceneResize,boolean primaryCard,
                                          boolean receivedFrameSinceResize){
-        if(mode==WorkspaceMode.STAGE){
+        if(mode==WorkspaceMode.STAGE||mode==WorkspaceMode.ONE_STEP){
             if(!primaryCard)return false;
             if(stageAspectChange)return true;
             return sceneResize&&receivedFrameSinceResize;
         }
-        if(mode==WorkspaceMode.ONE_STEP)return primaryCard&&sceneResize&&receivedFrameSinceResize;
         return true;
     }
     static CanvasSize resolve(String manufacturer,String component,CanvasSize pane,int width,int height,int density){

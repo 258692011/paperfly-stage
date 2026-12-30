@@ -42,6 +42,11 @@ public final class PlatformCapabilities {
         return sdkInt <= ANDROID_11;
     }
 
+    /** Android 10 and 11 need surface detach/reattach across any dimension-changing VirtualDisplay resize. */
+    public static boolean usesLegacySurfaceReattachOnResize(int sdkInt) {
+        return sdkInt <= ANDROID_11;
+    }
+
     /** Side-rail task hiding relies on WindowContainerTransaction.setHidden. */
     public static boolean supportsRailPause(int sdkInt) {
         return supportsWindowTransactions(sdkInt);

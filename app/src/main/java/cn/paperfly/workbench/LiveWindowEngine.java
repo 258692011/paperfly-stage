@@ -3847,10 +3847,13 @@ final class LiveWindowEngine {
         try{
             if(w==null||!CanvasSize.validLiveBounds(width,height)||density<100||density>640)throw new IllegalArgumentException("窗口参数无效");
             if (!stagePresented) throw new IllegalStateException("工作台已暂离");
-            boolean changed=w.width!=width||w.height!=height||w.density!=density;long[] frameAfter={0};
+            boolean sizeChanged=w.width!=width||w.height!=height;
+            boolean changed=sizeChanged||w.density!=density;long[] frameAfter={0};
             LiveWindowActivity.Result resized=runResize(
                     new ArrayList<>(windows.values()),new int[]{id},()->{
-                        if(changed)frameAfter[0]=fullscreen&&w.area==null&&PlatformCapabilities.usesLegacyFullscreenSurfaceReattach(Build.VERSION.SDK_INT)
+                        if(changed)frameAfter[0]=w.area==null
+                                &&PlatformCapabilities.usesLegacySurfaceReattachOnResize(Build.VERSION.SDK_INT)
+                                &&(fullscreen||sizeChanged)
                                 ?reattachResizedSurface(w,width,height,density):resizeWindow(w,width,height,density);
                         w.width=width;w.height=height;w.density=density;
                         if(changed)syncWindowStatusBarInset(w,null);
@@ -4274,15 +4277,45 @@ final class LiveWindowEngine {
         if(remaining>0)android.os.SystemClock.sleep(remaining);
     }
     private long reattachResizedSurface(Window window,int width,int height,int density)throws Exception{
-        // Android 11 can keep the previous compositor projection after resizing in place.
-        // Give its detached state a display traversal before reattaching the same producer.
-        if (!window.surfaceAttached) return resizeWindow(window,width,height,density);
-        window.display.setSurface(null);
-        try{
-            android.os.SystemClock.sleep(50);
-            window.display.resize(width,height,density);
-            return System.nanoTime();
-        }finally{window.display.setSurface(window.surface);}
+        // Android 10 and 11 can keep the previous compositor projection after resizing in place
+        // across rotation, split changes, rail restore and fullscreen. Give its detached state
+        // a display traversal before reattaching the same producer.
+        if (window.surface==null||!window.surface.isValid()) {
+            return resizeWindow(window,width,height,density);
+        }
+        int id=window.displayId();
+        boolean currentlyAttached;
+        synchronized (this) {
+            if (scrollMirror != null && scrollMirror.involves(id)) scrollMirror.cancel();
+            currentlyAttached = window.surfaceAttached;
+        }
+        boolean refreshHiddenLocalIme=(window.width!=width||window.height!=height)
+                &&window.imePolicy==LiveImePolicy.LOCAL;
+        Object wm=refreshHiddenLocalIme?windowManagerCached():null;
+        if(wm!=null&&Boolean.TRUE.equals(LiveActivityLayout.readImeVisibility(wm,id))){
+            wm=null;
+        }
+        Object imeWm=wm;
+        if(imeWm!=null)setDisplayImePolicy(imeWm,id,2);
+        long[] frameAfter={0L};
+        LiveCanvasPolicy.runLegacyResizeReattach(
+                currentlyAttached,
+                ()->window.surface!=null&&window.surface.isValid(),
+                ()->window.display.setSurface(null),
+                ()->android.os.SystemClock.sleep(50),
+                ()->{
+                    window.display.resize(width,height,density);
+                    frameAfter[0]=System.nanoTime();
+                },
+                ()->window.display.setSurface(window.surface),
+                attached->{synchronized(LiveWindowEngine.this){window.surfaceAttached=attached;}},
+                imeWm==null?null:()->{
+                    setDisplayImePolicy(imeWm,id,window.imePolicy.value);
+                    synchronized(LiveWindowEngine.this){
+                        if(focusedDisplay==id)focusedDisplay=-1;
+                    }
+                });
+        return frameAfter[0];
     }
     synchronized boolean hasWindows() {
         return windowState.hasAny();

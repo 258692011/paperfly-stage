@@ -13,12 +13,16 @@ public class WindowCanvasPolicyTest {
         assertFalse(WindowCanvasPolicy.fitRotatedRail(WorkspaceMode.STAGE,false,false,1,false,false));
         assertFalse(WindowCanvasPolicy.fitRotatedRail(WorkspaceMode.STAGE,false,false,1,true,true));
     }
-    @Test public void deferredFullscreenFitProtectsOnlyTheChangedLocalStagePane(){
+    @Test public void deferredFullscreenFitProtectsOnlyTheChangedLocalStageAndOneStepPane(){
         assertTrue(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,false,true,1));
+        assertTrue(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.ONE_STEP,false,true,1));
         assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,false,false,1));
         assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,false,true,2));
         assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.STAGE,true,true,1));
-        assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.ONE_STEP,false,true,1));
+        assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.ONE_STEP,true,true,1));
+        assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.ONE_STEP,false,false,1));
+        assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.ONE_STEP,false,true,2));
+        assertFalse(WindowCanvasPolicy.holdDeferredStageFit(WorkspaceMode.PARALLEL,false,true,1));
     }
     @Test public void stageSplitTransitionAppliesOnlyToLocalTiledPrimaryCards(){
         for(WorkspaceMode mode:WorkspaceMode.values()){
@@ -218,7 +222,9 @@ public class WindowCanvasPolicyTest {
 
         // Explicit stageAspectChange and tiled modes keep existing fallback rules; side cards are skipped.
         assertTrue(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.STAGE,true,false,true,false));
+        assertTrue(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.ONE_STEP,true,false,true,false));
         assertFalse(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.STAGE,false,false,true,true));
+        assertFalse(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.ONE_STEP,false,false,true,true));
         assertFalse(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.STAGE,false,true,false,true));
         assertFalse(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.ONE_STEP,false,true,false,true));
         assertTrue(WindowCanvasPolicy.shouldFitStaticCanvas(WorkspaceMode.PARALLEL,false,false,false,false));
@@ -240,12 +246,28 @@ public class WindowCanvasPolicyTest {
     @Test public void portraitFollowsDeviceRatherThanCard(){CanvasSize s=WindowCanvasPolicy.resolve("honor","com.tencent.mm/.ui.LauncherUI",pane,1440,2304,360);assertEquals(1440,s.width);assertEquals(2304,s.height);}
     @Test public void honorWechatWorkspaceFullscreenKeepsNativeCanvasAndRequiresAspectFit(){CanvasSize s=WindowCanvasPolicy.resolve("HONOR","com.tencent.mm/.ui.LauncherUI",pane,2304,1440,360);assertEquals(2304,s.width);assertEquals(1440,s.height);assertTrue(WindowCanvasPolicy.requiresNativeCanvas("HONOR","com.tencent.mm/.ui.LauncherUI"));}
     @Test public void unrelatedAppsDoNotRequireNativeAspectFit(){assertFalse(WindowCanvasPolicy.requiresNativeCanvas("HONOR","tv.danmaku.bili/.MainActivityV2"));assertFalse(WindowCanvasPolicy.requiresNativeCanvas("vivo","com.tencent.mm/.ui.LauncherUI"));}
-    @Test public void stageFullCoverSideAppliesOnlyToNormalSingleStageCards(){
+    @Test public void stageFullCoverSideAppliesOnlyToNormalSingleStageAndOneStepCards(){
         assertTrue(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.STAGE,false,false,1));
-        assertFalse(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.ONE_STEP,false,false,1));
+        assertTrue(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.ONE_STEP,false,false,1));
+        assertFalse(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.PARALLEL,false,false,1));
         assertFalse(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.STAGE,true,false,1));
+        assertFalse(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.ONE_STEP,true,false,1));
         assertFalse(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.STAGE,false,true,1));
+        assertFalse(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.ONE_STEP,false,true,1));
         assertFalse(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.STAGE,false,false,2));
+        assertFalse(WindowCanvasPolicy.useStageFullCoverSide(WorkspaceMode.ONE_STEP,false,false,2));
+    }
+    @Test public void oneStepPrimaryFillsOnlyWhenCanvasAspectMatchesAndNotImeClamped(){
+        // Matching One Step portrait pane (e.g. 808x2040 canvas in 808x2040 pane): fills edge-to-edge.
+        assertTrue(WindowCanvasPolicy.fillOneStepPrimary(false,false,false,false,808f,2040f,808,2040));
+        // 1px rounding difference still fills seamlessly.
+        assertTrue(WindowCanvasPolicy.fillOneStepPrimary(false,false,false,false,809f,2040f,808,2040));
+        // Mismatched wider canvas (e.g. stale Stage portrait 1064x1680 or IME-clamped canvas) must fit proportionally.
+        assertFalse(WindowCanvasPolicy.fillOneStepPrimary(false,false,false,false,808f,2040f,1064,1680));
+        assertFalse(WindowCanvasPolicy.fillOneStepPrimary(false,false,false,true,808f,2040f,808,2040));
+        assertFalse(WindowCanvasPolicy.fillOneStepPrimary(true,false,false,false,808f,2040f,808,2040));
+        assertFalse(WindowCanvasPolicy.fillOneStepPrimary(false,true,false,false,808f,2040f,808,2040));
+        assertFalse(WindowCanvasPolicy.fillOneStepPrimary(false,false,true,false,808f,2040f,808,2040));
     }
     @Test public void directRotationTransitionAppliesOnlyToLocalStageAndOneStepAxisFlip(){
         for(WorkspaceMode mode:WorkspaceMode.values()){
@@ -349,10 +371,15 @@ public class WindowCanvasPolicyTest {
     @Test public void pendingOrdinaryOutputIsSizedBeforeHyperOsReattach() {
         assertTrue(WindowCanvasPolicy.prepareOutputSize(false,false,true,0,"Xiaomi",37));
         assertTrue(WindowCanvasPolicy.prepareOutputSize(false,false,true,0,"Redmi",36));
+        assertTrue(WindowCanvasPolicy.prepareOutputSize(false,false,true,0,"OnePlus",30));
+        assertTrue(WindowCanvasPolicy.prepareOutputSize(false,false,true,0,"Other",29));
         assertFalse(WindowCanvasPolicy.prepareOutputSize(false,false,false,0,"Xiaomi",37));
+        assertFalse(WindowCanvasPolicy.prepareOutputSize(false,false,false,0,"OnePlus",30));
         assertFalse(WindowCanvasPolicy.prepareOutputSize(false,false,true,0,"Xiaomi",35));
+        assertFalse(WindowCanvasPolicy.prepareOutputSize(false,false,true,0,"Other",31));
         assertFalse(WindowCanvasPolicy.prepareOutputSize(false,false,true,0,"Other",37));
         assertFalse(WindowCanvasPolicy.prepareOutputSize(true,true,true,3200,"Xiaomi",37));
+        assertFalse(WindowCanvasPolicy.prepareOutputSize(true,true,true,3200,"OnePlus",30));
         assertTrue(WindowCanvasPolicy.prepareOutputSize(true,false,true,0,"Other",36));
         assertTrue(WindowCanvasPolicy.prepareOutputSize(false,true,true,0,"Other",36));
     }
