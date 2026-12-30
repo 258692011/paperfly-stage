@@ -149,6 +149,8 @@ public final class CompanionDeckView extends FrameLayout {
     private ExternalDisplayPolicy.DeckTab activeTab = ExternalDisplayPolicy.DeckTab.TOUCHPAD;
     private WorkspaceMode activeWorkspaceMode = WorkspaceMode.PC_DESKTOP;
     private ExternalDisplayPolicy.DisplayScale activeDisplayScale = ExternalDisplayPolicy.DisplayScale.STANDARD;
+    private int activeEffectiveDpi;
+    private int activeCustomDpi;
     private TextView scaleHeading;
     private boolean fullHdScale;
     private ExternalDisplayPolicy.AppScalePreset activeAppScale = ExternalDisplayPolicy.AppScalePreset.AUTO;
@@ -583,11 +585,11 @@ public final class CompanionDeckView extends FrameLayout {
             boolean fullHd = ExternalDisplayPolicy.isFullHdViewport(info.width, info.height);
             if (fullHdScale != fullHd) {
                 fullHdScale = fullHd;
-                scaleHeading.setText(fullHd ? "外屏桌面缩放（DPI）" : "外屏桌面缩放（实时铺满）");
                 for (Map.Entry<ExternalDisplayPolicy.DisplayScale, TextView> entry : scaleButtons.entrySet()) {
                     entry.getValue().setText(entry.getKey().optionLabel(fullHd));
                 }
             }
+            refreshScaleHeading();
         }
         trackpad.setSensitivity(sensitivity);
         trackpad.setNaturalScroll(naturalScroll);
@@ -627,11 +629,29 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     public void updateDisplayScale(ExternalDisplayPolicy.DisplayScale scale) {
+        updateDisplayScale(scale, activeEffectiveDpi, 0);
+    }
+
+    public void updateDisplayScale(ExternalDisplayPolicy.DisplayScale scale, int effectiveDpi, int customDpi) {
         activeDisplayScale = scale == null ? ExternalDisplayPolicy.DisplayScale.STANDARD : scale;
+        activeEffectiveDpi = Math.max(0, effectiveDpi);
+        activeCustomDpi = ExternalDisplayPolicy.clampCustomDpi(customDpi);
         for (Map.Entry<ExternalDisplayPolicy.DisplayScale, TextView> entry : scaleButtons.entrySet()) {
-            boolean selected = entry.getKey() == activeDisplayScale;
+            boolean selected = activeCustomDpi <= 0 && entry.getKey() == activeDisplayScale;
             entry.getValue().setBackground(rounded(selected ? ACCENT : BG_TILE, selected ? 0x66FFFFFF : STROKE_SUBTLE, 14));
             entry.getValue().setTextColor(selected ? ON_ACCENT : INK);
+        }
+        refreshScaleHeading();
+    }
+
+    private void refreshScaleHeading() {
+        if (scaleHeading == null) return;
+        if (activeEffectiveDpi > 0) {
+            scaleHeading.setText(activeCustomDpi > 0
+                    ? "外屏全局缩放 · 自定义 " + activeEffectiveDpi + " DPI"
+                    : "外屏全局缩放 · 当前 " + activeEffectiveDpi + " DPI");
+        } else {
+            scaleHeading.setText(fullHdScale ? "外屏桌面缩放（DPI）" : "外屏桌面缩放（实时铺满）");
         }
     }
 

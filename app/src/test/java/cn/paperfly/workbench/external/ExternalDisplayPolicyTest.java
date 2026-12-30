@@ -93,6 +93,69 @@ public final class ExternalDisplayPolicyTest {
         assertEquals(384, ExternalDisplayPolicy.effectiveDensityDpi(3840, 2160, 320, ExternalDisplayPolicy.DisplayScale.STANDARD));
     }
 
+    @Test public void customGlobalDpiOverridesPresetAndClampsBounds() {
+        assertEquals(0, ExternalDisplayPolicy.clampCustomDpi(0));
+        assertEquals(0, ExternalDisplayPolicy.clampCustomDpi(-50));
+        assertEquals(ExternalDisplayPolicy.MIN_CUSTOM_DPI, ExternalDisplayPolicy.clampCustomDpi(80));
+        assertEquals(ExternalDisplayPolicy.MAX_CUSTOM_DPI, ExternalDisplayPolicy.clampCustomDpi(640));
+        assertEquals(140, ExternalDisplayPolicy.clampCustomDpi(140));
+
+        assertEquals(181, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, DisplayScale.STANDARD, 0));
+        assertEquals(160, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, DisplayScale.COMPACT, -1));
+        assertEquals(140, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, DisplayScale.STANDARD, 140));
+        assertEquals(120, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, DisplayScale.LARGE, 90));
+        assertEquals(160, ExternalDisplayPolicy.effectiveDensityDpi(2560, 1440, 160, DisplayScale.STANDARD, 160));
+        assertEquals(240, ExternalDisplayPolicy.effectiveDensityDpi(3840, 2160, 320, DisplayScale.STANDARD, 240));
+        assertEquals(480, ExternalDisplayPolicy.effectiveDensityDpi(3840, 2160, 320, DisplayScale.COMPACT, 520));
+    }
+
+    @Test public void quickDpiOptionsOfferSmallerDesktopStepsAndIncludeDefault() {
+        int[][] viewports = new int[][] {
+                { 1280, 720 }, { 1920, 1080 }, { 1080, 1920 }, { 1920, 1200 },
+                { 2560, 1440 }, { 3440, 1440 }, { 3840, 2160 }
+        };
+        for (int[] vp : viewports) {
+            int[] opts = ExternalDisplayPolicy.quickDpiOptions(vp[0], vp[1]);
+            int def = ExternalDisplayPolicy.defaultDensityDpi(vp[0], vp[1]);
+            assertEquals(5, opts.length);
+            boolean hasDefault = false;
+            int smallerCount = 0;
+            for (int i = 0; i < opts.length; i++) {
+                assertTrue(opts[i] >= ExternalDisplayPolicy.MIN_CUSTOM_DPI);
+                assertTrue(opts[i] <= ExternalDisplayPolicy.MAX_CUSTOM_DPI);
+                if (i > 0) assertTrue(opts[i] > opts[i - 1]);
+                if (opts[i] == def) hasDefault = true;
+                if (opts[i] < def) smallerCount++;
+            }
+            assertTrue("Missing default DPI " + def + " for " + vp[0] + "x" + vp[1], hasDefault);
+            assertTrue("Expected at least two smaller DPI steps for " + vp[0] + "x" + vp[1], smallerCount >= 2);
+        }
+    }
+
+    @Test public void stepAndSliderConversionMoveCleanlyAcrossRange() {
+        assertEquals(171, ExternalDisplayPolicy.stepCustomDpi(181, -10));
+        assertEquals(191, ExternalDisplayPolicy.stepCustomDpi(181, 10));
+        assertEquals(181, ExternalDisplayPolicy.stepCustomDpi(ExternalDisplayPolicy.stepCustomDpi(181, 10), -10));
+        assertEquals(203, ExternalDisplayPolicy.stepCustomDpi(213, -10));
+        assertEquals(256, ExternalDisplayPolicy.stepCustomDpi(266, -10));
+        assertEquals(374, ExternalDisplayPolicy.stepCustomDpi(384, -10));
+        assertEquals(170, ExternalDisplayPolicy.stepCustomDpi(180, -10));
+        assertEquals(190, ExternalDisplayPolicy.stepCustomDpi(180, 10));
+        assertEquals(120, ExternalDisplayPolicy.stepCustomDpi(120, -10));
+        assertEquals(120, ExternalDisplayPolicy.stepCustomDpi(121, -10));
+        assertEquals(480, ExternalDisplayPolicy.stepCustomDpi(480, 10));
+        assertEquals(480, ExternalDisplayPolicy.stepCustomDpi(479, 10));
+
+        assertEquals(0, ExternalDisplayPolicy.customDpiToProgress(120));
+        assertEquals(ExternalDisplayPolicy.customDpiSliderMax(), ExternalDisplayPolicy.customDpiToProgress(480));
+        assertEquals(120, ExternalDisplayPolicy.customDpiFromProgress(0));
+        assertEquals(120, ExternalDisplayPolicy.customDpiFromProgress(-5));
+        assertEquals(480, ExternalDisplayPolicy.customDpiFromProgress(ExternalDisplayPolicy.customDpiSliderMax()));
+        assertEquals(480, ExternalDisplayPolicy.customDpiFromProgress(999));
+        assertEquals(180, ExternalDisplayPolicy.customDpiFromProgress(ExternalDisplayPolicy.customDpiToProgress(181)));
+        assertEquals(240, ExternalDisplayPolicy.customDpiFromProgress(ExternalDisplayPolicy.customDpiToProgress(240)));
+    }
+
     @Test public void fourKCanvasCapLimitsUltraHighResWhileKeepingTwoKNative() {
         assertEquals(1920, ExternalDisplayPolicy.canvasMaxEdge(1920, 1080, true));
         assertEquals(2560, ExternalDisplayPolicy.canvasMaxEdge(2560, 1440, true));

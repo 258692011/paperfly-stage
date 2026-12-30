@@ -52,6 +52,7 @@ final class StageExternalPresenter {
         void switchWorkspaceMode(WorkspaceMode mode, boolean awaitOutputLayout);
         void setImeOnPhone(boolean enabled, boolean user);
         void onStageMetricsChanged(boolean externalActive);
+        default void onExternalDpiStateChanged() {}
         void onAppScaleChanged(String packageName);
         boolean dispatchExternalTouch(MotionEvent event);
         boolean dispatchExternalGenericMotion(MotionEvent event);
@@ -321,6 +322,47 @@ final class StageExternalPresenter {
 
     int stageDensityDpi() {
         return isActive() ? densityDpi : activity.getResources().getDisplayMetrics().densityDpi;
+    }
+
+    int effectiveGlobalDpi() {
+        return isActive() ? densityDpi : 0;
+    }
+
+    int defaultGlobalDpi() {
+        return isActive() ? ExternalDisplayPolicy.defaultDensityDpi(stageWidth, stageHeight) : 0;
+    }
+
+    int customGlobalDpi() {
+        return prefs.customDensityDpi();
+    }
+
+    int[] quickGlobalDpiOptions() {
+        return isActive() ? ExternalDisplayPolicy.quickDpiOptions(stageWidth, stageHeight) : new int[0];
+    }
+
+    void setGlobalDpi(int dpi) {
+        int clamped = ExternalDisplayPolicy.clampCustomDpi(dpi);
+        if (clamped <= 0) {
+            resetGlobalDpi();
+            return;
+        }
+        prefs.setCustomDensityDpi(clamped);
+        if (isActive() && connectedDisplay != null) {
+            applyMetrics(connectedDisplay);
+            host.notice("外屏全局 DPI：" + densityDpi);
+        } else {
+            syncPanelScaleLabels();
+        }
+    }
+
+    void resetGlobalDpi() {
+        prefs.setDisplayScale(ExternalDisplayPolicy.DisplayScale.STANDARD);
+        if (isActive() && connectedDisplay != null) {
+            applyMetrics(connectedDisplay);
+            host.notice("外屏全局 DPI 已恢复默认（" + densityDpi + "）");
+        } else {
+            syncPanelScaleLabels();
+        }
     }
 
     int stageWidth() {
@@ -622,8 +664,18 @@ final class StageExternalPresenter {
                         prefs.setDisplayScale(scale);
                         if (isActive() && connectedDisplay != null) {
                             applyMetrics(connectedDisplay);
-                            host.notice("外屏缩放已调整为 " + scale.label);
+                            host.notice("外屏缩放已调整为 " + scale.label + "（" + densityDpi + " DPI）");
+                        } else {
+                            syncPanelScaleLabels();
                         }
+                    }
+
+                    @Override public void onSelectCustomDpi(int dpi) {
+                        setGlobalDpi(dpi);
+                    }
+
+                    @Override public void onResetGlobalDpi() {
+                        resetGlobalDpi();
                     }
 
                     @Override public void onSelectActiveAppScale(ExternalDisplayPolicy.AppScalePreset preset) {
@@ -684,14 +736,22 @@ final class StageExternalPresenter {
     }
 
     private void syncPanelScaleLabels() {
-        if (settingsDialog == null || connectedDisplay == null) return;
+        if (settingsDialog == null) return;
+        int customDpi = prefs.customDensityDpi();
+        ExternalDisplayPolicy.DisplayScale scale = prefs.displayScale();
         if (isActive()) {
-            ExternalDisplayPanel.syncScaleLabels(settingsDialog, stageWidth, stageHeight);
-        } else {
+            ExternalDisplayPanel.syncScaleAndDpi(settingsDialog, stageWidth, stageHeight, scale, densityDpi, customDpi);
+        } else if (connectedDisplay != null) {
             ExternalDisplayPolicy.ViewportSpec preview = ExternalDisplayPolicy.computeViewport(
                     connectedDisplay.width, connectedDisplay.height, connectedDisplay.signalWidth,
                     connectedDisplay.signalHeight, prefs.aspectMode());
-            ExternalDisplayPanel.syncScaleLabels(settingsDialog, preview.stageWidth, preview.stageHeight);
+            int previewDpi = ExternalDisplayPolicy.effectiveDensityDpi(
+                    preview.stageWidth, preview.stageHeight, connectedDisplay.nativeDensityDpi, scale, customDpi);
+            ExternalDisplayPanel.syncScaleAndDpi(settingsDialog, preview.stageWidth, preview.stageHeight,
+                    scale, previewDpi, customDpi);
+        } else {
+            int fallbackDpi = ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, scale, customDpi);
+            ExternalDisplayPanel.syncScaleAndDpi(settingsDialog, 1920, 1080, scale, fallbackDpi, customDpi);
         }
     }
 
@@ -1002,7 +1062,7 @@ final class StageExternalPresenter {
         CompanionDeckView deck = createCompanionDeck();
         deck.updateDisplayInfo(stageDisplayInfo(info, stageWidth, stageHeight),
                 prefs.touchpadSensitivity(), prefs.naturalScroll());
-        deck.updateDisplayScale(prefs.displayScale());
+        deck.updateDisplayScale(prefs.displayScale(), densityDpi, prefs.customDensityDpi());
         deck.updateActiveApp(host.activeAppName(), prefs.appScalePreset(host.activeAppPackage()));
         deck.updatePrivacyCurtain(privacyCurtainEnabled);
         if (screenshot != null) deck.setScreenshotBusy(true);
@@ -1040,7 +1100,7 @@ final class StageExternalPresenter {
         stageWidth = viewport.stageWidth;
         stageHeight = viewport.stageHeight;
         densityDpi = ExternalDisplayPolicy.effectiveDensityDpi(
-                stageWidth, stageHeight, info.nativeDensityDpi, prefs.displayScale());
+                stageWidth, stageHeight, info.nativeDensityDpi, prefs.displayScale(), prefs.customDensityDpi());
         float extDensity = densityDpi / 160f;
 
         backdropHost.setExternalDisplay(true);
@@ -1110,19 +1170,22 @@ final class StageExternalPresenter {
         ExternalDisplayPolicy.ViewportSpec viewport = ExternalDisplayPolicy.computeViewport(
                 windowWidth, windowHeight, info.signalWidth, info.signalHeight, prefs.aspectMode());
         int nextDensity = ExternalDisplayPolicy.effectiveDensityDpi(
-                viewport.stageWidth, viewport.stageHeight, info.nativeDensityDpi, prefs.displayScale());
+                viewport.stageWidth, viewport.stageHeight, info.nativeDensityDpi, prefs.displayScale(), prefs.customDensityDpi());
         boolean sizeChanged = stageWidth != viewport.stageWidth || stageHeight != viewport.stageHeight;
-        boolean geometryChanged = sizeChanged || nextDensity != densityDpi;
+        boolean densityChanged = nextDensity != densityDpi;
+        boolean geometryChanged = sizeChanged || densityChanged;
         if (geometryChanged) {
             cancelScreenshot();
             cancelInput();
         }
         stageWidth = viewport.stageWidth;
         stageHeight = viewport.stageHeight;
-        if (sizeChanged && settingsDialog != null && settingsDialog.isShowing()) syncPanelScaleLabels();
         // The picker's themed context is pinned to the density at which its views were built.
-        if (nextDensity != densityDpi) dismissPicker();
+        if (densityChanged) dismissPicker();
         densityDpi = nextDensity;
+        if (settingsDialog != null && settingsDialog.isShowing()) {
+            syncPanelScaleLabels();
+        }
         if (presentation != null) {
             presentation.applyViewport(viewport);
             presentation.updateCursorScale(densityDpi / 160f);
@@ -1130,8 +1193,9 @@ final class StageExternalPresenter {
         if (companionDeck != null) {
             companionDeck.updateDisplayInfo(stageDisplayInfo(info, stageWidth, stageHeight),
                     prefs.touchpadSensitivity(), prefs.naturalScroll());
-            companionDeck.updateDisplayScale(prefs.displayScale());
+            companionDeck.updateDisplayScale(prefs.displayScale(), densityDpi, prefs.customDensityDpi());
         }
+        host.onExternalDpiStateChanged();
         host.syncRefreshRate();
         if (geometryChanged) onSceneResized();
     }
@@ -1371,7 +1435,7 @@ final class StageExternalPresenter {
                 prefs.setDisplayScale(scale);
                 if (connectedDisplay != null) {
                     applyMetrics(connectedDisplay);
-                    host.notice("外屏缩放：" + scale.label);
+                    host.notice("外屏缩放：" + scale.label + "（" + densityDpi + " DPI）");
                 }
             }
             @Override public void onChangeActiveAppScale(ExternalDisplayPolicy.AppScalePreset preset) {

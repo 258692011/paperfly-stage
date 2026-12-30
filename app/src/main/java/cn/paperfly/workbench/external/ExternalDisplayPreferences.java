@@ -18,6 +18,7 @@ public final class ExternalDisplayPreferences {
     private static final String PREFS_NAME = "external_display_prefs";
     private static final String KEY_MODE = "preferred_mode";
     private static final String KEY_SCALE = "display_scale";
+    private static final String KEY_CUSTOM_DPI = "custom_density_dpi";
     private static final String KEY_ASPECT_MODE = "aspect_mode";
     private static final String KEY_CAP_4K = "cap_4k_canvas";
     private static final String KEY_SENSITIVITY = "touchpad_sensitivity";
@@ -62,7 +63,11 @@ public final class ExternalDisplayPreferences {
     }
 
     public ExternalDisplayPreferences(Context context) {
-        this.prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this(context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE));
+    }
+
+    ExternalDisplayPreferences(SharedPreferences prefs) {
+        this.prefs = prefs;
         this.outputs = new OutputPreferences(prefs);
     }
 
@@ -110,7 +115,30 @@ public final class ExternalDisplayPreferences {
     }
 
     public void setDisplayScale(ExternalDisplayPolicy.DisplayScale scale) {
-        prefs.edit().putString(KEY_SCALE, (scale == null ? ExternalDisplayPolicy.DisplayScale.STANDARD : scale).key).apply();
+        prefs.edit()
+                .putString(KEY_SCALE, (scale == null ? ExternalDisplayPolicy.DisplayScale.STANDARD : scale).key)
+                .remove(KEY_CUSTOM_DPI)
+                .apply();
+    }
+
+    /** 0 means follow the DisplayScale preset; positive values are an explicit global DPI in [120, 480]. */
+    public int customDensityDpi() {
+        try {
+            return ExternalDisplayPolicy.clampCustomDpi(prefs.getInt(KEY_CUSTOM_DPI, 0));
+        } catch (ClassCastException ignored) {
+            return 0;
+        }
+    }
+
+    public void setCustomDensityDpi(int dpi) {
+        int clamped = ExternalDisplayPolicy.clampCustomDpi(dpi);
+        SharedPreferences.Editor editor = prefs.edit();
+        if (clamped <= 0) {
+            editor.remove(KEY_CUSTOM_DPI);
+        } else {
+            editor.putInt(KEY_CUSTOM_DPI, clamped);
+        }
+        editor.apply();
     }
 
     public ExternalDisplayPolicy.AspectMode aspectMode() {

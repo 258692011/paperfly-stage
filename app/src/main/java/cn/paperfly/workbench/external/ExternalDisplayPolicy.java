@@ -27,6 +27,10 @@ public final class ExternalDisplayPolicy {
     /** Default canvas long-edge cap for 4K+ external monitors to protect GPU/RAM bandwidth. */
     public static final int FOUR_K_CANVAS_MAX_EDGE = 2560;
     public static final int UNLIMITED_CANVAS_MAX_EDGE = 3840;
+    /** Bounds and fine step for explicit global external display DPI overrides. */
+    public static final int MIN_CUSTOM_DPI = 120;
+    public static final int MAX_CUSTOM_DPI = 480;
+    public static final int CUSTOM_DPI_STEP = 10;
 
     public record ScreenshotSize(int width, int height) {}
 
@@ -618,6 +622,65 @@ public final class ExternalDisplayPolicy {
 
     public static boolean isFullHdViewport(int width, int height) {
         return Math.max(width, height) == 1920 && Math.min(width, height) == 1080;
+    }
+
+    /** 0 means automatic (follow DisplayScale preset); positive values clamp to [MIN_CUSTOM_DPI, MAX_CUSTOM_DPI]. */
+    public static int clampCustomDpi(int dpi) {
+        if (dpi <= 0) return 0;
+        return Math.max(MIN_CUSTOM_DPI, Math.min(MAX_CUSTOM_DPI, dpi));
+    }
+
+    /** Steps DPI by an exact delta while clamping within [MIN_CUSTOM_DPI, MAX_CUSTOM_DPI]. */
+    public static int stepCustomDpi(int currentDpi, int delta) {
+        int clamped = Math.max(MIN_CUSTOM_DPI, Math.min(MAX_CUSTOM_DPI, currentDpi));
+        if (delta == 0) return clamped;
+        return Math.max(MIN_CUSTOM_DPI, Math.min(MAX_CUSTOM_DPI, clamped + delta));
+    }
+
+    public static int customDpiSliderMax() {
+        return (MAX_CUSTOM_DPI - MIN_CUSTOM_DPI) / CUSTOM_DPI_STEP;
+    }
+
+    public static int customDpiToProgress(int dpi) {
+        int clamped = Math.max(MIN_CUSTOM_DPI, Math.min(MAX_CUSTOM_DPI, dpi));
+        return Math.max(0, Math.min(customDpiSliderMax(),
+                Math.round((clamped - MIN_CUSTOM_DPI) / (float) CUSTOM_DPI_STEP)));
+    }
+
+    public static int customDpiFromProgress(int progress) {
+        int clamped = Math.max(0, Math.min(customDpiSliderMax(), progress));
+        return clampCustomDpi(MIN_CUSTOM_DPI + clamped * CUSTOM_DPI_STEP);
+    }
+
+    public static int defaultDensityDpi(int width, int height) {
+        return effectiveDensityDpi(width, height, 160, DisplayScale.STANDARD);
+    }
+
+    /** Resolution-aware one-tap global DPI presets, including lower desktop densities and the standard default. */
+    public static int[] quickDpiOptions(int width, int height) {
+        if (isFullHdViewport(width, height)) {
+            return new int[] { 120, 140, 160, 181, 240 };
+        }
+        int maxEdge = Math.max(Math.max(1, width), Math.max(1, height));
+        int minEdge = Math.min(Math.max(1, width), Math.max(1, height));
+        if (maxEdge <= 1366 && minEdge <= 800) {
+            return new int[] { 120, 140, 160, 200, 240 };
+        }
+        if (maxEdge <= 2048 && minEdge <= 1200) {
+            return new int[] { 120, 160, 181, 213, 266 };
+        }
+        if (maxEdge <= 3500 && minEdge <= 1650) {
+            return new int[] { 160, 200, 240, 280, 320 };
+        }
+        return new int[] { 200, 240, 280, 320, 384 };
+    }
+
+    /** Use the corrected stage dimensions, honoring any explicit custom global DPI override. */
+    public static int effectiveDensityDpi(int width, int height, int nativeDensityDpi,
+            DisplayScale scale, int customDpi) {
+        int explicit = clampCustomDpi(customDpi);
+        if (explicit > 0) return explicit;
+        return effectiveDensityDpi(width, height, nativeDensityDpi, scale);
     }
 
     /** Use the corrected stage dimensions, including for rotated external displays. */

@@ -4997,7 +4997,8 @@ public final class StageActivity extends Activity {
             }));
         }
         showWorkbenchDialog(DesktopPanels.start(this,desktopController.menuAnchor(),recent,this::pickApp,
-                desktopController::addShortcuts,this::showTaskbarPins,this::showDesktopAppearance,this::windowMenu));
+                desktopController::addShortcuts,this::showTaskbarPins,this::showDesktopAppearance,this::windowMenu,
+                externalStageActive()));
     }
     private void showDesktopAppearance(){
         if(!desktopMenuReady())return;
@@ -8377,6 +8378,12 @@ public final class StageActivity extends Activity {
             public void dock(){dockSettings(anchor,()->windowMenu(anchor),"主菜单");}public void shortcuts(){showShortcuts(anchor,()->windowMenu(anchor),"主菜单");}
             public boolean hasExternalDisplay(){return externalPresenter!=null&&externalPresenter.connected();}
             public void externalDisplay(){showExternalDisplaySettings(false,anchor,()->windowMenu(anchor));}
+            public int externalDpi(){return externalStageActive()?externalPresenter.effectiveGlobalDpi():0;}
+            public int externalDefaultDpi(){return externalStageActive()?externalPresenter.defaultGlobalDpi():0;}
+            public boolean externalCustomDpiActive(){return externalStageActive()&&externalPresenter.customGlobalDpi()>0;}
+            public int[] externalDpiPresets(){return externalStageActive()?externalPresenter.quickGlobalDpiOptions():new int[0];}
+            public void setExternalDpi(int dpi){if(externalPresenter!=null)externalPresenter.setGlobalDpi(dpi);}
+            public void resetExternalDpi(){if(externalPresenter!=null)externalPresenter.resetGlobalDpi();}
             public void back(){if(w!=null)sendBack(w);}public void fullscreen(){setFullscreen(!presentation.workspaceFullscreen());}
             public void combinations(){manageWorkspaces(anchor,()->windowMenu(anchor),"主菜单");}public void appearance(){editStyle(anchor,()->windowMenu(anchor),"主菜单");}public void split(){editGroup();}
             public void newWindow(){if(w!=null)newInstance(w);}
@@ -8387,7 +8394,10 @@ public final class StageActivity extends Activity {
     private int[] menuUsableViewportDp(){
         if(externalStageActive()){
             android.graphics.Rect bounds=stageBounds();
-            float d=Math.max(1f,stageDensity());
+            // WorkbenchDialog lays out with the Activity's own display density even when hosted on
+            // the external Presentation, so compute its usable dp budget with that same density.
+            float raw=getResources().getDisplayMetrics().density;
+            float d=raw>0f?raw:1f;
             return new int[]{Math.round(bounds.width()/d),Math.round(bounds.height()/d)};
         }
         android.graphics.Rect bounds=WindowCompat.currentWindowBounds(this);
@@ -11484,6 +11494,11 @@ public final class StageActivity extends Activity {
                     windowMenu();
                 }else{
                     StageMenu.updateDirectStyle(menuDlg,style,isPhonePortraitNow(),isPortraitSceneNow(),presentation.workspaceFullscreen());
+                    if(externalStageActive()){
+                        StageMenu.updateExternalDpi(menuDlg,externalPresenter.effectiveGlobalDpi(),
+                                externalPresenter.defaultGlobalDpi(),externalPresenter.customGlobalDpi()>0,
+                                externalPresenter.quickGlobalDpiOptions());
+                    }
                     menuDlg.fit();
                 }
             }else{
@@ -16855,6 +16870,15 @@ public final class StageActivity extends Activity {
                 if(externalActive&&externalStageActive()&&(desktopMode()||workspaceMode()==WorkspaceMode.STAGE)
                         &&(scene.getWidth()!=externalPresenter.stageWidth()||scene.getHeight()!=externalPresenter.stageHeight()))return;
                 relayout(false,externalActive);
+            }
+            @Override public void onExternalDpiStateChanged(){
+                if(stageMenuDialog instanceof WorkbenchDialog && stageMenuDialog.isShowing() && externalStageActive()){
+                    StageMenu.updateExternalDpi((WorkbenchDialog)stageMenuDialog,
+                            externalPresenter.effectiveGlobalDpi(),
+                            externalPresenter.defaultGlobalDpi(),
+                            externalPresenter.customGlobalDpi()>0,
+                            externalPresenter.quickGlobalDpiOptions());
+                }
             }
             @Override public void onAppScaleChanged(String packageName){
                 for(AppWindow w:windows){

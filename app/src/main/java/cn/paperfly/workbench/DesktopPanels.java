@@ -29,6 +29,12 @@ final class DesktopPanels {
     static WorkbenchDialog start(Activity activity, View anchor, List<Entry> recent,
                                  Runnable apps, Runnable addShortcut, Runnable pins, Runnable settings,
                                  Runnable workspace) {
+        return start(activity, anchor, recent, apps, addShortcut, pins, settings, workspace, false);
+    }
+
+    static WorkbenchDialog start(Activity activity, View anchor, List<Entry> recent,
+                                 Runnable apps, Runnable addShortcut, Runnable pins, Runnable settings,
+                                 Runnable workspace, boolean externalStage) {
         WorkbenchDialog menu = new WorkbenchDialog(activity, "开始", null, 330).menuSurface();
         if (anchor != null) menu.anchoredTo(anchor);
         Context context = menu.getContext();
@@ -66,7 +72,8 @@ final class DesktopPanels {
         menu.row(WorkbenchIcon.Kind.SHORTCUT, "添加桌面快捷方式", null, true, false, addShortcut);
         menu.row(WorkbenchIcon.Kind.PIN, "固定到任务栏", "与 Dock 固定区同步", true, false, pins);
         menu.row(WorkbenchIcon.Kind.APPEARANCE, "桌面设置", "任务栏、图标、标题栏与壁纸", true, false, settings);
-        menu.row(WorkbenchIcon.Kind.MENU, "工作台菜单", "切换模式或回到主页", true, false, workspace);
+        menu.row(WorkbenchIcon.Kind.MENU, "工作台菜单",
+                externalStage ? "切换模式、全局 DPI 或回到主页" : "切换模式或回到主页", true, false, workspace);
         return menu;
     }
 

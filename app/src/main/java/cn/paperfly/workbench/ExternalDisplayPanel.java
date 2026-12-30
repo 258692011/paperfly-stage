@@ -2,10 +2,13 @@ package cn.paperfly.workbench;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy;
 import cn.paperfly.workbench.external.ExternalDisplayPreferences;
@@ -27,6 +30,8 @@ final class ExternalDisplayPanel {
         void onSelectMode(ExternalDisplayPolicy.Mode mode);
         void onSelectDefaultWorkspaceMode(WorkspaceMode mode);
         void onSelectScale(ExternalDisplayPolicy.DisplayScale scale);
+        default void onSelectCustomDpi(int dpi) {}
+        default void onResetGlobalDpi() {}
         void onSelectActiveAppScale(ExternalDisplayPolicy.AppScalePreset preset);
         void onSelectAspectMode(ExternalDisplayPolicy.AspectMode aspectMode);
         void onSelectSensitivity(float sensitivity);
@@ -41,16 +46,165 @@ final class ExternalDisplayPanel {
     private static final Object PRIVACY_SWITCH_TAG = new Object();
     private static final Object PRIVACY_SYNCING_TAG = new Object();
     private static final Object SCALE_TITLE_TAG = new Object();
+    private static final Object DPI_BINDING_TAG = new Object();
+
+    private static final class DpiPanelBinding extends LinearLayout {
+        final TextView valueView;
+        final TextView resetView;
+        final List<TextView> presetButtons = new ArrayList<>();
+        final int[] presetValues = new int[5];
+        final TextView minusView;
+        final TextView plusView;
+        final SeekBar slider;
+        final StageMenu.SliderDragController drag = new StageMenu.SliderDragController();
+        boolean syncing;
+        int lastWidth = 1920;
+        int lastHeight = 1080;
+        int currentDpi = 181;
+        int defaultDpi = 181;
+        boolean customActive;
+
+        DpiPanelBinding(Context c) {
+            super(c);
+            setOrientation(VERTICAL);
+            setTag(DPI_BINDING_TAG);
+            LinearLayout header = new LinearLayout(c);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setPadding(WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 6));
+            TextView title = WorkbenchUi.text(c, "全局 DPI 调节", 12, WorkbenchUi.MUTED_READABLE);
+            title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+            valueView = WorkbenchUi.text(c, "", 12, WorkbenchUi.INK);
+            valueView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            valueView.setFontFeatureSettings("tnum");
+            header.addView(valueView);
+            resetView = WorkbenchUi.text(c, "默认", 12, WorkbenchUi.INK);
+            resetView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            resetView.setPadding(WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 2));
+            resetView.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 99));
+            resetView.setFocusable(true);
+            resetView.setContentDescription("恢复默认全局 DPI");
+            LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(-2, -2);
+            resetLp.leftMargin = WorkbenchUi.dp(c, 8);
+            header.addView(resetView, resetLp);
+            addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+            LinearLayout presetTrack = buildTrack(c);
+            for (int i = 0; i < presetValues.length; i++) {
+                TextView btn = buildSegOption(c, "", false, true);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, WorkbenchUi.dp(c, 34), 1f);
+                if (i > 0) lp.leftMargin = WorkbenchUi.dp(c, 3);
+                presetTrack.addView(btn, lp);
+                presetButtons.add(btn);
+            }
+            addView(presetTrack, new LinearLayout.LayoutParams(-1, -2));
+
+            LinearLayout sliderBox = WorkbenchUi.column(c);
+            sliderBox.setPadding(WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 6), WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 5));
+            sliderBox.setBackground(WorkbenchUi.field(c, 11));
+            LinearLayout controls = new LinearLayout(c);
+            controls.setGravity(Gravity.CENTER_VERTICAL);
+            minusView = stepButton(c, "−", "调小全局 DPI");
+            plusView = stepButton(c, "+", "调大全局 DPI");
+            slider = new SeekBar(c);
+            slider.setMax(ExternalDisplayPolicy.customDpiSliderMax());
+            slider.setProgressTintList(ColorStateList.valueOf(WorkbenchUi.ACCENT));
+            slider.setThumbTintList(ColorStateList.valueOf(0xffffffff));
+            slider.setProgressBackgroundTintList(ColorStateList.valueOf(0x30ffffff));
+            slider.setContentDescription("全局 DPI 滑块");
+            controls.addView(minusView, new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 32), WorkbenchUi.dp(c, 32)));
+            LinearLayout.LayoutParams seekLp = new LinearLayout.LayoutParams(0, WorkbenchUi.dp(c, 34), 1f);
+            seekLp.leftMargin = WorkbenchUi.dp(c, 6);
+            seekLp.rightMargin = WorkbenchUi.dp(c, 6);
+            controls.addView(slider, seekLp);
+            controls.addView(plusView, new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 32), WorkbenchUi.dp(c, 32)));
+            sliderBox.addView(controls, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout ends = new LinearLayout(c);
+            ends.setPadding(WorkbenchUi.dp(c, 2), 0, WorkbenchUi.dp(c, 2), 0);
+            ends.addView(WorkbenchUi.text(c, "字更小 · 容纳更多", 11, WorkbenchUi.MUTED),
+                    new LinearLayout.LayoutParams(0, -2, 1));
+            ends.addView(WorkbenchUi.text(c, "字更大 · 更清晰", 11, WorkbenchUi.MUTED));
+            sliderBox.addView(ends, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(-1, -2);
+            boxLp.topMargin = WorkbenchUi.dp(c, 6);
+            addView(sliderBox, boxLp);
+        }
+
+        private static TextView stepButton(Context c, String label, String desc) {
+            TextView tv = WorkbenchUi.text(c, label, 15, WorkbenchUi.INK);
+            tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            tv.setGravity(Gravity.CENTER);
+            tv.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 9));
+            tv.setFocusable(true);
+            tv.setContentDescription(desc);
+            return tv;
+        }
+
+        void sync(int width, int height, int effectiveDpi, int customDpi) {
+            Context c = getContext();
+            lastWidth = width;
+            lastHeight = height;
+            defaultDpi = ExternalDisplayPolicy.defaultDensityDpi(width, height);
+            currentDpi = effectiveDpi > 0 ? effectiveDpi : defaultDpi;
+            customActive = customDpi > 0;
+            int[] presets = ExternalDisplayPolicy.quickDpiOptions(width, height);
+            for (int i = 0; i < presetButtons.size(); i++) {
+                int dpi = i < presets.length ? presets[i] : defaultDpi;
+                presetValues[i] = dpi;
+                TextView btn = presetButtons.get(i);
+                btn.setText(Integer.toString(dpi));
+                btn.setContentDescription("全局 DPI " + dpi);
+                applySegState(c, btn, dpi == currentDpi, true);
+            }
+            if (!drag.isDragging()) {
+                valueView.setText(currentDpi + " DPI");
+                resetView.setVisibility(customActive || currentDpi != defaultDpi ? View.VISIBLE : View.GONE);
+                minusView.setEnabled(currentDpi > ExternalDisplayPolicy.MIN_CUSTOM_DPI);
+                minusView.setAlpha(minusView.isEnabled() ? 1f : 0.4f);
+                plusView.setEnabled(currentDpi < ExternalDisplayPolicy.MAX_CUSTOM_DPI);
+                plusView.setAlpha(plusView.isEnabled() ? 1f : 0.4f);
+                syncing = true;
+                try {
+                    slider.setProgress(ExternalDisplayPolicy.customDpiToProgress(currentDpi));
+                } finally {
+                    syncing = false;
+                }
+            }
+        }
+    }
 
     private ExternalDisplayPanel() {}
 
     static void syncScaleLabels(WorkbenchDialog dialog, int width, int height) {
+        syncScaleAndDpi(dialog, width, height, null, ExternalDisplayPolicy.defaultDensityDpi(width, height), 0);
+    }
+
+    static void syncScaleAndDpi(WorkbenchDialog dialog, int width, int height,
+            ExternalDisplayPolicy.DisplayScale activeScale, int effectiveDpi, int customDpi) {
+        if (dialog == null) return;
         boolean fullHd = ExternalDisplayPolicy.isFullHdViewport(width, height);
         TextView title = dialog.findPanelViewWithTag(SCALE_TITLE_TAG);
-        title.setText(fullHd ? "外屏桌面缩放（DPI）" : "外屏桌面缩放");
+        if (title != null) {
+            if (effectiveDpi > 0) {
+                title.setText(customDpi > 0
+                        ? "外屏桌面缩放（自定义 " + effectiveDpi + " DPI）"
+                        : "外屏桌面缩放（当前 " + effectiveDpi + " DPI）");
+            } else {
+                title.setText(fullHd ? "外屏桌面缩放（DPI）" : "外屏桌面缩放");
+            }
+        }
+        Context c = dialog.getContext();
         for (ExternalDisplayPolicy.DisplayScale scale : ExternalDisplayPolicy.DisplayScale.values()) {
             TextView button = dialog.findPanelViewWithTag(scale);
+            if (button == null) continue;
             button.setText(scale.optionLabel(fullHd));
+            if (activeScale != null) {
+                applySegState(c, button, customDpi <= 0 && scale == activeScale, true);
+            }
+        }
+        View dpiView = dialog.findPanelViewWithTag(DPI_BINDING_TAG);
+        if (dpiView instanceof DpiPanelBinding binding) {
+            binding.sync(width, height, effectiveDpi, customDpi);
         }
     }
 
@@ -80,6 +234,7 @@ final class ExternalDisplayPanel {
                 privacyCurtainActive, actions, null);
     }
 
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     static WorkbenchDialog create(Activity activity,
             View anchor,
             ExternalDisplayPolicy.DisplayInfo connectedDisplay,
@@ -182,19 +337,21 @@ final class ExternalDisplayPanel {
         scaleTitle.setTag(SCALE_TITLE_TAG);
         dispPad.addView(scaleTitle);
         ExternalDisplayPolicy.DisplayScale[] scaleState = { prefs.displayScale() };
+        int[] customDpiState = { prefs.customDensityDpi() };
         ExternalDisplayPolicy.DisplayScale[] allScales = ExternalDisplayPolicy.DisplayScale.values();
         List<TextView> scaleButtons = new ArrayList<>();
         LinearLayout scaleTrack = buildTrack(c);
         Runnable syncScales = () -> {
             for (int i = 0; i < scaleButtons.size(); i++) {
-                applySegState(c, scaleButtons.get(i), allScales[i] == scaleState[0], true);
+                applySegState(c, scaleButtons.get(i), customDpiState[0] <= 0 && allScales[i] == scaleState[0], true);
             }
         };
         for (ExternalDisplayPolicy.DisplayScale scale : allScales) {
-            TextView option = buildSegOption(c, scale.label, scale == scaleState[0], true);
+            TextView option = buildSegOption(c, scale.label, customDpiState[0] <= 0 && scale == scaleState[0], true);
             option.setTag(scale);
             option.setOnClickListener(v -> {
                 scaleState[0] = scale;
+                customDpiState[0] = 0;
                 syncScales.run();
                 actions.onSelectScale(scale);
             });
@@ -204,6 +361,79 @@ final class ExternalDisplayPanel {
             scaleButtons.add(option);
         }
         dispPad.addView(scaleTrack);
+
+        DpiPanelBinding dpiBinding = new DpiPanelBinding(c);
+        int initW = connected ? connectedDisplay.width : 1920;
+        int initH = connected ? connectedDisplay.height : 1080;
+        int initDpi = ExternalDisplayPolicy.effectiveDensityDpi(initW, initH,
+                connected ? connectedDisplay.nativeDensityDpi : 160, scaleState[0], customDpiState[0]);
+        dpiBinding.sync(initW, initH, initDpi, customDpiState[0]);
+        for (int i = 0; i < dpiBinding.presetButtons.size(); i++) {
+            final int index = i;
+            dpiBinding.presetButtons.get(i).setOnClickListener(v -> {
+                int dpi = dpiBinding.presetValues[index];
+                customDpiState[0] = dpi;
+                syncScales.run();
+                actions.onSelectCustomDpi(dpi);
+            });
+        }
+        dpiBinding.resetView.setOnClickListener(v -> {
+            scaleState[0] = ExternalDisplayPolicy.DisplayScale.STANDARD;
+            customDpiState[0] = 0;
+            syncScales.run();
+            actions.onResetGlobalDpi();
+        });
+        dpiBinding.minusView.setOnClickListener(v -> {
+            int next = ExternalDisplayPolicy.stepCustomDpi(dpiBinding.currentDpi, -ExternalDisplayPolicy.CUSTOM_DPI_STEP);
+            if (next == dpiBinding.currentDpi && customDpiState[0] > 0) return;
+            customDpiState[0] = next;
+            syncScales.run();
+            actions.onSelectCustomDpi(next);
+        });
+        dpiBinding.plusView.setOnClickListener(v -> {
+            int next = ExternalDisplayPolicy.stepCustomDpi(dpiBinding.currentDpi, ExternalDisplayPolicy.CUSTOM_DPI_STEP);
+            if (next == dpiBinding.currentDpi && customDpiState[0] > 0) return;
+            customDpiState[0] = next;
+            syncScales.run();
+            actions.onSelectCustomDpi(next);
+        });
+        dpiBinding.slider.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) dpiBinding.drag.onTouchDown();
+            else if (action == MotionEvent.ACTION_CANCEL) dpiBinding.drag.onTouchCancel();
+            return false;
+        });
+        dpiBinding.slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {
+                dpiBinding.drag.onStartTracking();
+            }
+
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                StageMenu.SliderDragController.ProgressAction effect =
+                        dpiBinding.drag.onProgressChanged(dpiBinding.syncing, fromUser);
+                if (effect == StageMenu.SliderDragController.ProgressAction.IGNORE) return;
+                int dpi = ExternalDisplayPolicy.customDpiFromProgress(progress);
+                dpiBinding.valueView.setText(dpi + " DPI");
+                if (effect == StageMenu.SliderDragController.ProgressAction.COMMIT) {
+                    customDpiState[0] = dpi;
+                    syncScales.run();
+                    actions.onSelectCustomDpi(dpi);
+                }
+            }
+
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                if (!dpiBinding.drag.onStopTracking()) {
+                    dpiBinding.sync(dpiBinding.lastWidth, dpiBinding.lastHeight,
+                            dpiBinding.currentDpi, dpiBinding.customActive ? dpiBinding.currentDpi : 0);
+                    return;
+                }
+                int dpi = ExternalDisplayPolicy.customDpiFromProgress(seekBar.getProgress());
+                customDpiState[0] = dpi;
+                syncScales.run();
+                actions.onSelectCustomDpi(dpi);
+            }
+        });
+        dispPad.addView(dpiBinding, new LinearLayout.LayoutParams(-1, -2));
 
         if (activeAppName != null && !activeAppName.isEmpty()) {
             dispPad.addView(fieldTitle(c, "当前应用独立缩放 · " + activeAppName, true));
