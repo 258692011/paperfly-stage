@@ -141,6 +141,59 @@ final class LiveCanvasPolicy {
      * If task termination already killed/removed the task ({@code !needsFallbackHandoff}), the dead
      * task cannot pollute Display 0 and the display may be released safely.
      */
+    interface CheckedAction {
+        void run() throws Exception;
+    }
+
+    interface BooleanConsumer {
+        void accept(boolean value);
+    }
+
+    interface BooleanSupplier {
+        boolean getAsBoolean();
+    }
+
+    /**
+     * Runs the Android 10/11 detach -> resize -> reattach sequence with independent IME restoration
+     * and recovery when a prior reattach failed while the surface is still valid.
+     */
+    static void runLegacyResizeReattach(boolean currentlyAttached, BooleanSupplier surfaceValid,
+                                        CheckedAction detach, CheckedAction pause,
+                                        CheckedAction resize, CheckedAction reattach,
+                                        BooleanConsumer setAttached, Runnable restoreIme) throws Exception {
+        boolean detached = false;
+        Exception primary = null;
+        try {
+            if (currentlyAttached) {
+                detach.run();
+                detached = true;
+                setAttached.accept(false);
+                pause.run();
+            }
+            resize.run();
+        } catch (Exception e) {
+            primary = e;
+            throw e;
+        } finally {
+            try {
+                if ((detached || !currentlyAttached) && surfaceValid.getAsBoolean()) {
+                    try {
+                        reattach.run();
+                        setAttached.accept(true);
+                    } catch (Exception reattachError) {
+                        if (primary != null) {
+                            primary.addSuppressed(reattachError);
+                        } else {
+                            throw reattachError;
+                        }
+                    }
+                }
+            } finally {
+                if (restoreIme != null) restoreIme.run();
+            }
+        }
+    }
+
     static boolean shouldAbortDisplayReleaseOnInsetFailure(boolean insetCleared, boolean needsFallbackHandoff) {
         return !insetCleared && needsFallbackHandoff;
     }

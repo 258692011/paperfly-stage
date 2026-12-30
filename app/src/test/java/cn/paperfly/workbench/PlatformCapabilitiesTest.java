@@ -14,6 +14,7 @@ public class PlatformCapabilitiesTest {
         assertFalse(PlatformCapabilities.requiresStackToken(29));
         assertTrue(PlatformCapabilities.usesLegacyImeBooleanPolicy(29));
         assertTrue(PlatformCapabilities.usesLegacyFullscreenSurfaceReattach(29));
+        assertTrue(PlatformCapabilities.usesLegacySurfaceReattachOnResize(29));
         assertFalse(PlatformCapabilities.supportsRailPause(29));
         assertTrue(PlatformCapabilities.usesLegacyForcedCleanup(29));
         assertFalse(PlatformCapabilities.isRailActivityEditable(false, 29));
@@ -28,6 +29,7 @@ public class PlatformCapabilitiesTest {
         assertTrue(PlatformCapabilities.requiresStackToken(30));
         assertTrue(PlatformCapabilities.usesLegacyImeBooleanPolicy(30));
         assertTrue(PlatformCapabilities.usesLegacyFullscreenSurfaceReattach(30));
+        assertTrue(PlatformCapabilities.usesLegacySurfaceReattachOnResize(30));
         assertTrue(PlatformCapabilities.supportsRailPause(30));
         assertFalse(PlatformCapabilities.usesLegacyForcedCleanup(30));
         assertTrue(PlatformCapabilities.isRailActivityEditable(false, 30));
@@ -43,6 +45,7 @@ public class PlatformCapabilitiesTest {
             assertTrue("sdk=" + sdk, PlatformCapabilities.requiresStackToken(sdk));
             assertFalse("sdk=" + sdk, PlatformCapabilities.usesLegacyImeBooleanPolicy(sdk));
             assertFalse("sdk=" + sdk, PlatformCapabilities.usesLegacyFullscreenSurfaceReattach(sdk));
+            assertFalse("sdk=" + sdk, PlatformCapabilities.usesLegacySurfaceReattachOnResize(sdk));
             assertTrue("sdk=" + sdk, PlatformCapabilities.supportsRailPause(sdk));
             assertFalse("sdk=" + sdk, PlatformCapabilities.usesLegacyForcedCleanup(sdk));
             assertTrue("sdk=" + sdk, PlatformCapabilities.isRailActivityEditable(false, sdk));

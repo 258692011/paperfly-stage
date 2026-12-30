@@ -4703,7 +4703,7 @@ public final class StageActivity extends Activity {
                     outgoing.asyncRailCapture=coldTap;
                     // Keep the old SurfaceView hole backed through the first draw
                     // of the moving texture. Selection and launch do not wait for it.
-                    if(coldTap&&outgoing.mirror!=null&&outgoing.mirror.isActive()){
+                    if(outgoing.mirror!=null&&outgoing.mirror.isActive()){
                         outgoing.mirror.beforeMove(()->{
                             if(ending||outgoing.removed)return;
                             syncDisplayMirror(outgoing);
@@ -6475,9 +6475,9 @@ public final class StageActivity extends Activity {
             }else if(sharedSplit)w.pose.applyWindow(w,x,y,width,height,w.canvasWidth,w.canvasHeight,(float)w.tilt.value,frameHorizon,groupBounds.width(),style.railRight?groupBounds.right:groupBounds.left);
             else w.pose.applyWindow(w,x,y,width,height,w.canvasWidth,w.canvasHeight,(float)w.tilt.value,frameHorizon);
             boolean coverCropEligible=!w.portraitCanvas&&!card.effectiveFreeform();
-            boolean fitRailFrame=side&&oneStep&&!horizontalRailMode;
             boolean stageFullCoverSide=side&&WindowCanvasPolicy.useStageFullCoverSide(
                     workspaceMode(),w.portraitCanvas,card.effectiveFreeform(),card.apps.size());
+            boolean fitRailFrame=side&&oneStep&&!horizontalRailMode&&!stageFullCoverSide;
             boolean holdingSplitPreview=w.fullscreenPreviewUpdate!=null&&w.fullscreenPreviewUpdate.stageSplit
                     ||w.railPreview!=null&&w.railPreview.hasCanvasPreview();
             boolean liveSplitCover=!side&&!holdingSplitPreview&&coverCropEligible
@@ -11775,7 +11775,8 @@ public final class StageActivity extends Activity {
         // Ordinary local displays can briefly project letterboxed buffers while the
         // app changes aspect. Keep the last proportional frame until the new one is ready.
         boolean ribbonToggle=fullscreenToggle&&hyperMode()&&!externalStageActive();
-        boolean stageToggle=stageAspectChange||fullscreenToggle&&workspaceMode()==WorkspaceMode.STAGE&&!externalStageActive();
+        boolean stageToggle=stageAspectChange&&!externalStageActive()
+                ||fullscreenToggle&&workspaceMode()==WorkspaceMode.STAGE&&!externalStageActive();
         boolean stageSplitResize=stageSplitTransition&&workspaceMode()==WorkspaceMode.STAGE&&!externalStageActive();
         if((stageToggle||stageSplitResize||ribbonToggle||externalResize||!fullscreenToggle&&(hyperMode()||canvasResize))&&!paused&&!stopped){
             for(CanvasUpdate update:updates){
@@ -11818,7 +11819,8 @@ public final class StageActivity extends Activity {
                 long protection=w.secureWindow.previewTicket();
                 hyperResize.capture(source,w.canvasWidth,w.canvasHeight,image->{
                     boolean sameMode=ribbonToggle?hyperMode()&&!externalStageActive()&&isFlatNonOverlappingWindow(w)
-                            :(stageToggle||update.stageSplit)?workspaceMode()==WorkspaceMode.STAGE&&!externalStageActive()
+                            :update.stageSplit?workspaceMode()==WorkspaceMode.STAGE&&!externalStageActive()
+                            :stageToggle?(workspaceMode()==WorkspaceMode.STAGE||workspaceMode()==WorkspaceMode.ONE_STEP)&&!externalStageActive()
                             :externalResize?externalStageActive():canvasResize?openCanvasMode():hyperMode();
                     if(!ending&&!update.obsolete&&sameMode
                             &&w.canPreviewResize(update.stageSplit)&&w.activeSurface==source&&w.secureWindow.permitsPreview(protection)
@@ -12001,7 +12003,11 @@ public final class StageActivity extends Activity {
                         }else w.applyCanvasSize(update.size);
                     }
                     if(update.awaitFrame||update.veilResize||(!success&&update.prepareOutput)){
-                        if(update.awaitFrame&&!update.sceneResize)w.fullscreenCanvasFailed=true;
+                        if(!success){
+                            if(update.awaitFrame&&(!update.sceneResize||presentation.workspaceFullscreen()&&slots.primaryCard(w.id)))
+                                w.fullscreenCanvasFailed=true;
+                            if(update.stageAspectChange||update.sceneResize)w.canvasStale=true;
+                        }
                         w.sizeRenderTarget();
                     }
                     w.requestedCanvas=null;
@@ -12643,8 +12649,12 @@ public final class StageActivity extends Activity {
                 &&(oneStep||geometry.horizontalRail()||workspaceMode()==WorkspaceMode.STAGE)
                 &&(w.canvasStale||StageLayout.needsCoverCrop(pane.width(),pane.height(),w.canvasWidth,w.canvasHeight));
         boolean awaitingRotation=isAwaitingRotationFrame(w);
-        boolean oneStepFill=oneStep&&!card.effectiveFreeform()&&!awaitingRotation
-                &&!WindowCanvasPolicy.requiresNativeCanvas(android.os.Build.MANUFACTURER,w.component);
+        boolean oneStepFill=oneStep&&(!slots.primaryCard(w.id)
+                ?(!card.effectiveFreeform()&&!awaitingRotation
+                        &&!WindowCanvasPolicy.requiresNativeCanvas(android.os.Build.MANUFACTURER,w.component))
+                :WindowCanvasPolicy.fillOneStepPrimary(card.effectiveFreeform(),awaitingRotation,
+                        WindowCanvasPolicy.requiresNativeCanvas(android.os.Build.MANUFACTURER,w.component),
+                        w.canvasImeHeightClamped,pane.width(),pane.height(),w.canvasWidth,w.canvasHeight));
         if(slots.primaryCard(w.id)&&!card.effectiveFreeform()
                 &&w.requestedCanvas!=null&&w.inputResize!=null&&w.inputResize.stageSplit
                 &&!w.requestedCanvas.portraitCompatibility&&!w.requestedImeHeightClamped
@@ -12657,7 +12667,7 @@ public final class StageActivity extends Activity {
                 &&!WindowCanvasPolicy.requiresNativeCanvas(android.os.Build.MANUFACTURER,w.component)
                 &&!w.canvasImeHeightClamped
                 &&((stylePreviewing||(styleResizeFillPending&&w.requestedCanvas!=null))&&!w.portraitCanvas
-                   ||(presentation.workspaceFullscreen()||presentation.stageEnlarged())&&!w.fullscreenCanvasFailed
+                   ||(!oneStep||oneStepFill)&&(presentation.workspaceFullscreen()||presentation.stageEnlarged())&&!w.fullscreenCanvasFailed
                    ||w.requestedCanvas!=null&&card.id.equals(fullscreenContentCard));
         return presentCanvas(pane,w,fill);
     }
