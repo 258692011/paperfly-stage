@@ -1,5 +1,6 @@
 package cn.paperfly.workbench.external;
 
+import cn.paperfly.workbench.model.MouseSpeed;
 import cn.paperfly.workbench.model.TrackpadConfig;
 import cn.paperfly.workbench.model.TrackpadConfig.SwipeDirection;
 
@@ -42,6 +43,7 @@ public final class TrackpadEngine {
     private float displayWidth = 1920f, displayHeight = 1080f;
     private float cursorX = 960f, cursorY = 540f;
     private float padWidth, padHeight, reach = 1f;
+    private int mouseSpeed = MouseSpeed.DEFAULT;
     private float sensitivity = ExternalDisplayPolicy.PointerSensitivity.STANDARD.touchpad;
     private boolean naturalScroll = true;
 
@@ -105,7 +107,7 @@ public final class TrackpadEngine {
     }
 
     private void updateReach() {
-        mouse.configure(displayWidth, displayHeight, sensitivity);
+        mouse.configure(displayWidth, displayHeight, mouseSpeed);
         pointer.configure(displayWidth, displayHeight, padWidth, padHeight);
         // Keep the lower reach limit for dragging and the three-finger regrip.
         reach = padWidth > 0 && padHeight > 0
@@ -115,7 +117,11 @@ public final class TrackpadEngine {
 
     public void setSensitivity(float value) {
         sensitivity = clamp(value, 0.5f, 2.2f);
-        mouse.configure(displayWidth, displayHeight, sensitivity);
+    }
+
+    public void setMouseSpeed(int percent) {
+        mouseSpeed = MouseSpeed.normalize(percent);
+        mouse.configure(displayWidth, displayHeight, mouseSpeed);
     }
     public float sensitivity() { return sensitivity; }
     public void setNaturalScroll(boolean natural) {

@@ -10,6 +10,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
+import java.util.function.IntConsumer;
 
 /** Shared Monochrome Silver frosted primitives, independent of storage and live windows. */
 final class WorkbenchUi {
@@ -145,13 +146,57 @@ final class WorkbenchUi {
         toggle.setThumbDrawable(thumb);
         toggle.setSwitchMinWidth(trackW);
     }
-    static SeekBar slider(Context c,LinearLayout box,String label,int initial,int min,int max,String suffix){
-        LinearLayout row=new LinearLayout(c);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(c,4),0,dp(c,4),0);
-        row.addView(text(c,label,14,INK),new LinearLayout.LayoutParams(0,-2,1));
-        TextView value=text(c,"",12,INK);value.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        value.setPadding(dp(c,9),dp(c,3),dp(c,9),dp(c,3));value.setBackground(shape(c,TILE,99));row.addView(value);box.addView(row);
-        SeekBar bar=new SeekBar(c);bar.setMax(max-min);bar.setProgress(initial-min);bar.setProgressTintList(ColorStateList.valueOf(ACCENT));bar.setThumbTintList(ColorStateList.valueOf(0xffffffff));bar.setProgressBackgroundTintList(ColorStateList.valueOf(0x30ffffff));bar.setContentDescription(label);box.addView(bar,new LinearLayout.LayoutParams(-1,dp(c,46)));
-        Runnable update=()->value.setText((bar.getProgress()+min)+suffix);update.run();bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int p,boolean user){update.run();}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});return bar;
+    static void slider(Context c, LinearLayout box, String label, int initial, int min, int max,
+                       int defaultValue, String suffix, IntConsumer onSelect) {
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(text(c, label, 15, INK), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView reset = text(c, "恢复默认", 12, MUTED_READABLE);
+        reset.setGravity(Gravity.CENTER);
+        reset.setFocusable(true);
+        reset.setBackground(touch(c, 0, 10));
+        reset.setMinimumWidth(dp(c, 80));
+        reset.setMinimumHeight(dp(c, 40));
+        reset.setPadding(dp(c, 8), dp(c, 4), dp(c, 8), dp(c, 4));
+        row.addView(reset, new LinearLayout.LayoutParams(-2, -2));
+        TextView value = text(c, "", 13, INK);
+        value.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        value.setGravity(Gravity.CENTER);
+        value.setBackground(shape(c, TILE, 99));
+        value.setMinimumWidth(dp(c, 60));
+        value.setMinimumHeight(dp(c, 28));
+        value.setPadding(dp(c, 6), dp(c, 3), dp(c, 6), dp(c, 3));
+        row.addView(value, new LinearLayout.LayoutParams(-2, -2));
+        box.addView(row);
+
+        SeekBar bar = new SeekBar(c);
+        bar.setMin(min);
+        bar.setMax(max);
+        bar.setKeyProgressIncrement(1);
+        bar.setProgress(initial);
+        value.setText(bar.getProgress() + suffix);
+        bar.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        bar.setThumbTintList(ColorStateList.valueOf(0xffffffff));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(0x30ffffff));
+        bar.setContentDescription(label);
+        box.addView(bar, new LinearLayout.LayoutParams(-1, dp(c, 46)));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            private boolean tracking;
+            @Override public void onStartTrackingTouch(SeekBar s) { tracking = true; }
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                value.setText(progress + suffix);
+                // Keyboard and accessibility adjustments have no touch release.
+                if (fromUser && !tracking) onSelect.accept(progress);
+            }
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                tracking = false;
+                onSelect.accept(s.getProgress());
+            }
+        });
+        reset.setOnClickListener(v -> {
+            bar.setProgress(defaultValue);
+            onSelect.accept(defaultValue);
+        });
     }
     static final class Choices extends LinearLayout {
         private int selected;private final Button[] buttons;private final java.util.function.IntConsumer onSelect;

@@ -13,7 +13,7 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ExternalDisplayPolicyTest {
-    @Test public void mouseSensitivityMapsStoredValuesWithTiesAtStandard() {
+    @Test public void touchpadSensitivityMapsStoredValuesWithTiesAtStandard() {
         assertEquals(PointerSensitivity.FINE, PointerSensitivity.fromTouchpad(.5f));
         assertEquals(PointerSensitivity.FINE, PointerSensitivity.fromTouchpad(.85f));
         assertEquals(PointerSensitivity.FINE, PointerSensitivity.fromTouchpad(.99f));
