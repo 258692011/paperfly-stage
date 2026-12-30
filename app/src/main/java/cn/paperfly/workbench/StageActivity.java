@@ -625,7 +625,19 @@ public final class StageActivity extends Activity {
         setContentView(localRoot);
         externalPresenter=createExternalPresenter();
         externalPresenter.start();
-        imeLayer=new HostImeLayer(this,()->phoneImeTap=null);
+        imeLayer=new HostImeLayer(this,()->{
+            phoneImeTap=null;
+            if(localBlackoutActive()){
+                main.post(()->{
+                    if(!ending&&!paused&&!stopped&&imeLayer!=null&&externalPresenter!=null
+                            &&cn.paperfly.workbench.external.BlackoutWakeGesture.shouldDismissPhoneImeOnShown(
+                                    localBlackoutActive(),imeLayer.rebinding(),externalStageActive(),
+                                    phoneImeVisible(),externalPresenter.editingCompanionText())){
+                        dismissExternalPhoneIme(true);
+                    }
+                });
+            }
+        });
         touchLayer=new HostTouchLayer(this,new HostTouchLayer.Target(){
             @Override public boolean dispatchTouch(MotionEvent event){return StageActivity.this.dispatchTouchEvent(event);}
             @Override public boolean dispatchGenericMotion(MotionEvent event){return StageActivity.this.dispatchGenericMotionEvent(event);}
@@ -8086,6 +8098,7 @@ public final class StageActivity extends Activity {
         focusGate.hostFocusChanged(hasFocus,SystemClock.uptimeMillis());
         if(desktopController!=null)desktopController.onHostFocusChanged(hasFocus);
         if(!hasFocus){cancelCornerDrag();keyboard.discardPending();}
+        else if(localBlackoutActive()){syncSystemBars();}
         if(switchingDefinition)return;
         if(StageReclaimPolicy.shouldResumeOnWindowFocus(
                 hasFocus,ending,stopped,paused,service!=null,stageSurfacesParked,stageSurfaceResumePending)){
@@ -8131,9 +8144,14 @@ public final class StageActivity extends Activity {
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event){
         if(externalStageActive()){
-            if(event.getActionMasked()==MotionEvent.ACTION_DOWN)cancelTapRecovery();
-            // The phone touchpad drives the monitor. Pace its apps like a local touch.
             int action=event.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN
+                    &&cn.paperfly.workbench.external.BlackoutWakeGesture.shouldCancelTapRecoveryOnPhoneDown(
+                            localBlackoutActive(),
+                            cn.paperfly.workbench.external.ExternalPointerTarget.isMouse(event))){
+                cancelTapRecovery();
+            }
+            // The phone touchpad drives the monitor. Pace its apps like a local touch.
             noteRefreshInput(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL);
             return externalPresenter.forwardPhoneMouse(event,false)||super.dispatchTouchEvent(event);
         }
@@ -9408,9 +9426,13 @@ public final class StageActivity extends Activity {
         backdropHost.setPresentation(presentation.immersive(),oneStepMode());
         syncSystemBars();
     }
+    private boolean localBlackoutActive(){
+        return externalPresenter!=null&&externalPresenter.isLocalBlackout();
+    }
     private void syncSystemBars(){
         gestureBarHidden=backdropHost.underGestureBar();
-        WindowCompat.setSystemBarsVisible(getWindow(),!presentation.immersive(),gestureBarHidden);
+        boolean hideAll=presentation.immersive()||localBlackoutActive();
+        WindowCompat.setSystemBarsVisible(getWindow(),!hideAll,hideAll||gestureBarHidden);
     }
     private boolean isHostMotionActive(){
         return animating||frameMoving||fullscreenMotion.active()||trackingRail||dockDragging||(canvasController!=null&&canvasController.peekDragging())
@@ -9822,7 +9844,7 @@ public final class StageActivity extends Activity {
     private void focusCurrent(){if(externalPicker||railPresentationBlocked())return;if(activeDialog!=null&&activeDialog.isShowing())focusPicker();else focusInputTarget();}
     private void recoverAfterDialog(){
         if(externalPresenter!=null)externalPresenter.syncDragPriority();
-        if(presentation.immersive()||gestureBarHidden)syncSystemBars();
+        if(presentation.immersive()||gestureBarHidden||localBlackoutActive())syncSystemBars();
         updateDockHold();
         syncParallelEdgeGesture();
         if(externalPresenter!=null&&externalPresenter.hasPendingDraft())focusPicker();
@@ -10413,6 +10435,7 @@ public final class StageActivity extends Activity {
     }
     private float appliedBrightness=PlayerBrightness.SYSTEM;
     private void syncPlayerBrightness(){
+        if(localBlackoutActive())return;
         AppWindow w=paused||stopped||ending||switchingDefinition||externalStageActive()?null:inputTarget();
         boolean valid=w!=null&&w.ready&&!w.removed&&!w.closing&&!w.activityPaused&&w.activeSurface!=null;
         float value=playerBrightness.retainOnly(valid?w.display:-1);
@@ -10428,7 +10451,7 @@ public final class StageActivity extends Activity {
         syncPlayerBrightness();
         boolean foreground=!paused&&!stopped&&!ending;
         boolean keepOn=ScreenOnPolicy.shouldKeepOn(foreground,screenOnMode,
-                foreground&&screenOnMode!=ScreenOnMode.ALWAYS&&hasVisibleScreenOnRequest());
+                foreground&&((screenOnMode!=ScreenOnMode.ALWAYS&&hasVisibleScreenOnRequest())||localBlackoutActive()));
         if(keepScreenOnApplied==keepOn)return;
         android.view.Window window=getWindow();
         if(window==null)return;
@@ -10996,7 +11019,7 @@ public final class StageActivity extends Activity {
         clearLauncherPin();
         if(!started&&draft!=null)connect();
         if(notificationSettings!=null)notificationSettings.refresh();
-        if(presentation.immersive()||gestureBarHidden)syncSystemBars();
+        if(presentation.immersive()||gestureBarHidden||localBlackoutActive())syncSystemBars();
         if(desktopMode()&&desktopController!=null)desktopController.setTrayActive(true);
         syncDesktopTrayMonitors();
         if(externalDisplay!=null)externalDisplay.setActive(true);
@@ -17126,13 +17149,21 @@ public final class StageActivity extends Activity {
         focusGate.invalidate();
     }
     private void dismissExternalPhoneIme(){
+        dismissExternalPhoneIme(false);
+    }
+    private void dismissExternalPhoneIme(boolean restoreExternalFocus){
         if(imeLayer==null||imeLayer.rebinding()||!externalStageActive()||!phoneImeVisible()
                 ||externalPresenter==null||externalPresenter.editingCompanionText())return;
         phoneImeTap=null;
         focusGate.invalidate();
         if(imeLayer.dismissPhoneIme(()->dismissingExternalIme&&externalStageActive()&&phoneImeVisible()
                 &&externalPresenter!=null&&!externalPresenter.editingCompanionText(),
-                ()->dismissingExternalIme=false)){
+                ()->{
+                    dismissingExternalIme=false;
+                    if(restoreExternalFocus&&!ending&&!paused&&!stopped&&externalStageActive()&&activeDialog==null){
+                        focusCurrent();
+                    }
+                })){
             dismissingExternalIme=true;
             focusPicker();
         }
@@ -17476,6 +17507,20 @@ public final class StageActivity extends Activity {
             }
             @Override public void syncTouchLayer(){StageActivity.this.syncTouchLayer();}
             @Override public void syncRefreshRate(){configureFullscreenWindow();}
+            @Override public void onLocalBlackoutChanged(boolean blackout){
+                if(blackout){
+                    cancelImeRebind();
+                    dismissExternalPhoneIme(true);
+                }else if(dismissingExternalIme){
+                    cancelTapRecovery();
+                    if(!ending&&!paused&&!stopped&&externalStageActive()&&activeDialog==null){
+                        focusCurrent();
+                    }
+                }
+                syncSystemBars();
+                syncKeepScreenOn();
+                if(!blackout)syncPlayerBrightness();
+            }
             @Override public void onDefaultDisplayChanged(){if(ribbonBacking.onDefaultDisplayChanged())syncRibbonBacking();}
             @Override public void notice(String message){StageActivity.this.notice(message);}
         });

@@ -19,6 +19,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import cn.paperfly.workbench.external.BlackoutWakeGesture;
 import cn.paperfly.workbench.external.CompanionDeckView;
 import cn.paperfly.workbench.external.ExternalDisplayMonitor;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy;
@@ -80,6 +81,7 @@ final class StageExternalPresenter {
         void showDialog(WorkbenchDialog dialog, boolean preferLocalPhone);
         void syncTouchLayer();
         void syncRefreshRate();
+        default void onLocalBlackoutChanged(boolean blackout) {}
         void onDefaultDisplayChanged();
         void notice(String message);
     }
@@ -131,7 +133,7 @@ final class StageExternalPresenter {
     private boolean resumeOnStart;
     private boolean privacyCurtainEnabled;
     private WorkspaceMode phoneModeBeforeExternal;
-    private float savedWindowBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+    private final BlackoutWakeGesture.BrightnessState blackoutBrightness = new BlackoutWakeGesture.BrightnessState();
 
     StageExternalPresenter(Activity activity, FrameLayout localRoot, InsetBackdropHost backdropHost, Executor worker, Host host) {
         this.worker = worker;
@@ -247,12 +249,13 @@ final class StageExternalPresenter {
         int display = isActive() && connected() ? connectedDisplay.displayId : 0;
         // Shared input focus normally belongs to the external app while the phone pad is in use.
         priority.update(display, prefs.trackpad(), resumed && host.isForeground(),
-                touchpadVisible(),
+                touchpadVisible() && !isLocalBlackout(),
                 privacyCurtainEnabled || host.modalOpen());
     }
 
     void onPause() {
         resumed = false;
+        exitBlackoutIfNeeded(true);
         syncDragPriority();
         cancelInput();
     }
@@ -309,6 +312,7 @@ final class StageExternalPresenter {
     void onStop(boolean preserveForResume) {
         outputStopped = true;
         cancelScreenshot();
+        exitBlackoutIfNeeded(true);
         if (reconnect != null) {
             exitExtendedMode(true, false);
         } else if (preserveForResume && isActive()) {
@@ -525,6 +529,10 @@ final class StageExternalPresenter {
         return companionDeck != null && companionDeck.touchpadVisible();
     }
 
+    boolean isLocalBlackout() {
+        return companionDeck != null && companionDeck.isBlackout();
+    }
+
     // The physical mouse belongs to the output, even over the phone's tools or
     // manual keyboard. Native Presentation samples bypass this entry point.
     boolean forwardPhoneMouse(MotionEvent event, boolean generic) {
@@ -554,9 +562,21 @@ final class StageExternalPresenter {
     }
 
     boolean canRecoverPhoneIme() {
-        return !privacyCurtainEnabled && reconnect == null && companionDeck != null
-                && companionDeck.isAttachedToWindow() && !companionDeck.isGuideVisible()
-                && !editingCompanionText() && usesPhoneKeyboard();
+        return BlackoutWakeGesture.allowPhoneImeRecovery(
+                privacyCurtainEnabled,
+                reconnect != null,
+                companionDeck != null && companionDeck.isAttachedToWindow(),
+                companionDeck != null && companionDeck.isGuideVisible(),
+                isLocalBlackout(),
+                editingCompanionText(),
+                usesPhoneKeyboard());
+    }
+
+    private void exitBlackoutIfNeeded(boolean hostInterrupt) {
+        if (companionDeck != null && BlackoutWakeGesture.shouldExitOnHostInterrupt(
+                companionDeck.isBlackout(), hostInterrupt)) {
+            companionDeck.setBlackout(false);
+        }
     }
 
     boolean editingCompanionText() {
@@ -686,6 +706,7 @@ final class StageExternalPresenter {
 
     private void showTrackpad(boolean local, Runnable back) {
         if (!host.isForeground() || host.modalOpen() || (trackpadDialog != null && trackpadDialog.isShowing())) return;
+        exitBlackoutIfNeeded(local);
         cancelInput();
         Runnable tutorial = companionDeck == null ? null : () -> {
             if (companionDeck != null) {
@@ -705,6 +726,7 @@ final class StageExternalPresenter {
     void showPanel(boolean preferLocalPhone, View anchor, Runnable onBack) {
         if (monitor != null) monitor.refresh();
         if (reconnect != null) return;
+        exitBlackoutIfNeeded(preferLocalPhone);
         cancelInput();
         settingsPreferLocalPhone = preferLocalPhone;
         settingsAnchor = anchor;
@@ -1392,7 +1414,6 @@ final class StageExternalPresenter {
             prefs.setPreferredMode(ExternalDisplayPolicy.Mode.MIRROR);
         }
         applyLocalImeEditing(false);
-        applyBlackoutBrightness(false);
         if (companionDeck != null) {
             CompanionDeckView deck = companionDeck;
             companionDeck = null;
@@ -1400,6 +1421,7 @@ final class StageExternalPresenter {
             deck.releaseSession();
             if (localRoot != null) localRoot.removeView(deck);
         }
+        applyBlackoutBrightness(false);
         ExternalStagePresentation pres = presentation;
         presentation = null;
         nativeMouse = false;
@@ -1633,14 +1655,18 @@ final class StageExternalPresenter {
     }
 
     private void applyBlackoutBrightness(boolean blackout) {
-        if (activity.getWindow() == null) return;
-        WindowManager.LayoutParams attrs = activity.getWindow().getAttributes();
-        if (blackout) {
-            savedWindowBrightness = attrs.screenBrightness;
-            attrs.screenBrightness = 0.01f;
-        } else {
-            attrs.screenBrightness = savedWindowBrightness;
+        if (activity.getWindow() != null) {
+            WindowManager.LayoutParams attrs = activity.getWindow().getAttributes();
+            float target = blackout
+                    ? blackoutBrightness.enter(attrs.screenBrightness)
+                    : blackoutBrightness.exit();
+            if (!Float.isNaN(target)) {
+                attrs.screenBrightness = target;
+                activity.getWindow().setAttributes(attrs);
+            }
+        } else if (!blackout) {
+            blackoutBrightness.exit();
         }
-        activity.getWindow().setAttributes(attrs);
+        host.onLocalBlackoutChanged(blackout);
     }
 }
