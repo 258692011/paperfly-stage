@@ -1,5 +1,8 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.OpenCanvasPair;
+import cn.paperfly.workbench.model.OpenCanvasPreferences;
+
 import java.util.Arrays;
 import java.util.Collections;
 import org.junit.Test;
@@ -13,6 +16,140 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 public final class OpenCanvasSessionTest {
+
+    @Test public void equalSizeChangesSurviveSnapshotAndModeReentry() {
+        OpenCanvasSession s = new OpenCanvasSession();
+        s.sync(Arrays.asList("a", "b"));
+        assertTrue(s.setPairAxis(OpenCanvasPair.Axis.AUTO));
+        OpenCanvasPreferences original = s.snapshot(OpenCanvasPreferences.DEFAULT);
+        float width = s.layout(2400, 1800, 2f).canvasPane(0).width();
+        assertTrue(s.setPairAxis(OpenCanvasPair.Axis.SIDE_BY_SIDE));
+        assertTrue(s.swapSlots(0, 1));
+        assertEquals(width, s.layout(2400, 1800, 2f).canvasPane(0).width(), 0f);
+        OpenCanvasPreferences saved = s.snapshot(original);
+        s.clear();
+        s.restore(Arrays.asList("a", "b"), saved);
+        assertEquals(OpenCanvasPair.Axis.SIDE_BY_SIDE, s.pair().axis());
+        assertEquals(Arrays.asList("b", "a"), s.visibleCardIds());
+    }
+
+    @Test public void firstArrangementDropsRejectedCardFromRestoredSlotsAndFocus() {
+        OpenCanvasSession s = new OpenCanvasSession();
+        s.sync(Arrays.asList("a", "rejected", "b"));
+        s.focusCard("rejected");
+        OpenCanvasPreferences saved = s.snapshot(OpenCanvasPreferences.DEFAULT);
+        s.restore(Arrays.asList("a", "rejected", "b"), saved);
+        s.sync(Arrays.asList("a", "b"));
+        assertEquals(Arrays.asList("a", "b"), s.visibleCardIds());
+        assertTrue(s.visibleCardIds().contains(s.focusedCardId()));
+        assertFalse(s.snapshot(saved).slots().contains("rejected"));
+    }
+
+    @Test public void reopeningRestoresExactSplitAfterSwapAndIgnoresTemporaryZoom() {
+        OpenCanvasSession session = new OpenCanvasSession();
+        session.sync(Arrays.asList("a", "b"));
+        session.setPairAxis(OpenCanvasPair.Axis.STACKED);
+        session.setDividerPosition(.632f);
+        session.swapSlots(0, 1);
+        OpenCanvasPreferences saved = session.snapshot(OpenCanvasPreferences.DEFAULT);
+        assertTrue(session.expandTemporarily("b", "member"));
+        assertSame(saved, session.snapshot(saved));
+        session.restore(Arrays.asList("a", "b"), saved);
+        assertTrue(session.isPairMode());
+        assertEquals(Arrays.asList("b", "a"), session.visibleCardIds());
+        assertEquals("a", session.focusedCardId());
+        assertFalse(session.canRestoreExpansion());
+        assertEquals(0, session.expandedCount());
+        assertEquals(.368f, session.pair().split(), .000001f);
+        assertFalse(session.layout(2400, 1800, 2f).divider(0).verticalBar);
+        assertSame(saved, session.snapshot(saved));
+    }
+
+    @Test public void reopeningAnExpandedPairKeepsBothPeeksAndTheUnderlyingFreeSplit() {
+        OpenCanvasSession s = new OpenCanvasSession();
+        s.sync(Arrays.asList("a", "b"));
+        s.setDividerPosition(.413f);
+        s.setDividerPosition(.95f);
+        s.setDividerPosition(.08f);
+        s.sync(Arrays.asList("a", "b", "c"), "c");
+        s.replaceSlot("c", "b");
+        s.setOverview(true);
+        OpenCanvasPreferences saved = s.snapshot(OpenCanvasPreferences.DEFAULT);
+        s.restore(Arrays.asList("a", "b", "c"), saved);
+        assertFalse(s.isOverview());
+        assertEquals(Arrays.asList("a", "c"), s.visibleCardIds());
+        assertEquals("c", s.focusedCardId());
+        assertEquals(2, s.expandedCount());
+        assertEquals(.95f, s.pair().firstLarge(), 0f);
+        assertEquals(.92f, s.pair().secondLarge(), 0f);
+        assertEquals(.413f, s.pair().split(), 0f);
+        s.enterPanoramicTrio();
+        s.swapSlots(1, 2);
+        s.restore(Arrays.asList("a", "b", "c"), s.snapshot(saved));
+        assertTrue(s.isPanoramicTrio());
+        assertTrue(s.isSlotEmpty(1));
+        assertEquals("c", s.cardAtSlot(2));
+    }
+
+    @Test public void allTrioLayoutsRestoreExactSlotsAndIgnorePhoneZoom() {
+        for (int large = 0; large <= 3; large++) {
+            OpenCanvasSession s = new OpenCanvasSession();
+            s.sync(Arrays.asList("a", "b", "c"));
+            s.focusCard("c");
+            s.applyExpandedCount(large);
+            s.swapSlots(0, 2);
+            boolean[] expanded = s.expandedSnapshot();
+            if (large < 3) assertTrue(s.zoomPhoneGrid("b", null));
+            s.restore(Arrays.asList("a", "b", "c"), s.snapshot(OpenCanvasPreferences.DEFAULT));
+            assertEquals(Arrays.asList("c", "b", "a"), s.visibleCardIds());
+            assertArrayEquals(expanded, s.expandedSnapshot());
+            assertEquals("c", s.focusedCardId());
+            assertFalse(s.canRestoreExpansion());
+        }
+    }
+
+    @Test public void closingThirdWindowAfterRestartRestoresOnlyTheOriginalPair() {
+        OpenCanvasSession s = new OpenCanvasSession();
+        s.sync(Arrays.asList("a", "b"));
+        s.setPairAxis(OpenCanvasPair.Axis.STACKED);
+        s.setDividerPosition(.626f);
+        OpenCanvasPreferences pair = s.snapshot(OpenCanvasPreferences.DEFAULT);
+        s.sync(Arrays.asList("a", "b", "c"));
+        s.applyExpandedCount(2);
+        s.focusCard("b");
+        OpenCanvasPreferences trio = s.snapshot(pair);
+        s.restore(Arrays.asList("a", "b", "c"), trio);
+        s.sync(Arrays.asList("a", "b"));
+        assertEquals("b", s.focusedCardId());
+        assertEquals(0, s.expandedCount());
+        assertEquals(pair.pair(), s.pair());
+        s.restore(Arrays.asList("a", "b", "c"), trio);
+        s.swapSlots(0, 1);
+        s.sync(Arrays.asList("a", "b"));
+        assertEquals(pair.pair().swapped(), s.pair());
+        s.restore(Arrays.asList("a", "b", "c"), trio);
+        s.sync(Arrays.asList("a", "c"));
+        assertEquals(.5f, s.pair().split(), 0f);
+    }
+
+    @Test public void emptyReloadRetainsBothChoicesAndDoesNotBringBackRemovedCards() {
+        OpenCanvasSession s = new OpenCanvasSession();
+        s.sync(Arrays.asList("a", "b"));
+        s.setDividerPosition(.622f);
+        OpenCanvasPreferences pair = s.snapshot(OpenCanvasPreferences.DEFAULT);
+        s.sync(Arrays.asList("a", "b", "c"));
+        s.applyExpandedCount(2);
+        OpenCanvasPreferences layouts = s.snapshot(pair).retain(Collections.emptySet());
+        s.restore(Collections.emptyList(), layouts);
+        s.sync(Arrays.asList("x", "y"), "y");
+        assertTrue(s.placeInSlot("y", 2));
+        assertEquals(Arrays.asList("x", "y"), s.visibleCardIds());
+        assertEquals("y", s.focusedCardId());
+        assertEquals(.622f, s.pair().split(), 0f);
+        assertTrue(s.isPairMode());
+        s.sync(Arrays.asList("x", "y", "z"));
+        assertEquals("左二右一", s.layoutSummary());
+    }
 
     @Test public void windowMenuRestoresSplitRatioFocusAndCameraAfterRotation() {
         OpenCanvasSession s = new OpenCanvasSession();
@@ -153,7 +290,7 @@ public final class OpenCanvasSessionTest {
         assertEquals(.632f, session.pair().split(), .0001f);
     }
 
-    @Test public void axisChoiceAndCustomExtentsAreSessionOnlyAndFollowCardsOnSwap() {
+    @Test public void axisChoiceAndCustomExtentsFollowCardsOnSwapAndClearResetsTheSession() {
         OpenCanvasSession s = new OpenCanvasSession();
         s.sync(Arrays.asList("a", "b"));
         assertFalse(s.setDividerPosition(Float.NaN));

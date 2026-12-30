@@ -12,6 +12,7 @@ import android.widget.TextView;
 
 import cn.paperfly.workbench.model.WindowPreferences;
 import cn.paperfly.workbench.model.WindowPreferences.Option;
+import cn.paperfly.workbench.model.WindowPreferences.TaskbarHeight;
 
 import java.util.List;
 import java.util.function.Consumer;
@@ -64,7 +65,7 @@ final class DesktopPanels {
         }
         menu.row(WorkbenchIcon.Kind.SHORTCUT, "添加桌面快捷方式", null, true, false, addShortcut);
         menu.row(WorkbenchIcon.Kind.PIN, "固定到任务栏", "与 Dock 固定区同步", true, false, pins);
-        menu.row(WorkbenchIcon.Kind.APPEARANCE, "桌面设置", "图标、标题栏与壁纸", true, false, settings);
+        menu.row(WorkbenchIcon.Kind.APPEARANCE, "桌面设置", "任务栏、图标、标题栏与壁纸", true, false, settings);
         menu.row(WorkbenchIcon.Kind.MENU, "工作台菜单", "切换模式或回到主页", true, false, workspace);
         return menu;
     }
@@ -74,7 +75,6 @@ final class DesktopPanels {
         WindowPreferences current = preferences.get();
         WorkbenchDialog panel = new WorkbenchDialog(activity, "桌面设置", "长按或右键点击桌面空白处可打开", 380)
                 .panelSurface();
-        Context c = panel.getContext();
         LinearLayout group = panel.settingsGroup("快捷方式", "PC 多窗口");
         panel.settingsRow(group, WorkbenchIcon.Kind.SHORTCUT, "添加桌面快捷方式", "可多选，添加后拖动排列",
                 null, false, true, true, true, addShortcut);
@@ -84,12 +84,10 @@ final class DesktopPanels {
                 "用快捷方式直接进入 PC 多窗口，保留当前默认桌面",
                 null, false, true, false, true, () -> WorkspaceShortcuts.pinDesktop(activity));
 
-        LinearLayout size = panel.settingsGroup("桌面图标大小", null);
-        WorkbenchUi.Choices choices = new WorkbenchUi.Choices(c, new String[]{"小", "标准", "大"}, current.iconSize.ordinal());
-        int gap = dp(c, 8);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(gap, gap, gap, gap);
-        size.addView(choices, lp);
+        WorkbenchUi.Choices height = choices(panel, "任务栏高度", new String[]{"紧凑", "标准", "加高"},
+                current.taskbarHeight.ordinal());
+        WorkbenchUi.Choices icons = choices(panel, "桌面图标大小", new String[]{"小", "标准", "大"},
+                current.iconSize.ordinal());
 
         LinearLayout appearance = panel.settingsGroup("外观", null);
         android.widget.Switch add = panel.switchRow(appearance, WorkbenchIcon.Kind.PLUS,
@@ -100,14 +98,26 @@ final class DesktopPanels {
                 null, false, true, false, true, background);
         panel.action("取消", false, panel::dismiss);
         panel.action("应用", true, () -> panel.runAfterDismiss(applyAppearance(preferences,
-                WindowPreferences.IconSize.values()[choices.selected()], !add.isChecked(), compact.isChecked(), apply)));
+                WindowPreferences.IconSize.values()[icons.selected()], TaskbarHeight.values()[height.selected()],
+                !add.isChecked(), compact.isChecked(), apply)));
         return panel;
+    }
+
+    private static WorkbenchUi.Choices choices(WorkbenchDialog panel, String title, String[] labels, int selected) {
+        Context context = panel.getContext();
+        WorkbenchUi.Choices choices = new WorkbenchUi.Choices(context, labels, selected);
+        int gap = dp(context, 8);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(gap, gap, gap, gap);
+        panel.settingsGroup(title, null).addView(choices, lp);
+        return choices;
     }
 
     // Capture the controls now, but merge them into the latest preferences after dismissal.
     static Runnable applyAppearance(Supplier<WindowPreferences> preferences, WindowPreferences.IconSize size,
-                                    boolean hideAdd, boolean compact, Consumer<WindowPreferences> apply) {
-        return () -> apply.accept(preferences.get().withIconSize(size)
+                                    TaskbarHeight height, boolean hideAdd, boolean compact,
+                                    Consumer<WindowPreferences> apply) {
+        return () -> apply.accept(preferences.get().withIconSize(size).withTaskbarHeight(height)
                 .with(Option.HIDE_DESKTOP_ADD, hideAdd)
                 .with(Option.COMPACT_DESKTOP_TITLE, compact));
     }

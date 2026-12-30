@@ -2873,6 +2873,164 @@ public class WorkspaceRepositoryTest {
         rejectWithoutWriting(zeroAspectWithArea);
     }
 
+    @Test public void openCanvasMigratesRetriesAndKeepsTheSavedCombinationSeparate() throws Exception {
+        Disk disk = new Disk();
+        String original = disk.document = developmentFixture(50).toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(original, disk.document);
+        disk.fail = false;
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+        assertEquals(OpenCanvasPreferences.DEFAULT, migrated.current.options.openCanvas);
+        WorkspaceCard group = migrated.current.cards.get(0);
+        WorkspaceCard other = WorkspaceCard.single("second", new AppTarget("second/.Main"));
+        WorkspaceDefinition draft = migrated.current.withCards(Arrays.asList(group, other));
+        OpenCanvasPreferences value = new OpenCanvasPreferences(2, 5,
+                new OpenCanvasPair(OpenCanvasPair.Axis.STACKED, .63124f, .95f, .8371f),
+                Arrays.asList(other.id, group.id), group.id, Arrays.asList(other.id, group.id));
+        WorkspaceDefinition next = draft.withOptions(draft.options.withOpenCanvas(value)
+                .remember("extra/.Main").visible(false).pin("extra/.Main", true)
+                .parallelVisibleCards(Collections.singletonList(group.id)));
+        String before = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.saveCurrent(next));
+        assertEquals(before, disk.document);
+        assertSame(migrated, repo.load());
+        disk.fail = false;
+        repo.saveCurrent(next);
+        WorkspaceLibrary loaded = new WorkspaceRepository(disk).load();
+        assertEquals(value, loaded.current.options.openCanvas);
+        assertEquals("split", loaded.current.cards.get(0).id);
+        assertEquals(group.apps, loaded.current.cards.get(0).apps);
+        assertEquals(2, loaded.current.cards.get(0).apps.size());
+        assertEquals(OpenCanvasPreferences.DEFAULT, loaded.saved.get(0).options.openCanvas);
+        assertEquals(1, loaded.saved.get(0).cards.size());
+        assertEquals(OpenCanvasPreferences.DEFAULT, repo.saveAs(next, "another").options.openCanvas);
+        repo.overwrite("preset", next);
+        WorkspaceLibrary overwritten = new WorkspaceRepository(disk).load();
+        assertEquals(value, overwritten.current.options.openCanvas);
+        assertEquals(2, overwritten.saved.get(0).cards.size());
+        assertEquals(OpenCanvasPreferences.DEFAULT, overwritten.saved.get(0).options.openCanvas);
+        WorkspaceCard third = WorkspaceCard.single("third", new AppTarget("third/.Main"));
+        WorkspaceDefinition grown = next.withCards(Arrays.asList(group, other, third));
+        assertTrue(grown.options.openCanvas.slots().isEmpty());
+        assertEquals(value.pairOrder(), grown.options.openCanvas.pairOrder());
+        WorkspaceDefinition filtered = next.withCards(Collections.singletonList(group));
+        assertTrue(filtered.options.openCanvas.slots().isEmpty());
+        assertEquals(value.pair(), filtered.options.openCanvas.pair());
+        assertEquals(OpenCanvasPreferences.DEFAULT, repo.activate("preset").options.openCanvas);
+    }
+
+    @Test public void openCanvasRejectsConflictingSlotAndPairMetadataWithoutWriting() throws Exception {
+        WorkspaceLibrary seed = codec.decode(developmentFixture(52).toString());
+        WorkspaceDefinition current = seed.current.withCards(Arrays.asList(seed.current.cards.get(0),
+                WorkspaceCard.single("second", new AppTarget("second/.Main"))));
+        OpenCanvasPreferences pair = new OpenCanvasPreferences(0, 7, OpenCanvasPair.DEFAULT,
+                Arrays.asList("split", "second"), "split", Arrays.asList("split", "second"));
+        String valid = codec.encode(seed.withCurrent(current.withOptions(current.options.withOpenCanvas(pair))));
+        assertEquals(pair, codec.decode(valid).current.options.openCanvas);
+        for (Object[] invalid : new Object[][]{
+                {"slots", new org.json.JSONArray().put("split").put("second").put("")},
+                {"pairMask", 7},
+                {"pairOrder", new org.json.JSONArray().put("second").put("split")},
+                {"slots", new org.json.JSONArray()}}) {
+            JSONObject root = new JSONObject(valid);
+            root.getJSONObject("current").getJSONObject("options").getJSONObject("openCanvas")
+                    .put((String) invalid[0], invalid[1]);
+            rejectWithoutWriting(root);
+        }
+    }
+
+    @Test public void openCanvasRejectsInconsistentLayoutsAndVersionsWithoutWriting() throws Exception {
+        for (Object[] invalid : new Object[][]{
+                {"pairMask", 4}, {"trioMask", 8}, {"axis", "VERTICAL"}, {"split", "0.5"},
+                {"split", .76}, {"firstLarge", .7}, {"secondLarge", .96}, {"focus", "missing"},
+                {"pairOrder", new org.json.JSONArray().put("split").put("split")},
+                {"slots", new org.json.JSONArray().put("split").put("split")}}) {
+            JSONObject root = developmentFixture(52);
+            root.getJSONObject("current").getJSONObject("options").getJSONObject("openCanvas")
+                    .put((String) invalid[0], invalid[1]);
+            rejectWithoutWriting(root);
+        }
+        JSONObject missing = developmentFixture(52);
+        missing.getJSONArray("saved").getJSONObject(0).getJSONObject("options").remove("openCanvas");
+        rejectWithoutWriting(missing);
+        JSONObject foreign = developmentFixture(52);
+        foreign.getJSONObject("current").getJSONObject("options").getJSONObject("openCanvas")
+                .put("slots", new org.json.JSONArray().put("split").put("missing").put("")).put("focus", "split");
+        rejectWithoutWriting(foreign);
+    }
+
+    @Test public void bothPreviewFormatsMigrateWithoutMixingFields() throws Exception {
+        for (boolean pc : new boolean[]{false, true}) {
+            JSONObject root = developmentFixture(pc ? 50 : 51);
+            root.put("schemaVersion", 51);
+            if (pc) root.getJSONObject("menuPreferences").getJSONObject("windows").put("taskbarHeight", "TALL");
+            Disk disk = new Disk();
+            disk.document = root.toString();
+            new WorkspaceRepository(disk).load();
+            assertEquals(52, new JSONObject(disk.document).getInt("schemaVersion"));
+            WorkspaceLibrary loaded = new WorkspaceRepository(disk).load();
+            assertEquals(pc ? WindowPreferences.TaskbarHeight.TALL : WindowPreferences.TaskbarHeight.STANDARD,
+                    loaded.menuPreferences.windows.taskbarHeight);
+            assertEquals(OpenCanvasPreferences.DEFAULT, loaded.current.options.openCanvas);
+            assertEquals("preset", loaded.saved.get(0).id);
+        }
+        rejectWithoutWriting(developmentFixture(52).put("schemaVersion", 51));
+    }
+
+    @Test public void taskbarHeightMigratesAndRetriesWithoutChangingGroupsOrOtherPreferences() throws Exception {
+        Disk disk = new Disk();
+        JSONObject previous = developmentFixture(50);
+        previous.getJSONObject("menuPreferences").getJSONObject("windows").put("screenOrientation", "LANDSCAPE");
+        String legacy = disk.document = previous.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(legacy, disk.document);
+        disk.fail = false;
+        WorkspaceLibrary seed = repo.load();
+        assertEquals(WindowPreferences.TaskbarHeight.STANDARD, seed.menuPreferences.windows.taskbarHeight);
+        assertEquals(WindowPreferences.ScreenOrientation.LANDSCAPE, seed.menuPreferences.windows.screenOrientation);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        WindowPreferences.AppKey app = new WindowPreferences.AppKey("example.app", 0);
+        for (WindowPreferences.TaskbarHeight height : WindowPreferences.TaskbarHeight.values()) {
+            WindowPreferences windows = seed.menuPreferences.windows.withTaskbarHeight(height)
+                    .withScreenOrientation(WindowPreferences.ScreenOrientation.PORTRAIT)
+                    .withIconSize(WindowPreferences.IconSize.SMALL)
+                    .with(WindowPreferences.Option.COMPACT_DESKTOP_TITLE, true)
+                    .withRatio(app, new WindowPreferences.Ratio(1f, true)).withPreservedLongPress(app, true);
+            assertEquals(height, windows.taskbarHeight);
+            MenuPreferences next = seed.menuPreferences.withWindows(windows);
+            String before = disk.document;
+            disk.fail = true;
+            assertThrows(IOException.class, () -> repo.setMenuPreferences(next));
+            assertEquals(before, disk.document);
+            disk.fail = false;
+            repo.setMenuPreferences(next);
+            WorkspaceLibrary loaded = new WorkspaceRepository(disk).load();
+            assertEquals(windows, loaded.menuPreferences.windows);
+            assertEquals("split", loaded.current.cards.get(0).id);
+            assertEquals(seed.current.cards.get(0).apps, loaded.current.cards.get(0).apps);
+            assertEquals("preset", loaded.saved.get(0).id);
+            assertEquals("split", loaded.saved.get(0).cards.get(0).id);
+            assertEquals(seed.saved.get(0).cards.get(0).apps, loaded.saved.get(0).cards.get(0).apps);
+        }
+    }
+
+    @Test public void rejectsMissingInvalidAndOutOfVersionTaskbarHeightWithoutWriting() throws Exception {
+        for (Object invalid : new Object[]{null, JSONObject.NULL, false, 48, "UNKNOWN"}) {
+            JSONObject root = developmentFixture(52);
+            root.getJSONObject("menuPreferences").getJSONObject("windows").put("taskbarHeight", invalid);
+            rejectWithoutWriting(root);
+        }
+        rejectWithoutWriting(developmentFixture(52).put("schemaVersion", 50));
+        rejectWithoutWriting(developmentFixture(52).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1));
+    }
+
     @Test public void orientationMigrationAndRetryKeepDraftAndSavedCardIdentity() throws Exception {
         Disk disk = new Disk();
         String original = disk.document = developmentFixture(49).toString();
@@ -2883,7 +3041,7 @@ public class WorkspaceRepositoryTest {
         disk.fail = false;
         WorkspaceLibrary migrated = repo.load();
         assertEquals(WindowPreferences.ScreenOrientation.AUTO, migrated.menuPreferences.windows.screenOrientation);
-        assertEquals(50, new JSONObject(disk.document).getInt("schemaVersion"));
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
         for (WindowPreferences.ScreenOrientation choice : new WindowPreferences.ScreenOrientation[]{
                 WindowPreferences.ScreenOrientation.LANDSCAPE, WindowPreferences.ScreenOrientation.PORTRAIT,
                 WindowPreferences.ScreenOrientation.AUTO}) {

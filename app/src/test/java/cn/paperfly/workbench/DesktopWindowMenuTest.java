@@ -2,6 +2,7 @@ package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.DesktopSession.Window;
 import cn.paperfly.workbench.DesktopWindowMenu.Preset;
+import cn.paperfly.workbench.model.WindowPreferences;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -36,7 +37,7 @@ public final class DesktopWindowMenuTest {
             assertTrue(p.matches(a));
             assertEquals(expected[p.ordinal()], a.width / a.height, .005f);
             assertTrue(a.left >= 0 && a.left + a.width <= 1280);
-            assertTrue(a.top >= desk.titleHeight() && a.top + a.height <= 844 - TASKBAR_DP);
+            assertTrue(a.top >= desk.titleHeight() && a.top + a.height <= 844 - WindowPreferences.DEFAULT.taskbarHeight.dp);
             assertTrue(a.canRestoreSize());
             assertFalse(b.canRestoreSize());
             desk.restoreSize(a);
@@ -114,7 +115,7 @@ public final class DesktopWindowMenuTest {
         desk.setAspect(a, Preset.PHONE.ratio);
         desk.toggleLock(a);
         assertTrue(Preset.PHONE.matches(a));
-        assertTrue(a.top + a.height <= 360 - TASKBAR_DP);
+        assertTrue(a.top + a.height <= 360 - WindowPreferences.DEFAULT.taskbarHeight.dp);
         desk.begin(a, false, 300, 25);
         desk.commit(360, 30);
         assertTrue(Preset.PHONE.matches(a));
@@ -139,8 +140,9 @@ public final class DesktopWindowMenuTest {
         desk.setAspect(a, Preset.PHONE.ratio);
         desk.begin(a, EDGE_BOTTOM, 0, 0);
         desk.commit(0, -40);
-        assertEquals(149, a.width, 0);
-        assertEquals(224, a.height, 0);
+        int available = 360 - WindowPreferences.DEFAULT.taskbarHeight.dp - 2 * 6 - TITLE_DP;
+        assertEquals(Math.round(available * Preset.PHONE.ratio), a.width, 0);
+        assertEquals(available - 40, a.height, 0);
         return a.content();
     }
 

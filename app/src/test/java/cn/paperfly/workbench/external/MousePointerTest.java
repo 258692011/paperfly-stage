@@ -32,8 +32,8 @@ public class MousePointerTest {
         assertTrue(pointer.duplicateHover(MotionEvent.ACTION_HOVER_MOVE, 17, 999, 600));
         assertFalse(pointer.duplicateHover(MotionEvent.ACTION_HOVER_MOVE, 18, 999, 600));
         pointer.sample(7, 999, 600, 8, 4, 1000, 800, MotionEvent.ACTION_HOVER_MOVE);
-        assertEquals(316, pointer.x, 0);
-        assertEquals(108, pointer.y, 0);
+        assertEquals(308, pointer.x, 0);
+        assertEquals(104, pointer.y, 0);
     }
 
     @Test public void buttonsDoNotReplayMovementAndDragCanLoseRelativeAxes() {
@@ -41,13 +41,13 @@ public class MousePointerTest {
         pointer.start(7, 300, 100);
         pointer.sample(7, 500, 400, 10, 20, 1000, 800, MotionEvent.ACTION_HOVER_MOVE);
         pointer.sample(7, 500, 400, 10, 20, 1000, 800, MotionEvent.ACTION_DOWN);
-        assertEquals(310, pointer.x, 0);
-        assertEquals(120, pointer.y, 0);
+        assertEquals(305, pointer.x, 0);
+        assertEquals(110, pointer.y, 0);
         pointer.sample(7, 510, 390, 0, 0, 1000, 800, MotionEvent.ACTION_MOVE);
         pointer.sample(7, Float.NaN, 40, 0, 0, 1000, 800, MotionEvent.ACTION_HOVER_MOVE);
         pointer.sample(7, 510, 390, Float.NaN, Float.POSITIVE_INFINITY, 1000, 800, MotionEvent.ACTION_HOVER_MOVE);
-        assertEquals(320, pointer.x, 0);
-        assertEquals(110, pointer.y, 0);
+        assertEquals(310, pointer.x, 0);
+        assertEquals(105, pointer.y, 0);
     }
 
     @Test public void interpolatedDragMovesOnceAndEachPinnedAxisStillTravels() {
@@ -58,8 +58,8 @@ public class MousePointerTest {
         pointer.sample(7, 999, 410, 9, 10, 1000, 800, MotionEvent.ACTION_MOVE);
         pointer.sample(7, 999, 412, 8, 5, 1000, 800, MotionEvent.ACTION_MOVE);
         pointer.sample(7, 996, 411, -3, -1, 1000, 800, MotionEvent.ACTION_MOVE);
-        assertEquals(414, pointer.x, 0);
-        assertEquals(311, pointer.y, 0);
+        assertEquals(407, pointer.x, 0);
+        assertEquals(305.5f, pointer.y, 0);
     }
 
     @Test public void mouseEventsReserveZeroForTrackpadDragsAndPreserveOtherIds() {
@@ -75,8 +75,40 @@ public class MousePointerTest {
         pointer.sample(4, 1279, 719, 1.25f, 1.25f, 1280, 720, MotionEvent.ACTION_HOVER_MOVE);
         // Button transition at the pinned local edge must not teleport the pointer.
         pointer.sample(4, 1279, 719, 0, 0, 1280, 720, MotionEvent.ACTION_DOWN);
-        assertEquals(205.25f, pointer.x, .001f);
-        assertEquals(305.25f, pointer.y, .001f);
+        assertEquals(202.625f, pointer.x, .001f);
+        assertEquals(302.625f, pointer.y, .001f);
+    }
+
+    @Test public void mousePresetsNeverMultiplyTravelByExternalResolution() {
+        for (int[] size : new int[][] {{1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}, {2160, 3840}}) {
+            pointer.reset();
+            pointer.start(2, 400, 300);
+            pointer.configure(size[0], size[1], .85f);
+            pointer.sample(2, 501, 399, 1, -1, 1000, 800, MotionEvent.ACTION_HOVER_MOVE);
+            assertEquals(400.25f, pointer.x, 0);
+            assertEquals(299.75f, pointer.y, 0);
+            pointer.configure(size[0], size[1], 1.15f);
+            pointer.sample(2, 521, 389, 20, -10, 1000, 800, MotionEvent.ACTION_HOVER_MOVE);
+            assertEquals(410.25f, pointer.x, 0);
+            assertEquals(294.75f, pointer.y, 0);
+            pointer.configure(size[0], size[1], 1.55f);
+            pointer.sample(2, 541, 379, 20, -10, 1000, 800, MotionEvent.ACTION_HOVER_MOVE);
+            assertEquals(430.25f, pointer.x, 0);
+            assertEquals(284.75f, pointer.y, 0);
+        }
+    }
+
+    @Test public void absoluteOnlyMouseUsesReducedGainInCenterButCoordinateInputStaysAbsolute() {
+        pointer.configure(3840, 2160, 1.15f);
+        pointer.start(3, 700, 600);
+        pointer.sample(3, 500, 400, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        pointer.sample(3, 520, 390, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(710, pointer.x, 0);
+        assertEquals(595, pointer.y, 0);
+        pointer.start(0, pointer.x, pointer.y);
+        pointer.sample(0, 500, 400, 0, 0, 1001, 801, MotionEvent.ACTION_DOWN);
+        assertEquals(1919.5f, pointer.x, 0);
+        assertEquals(1079.5f, pointer.y, 0);
     }
 
     @Test public void sensitivityAndReversalApplyImmediatelyWithNoOvershoot() {
@@ -87,10 +119,10 @@ public class MousePointerTest {
         assertEquals(0, pointer.y, 0);
         pointer.sample(2, 49, 51, -1, 1, 400, 900, MotionEvent.ACTION_HOVER_MOVE);
         float slow = pointer.y;
-        assertTrue(slow > 0 && slow < 1);
+        assertEquals(.25f, slow, 0);
         pointer.configure(1920, 1080, 1.55f);
         pointer.sample(2, 48, 52, -1, 1, 400, 900, MotionEvent.ACTION_HOVER_MOVE);
-        assertTrue(pointer.y - slow > 1);
+        assertEquals(1f, pointer.y - slow, 0);
         assertEquals(1919, pointer.x + pointer.y, .001f);
     }
 
