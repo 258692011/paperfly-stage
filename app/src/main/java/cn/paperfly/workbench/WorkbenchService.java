@@ -734,10 +734,16 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         long identity=Binder.clearCallingIdentity();try{return liveEngine.reconfigureOne(displayId,width,height,density,fullscreen,ignoreSizeRestrictions,surfaceHandoff);}finally{Binder.restoreCallingIdentity(identity);}
     }
     @Override public Bundle liveActivityLayout(int displayId, IBinder token) {
+        return liveActivityLayout(displayId, token, false);
+    }
+    @Override public Bundle liveActivityLayoutAfterTap(int displayId, IBinder token) {
+        return liveActivityLayout(displayId, token, true);
+    }
+    private Bundle liveActivityLayout(int displayId, IBinder token, boolean afterTap) {
         checkCaller();
         if (token == null || !token.equals(session)) return new Bundle();
         long identity = Binder.clearCallingIdentity();
-        try { return liveEngine.activityLayout(displayId); }
+        try { return liveEngine.activityLayout(displayId, afterTap); }
         finally { Binder.restoreCallingIdentity(identity); }
     }
     @Override public synchronized boolean restoreLivePictureInPicture(int displayId, String windowId, IBinder token) {

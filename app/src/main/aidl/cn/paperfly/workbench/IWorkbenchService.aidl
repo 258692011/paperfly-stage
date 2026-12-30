@@ -71,5 +71,7 @@ interface IWorkbenchService {
     oneway void livePairedTouch(int displayId, int peerDisplayId, int touchSlop, boolean scroll, boolean tapCandidate, in MotionEvent event, IBinder session) = 59;
     // Only the original task pinned inside this session's own VirtualDisplay.
     boolean restoreLivePictureInPicture(int displayId, String windowId, IBinder session) = 60;
+    // Optional one-shot check for a cancelled phone IME request. Old helpers use liveActivityLayout.
+    Bundle liveActivityLayoutAfterTap(int displayId, IBinder session) = 61;
     void destroy() = 16777114;
 }

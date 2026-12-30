@@ -424,6 +424,11 @@ final class StageExternalPresenter {
         return companionDeck != null ? companionDeck.forwardedMouseIcon(event) : null;
     }
 
+    boolean canRecoverPhoneSearch() {
+        return !privacyCurtainEnabled && reconnect == null && touchpadVisible()
+                && !editingCompanionText() && usesPhoneKeyboard();
+    }
+
     boolean editingCompanionText() {
         return companionDeck != null && companionDeck.isLocalImeFocused();
     }

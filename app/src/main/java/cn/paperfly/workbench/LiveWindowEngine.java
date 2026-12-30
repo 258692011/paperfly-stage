@@ -116,6 +116,7 @@ final class LiveWindowEngine {
         volatile boolean displaySecure;
         boolean reusedTask, frameRecoveryRequested, ignoreSizeRestrictions;
         volatile LiveImePolicy imePolicy = LiveImePolicy.SYSTEM;
+        PhoneSearchIme.Connection phoneSearch;
         volatile boolean active=true;
         private volatile LiveWindowActivity.PausedOverlay overlay;
         @Override public LiveWindowActivity.PausedOverlay pausedOverlay(){return overlay;}
@@ -1133,10 +1134,10 @@ final class LiveWindowEngine {
         }
     }
 
-    Bundle activityLayout(int id) {
+    Bundle activityLayout(int id, boolean afterTap) {
         final String packageName;
         final int user, width, height, density, imeDisplayId, windowCount, probeFocusGeneration;
-        final boolean displaySecure, focusedAtProbeStart;
+        final boolean displaySecure, focusedAtProbeStart, checkPhoneSearch;
         final long probeEpoch;
         final Window snapshotWindow;
         synchronized (this) {
@@ -1153,6 +1154,7 @@ final class LiveWindowEngine {
             windowCount = windows.size();
             displaySecure = window.displaySecure;
             focusedAtProbeStart = focusedDisplay == id;
+            checkPhoneSearch = afterTap || (window.phoneSearch != null && window.phoneSearch.needsBaseline());
             probeFocusGeneration = focusGeneration;
             probeEpoch = handoffEpoch;
         }
@@ -1201,6 +1203,21 @@ final class LiveWindowEngine {
                 LiveActivityLayout.reportImeVisibility(result, wm, imeDisplayId);
             }
             reportSecureWindow(result, id, displaySecure, ownedBase ? visible.topActivity : null);
+            if (checkPhoneSearch && sameTopPackage && visible.focused && focusedAtProbeStart && externalStage
+                    && imeOnPhone && snapshotWindow.imePolicy == LiveImePolicy.PHONE && user == ownerUser
+                    && !displaySecure && !result.getBoolean("imeVisible", true)
+                    && result.getInt("secureWindowKind", -1) == SecureWindowPolicy.KIND_NONE) {
+                PhoneSearchIme.Editor editor = LivePhoneSearchIme.read(id, user, packageName);
+                synchronized (this) {
+                    if (windows.get(id) == snapshotWindow && canPresentInput(id) && snapshotWindow.active
+                            && focusGeneration == probeFocusGeneration && focusedDisplay == id
+                            && externalStage && imeOnPhone) {
+                        if (snapshotWindow.phoneSearch == null) snapshotWindow.phoneSearch = new PhoneSearchIme.Connection();
+                        if (snapshotWindow.phoneSearch.observe(editor, afterTap))
+                            result.putBoolean("showPhoneSearchIme", true);
+                    }
+                }
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && sameTopPackage
                     && isRestorablePictureInPicture(snapshotWindow, visible, onDisplay.size()))
                 result.putBoolean("restorePictureInPicture", true);
