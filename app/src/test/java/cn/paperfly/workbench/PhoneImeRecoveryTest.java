@@ -471,4 +471,76 @@ public class PhoneImeRecoveryTest {
         assertTrue(state.observe(cancelled, tap, 0, tap + 800, 0));
         assertFalse(state.observe(cancelled, tap, 0, tap + 801, 0));
     }
+
+    @Test public void staleActiveHideOrShowFromPriorInteractionDoesNotBlockNewTap() {
+        // Real Xiaomi 18 HyperOS 4 / API 37 failure: a prior client TYPE_HIDE stays in mActiveEntries
+        // for 10s until STATUS_TIMEOUT, while the user taps WeChat search again 2s later.
+        long priorHideAt = 519353031L;
+        long tapAt = 519356000L;
+        String staleActiveHide = entry(68677, "TYPE_HIDE", "STATUS_RUN", "com.tencent.mm:7f6ba883",
+                "2026-12-31 01:13:52.361", priorHideAt, "ORIGIN_CLIENT",
+                "HIDE_SOFT_INPUT PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES", 0, 438);
+        String newCancelledShow = entry(68692, "TYPE_SHOW", "STATUS_CANCEL", "com.tencent.mm:4806678a",
+                "2026-12-31 01:13:55.396", tapAt + 66L, "ORIGIN_CLIENT",
+                "SHOW_SOFT_INPUT PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES", 0, 438);
+        PhoneImeRecovery.Snapshot snap = parse(
+                buildDump(438, 10341, 0, staleActiveHide, newCancelledShow), 438, 0, "com.tencent.mm");
+        assertTrue(snap.activeHide);
+        assertTrue(PhoneImeRecovery.mayRecheck(snap, tapAt, 0, tapAt + 500L, 0));
+        PhoneImeRecovery.TrackerState state = new PhoneImeRecovery.TrackerState();
+        assertTrue(state.observe(snap, tapAt, 0, tapAt + 500L, 0));
+
+        // Same for a stale active SHOW from a prior interaction that lingered until 10s timeout.
+        String staleActiveShow = entry(68678, "TYPE_SHOW", "STATUS_RUN", "com.tencent.mm:b5249bbe",
+                "2026-12-31 01:13:52.400", priorHideAt + 39L, "ORIGIN_SERVER",
+                "ATTACH_NEW_INPUT PHASE_WM_SHOW_IME_RUNNER", 0, 438);
+        String secondCancelledShow = entry(68693, "TYPE_SHOW", "STATUS_CANCEL", "com.tencent.mm:d1642beb",
+                "2026-12-31 01:13:56.669", tapAt + 1338L, "ORIGIN_CLIENT",
+                "SHOW_SOFT_INPUT PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES", 0, 438);
+        PhoneImeRecovery.Snapshot snap2 = parse(
+                buildDump(438, 10341, 0, staleActiveShow, secondCancelledShow), 438, 0, "com.tencent.mm");
+        assertTrue(snap2.activeShow);
+        assertTrue(state.observe(snap2, tapAt + 1250L, 0, tapAt + 1750L, 0));
+    }
+
+    @Test public void activeEntryTapBoundaryAndCoexistenceWithNewActiveShow() {
+        long tapAt = 519360000L;
+        String hideBeforeTap = entry(68700, "TYPE_HIDE", "STATUS_RUN", "com.tencent.mm:old",
+                "2026-12-31 01:14:00.000", tapAt - 1L, "ORIGIN_CLIENT",
+                "HIDE_SOFT_INPUT PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES", 0, 438);
+        String failedShow = entry(68701, "TYPE_SHOW", "STATUS_CANCEL", "com.tencent.mm:new",
+                "2026-12-31 01:14:00.050", tapAt + 50L, "ORIGIN_CLIENT",
+                "SHOW_SOFT_INPUT PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES", 0, 438);
+
+        // tap - 1ms stale active HIDE must not block recovery.
+        PhoneImeRecovery.Snapshot beforeTap = parse(
+                buildDump(438, 10341, 0, hideBeforeTap, failedShow), 438, 0, "com.tencent.mm");
+        assertTrue(PhoneImeRecovery.mayRecheck(beforeTap, tapAt, 0, tapAt + 500L, 0));
+        assertTrue(new PhoneImeRecovery.TrackerState().observe(beforeTap, tapAt, 0, tapAt + 500L, 0));
+
+        // Active HIDE right at tap time must block both recheck and recovery.
+        String hideAtTap = entry(68702, "TYPE_HIDE", "STATUS_RUN", "com.tencent.mm:at",
+                "2026-12-31 01:14:00.001", tapAt, "ORIGIN_CLIENT",
+                "HIDE_SOFT_INPUT PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES", 0, 438);
+        PhoneImeRecovery.Snapshot atTap = parse(
+                buildDump(438, 10341, 0, hideAtTap, failedShow), 438, 0, "com.tencent.mm");
+        assertFalse(PhoneImeRecovery.mayRecheck(atTap, tapAt, 0, tapAt + 500L, 0));
+        assertFalse(new PhoneImeRecovery.TrackerState().observe(atTap, tapAt, 0, tapAt + 500L, 0));
+
+        // Coexistence: stale active HIDE + in-flight new SHOW defers recovery until that SHOW cancels.
+        String inflightShow = entry(68703, "TYPE_SHOW", "STATUS_RUN", "com.tencent.mm:inflight",
+                "2026-12-31 01:14:00.100", tapAt + 100L, "ORIGIN_CLIENT",
+                "SHOW_SOFT_INPUT PHASE_WM_SHOW_IME_RUNNER", 0, 438);
+        PhoneImeRecovery.TrackerState state = new PhoneImeRecovery.TrackerState();
+        PhoneImeRecovery.Snapshot coexisting = parse(
+                buildDump(438, 10341, 0, hideBeforeTap + inflightShow, failedShow), 438, 0, "com.tencent.mm");
+        assertTrue(PhoneImeRecovery.mayRecheck(coexisting, tapAt, 0, tapAt + 500L, 0));
+        assertFalse(state.observe(coexisting, tapAt, 0, tapAt + 500L, 0));
+
+        PhoneImeRecovery.Snapshot afterCancel = parse(
+                buildDump(438, 10341, 0, hideBeforeTap, failedShow + inflightShow.replace("STATUS_RUN", "STATUS_CANCEL")),
+                438, 0, "com.tencent.mm");
+        assertTrue(state.observe(afterCancel, tapAt, 0, tapAt + 800L, 0));
+        assertFalse(state.observe(afterCancel, tapAt, 0, tapAt + 801L, 0));
+    }
 }
