@@ -4,9 +4,10 @@ import org.json.*;
 public final class LegacyWorkspaceFixture {
  public static JSONObject downgrade(JSONObject root,int version)throws Exception{
   root.put("schemaVersion",version);
-  if(version<52&&root.has("menuPreferences")&&root.getJSONObject("menuPreferences").has("windows")){
+  if(version<53&&root.has("menuPreferences")&&root.getJSONObject("menuPreferences").has("windows")){
    JSONObject windows=root.getJSONObject("menuPreferences").getJSONObject("windows");
-   windows.remove("taskbarHeight");
+   windows.remove("desktopTray");
+   if(version<52)windows.remove("taskbarHeight");
    if(version<50)windows.remove("screenOrientation");
   }
   if(version<49&&root.has("menuPreferences")){

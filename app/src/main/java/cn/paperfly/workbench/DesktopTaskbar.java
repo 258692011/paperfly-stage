@@ -41,6 +41,12 @@ import java.util.Locale;
 import java.util.Map;
 
 import cn.paperfly.workbench.DesktopModeController.SystemPanel;
+import cn.paperfly.workbench.DesktopTrayPolicy.BluetoothState;
+import cn.paperfly.workbench.DesktopTrayPolicy.MemoryBrief;
+import cn.paperfly.workbench.DesktopTrayPolicy.PowerBrief;
+import cn.paperfly.workbench.model.DesktopTrayPreferences;
+import cn.paperfly.workbench.model.DesktopTrayPreferences.Item;
+import cn.paperfly.workbench.model.DesktopTrayPreferences.Placement;
 import cn.paperfly.workbench.model.WindowPreferences.TaskbarHeight;
 
 /**
@@ -63,12 +69,20 @@ final class DesktopTaskbar extends FrameLayout {
         void onShortcut(StageDock.Item shortcut);
         void onShowDesktop();
         void onSystemPanel(SystemPanel panel);
+        default void onTrayToggle(View anchor) {}
+        default void onTrayBluetooth() {}
+        default void onTrayScreenshot() {}
+        default void onTrayCustomize() {}
+        default void onTrayCollapseChanged(boolean collapsed) {}
     }
 
     private final Actions actions;
-    private final LinearLayout leftZone, centerZone, rightZone, row, trayPill, notifications, clockBox;
+    private final LinearLayout leftZone, centerZone, rightZone, row, extendedBar, systemTrayGroup, trayPill, notifications, clockBox;
     private final HorizontalScrollView scroll;
-    private final View startButton, addButton, arrangeButton, separator, showDesktopSliver;
+    private final View startButton, addButton, arrangeButton, separator, trayDivider, showDesktopSliver;
+    private final ImageButton trayChevron, volBarBtn, shotBarBtn;
+    private final BluetoothGlyphButton btBarBtn;
+    private final TextView powerBarText, memoryBarText;
     private boolean compactControls;
     private int timeWidth;
     private final TextView statusTitle, statusSub, batteryText, clockTime, clockDate;
@@ -78,6 +92,7 @@ final class DesktopTaskbar extends FrameLayout {
     private final RectF rect = new RectF();
     private final Date clockSample = new Date();
     private final Runnable nextMinute = this::updateClock;
+    private final Runnable reportCollapseChanged;
     private final Map<String, TaskSlot> shortcuts = new HashMap<>();
     private final Map<String, Integer> pinnedPositions = new HashMap<>();
     private TaskSlot active;
@@ -91,6 +106,18 @@ final class DesktopTaskbar extends FrameLayout {
     private int countWidth, fullWidth;
     private int titleWidth;
     private boolean trayActive;
+    private DesktopTrayPreferences trayPrefs = DesktopTrayPreferences.DEFAULT;
+    private boolean trayPopupOpen;
+    private boolean extendedBarCollapsed;
+    private boolean lastReportedCollapsed;
+    private boolean pendingCollapseReport;
+    private boolean externalActive;
+    private BluetoothState bluetoothState = BluetoothState.NONE;
+    private int volumePercent = 50;
+    private boolean volumeMuted;
+    private PowerBrief powerBrief = PowerBrief.UNAVAILABLE;
+    private MemoryBrief memoryBrief = MemoryBrief.UNAVAILABLE;
+    private int powerBarWidth, memoryBarWidth;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
 
@@ -109,6 +136,13 @@ final class DesktopTaskbar extends FrameLayout {
     DesktopTaskbar(Context context, TaskbarHeight height, Actions actions) {
         super(context);
         this.actions = actions;
+        this.reportCollapseChanged = () -> {
+            pendingCollapseReport = false;
+            boolean current = extendedBarCollapsed;
+            if (current == lastReportedCollapsed) return;
+            lastReportedCollapsed = current;
+            actions.onTrayCollapseChanged(current);
+        };
         // A maximized window can extend behind the bar when a free window is active.
         // Consume gaps between buttons without exposing the strip as another action.
         setClickable(true);
@@ -185,12 +219,62 @@ final class DesktopTaskbar extends FrameLayout {
         centerZone.addView(scroll, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
         addView(centerZone, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT, Gravity.CENTER));
 
-        // Right zone: Windows System Tray (network, battery, 2-line clock, Show Desktop sliver).
+        // Right zone: frameless extended tray (^ + user-pinned items) + Windows System Tray.
         rightZone = new LinearLayout(context);
         rightZone.setGravity(Gravity.CENTER_VERTICAL);
         rightZone.setOrientation(LinearLayout.HORIZONTAL);
 
+        trayChevron = new ImageButton(context);
+        trayChevron.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.CHEVRON_UP, WorkbenchUi.INK));
+        trayChevron.setScaleType(ImageButton.ScaleType.FIT_CENTER);
+        trayChevron.setPadding(dp(5), dp(9), dp(5), dp(9));
+        trayChevron.setBackground(WorkbenchUi.touch(context, 0, 7));
+        trayChevron.setFocusable(true);
+        trayChevron.setContentDescription("展开或收起拓展托盘，长按自定义");
+        trayChevron.setTooltipText("拓展托盘 · 长按自定义");
+        trayChevron.setOnClickListener(v -> actions.onTrayToggle(trayChevron));
+        bindCustomizeTrigger(trayChevron);
+        rightZone.addView(trayChevron, new LinearLayout.LayoutParams(dp(24), LayoutParams.MATCH_PARENT));
+
+        extendedBar = new LinearLayout(context);
+        extendedBar.setGravity(Gravity.CENTER_VERTICAL);
+        extendedBar.setOrientation(LinearLayout.HORIZONTAL);
+
+        btBarBtn = new BluetoothGlyphButton(context);
+        btBarBtn.setOnClickListener(v -> actions.onTrayBluetooth());
+        bindCustomizeTrigger(btBarBtn);
+        extendedBar.addView(btBarBtn, new LinearLayout.LayoutParams(dp(26), LayoutParams.MATCH_PARENT));
+
+        volBarBtn = trayIconButton(WorkbenchIcon.Kind.VOLUME, "音量控制，点按展开滑块",
+                actions::onTrayToggle);
+        extendedBar.addView(volBarBtn, new LinearLayout.LayoutParams(dp(26), LayoutParams.MATCH_PARENT));
+
+        powerBarText = trayMetricButton(WorkbenchUi.SUCCESS, "功耗状态，点按展开详情",
+                actions::onTrayToggle);
+        extendedBar.addView(powerBarText, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
+
+        memoryBarText = trayMetricButton(WorkbenchUi.INK, "内存占用，点按展开详情",
+                actions::onTrayToggle);
+        extendedBar.addView(memoryBarText, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
+
+        shotBarBtn = trayIconButton(WorkbenchIcon.Kind.CAMERA, "外屏截图", v -> actions.onTrayScreenshot());
+        extendedBar.addView(shotBarBtn, new LinearLayout.LayoutParams(dp(26), LayoutParams.MATCH_PARENT));
+
+        rightZone.addView(extendedBar, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
+
+        trayDivider = new View(context);
+        trayDivider.setBackgroundColor(0x20ffffff);
+        LinearLayout.LayoutParams tDivLp = new LinearLayout.LayoutParams(Math.max(1, dp(1)), dp(14));
+        tDivLp.leftMargin = dp(3);
+        tDivLp.rightMargin = dp(3);
+        rightZone.addView(trayDivider, tDivLp);
+
+        systemTrayGroup = new LinearLayout(context);
+        systemTrayGroup.setGravity(Gravity.CENTER_VERTICAL);
+        systemTrayGroup.setOrientation(LinearLayout.HORIZONTAL);
+
         trayPill = panelButton(SystemPanel.QUICK_SETTINGS);
+        bindCustomizeTrigger(trayPill);
 
         statusGlyphs = new StatusGlyphs(context);
         trayPill.addView(statusGlyphs, new LinearLayout.LayoutParams(dp(38), dp(20)));
@@ -202,9 +286,10 @@ final class DesktopTaskbar extends FrameLayout {
         trayPill.addView(batteryText, batLp);
         LinearLayout.LayoutParams trayLp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT);
         trayLp.setMarginEnd(dp(3));
-        rightZone.addView(trayPill, trayLp);
+        systemTrayGroup.addView(trayPill, trayLp);
 
         notifications = panelButton(SystemPanel.NOTIFICATIONS);
+        bindCustomizeTrigger(notifications);
         clockBox = new LinearLayout(context);
         clockBox.setOrientation(LinearLayout.VERTICAL);
         clockBox.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
@@ -223,16 +308,54 @@ final class DesktopTaskbar extends FrameLayout {
         notifications.addView(clockBox);
         notifications.addView(WorkbenchUi.icon(context, WorkbenchIcon.Kind.BELL, WorkbenchUi.INK),
                 new LinearLayout.LayoutParams(dp(18), dp(18)));
-        rightZone.addView(notifications, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
+        systemTrayGroup.addView(notifications, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
 
         showDesktopSliver = new ShowDesktopSliver(context);
         showDesktopSliver.setOnClickListener(v -> actions.onShowDesktop());
         LinearLayout.LayoutParams sliverLp = new LinearLayout.LayoutParams(dp(12), LayoutParams.MATCH_PARENT);
         sliverLp.leftMargin = dp(2);
-        rightZone.addView(showDesktopSliver, sliverLp);
+        systemTrayGroup.addView(showDesktopSliver, sliverLp);
+
+        rightZone.addView(systemTrayGroup, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
 
         addView(rightZone, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT, Gravity.END | Gravity.CENTER_VERTICAL));
+        applyTrayVisuals();
         setTaskbarHeight(height);
+    }
+
+    private void bindCustomizeTrigger(View view) {
+        view.setOnLongClickListener(v -> { actions.onTrayCustomize(); return true; });
+        view.setOnContextClickListener(v -> { actions.onTrayCustomize(); return true; });
+    }
+
+    private ImageButton trayIconButton(WorkbenchIcon.Kind kind, String label, View.OnClickListener click) {
+        ImageButton button = new ImageButton(getContext());
+        button.setImageDrawable(new WorkbenchIcon(kind, WorkbenchUi.INK));
+        button.setScaleType(ImageButton.ScaleType.FIT_CENTER);
+        button.setPadding(dp(5), dp(9), dp(5), dp(9));
+        button.setBackground(WorkbenchUi.touch(getContext(), 0, 7));
+        button.setFocusable(true);
+        button.setContentDescription(label);
+        button.setTooltipText(label);
+        button.setOnClickListener(click);
+        bindCustomizeTrigger(button);
+        return button;
+    }
+
+    private TextView trayMetricButton(int color, String desc, View.OnClickListener click) {
+        TextView view = WorkbenchUi.text(getContext(), "--", 10.5f, color);
+        view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        view.setFontFeatureSettings("tnum");
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(5), 0, dp(5), 0);
+        view.setBackground(WorkbenchUi.touch(getContext(), 0, 7));
+        view.setFocusable(true);
+        view.setContentDescription(desc);
+        view.setTooltipText(desc);
+        singleLine(view);
+        view.setOnClickListener(click);
+        bindCustomizeTrigger(view);
+        return view;
     }
 
     // Reuse the live buttons, scroll position and tray subscriptions when applying a new height.
@@ -254,11 +377,19 @@ final class DesktopTaskbar extends FrameLayout {
         batteryText.setTextSize(10 + extraSp);
         clockTime.setTextSize(11 + extraSp);
         clockDate.setTextSize(9 + extraSp);
+        powerBarText.setTextSize(10.5f + extraSp * 0.5f);
+        memoryBarText.setTextSize(10.5f + extraSp * 0.5f);
         titleWidth = textWidth(statusTitle, "PC 模式");
         countWidth = textWidth(statusSub, countText);
         fullWidth = textWidth(statusSub, fullText);
         timeWidth = textWidth(clockTime, clockTime.getText().toString());
+        powerBarWidth = measureMetricWidth(powerBarText);
+        memoryBarWidth = measureMetricWidth(memoryBarText);
         requestLayout();
+    }
+
+    private int measureMetricWidth(TextView view) {
+        return textWidth(view, view.getText().toString()) + view.getPaddingLeft() + view.getPaddingRight();
     }
 
     private static void singleLine(TextView view) {
@@ -289,10 +420,143 @@ final class DesktopTaskbar extends FrameLayout {
         // Replay the exact row first. Positions apply only to subsequently opened windows.
         pinnedPositions.putAll(previous.pinnedPositions);
         updateStatus(previous.lastStatusTotal, previous.lastStatusVisible, previous.lastStatusPower);
+        previous.removeCallbacks(previous.reportCollapseChanged);
+        previous.pendingCollapseReport = false;
+        trayPrefs = previous.trayPrefs;
+        trayPopupOpen = previous.trayPopupOpen;
+        extendedBarCollapsed = previous.extendedBarCollapsed;
+        lastReportedCollapsed = previous.lastReportedCollapsed;
+        pendingCollapseReport = false;
+        externalActive = previous.externalActive;
+        bluetoothState = previous.bluetoothState;
+        volumePercent = previous.volumePercent;
+        volumeMuted = previous.volumeMuted;
+        powerBrief = previous.powerBrief;
+        memoryBrief = previous.memoryBrief;
+        applyTrayVisuals();
     }
 
     View startAnchor() {
         return startButton;
+    }
+
+    View trayAnchor() {
+        return trayChevron.getVisibility() == VISIBLE ? trayChevron : trayPill;
+    }
+
+    boolean isExtendedBarCollapsed() {
+        return extendedBarCollapsed;
+    }
+
+    void setTrayPreferences(DesktopTrayPreferences prefs) {
+        DesktopTrayPreferences safe = prefs == null ? DesktopTrayPreferences.DEFAULT : prefs;
+        if (trayPrefs.equals(safe)) return;
+        trayPrefs = safe;
+        applyTrayVisuals();
+        requestLayout();
+    }
+
+    void setTrayPopupOpen(boolean open) {
+        if (trayPopupOpen == open) return;
+        trayPopupOpen = open;
+        trayChevron.setImageDrawable(new WorkbenchIcon(
+                open ? WorkbenchIcon.Kind.CHEVRON_DOWN : WorkbenchIcon.Kind.CHEVRON_UP, WorkbenchUi.INK));
+        trayChevron.setBackground(WorkbenchUi.touch(getContext(), open ? 0x1cffffff : 0, 7));
+    }
+
+    void setExternalActive(boolean active) {
+        if (externalActive == active) return;
+        externalActive = active;
+        shotBarBtn.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.CAMERA,
+                active ? WorkbenchUi.SUCCESS : WorkbenchUi.MUTED));
+        shotBarBtn.setTooltipText(active ? "外屏截图" : "外屏截图（需连接外接屏）");
+    }
+
+    void updateBluetooth(BluetoothState state) {
+        BluetoothState safe = state == null ? BluetoothState.NONE : state;
+        if (safe.equals(bluetoothState)) return;
+        bluetoothState = safe;
+        btBarBtn.setConnected(safe.bluetoothConnected());
+        String tip = safe.bluetoothConnected()
+                ? "蓝牙已连：" + safe.summary() + "（点按打开系统蓝牙）"
+                : safe.peripheralCount() > 0
+                ? safe.summary() + "（点按打开系统蓝牙）"
+                : "蓝牙未连接（点按打开系统蓝牙）";
+        btBarBtn.setContentDescription(tip);
+        btBarBtn.setTooltipText(tip);
+    }
+
+    void updateVolume(int percent, boolean muted) {
+        boolean silent = muted || percent <= 0;
+        if (percent == volumePercent && silent == volumeMuted) return;
+        volumePercent = percent;
+        volumeMuted = silent;
+        volBarBtn.setImageDrawable(new WorkbenchIcon(
+                silent ? WorkbenchIcon.Kind.VOLUME_MUTE : WorkbenchIcon.Kind.VOLUME,
+                silent ? WorkbenchUi.DANGER : WorkbenchUi.INK));
+        String tip = silent ? "已静音（点按展开音量滑块）" : "媒体音量 " + percent + "%（点按展开滑块）";
+        volBarBtn.setContentDescription(tip);
+        volBarBtn.setTooltipText(tip);
+    }
+
+    void updatePowerBrief(PowerBrief brief) {
+        PowerBrief safe = brief == null ? PowerBrief.UNAVAILABLE : brief;
+        if (safe.equals(powerBrief)) return;
+        powerBrief = safe;
+        if (!safe.primary().contentEquals(powerBarText.getText())) {
+            powerBarText.setText(safe.primary());
+            powerBarWidth = measureMetricWidth(powerBarText);
+            if (powerBarText.getVisibility() == VISIBLE) requestLayout();
+        }
+        String tip = "功耗 " + safe.primary() + " · " + safe.secondary();
+        powerBarText.setContentDescription(tip);
+        powerBarText.setTooltipText(tip);
+    }
+
+    void updateMemoryBrief(MemoryBrief brief) {
+        MemoryBrief safe = brief == null ? MemoryBrief.UNAVAILABLE : brief;
+        if (safe.equals(memoryBrief)) return;
+        memoryBrief = safe;
+        if (!safe.primary().contentEquals(memoryBarText.getText())) {
+            memoryBarText.setText(safe.primary());
+            memoryBarWidth = measureMetricWidth(memoryBarText);
+            if (memoryBarText.getVisibility() == VISIBLE) requestLayout();
+        }
+        String tip = "内存 " + safe.primary() + " · " + safe.secondary();
+        memoryBarText.setContentDescription(tip);
+        memoryBarText.setTooltipText(tip);
+    }
+
+    private void applyTrayVisuals() {
+        btBarBtn.setVisibility(trayPrefs.placement(Item.BLUETOOTH) == Placement.BAR ? VISIBLE : GONE);
+        volBarBtn.setVisibility(trayPrefs.placement(Item.VOLUME) == Placement.BAR ? VISIBLE : GONE);
+        powerBarText.setVisibility(trayPrefs.placement(Item.POWER) == Placement.BAR ? VISIBLE : GONE);
+        memoryBarText.setVisibility(trayPrefs.placement(Item.MEMORY) == Placement.BAR ? VISIBLE : GONE);
+        shotBarBtn.setVisibility(trayPrefs.placement(Item.SCREENSHOT) == Placement.BAR ? VISIBLE : GONE);
+        btBarBtn.setConnected(bluetoothState.bluetoothConnected());
+        boolean silent = volumeMuted || volumePercent <= 0;
+        volBarBtn.setImageDrawable(new WorkbenchIcon(
+                silent ? WorkbenchIcon.Kind.VOLUME_MUTE : WorkbenchIcon.Kind.VOLUME,
+                silent ? WorkbenchUi.DANGER : WorkbenchUi.INK));
+        powerBarText.setText(powerBrief.primary());
+        memoryBarText.setText(memoryBrief.primary());
+        powerBarWidth = measureMetricWidth(powerBarText);
+        memoryBarWidth = measureMetricWidth(memoryBarText);
+        shotBarBtn.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.CAMERA,
+                externalActive ? WorkbenchUi.SUCCESS : WorkbenchUi.MUTED));
+        trayChevron.setImageDrawable(new WorkbenchIcon(
+                trayPopupOpen ? WorkbenchIcon.Kind.CHEVRON_DOWN : WorkbenchIcon.Kind.CHEVRON_UP, WorkbenchUi.INK));
+        trayChevron.setBackground(WorkbenchUi.touch(getContext(), trayPopupOpen ? 0x1cffffff : 0, 7));
+    }
+
+    private int desiredExtendedBarWidth() {
+        int width = 0;
+        if (trayPrefs.placement(Item.BLUETOOTH) == Placement.BAR) width += dp(26);
+        if (trayPrefs.placement(Item.VOLUME) == Placement.BAR) width += dp(26);
+        if (trayPrefs.placement(Item.POWER) == Placement.BAR) width += powerBarWidth;
+        if (trayPrefs.placement(Item.MEMORY) == Placement.BAR) width += memoryBarWidth;
+        if (trayPrefs.placement(Item.SCREENSHOT) == Placement.BAR) width += dp(26);
+        return width;
     }
 
     private LinearLayout panelButton(SystemPanel panel) {
@@ -420,6 +684,8 @@ final class DesktopTaskbar extends FrameLayout {
     }
 
     @Override protected void onDetachedFromWindow() {
+        removeCallbacks(reportCollapseChanged);
+        pendingCollapseReport = false;
         unregisterTrayMonitors();
         super.onDetachedFromWindow();
     }
@@ -516,6 +782,31 @@ final class DesktopTaskbar extends FrameLayout {
         clockBox.setVisibility(clockLines > 0 && fitsTime ? VISIBLE : GONE);
         clockDate.setVisibility(clockLines == 2 ? VISIBLE : GONE);
         batteryText.setVisibility(totalW >= dp(460) && batteryText.length() > 0 ? VISIBLE : GONE);
+
+        // Measure the base system tray subgroup first without toggling extended views,
+        // so narrow screens yield cleanly without redundant visibility churn or focus loss.
+        systemTrayGroup.measure(MeasureSpec.makeMeasureSpec(trayBudget, MeasureSpec.AT_MOST), slotHSpec);
+        int baseRightW = systemTrayGroup.getMeasuredWidth();
+        int extraBudget = Math.max(0, trayBudget - baseRightW);
+        int dividerTotalW = Math.max(1, dp(1)) + 2 * dp(3);
+        int extBarW = desiredExtendedBarWidth();
+        DesktopTaskbarLayout.ExtendedTrayFit extFit = DesktopTaskbarLayout.extendedTrayFit(
+                extraBudget, DesktopTrayPolicy.showChevron(trayPrefs), dp(24), extBarW, dividerTotalW);
+        int chevVis = extFit != DesktopTaskbarLayout.ExtendedTrayFit.HIDDEN ? VISIBLE : GONE;
+        int barVis = extFit == DesktopTaskbarLayout.ExtendedTrayFit.FULL ? VISIBLE : GONE;
+        if (trayChevron.getVisibility() != chevVis) trayChevron.setVisibility(chevVis);
+        if (extendedBar.getVisibility() != barVis) extendedBar.setVisibility(barVis);
+        if (trayDivider.getVisibility() != chevVis) trayDivider.setVisibility(chevVis);
+        extendedBarCollapsed = barVis != VISIBLE;
+        if (extendedBarCollapsed != lastReportedCollapsed) {
+            if (!pendingCollapseReport) {
+                pendingCollapseReport = true;
+                post(reportCollapseChanged);
+            }
+        } else if (pendingCollapseReport) {
+            removeCallbacks(reportCollapseChanged);
+            pendingCollapseReport = false;
+        }
         rightZone.measure(MeasureSpec.makeMeasureSpec(trayBudget, MeasureSpec.AT_MOST), slotHSpec);
         int rightW = rightZone.getMeasuredWidth();
 
@@ -944,6 +1235,57 @@ final class DesktopTaskbar extends FrameLayout {
                 bolt.close();
                 glyphPaint.setColor(Color.BLACK);
                 c.drawPath(bolt, glyphPaint);
+            }
+        }
+    }
+
+    /** Frameless Bluetooth tray glyph with an optional emerald dot when peripherals are connected. */
+    private final class BluetoothGlyphButton extends View {
+        private final Paint btPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path btPath = new Path();
+        private boolean connected;
+
+        BluetoothGlyphButton(Context context) {
+            super(context);
+            setBackground(WorkbenchUi.touch(context, 0, 7));
+            setFocusable(true);
+            setContentDescription("蓝牙设备，点按打开系统蓝牙");
+            setTooltipText("蓝牙 · 点按打开系统蓝牙");
+            btPaint.setStrokeCap(Paint.Cap.ROUND);
+            btPaint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        void setConnected(boolean isConnected) {
+            if (connected == isConnected) return;
+            connected = isConnected;
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float cx = getWidth() * .5f;
+            float cy = getHeight() * .5f;
+            float s = dp(13.5f) / 24f;
+            canvas.save();
+            canvas.translate(cx - 12f * s, cy - 12f * s);
+            canvas.scale(s, s);
+            btPaint.setStyle(Paint.Style.STROKE);
+            btPaint.setStrokeWidth(2.1f);
+            btPaint.setColor(connected ? WIN_BLUE : WorkbenchUi.MUTED);
+            btPath.rewind();
+            btPath.moveTo(7f, 7.5f);
+            btPath.lineTo(16.5f, 16.5f);
+            btPath.lineTo(12f, 21f);
+            btPath.lineTo(12f, 3f);
+            btPath.lineTo(16.5f, 7.5f);
+            btPath.lineTo(7f, 16.5f);
+            canvas.drawPath(btPath, btPaint);
+            canvas.restore();
+
+            if (connected) {
+                btPaint.setStyle(Paint.Style.FILL);
+                btPaint.setColor(WorkbenchUi.SUCCESS);
+                canvas.drawCircle(cx + dp(6.2f), cy - dp(5.2f), dp(2.3f), btPaint);
             }
         }
     }

@@ -273,6 +273,16 @@ public final class StageActivity extends Activity {
     private boolean applyingTaskbarHeight;
     private boolean externalDesktopFullscreen;
     private String desktopPowerSummary="";
+    private DesktopTrayMonitor desktopTrayMonitor;
+    private DesktopTrayPopup desktopTrayPopup;
+    private static final long DESKTOP_TRAY_MEMORY_INTERVAL_MS=5000L;
+    private final Runnable desktopTrayMemoryTick=new Runnable(){
+        @Override public void run(){
+            if(!desktopTrayMemoryActive())return;
+            refreshDesktopTrayMemory();
+            if(!powerMonitoringActive())main.postDelayed(this,DESKTOP_TRAY_MEMORY_INTERVAL_MS);
+        }
+    };
     private final SpatialCanvasSession spatial=new SpatialCanvasSession();
     private SpatialCanvasController board;
     private StageExternalDisplay externalDisplay;
@@ -1155,6 +1165,12 @@ public final class StageActivity extends Activity {
                     });
                 });
             }
+            public void onTrayToggle(View anchor){toggleDesktopTrayPopup(anchor);}
+            public void onTrayBluetooth(){openBluetoothSettings();}
+            public void onTrayScreenshot(){triggerDesktopTrayScreenshot();}
+            public void onTrayCustomize(){showDesktopAppearance();}
+            public void onTrayCollapseChanged(boolean collapsed){syncDesktopTrayMonitors();}
+            public void onTrayVisibilityChanged(boolean visible){syncDesktopTrayMonitors();}
         });
         registerModeController(desktopController);
         parallelEdgeGesture=new ParallelEdgeGesture(scene,()->setFloatingControlsVisible(true),this::previewParallelEdge);
@@ -5007,6 +5023,7 @@ public final class StageActivity extends Activity {
                     boolean heightChanged=next.taskbarHeight!=windowPreferences.taskbarHeight;
                     updateWindowPreferences(next);
                     desktopController.configureAppearance(next);
+                    syncDesktopTrayMonitors();
                     if(heightChanged||next.enabled(Option.COMPACT_DESKTOP_TITLE)!=desktop.compactTitle()){
                         liveReflow=true;
                         layoutDirty=true;
@@ -5014,6 +5031,139 @@ public final class StageActivity extends Activity {
                         try{relayout(true);}finally{applyingTaskbarHeight=false;}
                     }
                 }));
+    }
+    private DesktopTrayMonitor ensureDesktopTrayMonitor(){
+        if(desktopTrayMonitor==null){
+            desktopTrayMonitor=new DesktopTrayMonitor(this,new DesktopTrayMonitor.Listener(){
+                @Override public void onVolumeChanged(int percent,boolean muted){
+                    if(ending)return;
+                    if(desktopController!=null)desktopController.updateTrayVolume(percent,muted);
+                    if(desktopTrayPopup!=null)desktopTrayPopup.updateVolume(percent,muted);
+                }
+                @Override public void onBluetoothChanged(DesktopTrayPolicy.BluetoothState state){
+                    if(ending)return;
+                    if(desktopController!=null)desktopController.updateTrayBluetooth(state);
+                    if(desktopTrayPopup!=null)desktopTrayPopup.updateBluetooth(state);
+                }
+            });
+        }
+        return desktopTrayMonitor;
+    }
+    private boolean desktopTrayVisible(){
+        return desktopMode()&&desktop.showsTaskbar()&&!paused&&!stopped&&!ending&&desktopController!=null;
+    }
+    private boolean desktopTrayPowerActive(){
+        return desktopTrayVisible()
+                &&DesktopTrayPolicy.needsPowerSampling(windowPreferences.desktopTray,
+                desktopTrayPopup!=null,desktopController.isTrayBarCollapsed());
+    }
+    private boolean desktopTrayMemoryActive(){
+        return desktopTrayVisible()
+                &&DesktopTrayPolicy.needsMemorySampling(windowPreferences.desktopTray,
+                desktopTrayPopup!=null,desktopController.isTrayBarCollapsed());
+    }
+    private void scheduleDesktopTrayMemory(){
+        main.removeCallbacks(desktopTrayMemoryTick);
+        if(desktopTrayMemoryActive()&&!powerMonitoringActive()){
+            main.postDelayed(desktopTrayMemoryTick,DESKTOP_TRAY_MEMORY_INTERVAL_MS);
+        }
+    }
+    private void refreshDesktopTrayMemory(){
+        if(!desktopTrayVisible())return;
+        long[] kb=systemMemoryKb();
+        DesktopTrayPolicy.MemoryBrief brief=DesktopTrayPolicy.formatMemory(kb[0],kb[1]);
+        desktopController.updateTrayMemory(brief);
+        if(desktopTrayPopup!=null)desktopTrayPopup.updateMemory(brief);
+    }
+    private void syncDesktopTrayMonitors(){
+        if(ending)return;
+        boolean active=desktopTrayVisible();
+        boolean popupOpen=desktopTrayPopup!=null;
+        boolean collapsed=desktopController==null||desktopController.isTrayBarCollapsed();
+        if(desktopController!=null){
+            desktopController.setTrayExternalActive(externalStageActive());
+        }
+        boolean listenBt=active&&DesktopTrayPolicy.needsBluetoothMonitor(windowPreferences.desktopTray,popupOpen,collapsed);
+        boolean listenVol=active&&DesktopTrayPolicy.needsVolumeMonitor(windowPreferences.desktopTray,popupOpen,collapsed);
+        if(listenBt||listenVol||desktopTrayMonitor!=null){
+            DesktopTrayMonitor monitor=ensureDesktopTrayMonitor();
+            monitor.setListening(listenBt,listenVol);
+            if(active&&desktopController!=null){
+                if(listenBt)desktopController.updateTrayBluetooth(monitor.bluetoothState());
+                if(listenVol)desktopController.updateTrayVolume(monitor.volumePercent(),monitor.muted());
+            }
+        }
+        if(desktopTrayMemoryActive())refreshDesktopTrayMemory();
+        if(powerMonitoringActive())schedulePower(true);
+        else stopPowerSampling();
+        scheduleDesktopTrayMemory();
+    }
+    private void toggleDesktopTrayPopup(View anchor){
+        if(desktopTrayPopup!=null){
+            desktopTrayPopup.dialog.dismiss();
+            return;
+        }
+        if(!desktopMenuReady()||!desktop.showsTaskbar()
+                ||!DesktopTrayPolicy.showChevron(windowPreferences.desktopTray))return;
+        cn.paperfly.workbench.model.DesktopTrayPreferences trayPrefs=windowPreferences.desktopTray;
+        boolean needBt=trayPrefs.placement(cn.paperfly.workbench.model.DesktopTrayPreferences.Item.BLUETOOTH)
+                !=cn.paperfly.workbench.model.DesktopTrayPreferences.Placement.HIDDEN;
+        boolean needVol=trayPrefs.placement(cn.paperfly.workbench.model.DesktopTrayPreferences.Item.VOLUME)
+                !=cn.paperfly.workbench.model.DesktopTrayPreferences.Placement.HIDDEN;
+        boolean needPower=trayPrefs.placement(cn.paperfly.workbench.model.DesktopTrayPreferences.Item.POWER)
+                !=cn.paperfly.workbench.model.DesktopTrayPreferences.Placement.HIDDEN;
+        boolean needMem=trayPrefs.placement(cn.paperfly.workbench.model.DesktopTrayPreferences.Item.MEMORY)
+                !=cn.paperfly.workbench.model.DesktopTrayPreferences.Placement.HIDDEN;
+        DesktopTrayMonitor monitor=(needBt||needVol)?ensureDesktopTrayMonitor():null;
+        if(monitor!=null)monitor.setListening(needBt,needVol);
+        DesktopTrayPolicy.BluetoothState bt=needBt?monitor.bluetoothState():DesktopTrayPolicy.BluetoothState.NONE;
+        int volPct=needVol?monitor.volumePercent():0;
+        boolean volMuted=!needVol||monitor.muted();
+        DesktopTrayPolicy.PowerBrief powerBrief=needPower
+                ?DesktopTrayPolicy.formatPower(powerMonitor.latest())
+                :DesktopTrayPolicy.PowerBrief.UNAVAILABLE;
+        DesktopTrayPolicy.MemoryBrief memoryBrief;
+        if(needMem){
+            long[] kb=systemMemoryKb();
+            memoryBrief=DesktopTrayPolicy.formatMemory(kb[0],kb[1]);
+            desktopController.updateTrayMemory(memoryBrief);
+        }else{
+            memoryBrief=DesktopTrayPolicy.MemoryBrief.UNAVAILABLE;
+        }
+        View effectiveAnchor=anchor!=null?anchor:desktopController.trayAnchor();
+        DesktopTrayPopup popup=new DesktopTrayPopup(this,effectiveAnchor,trayPrefs,
+                externalStageActive(),volPct,volMuted,bt,powerBrief,memoryBrief,new DesktopTrayPopup.Actions(){
+            @Override public void onVolumeSeek(int percent){if(monitor!=null)monitor.setMediaVolumePercent(percent);}
+            @Override public void onVolumeSeekDone(){if(monitor!=null)monitor.syncVolumeNow();}
+            @Override public void onToggleMute(){if(monitor!=null)monitor.toggleMute();}
+            @Override public void onOpenBluetooth(){openBluetoothSettings();}
+            @Override public void onOpenPower(){showMemory(desktopController.trayAnchor(),null);}
+            @Override public void onOpenMemory(){showMemory(desktopController.trayAnchor(),null);}
+            @Override public void onScreenshot(){triggerDesktopTrayScreenshot();}
+            @Override public void onOpenSettings(){showDesktopAppearance();}
+        });
+        desktopTrayPopup=popup;
+        desktopController.setTrayPopupOpen(true);
+        showWorkbenchDialog(popup.dialog);
+        if(powerMonitoringActive())schedulePower(true);
+        else stopPowerSampling();
+        scheduleDesktopTrayMemory();
+    }
+    private void openBluetoothSettings(){
+        if(ending||paused||stopped||switchingDefinition)return;
+        try{
+            startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));
+        }catch(Exception unavailable){
+            notice("无法打开系统蓝牙设置");
+        }
+    }
+    private void triggerDesktopTrayScreenshot(){
+        if(ending||paused||stopped||switchingDefinition)return;
+        if(externalStageActive()&&externalPresenter!=null){
+            externalPresenter.takeScreenshot();
+        }else{
+            notice("连接外接显示器后可使用外屏截图");
+        }
     }
     private void showDesktopSettings(){
         if(!desktopMode()||ending||paused||switchingDefinition||activeDialog!=null)return;
@@ -9459,6 +9609,7 @@ public final class StageActivity extends Activity {
     }
     private void changed(){
         refreshDock();memoryGeneration++;saveState();if(appPanel!=null)appPanel.refresh();renderMemory();
+        if(desktopTrayMemoryActive())refreshDesktopTrayMemory();
         if(oneStepMode()&&oneStepController!=null)oneStepController.syncWindows();
         if(presentation.immersive()||presentation.stageEnlarged()||layoutDirty)main.post(this::relayout);
         scheduleMemory(MemorySamplingPolicy.Trigger.CHANGED,false);syncRailActivity();syncTransferCatchers();
@@ -9543,7 +9694,8 @@ public final class StageActivity extends Activity {
     private boolean powerMonitoringActive(){
         boolean menuShowing=stageMenuDialog!=null&&stageMenuDialog.isShowing();
         boolean detailShowing=memoryDialog!=null&&memoryDialog.isShowing();
-        return PowerMonitorPolicy.active(menuShowing,detailShowing,powerOverlayEnabled,paused,stopped,ending);
+        return PowerMonitorPolicy.active(menuShowing,detailShowing,
+                powerOverlayEnabled||desktopTrayPowerActive(),paused,stopped,ending);
     }
     private void stopPowerSampling(){
         powerSampleGeneration++;
@@ -9593,6 +9745,12 @@ public final class StageActivity extends Activity {
             int visibleCount=0;
             for(AppWindow w:windows)if(!w.removed&&desktop.visible(w.windowId))visibleCount++;
             desktopController.updateStatus(desktop.size(),visibleCount,desktopPowerSummary);
+            if(desktopTrayVisible()){
+                DesktopTrayPolicy.PowerBrief powerBrief=DesktopTrayPolicy.formatPower(snap);
+                desktopController.updateTrayPower(powerBrief);
+                if(desktopTrayPopup!=null)desktopTrayPopup.updatePower(powerBrief);
+                if(desktopTrayMemoryActive())refreshDesktopTrayMemory();
+            }
         }
         if(stageMenuDialog instanceof WorkbenchDialog&&stageMenuDialog.isShowing()){
             StageMenu.updatePowerSummary((WorkbenchDialog)stageMenuDialog,
@@ -9617,6 +9775,7 @@ public final class StageActivity extends Activity {
         syncSideSecondaryAction();
         if(!powerMonitoringActive())stopPowerSampling();
         else schedulePower(true);
+        scheduleDesktopTrayMemory();
         if(announce)notice(enabled?"已开启功耗浮标（可拖动）":"已关闭功耗浮标");
     }
     private void syncPowerOverlay(){
@@ -10387,6 +10546,8 @@ public final class StageActivity extends Activity {
         if(externalDisplay!=null)externalDisplay.setActive(false);
         if(board!=null)board.cancel();
         if(desktopController!=null){desktopController.cancel();desktopController.setTrayActive(false);}
+        main.removeCallbacks(desktopTrayMemoryTick);
+        if(desktopTrayMonitor!=null)desktopTrayMonitor.setListening(false,false);
         if(activeDialog instanceof SliceEditor)activeDialog.dismiss();
         scrollLink.clear();
         if(transferController!=null)transferController.cancel();
@@ -10615,6 +10776,7 @@ public final class StageActivity extends Activity {
         if(notificationSettings!=null)notificationSettings.refresh();
         if(presentation.immersive()||gestureBarHidden)syncSystemBars();
         if(desktopMode()&&desktopController!=null)desktopController.setTrayActive(true);
+        syncDesktopTrayMonitors();
         if(externalDisplay!=null)externalDisplay.setActive(true);
         registerDefaultImeObserver();
         unregisterScreenOffUnlockReceiver();
@@ -11369,6 +11531,8 @@ public final class StageActivity extends Activity {
         clearNotifications();
         discardPreparedFrame();
         if(desktopController!=null)desktopController.clearVeilsImmediate();
+        main.removeCallbacks(desktopTrayMemoryTick);
+        if(desktopTrayMonitor!=null)desktopTrayMonitor.release();
         if(externalPresenter!=null)externalPresenter.close();
         if(externalDisplay!=null)externalDisplay.close();
         releaseAllDisplayMirrors();backgroundPickReturn=null;main.removeCallbacks(relaxRefreshRate);main.removeCallbacks(flushPendingImeCompat);main.removeCallbacks(transferEdgeScrollTick);unregisterDefaultImeObserver();unregisterScreenOffUnlockReceiver();if(rotationController!=null)rotationController.onDestroy();if(transferController!=null)transferController.destroy();if(oneStepController!=null)oneStepController.release();if(touchLayer!=null)touchLayer.close();if(imeLayer!=null)imeLayer.close();if(backGesture!=null)backGesture.close();if(active.get()==this){active.clear();WorkbenchUriDispatch.shared().cancel(queuedUriToken);queuedUriToken=null;}BridgeState.remove(bridgeListener);if(!ending)release();ending=true;uriCommandGeneration++;stopPowerSampling();worker.shutdown();sampler.shutdown();if(powerSampler!=null)powerSampler.shutdown();icons.shutdownNow();background.close();dockRecents.close();uriRecents.close();if(dockCatalog!=null)dockCatalog.close();if(packageEvents!=null)packageEvents.close();super.onDestroy();}
@@ -13504,6 +13668,11 @@ public final class StageActivity extends Activity {
             if(activeDialog==dialog)activeDialog=null;
             if(spatialWindowMenu==dialog)spatialWindowMenu=null;
             if(desktopWindowMenu==dialog)desktopWindowMenu=null;
+            if(desktopTrayPopup!=null&&desktopTrayPopup.dialog==dialog){
+                desktopTrayPopup=null;
+                if(desktopController!=null)desktopController.setTrayPopupOpen(false);
+                syncDesktopTrayMonitors();
+            }
             if(notificationSettings!=null&&notificationSettings.dialog==dialog)notificationSettings=null;
             if(stageMenuDialog==dialog){
                 stageMenuDialog=null;
@@ -13514,6 +13683,7 @@ public final class StageActivity extends Activity {
             if(memoryDialog==dialog){memoryDialog=null;memoryRows=null;powerRows=null;}
             if(!memoryPolicy().active())main.removeCallbacks(memoryTick);
             if(!powerMonitoringActive())stopPowerSampling();
+            scheduleDesktopTrayMemory();
             recoverAfterDialog();
         });dialog.show();backGesture.watchDialog(dialog);focusPicker();updateDockHold();
     }
@@ -13572,6 +13742,7 @@ public final class StageActivity extends Activity {
             if(activeModeController!=null)activeModeController.onExit();
             activeModeController=modeControllers.get(workspaceMode());
             if(activeModeController!=null)activeModeController.onEnter();
+            syncDesktopTrayMonitors();
             if(oneStepChanged)normalScene.invalidate();
             if(wasImmersive!=presentation.immersive())configureFullscreenWindow();
             else if(oneStepChanged){
@@ -15665,6 +15836,7 @@ public final class StageActivity extends Activity {
         if(resolved==WorkspaceMode.OPEN_CANVAS)syncOpenCanvas();
         activeModeController=modeControllers.get(resolved);
         if(activeModeController!=null)activeModeController.onEnter();
+        syncDesktopTrayMonitors();
         if(!paused&&oneStepController!=null&&resolved==WorkspaceMode.ONE_STEP)oneStepController.onResume();
         presentation.setWorkspaceFullscreen(preferences.workspaceFullscreen);
         fullscreenMotion.snap(preferences.workspaceFullscreen);
@@ -16843,6 +17015,7 @@ public final class StageActivity extends Activity {
             @Override public void onStageMetricsChanged(boolean externalActive){
                 syncScreenOrientation();
                 if(!externalActive&&!externalStageActive())externalDesktopFullscreen=false;
+                if(desktopController!=null)desktopController.setTrayExternalActive(externalStageActive());
                 syncPlayerBrightness();
                 syncModeControllerDensities();
                 for(AppWindow w:windows){

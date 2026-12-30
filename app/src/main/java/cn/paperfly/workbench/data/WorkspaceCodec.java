@@ -19,6 +19,7 @@ import cn.paperfly.workbench.model.OpenCanvasPreferences;
 import cn.paperfly.workbench.model.ParallelLayoutPreferences;
 import cn.paperfly.workbench.model.DesktopGestures;
 import cn.paperfly.workbench.model.DesktopShortcuts;
+import cn.paperfly.workbench.model.DesktopTrayPreferences;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import cn.paperfly.workbench.model.WorkspaceOptions;
@@ -68,7 +69,8 @@ public final class WorkspaceCodec {
     private static final int SCREEN_ORIENTATION = 50;
     private static final int OPEN_CANVAS_LAYOUT = 51;
     private static final int TASKBAR_HEIGHT = 52;
-    public static final int SCHEMA_VERSION = TASKBAR_HEIGHT;
+    private static final int DESKTOP_TRAY = 53;
+    public static final int SCHEMA_VERSION = DESKTOP_TRAY;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -723,7 +725,34 @@ public final class WorkspaceCodec {
         return new JSONObject().put("options", options).put("iconSize", preferences.iconSize.name())
                 .put("screenOrientation", preferences.screenOrientation.name())
                 .put("taskbarHeight", preferences.taskbarHeight.name())
+                .put("desktopTray", writeDesktopTray(preferences.desktopTray))
                 .put("desktopRatios", ratios).put("preserveLongPress", preserved);
+    }
+
+    private JSONObject writeDesktopTray(DesktopTrayPreferences tray) throws JSONException {
+        JSONObject value = new JSONObject();
+        for (DesktopTrayPreferences.Item item : DesktopTrayPreferences.Item.values()) {
+            value.put(item.name(), tray.placement(item).name());
+        }
+        return value;
+    }
+
+    private DesktopTrayPreferences readDesktopTray(JSONObject value) throws JSONException {
+        java.util.EnumMap<DesktopTrayPreferences.Item, DesktopTrayPreferences.Placement> placements =
+                new java.util.EnumMap<>(DesktopTrayPreferences.Item.class);
+        if (value.length() != DesktopTrayPreferences.Item.values().length) {
+            throw new IllegalArgumentException("Invalid desktop tray format");
+        }
+        for (java.util.Iterator<String> keys = value.keys(); keys.hasNext(); ) {
+            String key = keys.next();
+            DesktopTrayPreferences.Item item = DesktopTrayPreferences.Item.valueOf(key);
+            DesktopTrayPreferences.Placement placement =
+                    DesktopTrayPreferences.Placement.valueOf(requiredString(value, key));
+            if (placements.put(item, placement) != null) {
+                throw new IllegalArgumentException("Duplicate desktop tray item");
+            }
+        }
+        return new DesktopTrayPreferences(placements);
     }
 
     private WindowPreferences readWindows(JSONObject value, int version) throws JSONException {
@@ -775,8 +804,13 @@ public final class WorkspaceCodec {
         WindowPreferences.TaskbarHeight taskbarHeight = version >= TASKBAR_HEIGHT
                 ? WindowPreferences.TaskbarHeight.valueOf(requiredString(value, "taskbarHeight"))
                 : WindowPreferences.DEFAULT.taskbarHeight;
+        if ((version >= DESKTOP_TRAY) != value.has("desktopTray"))
+            throw new IllegalArgumentException("Unexpected desktop tray format");
+        DesktopTrayPreferences desktopTray = version >= DESKTOP_TRAY
+                ? readDesktopTray(value.getJSONObject("desktopTray"))
+                : DesktopTrayPreferences.DEFAULT;
         return new WindowPreferences(options, WindowPreferences.IconSize.valueOf(requiredString(value, "iconSize")),
-                ratios, preserved, orientation, taskbarHeight);
+                ratios, preserved, orientation, taskbarHeight, desktopTray);
     }
 
     private static double jsonFloat(float value) {

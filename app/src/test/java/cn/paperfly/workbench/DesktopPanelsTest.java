@@ -1,5 +1,8 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.DesktopTrayPreferences;
+import cn.paperfly.workbench.model.DesktopTrayPreferences.Item;
+import cn.paperfly.workbench.model.DesktopTrayPreferences.Placement;
 import cn.paperfly.workbench.model.WindowPreferences;
 import cn.paperfly.workbench.model.WindowPreferences.IconSize;
 import cn.paperfly.workbench.model.WindowPreferences.Option;
@@ -13,8 +16,11 @@ public final class DesktopPanelsTest {
     @Test public void dismissMergesDesktopChoicesWithChangesMadeWhileThePanelWasOpen() {
         AtomicReference<WindowPreferences> current = new AtomicReference<>(WindowPreferences.DEFAULT
                 .with(Option.HIDE_DESKTOP_ADD, true));
+        DesktopTrayPreferences customTray = DesktopTrayPreferences.DEFAULT
+                .with(Item.POWER, Placement.BAR)
+                .with(Item.SCREENSHOT, Placement.HIDDEN);
         Runnable apply = DesktopPanels.applyAppearance(current::get, IconSize.LARGE,
-                WindowPreferences.TaskbarHeight.TALL, false, true, current::set);
+                WindowPreferences.TaskbarHeight.TALL, false, true, customTray, current::set);
         WindowPreferences.AppKey app = new WindowPreferences.AppKey("example.app", 10);
         WindowPreferences latest = current.get().with(Option.LIGHTEN_WALLPAPER, true)
                 .withPreservedLongPress(app, true)
@@ -23,6 +29,7 @@ public final class DesktopPanelsTest {
         apply.run();
         assertEquals(latest.withIconSize(IconSize.LARGE).withTaskbarHeight(WindowPreferences.TaskbarHeight.TALL)
                 .with(Option.HIDE_DESKTOP_ADD, false)
-                .with(Option.COMPACT_DESKTOP_TITLE, true), current.get());
+                .with(Option.COMPACT_DESKTOP_TITLE, true)
+                .withDesktopTray(customTray), current.get());
     }
 }
