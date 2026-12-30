@@ -143,7 +143,7 @@ final class ShortcutsPanel {
 
         LinearLayout toggleGroup = dialog.settingsGroup("手势开关", "全局触控");
         dialog.switchRowLive(toggleGroup, WorkbenchIcon.Kind.SHORTCUT, "多指全局手势",
-                "四指/五指横滑切窗、捏合回桌面",
+                "三指横滑移动连排，四指/五指横滑切窗、捏合回桌面",
                 gesturesEnabled, true, checked -> {
                     if (setGestures != null) setGestures.accept(checked);
                 });
@@ -160,6 +160,7 @@ final class ShortcutsPanel {
         gestureRow(c, gestures, "PC 多窗口 · 任务栏与桌面", "轻点开始键打开应用面板，长按或右键开始键打开工作台菜单；长按或右键任务栏空白处与应用图标可管理窗口与任务栏，长按或右键桌面空白处调整外观。", true);
         gestureRow(c, gestures, "贴边银条 · 轻点 / 向内轻滑", "展开悬浮胶囊，向边缘推回收起", true);
         gestureRow(c, gestures, "银条或按钮 · 长按", "拖动调高度或换边，原地松手编辑按钮", true);
+        gestureRow(c, gestures, "连排分屏 · 三指左右滑动", "左右连排超出屏幕时，三指一起横滑可拖动整排窗口", true);
         gestureRow(c, gestures, "连排分屏 · 轻点银条再按住", "横向滑动快速切窗", true);
         gestureRow(c, gestures, "窗口顶边三点 · 轻点", "打开该窗口的菜单。多任务平铺和连排分屏还可拖动三点换位。", true);
         gestureRow(c, gestures, "分隔条 · 轻点 / 双击 / 拖动", "轻点管理相邻双窗，拖动调比例。台前调度中双击可交换两窗位置", true);

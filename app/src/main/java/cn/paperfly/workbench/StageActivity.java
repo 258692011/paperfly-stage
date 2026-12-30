@@ -264,7 +264,7 @@ public final class StageActivity extends Activity {
     private static final String STATE_SESSION_PROCESS_ID="session_process_id";
     private static final String STATE_RECONNECTING="session_reconnecting";
     private List<WorkspaceDefinition> savedWorkspaces=Collections.emptyList();
-    private boolean hubTouchSequence;
+    private boolean hubTouchSequence, dockTouchSequence;
     private final android.graphics.Rect hubExclusionRect=new android.graphics.Rect();
     private ParallelWindowControls parallelWindowControls;
     private final DesktopSession desktop=new DesktopSession();
@@ -1344,7 +1344,11 @@ public final class StageActivity extends Activity {
         });
         scene.addView(splitDivider,new FrameLayout.LayoutParams(-1,-1));splitDivider.setVisibility(View.GONE);
         syncChromeDensity();
-        touchGestures=new StageTouchGestures(getResources().getDisplayMetrics().density,()->!touchGesturesEnabled||ending||paused||externalPicker||hubTouchSequence||dockPopover.isShowing()||railRadialMenu!=null&&railRadialMenu.isShowing()||activeDialog!=null&&activeDialog.isShowing()||stylusGuard.active(SystemClock.uptimeMillis()),()->{for(AppWindow w:windows)w.cancelTouch();},command->{
+        touchGestures=new StageTouchGestures(getResources().getDisplayMetrics().density,touchSlop,ribbon,
+                ()->hyperMode()&&!externalStageActive()&&!dockTouchSequence&&!dockDragging&&!hyperLift.active()
+                        &&!hyperQuickNav.isActive()&&!resizing&&!fullscreenMotion.active()
+                        &&(appPanel==null||!appPanel.isShowing())&&!transferController.isActiveOverlay(),
+                ()->!touchGesturesEnabled||ending||paused||externalPicker||hubTouchSequence||dockPopover.isShowing()||railRadialMenu!=null&&railRadialMenu.isShowing()||activeDialog!=null&&activeDialog.isShowing()||stylusGuard.active(SystemClock.uptimeMillis()),()->{for(AppWindow w:windows)w.cancelTouch();},command->{
             if(command==MultitouchGesture.NEXT)cycleWindow(false);else if(command==MultitouchGesture.PREVIOUS)cycleWindow(true);else if(command==MultitouchGesture.HOME)moveTaskToBack(true);
         });
         packageEvents=new PackageEvents(this,this::packageChanged);StageValidation.attach(this);ParityValidation.attach(this);TabletValidation.attach(this);SplitValidation.attach(this);DockValidation.attach(this);WindowCloseValidation.attach(this);RailMergeValidation.attach(this);
@@ -5487,6 +5491,7 @@ public final class StageActivity extends Activity {
         return consumed;
     }
     private boolean cancelHyperDrag(){
+        if(touchGestures!=null)touchGestures.interruptRibbonPan();
         boolean displaced=hyperLift.active()||(ribbon!=null&&ribbon.resizingWindow()!=null);
         hyperLift.clear();
         cancelHyperHandles();
@@ -8008,8 +8013,10 @@ public final class StageActivity extends Activity {
             float x=stageLocal?event.getX():event.getRawX();
             float y=stageLocal?event.getY():event.getRawY();
             hubTouchSequence=hitsControl(floatingHub,x,y);
+            dockTouchSequence=false;
             if(activeDialog==null&&(dockPopover==null||!dockPopover.isShowing())){
                 boolean hitDock=isDockVisibleNow()&&hitsControl(dock,x,y);
+                dockTouchSequence=hitDock;
                 if(floatingHub!=null&&floatingHub.isExpanded()&&!hubTouchSequence&&!hitDock){
                     floatingHub.collapse();
                 }
