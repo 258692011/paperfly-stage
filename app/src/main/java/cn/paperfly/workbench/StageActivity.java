@@ -481,6 +481,7 @@ public final class StageActivity extends Activity {
         }
     }
     private PhoneImeTap phoneImeTap,showingImeTap;
+    private boolean dismissingExternalIme;
     private boolean retryLocalImeOnResume;
     private HostTouchLayer touchLayer;
     private List<android.graphics.Rect> appliedSceneExclusionRects=Collections.emptyList();
@@ -3773,7 +3774,7 @@ public final class StageActivity extends Activity {
                 boolean imeTap=recoverPhoneIme&&action==MotionEvent.ACTION_UP&&!w.touchMovedBeyondSlop
                         &&w.touchDownElapsedMs>0&&(event.getFlags()&MotionEvent.FLAG_CANCELED)==0
                         &&eventTime-event.getDownTime()<=ViewConfiguration.getLongPressTimeout()
-                        &&canRecoverPhoneIme(w)&&!phoneImeVisible();
+                        &&canRecoverPhoneIme(w)&&(!phoneImeVisible()||(imeLayer!=null&&imeLayer.hidePending()));
                 long tapElapsed=w.touchDownElapsedMs,tapWall=w.touchDownWallMs;
                 w.finishTouch();
                 adaptFullscreenPrimary();
@@ -8069,7 +8070,10 @@ public final class StageActivity extends Activity {
         // relayout IPC never sits ahead of the first touch event into the virtual display.
         if(shouldSyncRefreshRate)syncHostRefreshRate(false);
         boolean proxied=touchLayer!=null&&touchLayer.isDispatching();
-        if(action==MotionEvent.ACTION_DOWN&&!touchForwardedDown&&!proxied)focusGate.invalidate();
+        if(action==MotionEvent.ACTION_DOWN&&!touchForwardedDown){
+            if(!proxied)focusGate.invalidate();
+            dismissExternalPhoneIme();
+        }
         return handled;
     }
     private boolean dispatchStageTouch(MotionEvent event){
@@ -16902,11 +16906,24 @@ public final class StageActivity extends Activity {
     }
     private void cancelTapRecovery(){
         phoneImeTap=null;
-        if(showingImeTap==null)return;
+        if(showingImeTap==null&&!dismissingExternalIme)return;
         showingImeTap=null;
-        imeLayer.cancelRebind();
+        dismissingExternalIme=false;
+        if(imeLayer!=null)imeLayer.cancelRebind();
         // The incoming press, editor or modal selects its own focus target.
         focusGate.invalidate();
+    }
+    private void dismissExternalPhoneIme(){
+        if(imeLayer==null||imeLayer.rebinding()||!externalStageActive()||!phoneImeVisible()
+                ||externalPresenter==null||externalPresenter.editingCompanionText())return;
+        phoneImeTap=null;
+        focusGate.invalidate();
+        if(imeLayer.dismissPhoneIme(()->dismissingExternalIme&&externalStageActive()&&phoneImeVisible()
+                &&externalPresenter!=null&&!externalPresenter.editingCompanionText(),
+                ()->dismissingExternalIme=false)){
+            dismissingExternalIme=true;
+            focusPicker();
+        }
     }
     private void recoverTapKeyboard(PhoneImeTap tap){
         if(imeLayer==null||imeLayer.rebinding())return;
@@ -16923,6 +16940,7 @@ public final class StageActivity extends Activity {
     private void cancelImeRebind(){
         phoneImeTap=null;
         showingImeTap=null;
+        dismissingExternalIme=false;
         imeRouteGeneration++;
         if(imeLayer!=null)imeLayer.cancelRebind();
     }
@@ -17218,6 +17236,7 @@ public final class StageActivity extends Activity {
                 });
                 focusPicker();
             }
+            @Override public void onLocalImeFocused(){cancelTapRecovery();}
             @Override public void beforeLocalSceneDetach(Runnable move){StageActivity.this.beforeLocalSceneDetach(move);}
             @Override public void endMouseHover(){desktopMouse.exit();}
             @Override public void onBackApp(){backFromGesture();}

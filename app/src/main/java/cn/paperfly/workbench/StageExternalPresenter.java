@@ -64,6 +64,7 @@ final class StageExternalPresenter {
         boolean forwardKeyEventToDisplay(int displayId, KeyEvent event);
         void cancelStageTouches();
         void suspendExternalInput();
+        void onLocalImeFocused();
         void beforeLocalSceneDetach(Runnable move);
         void endMouseHover();
         void onBackApp();
@@ -1606,6 +1607,7 @@ final class StageExternalPresenter {
     }
 
     private void applyLocalImeEditing(boolean editing) {
+        if (editing) host.onLocalImeFocused();
         if (activity.getWindow() == null) return;
         if (editing) activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
         else activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);

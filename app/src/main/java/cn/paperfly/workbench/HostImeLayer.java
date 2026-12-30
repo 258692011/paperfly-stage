@@ -13,13 +13,16 @@ final class HostImeLayer implements AutoCloseable {
     private static final int LAYER_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
     private static final long REBIND_TIMEOUT_MS = 1200;
+    private static final long HIDE_PENDING_MS = 1000;
     private final View decor, anchor;
     private final WindowManager manager;
-    private boolean closed, attached, requested, visible;
+    private boolean closed, attached, requested, visible, hiding, hideCommitted;
     private final Runnable attach = this::attach;
     private Runnable afterRebind;
-    private java.util.function.BooleanSupplier showOnPhone;
+    private java.util.function.BooleanSupplier showOnPhone, hideCheck;
     private final Runnable requestShow = this::showPhoneIme;
+    private final Runnable requestHide = this::hidePhoneIme;
+    private final Runnable clearHidePending = () -> hideCommitted = false;
     private final Runnable finish = this::finishRebind;
 
     HostImeLayer(Activity activity, Runnable onImeShown) {
@@ -28,12 +31,18 @@ final class HostImeLayer implements AutoCloseable {
         anchor = new View(activity) {
             @Override public void onWindowFocusChanged(boolean hasFocus) {
                 super.onWindowFocusChanged(hasFocus);
-                if (hasFocus && afterRebind != null) postOnAnimation(showOnPhone != null ? requestShow : finish);
+                if (hasFocus && afterRebind != null) {
+                    postOnAnimation(showOnPhone != null ? requestShow : (hiding ? requestHide : finish));
+                }
             }
         };
         anchor.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         anchor.setOnApplyWindowInsetsListener((v, insets) -> {
             boolean shown = WindowCompat.isImeVisible(insets);
+            if (!shown && hideCommitted) {
+                hideCommitted = false;
+                anchor.removeCallbacks(clearHidePending);
+            }
             if (shown && !visible) onImeShown.run();
             // A successful recovery leaves this child controlling fallback IME insets.
             // Release its show request when the IME dismisses itself.
@@ -87,6 +96,8 @@ final class HostImeLayer implements AutoCloseable {
 
     boolean rebinding() { return afterRebind != null; }
 
+    boolean hidePending() { return hideCommitted && visible; }
+
     // A fallback IME can keep the old cutout offset, clipping its edge after rotation.
     boolean needsRotationRefresh(int orientation) {
         if (orientation == Configuration.ORIENTATION_UNDEFINED || decor.getWidth() == 0
@@ -106,10 +117,47 @@ final class HostImeLayer implements AutoCloseable {
         if (closed || !attached || !anchor.isAttachedToWindow() || afterRebind != null) return false;
         afterRebind = restoreFocus;
         showOnPhone = show;
+        hiding = false;
         setRebinding(true);
         // Some ROMs never deliver window focus. Never leave the child focusable.
         anchor.postDelayed(finish, REBIND_TIMEOUT_MS);
         return true;
+    }
+
+    // Dismisses fallback phone IME when the user taps outside all external app windows.
+    boolean dismissPhoneIme(java.util.function.BooleanSupplier shouldHide, Runnable afterDismiss) {
+        if (closed || !attached || !anchor.isAttachedToWindow() || afterRebind != null) return false;
+        afterRebind = afterDismiss != null ? afterDismiss : () -> {};
+        showOnPhone = null;
+        hideCheck = shouldHide;
+        hiding = true;
+        setRebinding(true);
+        anchor.postDelayed(finish, REBIND_TIMEOUT_MS);
+        return true;
+    }
+
+    private void hidePhoneIme() {
+        if (!hiding || afterRebind == null) return;
+        hiding = false;
+        java.util.function.BooleanSupplier check = hideCheck;
+        hideCheck = null;
+        if ((check != null && !check.getAsBoolean()) || !anchor.hasWindowFocus()) {
+            finishRebind();
+            return;
+        }
+        requested = false;
+        hideCommitted = true;
+        anchor.removeCallbacks(clearHidePending);
+        anchor.postDelayed(clearHidePending, HIDE_PENDING_MS);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController controller = anchor.getWindowInsetsController();
+            if (controller != null) controller.hide(WindowInsets.Type.ime());
+        } else {
+            android.view.inputmethod.InputMethodManager imm =
+                    anchor.getContext().getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (imm != null) imm.hideSoftInputFromWindow(anchor.getWindowToken(), 0);
+        }
+        anchor.postOnAnimation(finish);
     }
 
     // Let the phone control IME visibility for one frame, then return the input connection
@@ -121,6 +169,8 @@ final class HostImeLayer implements AutoCloseable {
             return;
         }
         showOnPhone = null;
+        hideCommitted = false;
+        anchor.removeCallbacks(clearHidePending);
         if (android.os.Build.VERSION.SDK_INT >= 30 && anchor.hasWindowFocus()) {
             android.view.WindowInsetsController controller = anchor.getWindowInsetsController();
             if (controller != null) {
@@ -144,7 +194,10 @@ final class HostImeLayer implements AutoCloseable {
         if (afterRebind == null) return;
         afterRebind = null;
         showOnPhone = null;
+        hideCheck = null;
+        hiding = false;
         anchor.removeCallbacks(requestShow);
+        anchor.removeCallbacks(requestHide);
         anchor.removeCallbacks(finish);
         if (anchor.isAttachedToWindow()) setRebinding(false);
     }
@@ -159,8 +212,13 @@ final class HostImeLayer implements AutoCloseable {
     @Override public void close() {
         closed = true;
         showOnPhone = null;
+        hideCheck = null;
+        hiding = false;
+        hideCommitted = false;
         afterRebind = null;
         anchor.removeCallbacks(requestShow);
+        anchor.removeCallbacks(requestHide);
+        anchor.removeCallbacks(clearHidePending);
         anchor.removeCallbacks(finish);
         decor.removeCallbacks(attach);
         if (attached) { manager.removeViewImmediate(anchor); attached = false; }
