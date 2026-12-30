@@ -16,26 +16,32 @@ public final class MouseRouteGuard {
     private static final String WATCH = "echo 1; read -r done || exec /system/bin/app_process "
             + "/system/bin cn.paperfly.workbench.MouseRouteGuard";
     private final Process guard;
-    final String port;
+    final String key;
+    final boolean byDescriptor;
 
-    private MouseRouteGuard(Process guard, String port) {
+    private MouseRouteGuard(Process guard, String key, boolean byDescriptor) {
         this.guard = guard;
-        this.port = port;
+        this.key = key;
+        this.byDescriptor = byDescriptor;
     }
 
-    private static java.lang.reflect.Method emergencyRemoval() throws ReflectiveOperationException {
+    private static java.lang.reflect.Method emergencyRemoval(boolean byDescriptor) throws ReflectiveOperationException {
         Class<?> global = Class.forName("android.hardware.input.InputManagerGlobal");
         global.getMethod("getInstance");
-        return global.getMethod("removeUniqueIdAssociationByPort", String.class);
+        return global.getMethod(byDescriptor
+                ? "removeUniqueIdAssociationByDescriptor"
+                : "removeUniqueIdAssociationByPort", String.class);
     }
 
-    static MouseRouteGuard arm(Context context, Handler main, String port, String display) throws Exception {
+    static MouseRouteGuard arm(Context context, Handler main, String key, String display,
+                               boolean byDescriptor) throws Exception {
         // Some vendor builds expose the association API but lack the standalone cleanup API.
-        emergencyRemoval();
+        emergencyRemoval(byDescriptor);
         String apk = context.getPackageManager().getApplicationInfo(BuildConfig.APPLICATION_ID, 0).sourceDir;
         ProcessBuilder builder = new ProcessBuilder("/system/bin/sh", "-c", WATCH);
         builder.environment().put("CLASSPATH", apk);
-        builder.environment().put("PF_MOUSE_PORT", port);
+        builder.environment().put("PF_MOUSE_PORT", key);
+        builder.environment().put("PF_MOUSE_MODE", byDescriptor ? "descriptor" : "port");
         builder.environment().put("PF_MOUSE_OUTPUT", display);
         Process child = builder.start();
         AtomicBoolean waiting = new AtomicBoolean(true);
@@ -44,7 +50,7 @@ public final class MouseRouteGuard {
         try {
             if (child.getInputStream().read() != '1' || !waiting.getAndSet(false) || !child.isAlive())
                 throw new IOException("Mouse guard unavailable");
-            return new MouseRouteGuard(child, port);
+            return new MouseRouteGuard(child, key, byDescriptor);
         } catch (IOException | RuntimeException e) {
             child.destroy();
             try { child.getOutputStream().close(); } catch (IOException ignored) {}
@@ -70,33 +76,40 @@ public final class MouseRouteGuard {
 
     // Emergency path only. Never clear a route that another owner has since replaced.
     public static void main(String[] args) {
-        String port = System.getenv("PF_MOUSE_PORT"), display = System.getenv("PF_MOUSE_OUTPUT");
-        if (port == null || display == null || args.length != 0) return;
+        String key = System.getenv("PF_MOUSE_PORT"), display = System.getenv("PF_MOUSE_OUTPUT");
+        boolean byDescriptor = "descriptor".equals(System.getenv("PF_MOUSE_MODE"));
+        if (key == null || display == null || args.length != 0) return;
         try {
             Looper.prepareMainLooper();
-            if (!stillAssociated(port, display)) return;
-            java.lang.reflect.Method remove = emergencyRemoval();
-            remove.invoke(remove.getDeclaringClass().getMethod("getInstance").invoke(null), port);
+            if (!stillAssociated(key, display, byDescriptor)) return;
+            java.lang.reflect.Method remove = emergencyRemoval(byDescriptor);
+            remove.invoke(remove.getDeclaringClass().getMethod("getInstance").invoke(null), key);
         } catch (Exception | LinkageError ignored) {
             android.util.Log.w("WorkbenchExternal", "Mouse route recovery unavailable");
         }
     }
 
-    private static boolean stillAssociated(String port, String display) throws IOException {
+    private static boolean stillAssociated(String key, String display, boolean byDescriptor) throws IOException {
         Process dump = new ProcessBuilder("/system/bin/dumpsys", "-t", "2", "input").start();
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(dump.getInputStream(), StandardCharsets.UTF_8))) {
-            String expected = "    port: " + port + "  uniqueId: " + display;
-            boolean associations = false;
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (!associations) associations = line.equals("  Unique Id Associations:");
-                else if (!line.startsWith("    ")) break;
-                else if (line.equals(expected)) return true;
-            }
-            return false;
+            return matchesAssociationDump(reader, key, display, byDescriptor);
         } finally {
             dump.destroy();
         }
+    }
+
+    static boolean matchesAssociationDump(BufferedReader reader, String key, String display,
+                                          boolean byDescriptor) throws IOException {
+        if (key == null || display == null) return false;
+        String expected = (byDescriptor ? "    descriptor: " : "    port: ") + key + "  uniqueId: " + display;
+        boolean associations = false;
+        String line;
+        while ((line = reader.readLine()) != null) {
+            if (!associations) associations = line.equals("  Unique Id Associations:");
+            else if (!line.startsWith("    ")) associations = false;
+            else if (line.equals(expected)) return true;
+        }
+        return false;
     }
 }

@@ -33,7 +33,7 @@ final class ExternalMouseRoute implements InputManager.InputDeviceListener, Disp
     private final Handler main = new Handler(Looper.getMainLooper());
     private DisplayManager displays;
     private InputManager inputs;
-    private Method add, remove, associated;
+    private Method add, remove, addByDesc, removeByDesc, associated;
     private int output, generation;
     private String uniqueId;
 
@@ -61,9 +61,23 @@ final class ExternalMouseRoute implements InputManager.InputDeviceListener, Disp
                     || (int) android.app.ActivityManager.class.getMethod("getCurrentUser").invoke(null) != 0) return;
             uniqueId = (String) Display.class.getMethod("getUniqueId").invoke(display);
             if (uniqueId == null || uniqueId.isEmpty()) return;
-            // ByDescriptor can remain effective after removal until the device reconnects.
+            // ByPort is preferred for single-port wired/dongle mice. On API 37+, ByDescriptor
+            // also takes effect and unbinds immediately, which lets Bluetooth and multi-interface
+            // gaming mice bind only their pure CURSOR sub-device without affecting shared BT ports.
             add = InputManager.class.getMethod("addUniqueIdAssociationByPort", String.class, String.class);
             remove = InputManager.class.getMethod("removeUniqueIdAssociationByPort", String.class);
+            if (Build.VERSION.SDK_INT >= 37) {
+                try {
+                    addByDesc = InputManager.class.getMethod(
+                            "addUniqueIdAssociationByDescriptor", String.class, String.class);
+                    removeByDesc = InputManager.class.getMethod(
+                            "removeUniqueIdAssociationByDescriptor", String.class);
+                } catch (NoSuchMethodException unsupported) {
+                    addByDesc = removeByDesc = null;
+                }
+            } else {
+                addByDesc = removeByDesc = null;
+            }
             associated = InputDevice.class.getMethod("getAssociatedDisplayId");
             output = target;
             displays.registerDisplayListener(this, main);
@@ -74,11 +88,18 @@ final class ExternalMouseRoute implements InputManager.InputDeviceListener, Disp
         }
     }
 
-    private boolean eligible(InputDevice device) throws ReflectiveOperationException {
+    private boolean eligibleForPort(InputDevice device) throws ReflectiveOperationException {
         return device != null && device.isExternal() && !device.isVirtual() && device.isEnabled()
                 && device.supportsSource(InputDevice.SOURCE_MOUSE)
                 && InputPolicy.independentMouse(device.getSources(), PhysicalKeyboard.hasLetters(device),
                         (int) associated.invoke(device));
+    }
+
+    private boolean eligibleForDescriptor(InputDevice device) throws ReflectiveOperationException {
+        return addByDesc != null && removeByDesc != null && device != null
+                && device.isExternal() && !device.isVirtual() && device.isEnabled()
+                && device.supportsSource(InputDevice.SOURCE_MOUSE)
+                && (int) associated.invoke(device) == -1;
     }
 
     private void scheduleScan() {
@@ -90,13 +111,21 @@ final class ExternalMouseRoute implements InputManager.InputDeviceListener, Disp
     private void scan(int ticket) {
         try {
             Map<Integer, String> candidates = new HashMap<>();
+            Map<Integer, Boolean> portCapable = new HashMap<>();
+            boolean descriptorCapable;
             String destination;
             synchronized (this) {
                 if (ticket != generation || output == 0) return;
                 destination = uniqueId;
+                descriptorCapable = addByDesc != null && removeByDesc != null;
                 for (int id : inputs.getInputDeviceIds()) {
                     InputDevice device = inputs.getInputDevice(id);
-                    if (!owned.containsKey(id) && eligible(device)) candidates.put(id, device.getDescriptor());
+                    if (owned.containsKey(id)) continue;
+                    boolean portOk = eligibleForPort(device);
+                    if (portOk || eligibleForDescriptor(device)) {
+                        candidates.put(id, device.getDescriptor());
+                        portCapable.put(id, portOk);
+                    }
                 }
             }
             if (candidates.isEmpty()) return;
@@ -104,21 +133,35 @@ final class ExternalMouseRoute implements InputManager.InputDeviceListener, Disp
             if (ports == null) return;
             for (Map.Entry<Integer, String> entry : candidates.entrySet()) {
                 int id = entry.getKey();
-                String port = ports.forDevice(entry.getValue());
-                if (port == null) continue;
-                MouseRouteGuard guard = MouseRouteGuard.arm(context, main, port, destination);
+                String descriptor = entry.getValue();
+                String port = Boolean.TRUE.equals(portCapable.get(id)) ? ports.forDevice(descriptor) : null;
+                boolean byDescriptor = port == null;
+                if (byDescriptor && !descriptorCapable) continue;
+                String key = byDescriptor ? (ports.hasCursorDescriptor(descriptor) ? descriptor : null) : port;
+                if (key == null) continue;
+                MouseRouteGuard guard;
+                try {
+                    guard = MouseRouteGuard.arm(context, main, key, destination, byDescriptor);
+                } catch (Exception | LinkageError unavailable) {
+                    android.util.Log.w("WorkbenchExternal", "Mouse guard unavailable for candidate");
+                    continue;
+                }
                 boolean assigned = false;
                 try {
                     synchronized (this) {
                         if (ticket != generation || output == 0 || displays.getDisplay(output) == null) return;
-                        if (owned.containsKey(id) || owned.values().stream().anyMatch(g -> port.equals(g.port))) continue;
+                        if (owned.containsKey(id) || owned.values().stream()
+                                .anyMatch(g -> g.byDescriptor == byDescriptor && key.equals(g.key))) continue;
                         InputDevice device = inputs.getInputDevice(id);
-                        if (!eligible(device) || !entry.getValue().equals(device.getDescriptor())) continue;
-                        add.invoke(inputs, port, destination);
+                        boolean stillEligible = byDescriptor ? eligibleForDescriptor(device) : eligibleForPort(device);
+                        if (!stillEligible || !descriptor.equals(device.getDescriptor())) continue;
+                        (byDescriptor ? addByDesc : add).invoke(inputs, key, destination);
                         owned.put(id, guard);
                         assigned = true;
                         main.postDelayed(() -> verify(ticket, id, guard), 500L);
                     }
+                } catch (Exception | LinkageError unavailable) {
+                    android.util.Log.w("WorkbenchExternal", "Mouse remains on the companion route");
                 } finally {
                     if (!assigned) guard.disarm();
                 }
@@ -141,7 +184,7 @@ final class ExternalMouseRoute implements InputManager.InputDeviceListener, Disp
         MouseRouteGuard guard = owned.get(id);
         if (guard == null) return;
         try {
-            remove.invoke(inputs, guard.port);
+            (guard.byDescriptor ? removeByDesc : remove).invoke(inputs, guard.key);
             owned.remove(id);
             guard.disarm();
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
@@ -174,7 +217,22 @@ final class ExternalMouseRoute implements InputManager.InputDeviceListener, Disp
     @Override public void onDisplayChanged(int id) {}
     @Override public synchronized void onInputDeviceAdded(int id) { if (output > 0) scheduleScan(); }
     @Override public synchronized void onInputDeviceRemoved(int id) { restore(id, 0); }
-    @Override public void onInputDeviceChanged(int id) {}
+    @Override public synchronized void onInputDeviceChanged(int id) {
+        if (output <= 0) return;
+        if (owned.containsKey(id)) {
+            try {
+                InputDevice device = inputs.getInputDevice(id);
+                if (device == null || !device.isEnabled() || (int) associated.invoke(device) != output) {
+                    restore(id, 0);
+                } else {
+                    return;
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                restore(id, 0);
+            }
+        }
+        scheduleScan();
+    }
 
     // The public device descriptor has no physical port. Use only the bounded EventHub
     // inventory, never retain the dump, and reject ambiguous or truncated records.
