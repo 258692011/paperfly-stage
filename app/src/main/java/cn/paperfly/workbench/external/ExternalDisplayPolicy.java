@@ -70,6 +70,30 @@ public final class ExternalDisplayPolicy {
         }
     }
 
+    /** The stored value is the touchpad multiplier. Android already accelerates mouse travel. */
+    public enum PointerSensitivity {
+        FINE("精细", .85f, .25f),
+        STANDARD("标准", 1.15f, .5f),
+        FAST("灵敏", 1.55f, 1f);
+
+        public final String label;
+        public final float touchpad;
+        final float mouseGain;
+
+        PointerSensitivity(String label, float touchpad, float mouseGain) {
+            this.label = label;
+            this.touchpad = touchpad;
+            this.mouseGain = mouseGain;
+        }
+
+        public static PointerSensitivity fromTouchpad(float value) {
+            // Keep both stored midpoints at Standard. Averaging 1.15f and 1.55f rounds below 1.35f.
+            if (value < 1f) return FINE;
+            if (value > 1.35f) return FAST;
+            return STANDARD;
+        }
+    }
+
     public enum DisplayScale {
         COMPACT("compact", "小", 0.85f, 160),
         STANDARD("standard", "标准", 1.0f, 181),

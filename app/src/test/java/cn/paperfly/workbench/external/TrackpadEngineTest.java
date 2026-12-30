@@ -44,6 +44,24 @@ public final class TrackpadEngineTest {
         assertEquals(1079f, pad.cursorY(), 0f);
     }
 
+    @Test public void sensitivityKeepsFingerSettingsAndAppliesMousePresetAfterResize() {
+        TrackpadEngine pad = new TrackpadEngine(8, 1, new RecordingListener());
+        assertEquals(1.15f, pad.sensitivity(), 0);
+        pad.setSensitivity(.85f);
+        pad.setDisplaySize(3840, 2160);
+        assertEquals(.85f, pad.sensitivity(), 0);
+        pad.beginMouse(3).sample(3, 500, 300, 16, -12, 800, 600, MotionEvent.ACTION_HOVER_MOVE);
+        pad.finishMouse();
+        assertEquals(1924, pad.cursorX(), 0);
+        assertEquals(1077, pad.cursorY(), 0);
+        pad.setSensitivity(1.55f);
+        assertEquals(1.55f, pad.sensitivity(), 0);
+        pad.beginMouse(3).sample(3, 516, 288, 16, -12, 800, 600, MotionEvent.ACTION_HOVER_MOVE);
+        pad.finishMouse();
+        assertEquals(1940, pad.cursorX(), 0);
+        assertEquals(1065, pad.cursorY(), 0);
+    }
+
     @Test public void desktopMouseSharesCoordinatesAndDefersToAnActiveFinger() {
         RecordingListener listener = new RecordingListener();
         TrackpadEngine pad = new TrackpadEngine(8, 1, listener);
@@ -53,8 +71,8 @@ public final class TrackpadEngineTest {
         pad.onDown(10, 10, 1, 100);
         assertNull(pad.beginMouse(3));
         pad.onUp(140);
-        assertEquals(976, listener.lastX, 0);
-        assertEquals(528, listener.lastY, 0);
+        assertEquals(968, listener.lastX, 0);
+        assertEquals(534, listener.lastY, 0);
         assertTrue(listener.events.contains("CLICK"));
     }
 
