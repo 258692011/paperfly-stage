@@ -116,6 +116,7 @@ final class LiveWindowEngine {
         volatile boolean displaySecure;
         boolean reusedTask, frameRecoveryRequested, ignoreSizeRestrictions;
         volatile LiveImePolicy imePolicy = LiveImePolicy.SYSTEM;
+        PhoneImeRecovery.TrackerState phoneImeTracker;
         volatile boolean active=true;
         private volatile LiveWindowActivity.PausedOverlay overlay;
         @Override public LiveWindowActivity.PausedOverlay pausedOverlay(){return overlay;}
@@ -1099,6 +1100,7 @@ final class LiveWindowEngine {
             result |= route.change(window.area != null, enabled, actual, next -> {
                 if (!setDisplayImePolicy(wm, id, next.value)) return false;
                 window.imePolicy = next;
+                if (window.phoneImeTracker != null) window.phoneImeTracker.reset();
                 return true;
             });
             if (window.imePolicy.systemManaged(enabled)) result |= LiveImePolicy.SYSTEM_MANAGED;
@@ -1133,10 +1135,10 @@ final class LiveWindowEngine {
         }
     }
 
-    Bundle activityLayout(int id) {
+    Bundle activityLayout(int id, boolean afterTap, long tapElapsedMs, long tapWallMs) {
         final String packageName;
         final int user, width, height, density, imeDisplayId, windowCount, probeFocusGeneration;
-        final boolean displaySecure, focusedAtProbeStart;
+        final boolean displaySecure, focusedAtProbeStart, checkPhoneIme;
         final long probeEpoch;
         final Window snapshotWindow;
         synchronized (this) {
@@ -1153,6 +1155,8 @@ final class LiveWindowEngine {
             windowCount = windows.size();
             displaySecure = window.displaySecure;
             focusedAtProbeStart = focusedDisplay == id;
+            checkPhoneIme = afterTap && PhoneImeRecovery.supported(Build.VERSION.SDK_INT)
+                    && externalStage && imeOnPhone && window.imePolicy == LiveImePolicy.PHONE;
             probeFocusGeneration = focusGeneration;
             probeEpoch = handoffEpoch;
         }
@@ -1201,6 +1205,25 @@ final class LiveWindowEngine {
                 LiveActivityLayout.reportImeVisibility(result, wm, imeDisplayId);
             }
             reportSecureWindow(result, id, displaySecure, ownedBase ? visible.topActivity : null);
+            if (checkPhoneIme && sameTopPackage && visible.focused && focusedAtProbeStart && externalStage
+                    && imeOnPhone && snapshotWindow.imePolicy == LiveImePolicy.PHONE
+                    && !displaySecure && !result.getBoolean("imeVisible", true)
+                    && result.getInt("secureWindowKind", -1) == SecureWindowPolicy.KIND_NONE) {
+                PhoneImeRecovery.Snapshot snapshot = LivePhoneImeRecovery.read(id, user, packageName);
+                long nowElapsed = SystemClock.elapsedRealtime();
+                long nowWall = System.currentTimeMillis();
+                synchronized (this) {
+                    if (windows.get(id) == snapshotWindow && canPresentInput(id) && snapshotWindow.active
+                            && focusGeneration == probeFocusGeneration && focusedDisplay == id
+                            && externalStage && imeOnPhone && snapshotWindow.imePolicy == LiveImePolicy.PHONE) {
+                        if (snapshotWindow.phoneImeTracker == null)
+                            snapshotWindow.phoneImeTracker = new PhoneImeRecovery.TrackerState();
+                        if (snapshotWindow.phoneImeTracker.observe(
+                                snapshot, tapElapsedMs, tapWallMs, nowElapsed, nowWall))
+                            result.putBoolean("showPhoneIme", true);
+                    }
+                }
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && sameTopPackage
                     && isRestorablePictureInPicture(snapshotWindow, visible, onDisplay.size()))
                 result.putBoolean("restorePictureInPicture", true);
