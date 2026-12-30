@@ -72,6 +72,49 @@ public class ViewportPlannerTest {
         assertEquals(1840, special.canvas().height);
     }
 
+    @Test public void explicitAspectModeAdaptsEveryParallelTileShapeWithoutAutoShrinking() {
+        int[][] tiles = {{1280, 1500}, {600, 1500}, {2400, 750}, {500, 400}};
+        for (int[] tile : tiles) {
+            int w = tile[0], h = tile[1];
+            ViewportPlanner.Plan autoPlan = ViewportPlanner.plan(w, h, w, h, 2560, 1600, 360,
+                    true, false, "generic", "tablet", 36, LOCKED_PHONE_APP,
+                    AppDisplayProfile.DEFAULT, null, CanvasSize.DEFAULT_MAX_EDGE, true);
+            assertEquals(ViewportPlanner.Shape.FULL_PANE, autoPlan.shape());
+            assertFalse(autoPlan.ignoreSizeRestrictions());
+
+            ViewportPlanner.Plan fillPlan = ViewportPlanner.plan(w, h, w, h, 2560, 1600, 360,
+                    true, false, "generic", "tablet", 36, LOCKED_PHONE_APP,
+                    AppDisplayProfile.DEFAULT.withMode(AppDisplayProfile.Mode.FILL), null,
+                    CanvasSize.DEFAULT_MAX_EDGE, true);
+            assertEquals(ViewportPlanner.Shape.FULL_PANE, fillPlan.shape());
+            assertTrue(fillPlan.ignoreSizeRestrictions());
+
+            ViewportPlanner.Plan portraitPlan = ViewportPlanner.plan(w, h, w, h, 2560, 1600, 360,
+                    true, false, "generic", "tablet", 36, LOCKED_PHONE_APP,
+                    AppDisplayProfile.DEFAULT.withMode(AppDisplayProfile.Mode.PORTRAIT), null,
+                    CanvasSize.DEFAULT_MAX_EDGE, true);
+            assertEquals(ViewportPlanner.Shape.PORTRAIT_9_16, portraitPlan.shape());
+            assertTrue(portraitPlan.canvas().portraitCompatibility);
+            assertEquals(9f / 16f, (float) portraitPlan.canvas().width / portraitPlan.canvas().height, 0.01f);
+
+            ViewportPlanner.Plan moderatePlan = ViewportPlanner.plan(w, h, w, h, 2560, 1600, 360,
+                    true, false, "generic", "tablet", 36, LOCKED_PHONE_APP,
+                    AppDisplayProfile.DEFAULT.withMode(AppDisplayProfile.Mode.MODERATE), null,
+                    CanvasSize.DEFAULT_MAX_EDGE, true);
+            assertEquals(ViewportPlanner.Shape.MODERATE_3_4, moderatePlan.shape());
+            assertTrue(moderatePlan.canvas().portraitCompatibility);
+            assertEquals(3f / 4f, (float) moderatePlan.canvas().width / moderatePlan.canvas().height, 0.01f);
+
+            ViewportPlanner.Plan landscapePlan = ViewportPlanner.plan(w, h, w, h, 2560, 1600, 360,
+                    true, false, "generic", "tablet", 36, LOCKED_PHONE_APP,
+                    AppDisplayProfile.DEFAULT.withMode(AppDisplayProfile.Mode.LANDSCAPE), null,
+                    CanvasSize.DEFAULT_MAX_EDGE, true);
+            assertEquals(ViewportPlanner.Shape.LANDSCAPE_16_9, landscapePlan.shape());
+            assertFalse(landscapePlan.canvas().portraitCompatibility);
+            assertEquals(16f / 9f, (float) landscapePlan.canvas().width / landscapePlan.canvas().height, 0.01f);
+        }
+    }
+
     private static final AppCapabilitySignals LOCKED_PHONE_APP = new AppCapabilitySignals(
             "com.eg.android.AlipayGphone", "com.eg.android.AlipayGphone/.AlipayLogin",
             true, false, true, false, false, 34, 0f);

@@ -31,13 +31,18 @@ public final class WorkspaceDefinition {
         this.style = Objects.requireNonNull(style, "style");
         this.options=Objects.requireNonNull(options,"options");
         if(!windowIds.containsAll(options.minimizedWindows))throw new IllegalArgumentException("Unknown minimized window");
+        if(!options.openCanvas.referencesOnly(ids))throw new IllegalArgumentException("Unknown Open Canvas card");
         if(!ids.containsAll(options.parallelVisibleCards))throw new IllegalArgumentException("Unknown parallel visible card");
     }
 
     public WorkspaceDefinition withCards(List<WorkspaceCard> cards) {
         HashSet<String> windowIds=new HashSet<>(),cardIds=new HashSet<>();
         for(WorkspaceCard card:cards){cardIds.add(card.id);for(AppTarget app:card.apps)windowIds.add(app.id);}
-        return new WorkspaceDefinition(id, name, cards, style,options.retain(windowIds,cardIds));
+        WorkspaceOptions retained = options.retain(windowIds,cardIds);
+        // A third card added in another mode must not be hidden by an old two-card viewport.
+        if (this.cards.size() == 2 && cards.size() > 2)
+            retained = retained.withOpenCanvas(retained.openCanvas.withoutSlots());
+        return new WorkspaceDefinition(id, name, cards, style, retained);
     }
     public WorkspaceDefinition withOptions(WorkspaceOptions options){return new WorkspaceDefinition(id,name,cards,style,options);}
     public WorkspaceDefinition withStyle(WorkspaceStyle style){return new WorkspaceDefinition(id,name,cards,style,options);}

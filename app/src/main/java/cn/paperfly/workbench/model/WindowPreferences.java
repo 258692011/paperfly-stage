@@ -19,6 +19,13 @@ public final class WindowPreferences {
 
     public enum IconSize { SMALL, STANDARD, LARGE }
 
+    public enum TaskbarHeight {
+        COMPACT(48), STANDARD(60), TALL(72);
+
+        public final int dp;
+        TaskbarHeight(int dp) { this.dp = dp; }
+    }
+
     public record AppKey(String packageName, int userId) {
         public AppKey {
             WorkspaceLibrary.validatePackageName(packageName);
@@ -69,17 +76,20 @@ public final class WindowPreferences {
 
     public final Set<Option> options;
     public final IconSize iconSize;
+    public final TaskbarHeight taskbarHeight;
     public final ScreenOrientation screenOrientation;
     public final Map<AppKey, Ratio> desktopRatios;
     public final Set<AppKey> preserveLongPress;
 
     public WindowPreferences(Set<Option> options, IconSize iconSize, Map<AppKey, Ratio> ratios,
                              Set<AppKey> preserveLongPress) {
-        this(options, iconSize, ratios, preserveLongPress, ScreenOrientation.AUTO);
+        this(options, iconSize, ratios, preserveLongPress, ScreenOrientation.AUTO, TaskbarHeight.STANDARD);
     }
 
     public WindowPreferences(Set<Option> options, IconSize iconSize, Map<AppKey, Ratio> ratios,
-                             Set<AppKey> preserveLongPress, ScreenOrientation screenOrientation) {
+                             Set<AppKey> preserveLongPress, ScreenOrientation screenOrientation,
+                             TaskbarHeight taskbarHeight) {
+        this.taskbarHeight = Objects.requireNonNull(taskbarHeight);
         this.screenOrientation = Objects.requireNonNull(screenOrientation);
         EnumSet<Option> copy = EnumSet.noneOf(Option.class);
         copy.addAll(options);
@@ -102,16 +112,21 @@ public final class WindowPreferences {
         next.addAll(options);
         if (enabled) next.add(option);
         else next.remove(option);
-        return new WindowPreferences(next, iconSize, desktopRatios, preserveLongPress, screenOrientation);
+        return new WindowPreferences(next, iconSize, desktopRatios, preserveLongPress, screenOrientation, taskbarHeight);
     }
 
     public WindowPreferences withScreenOrientation(ScreenOrientation value) {
         return value == screenOrientation ? this
-                : new WindowPreferences(options, iconSize, desktopRatios, preserveLongPress, value);
+                : new WindowPreferences(options, iconSize, desktopRatios, preserveLongPress, value, taskbarHeight);
+    }
+
+    public WindowPreferences withTaskbarHeight(TaskbarHeight value) {
+        return value == taskbarHeight ? this
+                : new WindowPreferences(options, iconSize, desktopRatios, preserveLongPress, screenOrientation, value);
     }
 
     public WindowPreferences withIconSize(IconSize value) {
-        return value == iconSize ? this : new WindowPreferences(options, value, desktopRatios, preserveLongPress, screenOrientation);
+        return value == iconSize ? this : new WindowPreferences(options, value, desktopRatios, preserveLongPress, screenOrientation, taskbarHeight);
     }
 
     public WindowPreferences withRatio(AppKey key, Ratio value) {
@@ -120,7 +135,7 @@ public final class WindowPreferences {
         Map<AppKey, Ratio> next = new LinkedHashMap<>(desktopRatios);
         if (value == null) next.remove(key);
         else next.put(key, value);
-        return new WindowPreferences(options, iconSize, next, preserveLongPress, screenOrientation);
+        return new WindowPreferences(options, iconSize, next, preserveLongPress, screenOrientation, taskbarHeight);
     }
 
     public WindowPreferences withPreservedLongPress(AppKey key, boolean preserve) {
@@ -129,15 +144,15 @@ public final class WindowPreferences {
         Set<AppKey> next = new LinkedHashSet<>(preserveLongPress);
         if (preserve) next.add(key);
         else next.remove(key);
-        return new WindowPreferences(options, iconSize, desktopRatios, next, screenOrientation);
+        return new WindowPreferences(options, iconSize, desktopRatios, next, screenOrientation, taskbarHeight);
     }
 
     @Override public boolean equals(Object other) {
         return this == other || other instanceof WindowPreferences that
-                && screenOrientation == that.screenOrientation
+                && screenOrientation == that.screenOrientation && taskbarHeight == that.taskbarHeight
                 && options.equals(that.options) && iconSize == that.iconSize
                 && desktopRatios.equals(that.desktopRatios) && preserveLongPress.equals(that.preserveLongPress);
     }
 
-    @Override public int hashCode() { return Objects.hash(options, iconSize, desktopRatios, preserveLongPress, screenOrientation); }
+    @Override public int hashCode() { return Objects.hash(options, iconSize, desktopRatios, preserveLongPress, screenOrientation, taskbarHeight); }
 }

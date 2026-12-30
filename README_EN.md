@@ -73,7 +73,7 @@ Video timestamp: [Switching across three apps (02:55)](https://www.bilibili.com/
 
 ![Left: PC Windows switching Notes to a 9:16 portrait window; Right: Infinite Canvas pinch-to-zoom and partial window cropping](docs/showcase/pc-infinite.gif)
 
-- **PC Windows** ([03:08](https://www.bilibili.com/video/BV1kn2GzgECa/?t=188)): Familiar desktop windowing with draggable title bars, corner resizing, desktop shortcuts, and a bottom taskbar. Open the title bar's three-dot menu to snap an app to phone-friendly ratios like `9:16` or `3:4`, lock aspect ratio, or pin a window on top. Useful on a tablet by itself and especially natural on an external monitor.
+- **PC Windows** ([03:08](https://www.bilibili.com/video/BV1kn2GzgECa/?t=188)): Familiar desktop windowing with draggable title bars, corner resizing, desktop shortcuts, and a bottom taskbar. In development builds, choose a compact, standard, or tall taskbar under Start → Desktop settings → Taskbar height. Open the title bar's three-dot menu to snap an app to phone-friendly ratios like `9:16` or `3:4`, lock aspect ratio, or pin a window on top. Useful on a tablet by itself and especially natural on an external monitor.
 - **Infinite Canvas** ([03:39](https://www.bilibili.com/video/BV1kn2GzgECa/?t=219)): A zoomable, pannable workspace with a corner minimap. Pinch out to inspect apps placed off-screen, or open a window's `··· → 拼装` menu to crop and keep only the part of an app you actually need (use **还原窗** to restore it). Honestly, this mode was originally built with AR glasses in mind — feel free to experiment with it on phones and tablets.
 
 ## On Portrait Phones

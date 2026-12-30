@@ -68,7 +68,7 @@ final class WindowActionSpec {
     }
 
     boolean showWindowAdaptation(boolean nativeCanvas) {
-        return mode == WorkspaceMode.SPATIAL_CANVAS && !nativeCanvas;
+        return (mode == WorkspaceMode.SPATIAL_CANVAS || mode == WorkspaceMode.PARALLEL) && !nativeCanvas;
     }
 
     static WindowActionSpec stageSplit(boolean directed, boolean enlarged) {

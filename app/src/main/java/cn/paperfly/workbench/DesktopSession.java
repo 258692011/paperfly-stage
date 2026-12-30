@@ -12,7 +12,6 @@ final class DesktopSession {
     private static final int MIN_CONTENT_HEIGHT_DP = 128;
     static final int TITLE_DP = 36;
     static final int CORNER_DP = 12;
-    static final int TASKBAR_DP = 48;
     static final int EDGE_NONE = 0;
     static final int EDGE_LEFT = 1;
     static final int EDGE_RIGHT = 1 << 1;
@@ -190,6 +189,7 @@ final class DesktopSession {
     }
 
     private boolean compactTitle;
+    private WindowPreferences.TaskbarHeight taskbarHeight;
     boolean compactTitle() { return compactTitle; }
 
     void viewport(int width, int height, float density, boolean hideTaskbar) {
@@ -197,9 +197,16 @@ final class DesktopSession {
     }
 
     void viewport(int width, int height, float density, boolean hideTaskbar, boolean compact) {
+        viewport(width, height, density, hideTaskbar, compact, WindowPreferences.DEFAULT.taskbarHeight);
+    }
+
+    void viewport(int width, int height, float density, boolean hideTaskbar, boolean compact,
+                  WindowPreferences.TaskbarHeight taskbarHeight) {
         if (width <= 0 || height <= 0 || density <= 0) return;
         boolean sameScreen = width == sceneW && height == sceneH && dp == density;
-        if (sameScreen && externalFullscreen == hideTaskbar && compactTitle == compact) return;
+        if (sameScreen && externalFullscreen == hideTaskbar && compactTitle == compact
+                && (hideTaskbar || this.taskbarHeight == taskbarHeight)) return;
+        this.taskbarHeight = taskbarHeight;
         compactTitle = compact;
         float previousTitle = title;
         cancel();
@@ -209,7 +216,7 @@ final class DesktopSession {
         sceneH = height;
         dp = density;
         margin = Math.min(Math.round(6 * dp), Math.min(width, height) * .04f);
-        workH = Math.max(2, height - (hideTaskbar ? 0 : Math.round(TASKBAR_DP * dp)));
+        workH = Math.max(2, height - (hideTaskbar ? 0 : Math.round(taskbarHeight.dp * dp)));
         areaW = Math.max(1, width - margin * 2);
         areaH = Math.max(2, workH - margin * 2);
         title = Math.min(Math.round((compact ? 28 : TITLE_DP) * dp), areaH * .4f);
