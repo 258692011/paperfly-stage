@@ -427,4 +427,48 @@ public class PhoneImeRecoveryTest {
         cal.set(java.util.Calendar.MILLISECOND, ms);
         return cal.getTimeInMillis();
     }
+
+    @Test public void slowSearchCanFailAfterInitialLayoutButIsOnlyRecoveredOnce() {
+        PhoneImeRecovery.TrackerState state = new PhoneImeRecovery.TrackerState();
+        PhoneImeRecovery.Snapshot empty = parse(buildDump(407, 10341, 0, "", ""), 407, 0, "qa.editor");
+        long tap = 512381000L;
+        assertFalse(state.observe(empty, tap, 0, tap + 300, 0));
+        assertTrue(PhoneImeRecovery.mayRecheck(empty, tap, 0, tap + 300, 0));
+        assertFalse(PhoneImeRecovery.mayRecheck(null, tap, 0, tap + 300, 0));
+        assertFalse(PhoneImeRecovery.mayRecheck(empty, tap, 0, tap + 1000, 0));
+        String failed = entry(92, "TYPE_SHOW", "STATUS_FAIL", "qa.editor:a",
+                "2026-12-30 15:17:41.221", tap + 450, "ORIGIN_CLIENT",
+                "SHOW_SOFT_INPUT PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES", 0, 407);
+        PhoneImeRecovery.Snapshot late = parse(buildDump(407, 10341, 0, "", failed), 407, 0, "qa.editor");
+        assertTrue(state.observe(late, tap, 0, tap + 700, 0));
+        assertFalse(state.observe(late, tap, 0, tap + 701, 0));
+    }
+
+    @Test public void recheckEndsOnSuccessOrAnExplicitDismissal() {
+        for (String origin : new String[]{"ORIGIN_IME", "ORIGIN_CLIENT", "ORIGIN_SERVER"}) {
+            boolean shown = "ORIGIN_SERVER".equals(origin);
+            String record = entry(91, shown ? "TYPE_SHOW" : "TYPE_HIDE", "STATUS_SUCCESS",
+                    "qa.editor:1", "2026-12-30 15:17:41.221", 512381120L, origin,
+                    shown ? "SHOW_SOFT_INPUT" : "HIDE_SOFT_INPUT", 0, 407);
+            PhoneImeRecovery.Snapshot result = parse(buildDump(407, 10341, 0, "", record), 407, 0, "qa.editor");
+            assertFalse(PhoneImeRecovery.mayRecheck(result, 512381000L, 0, 512381300L, 0));
+            assertTrue(PhoneImeRecovery.mayRecheck(result, 512381200L, 0, 512381500L, 0));
+        }
+    }
+
+    @Test public void activeShowAtFirstCheckMayBeCancelledByFinalCheck() {
+        long tap = 512400000L;
+        String pending = entry(21, "TYPE_SHOW", "STATUS_RUN", "qa.editor:1",
+                "2026-12-30 15:18:00.100", tap + 440, "ORIGIN_CLIENT",
+                "SHOW_SOFT_INPUT PHASE_WM_SHOW_IME_RUNNER", 0, 407);
+        PhoneImeRecovery.TrackerState state = new PhoneImeRecovery.TrackerState();
+        PhoneImeRecovery.Snapshot active = parse(buildDump(407, 10341, 0, pending, ""), 407, 0, "qa.editor");
+        assertTrue(active.activeShow);
+        assertFalse(state.observe(active, tap, 0, tap + 500, 0));
+        assertTrue(PhoneImeRecovery.mayRecheck(active, tap, 0, tap + 500, 0));
+        PhoneImeRecovery.Snapshot cancelled = parse(buildDump(407, 10341, 0, "",
+                pending.replace("STATUS_RUN", "STATUS_CANCEL")), 407, 0, "qa.editor");
+        assertTrue(state.observe(cancelled, tap, 0, tap + 800, 0));
+        assertFalse(state.observe(cancelled, tap, 0, tap + 801, 0));
+    }
 }

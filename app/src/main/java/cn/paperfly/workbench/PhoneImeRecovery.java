@@ -13,7 +13,26 @@ import java.util.TimeZone;
  */
 final class PhoneImeRecovery {
     private static final String HOST_PACKAGE = "cn.paperfly.workbench";
-    static final long PROBE_DELAY_MS = 300L;
+    // A cancelled editor token can still be followed by a system CONTROLS_CHANGED
+    // show during the first few frames. Do not take focus while that show settles.
+    static final long PROBE_DELAY_MS = 500L;
+    static final long FINAL_PROBE_MS = 800L;
+    static final long EXPIRES_MS = 1000L;
+
+    // A search click can still be opening a new editor when the first layout arrives.
+    // No signal yet is different from a completed SHOW or an explicit dismissal.
+    static boolean mayRecheck(Snapshot snapshot, long elapsed, long wall, long now, long wallNow) {
+        if (snapshot == null || snapshot.activeHide || now < elapsed || now - elapsed >= EXPIRES_MS)
+            return false;
+        for (Entry e : snapshot.entries) {
+            if (!withinTapWindow(e, elapsed, wall, now, wallNow)) continue;
+            if ((e.kind == Kind.SHOW && e.status == Status.SUCCESS)
+                    || (e.kind == Kind.HIDE && (e.origin == Origin.CLIENT || e.origin == Origin.IME)))
+                return false;
+        }
+        return true;
+    }
+
     static final int MAX_BYTES = 512 * 1024;
     static final int MAX_LINE_BYTES = 4096;
     private static final long ELAPSED_POST_SLACK_MS = 200L;

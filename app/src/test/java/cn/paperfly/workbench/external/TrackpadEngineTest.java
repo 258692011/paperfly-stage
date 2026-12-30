@@ -11,6 +11,18 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class TrackpadEngineTest {
+    @Test public void displayOpeningAndRotationDoNotSynthesizeMouseMotion() {
+        RecordingListener listener = new RecordingListener();
+        TrackpadEngine pad = new TrackpadEngine(8, 1, listener);
+        pad.setDisplaySize(1600, 900);
+        pad.setDisplaySize(900, 1600);
+        assertEquals(0f, listener.lastX, 0f);
+        assertEquals(0f, listener.lastY, 0f);
+        pad.triggerPrimaryClick();
+        assertEquals(450f, listener.lastX, 0f);
+        assertEquals(800f, listener.lastY, 0f);
+    }
+
     @Test public void physicalMouseSharesStageCoordinatesWithTouchpad() {
         RecordingListener listener = new RecordingListener();
         TrackpadEngine pad = new TrackpadEngine(8, 1, listener);
