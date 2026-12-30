@@ -358,7 +358,9 @@ Android 启动页、管理首页与应用描述共用 `home_tagline`。启动页
 
 从普通版 `0.18.0-test.44` 起，首页隐藏期间由 `MainActivity` 的不透明容器显示「正在进入工作台」，承接系统启动动画和 Stage 第一次绘制。Stage 创建卡片后继续由各应用的加载占位接续。Home 暂离时优先恢复原 Stage。 荣耀 WIN 入口复验
 
-桌面图标与快捷设置磁贴统一直接进入 `MainActivity`。`StageActivity` 使用独立 `.stage` 的 `singleTask` 任务；`MainActivity.onStart()` 不关闭保留 Stage，恢复暂留 Stage 时只跳过旧会话关闭逻辑并恢复 Main active 状态。`StageActivity.resumeRetained` 只要求现有实例未结束，不因服务瞬时未附着或尚未 started 而放弃；普通 `TRIM_MEMORY_BACKGROUND` 不结束暂离会话，只有 `TRIM_MEMORY_COMPLETE` 才按低内存释放。显式首页和保存组合快捷方式仍优先，显式切换组合仍走 `closeForLaunch()`。荣耀 YLP-W00 已验证 Home 后真实桌面图标恢复同一 Stage/显示器，见 荣耀 YLP-W00 test.37 验证。
+桌面图标与快捷设置磁贴统一直接进入 `MainActivity`。`StageActivity` 使用独立 `.stage` 的 `singleTask` 任务，以便 Home 暂离后恢复同一会话。`MainActivity.onStart()` 不关闭暂留的 Stage。恢复时只要求现有实例未结束，服务瞬时未附着或尚未 started 仍可继续恢复。普通 `TRIM_MEMORY_BACKGROUND` 不结束会话，只有 `TRIM_MEMORY_COMPLETE` 才按低内存释放。显式首页和保存组合快捷方式仍优先，显式切换组合仍走 `closeForLaunch()`。
+
+系统最近任务只保留当前页面的纸飞卡片。首次进入和恢复已有会话都由 `MainActivity.handOffToStage` 启动 Stage 后结束入口页。两个任务根均声明 `autoRemoveFromRecents`，最后一个页面结束时由系统移除空任务的预览。未连接、加载失败或主动回到管理首页时保留首页卡片。按 Home 只暂离，不结束工作台。回归时检查 `dumpsys activity recents` 中的可见任务，单看活动栈会漏掉已经没有 Activity 的旧卡片。
 
 0.18.0-test.24 起，`HomePresentation` 是纯 Java 的首页状态映射，统一处理连接、空/非空草稿、加载、两种打开进度和读取失败。未连接时 `HomeScreen` 只显示明确的连接说明与主按钮，不展示可继续工作台的预览；已连接时以当前工作台为主卡，非空草稿显示继续和最近应用次路径，空草稿隐藏重复入口。连接页已就绪时，“进入工作台”走 `MainActivity` 正常自动入口，不再显式回首页。
 
