@@ -640,6 +640,13 @@ final class StageExternalPresenter {
                         }
                     }
 
+                    @Override public void onMouseSpeed(int percent) {
+                        if (!prefs.mouseSpeed().select(percent)) {
+                            host.notice("鼠标速度仅在本次使用时生效，未能保存");
+                        }
+                        if (companionDeck != null) companionDeck.setMouseSpeed(prefs.mouseSpeed().percent());
+                    }
+
                     @Override public void onSelectSensitivity(float sensitivity) {
                         prefs.setTouchpadSensitivity(sensitivity);
                         if (companionDeck != null && connectedDisplay != null) {
@@ -1002,6 +1009,7 @@ final class StageExternalPresenter {
         CompanionDeckView deck = createCompanionDeck();
         deck.updateDisplayInfo(stageDisplayInfo(info, stageWidth, stageHeight),
                 prefs.touchpadSensitivity(), prefs.naturalScroll());
+        deck.setMouseSpeed(prefs.mouseSpeed().percent());
         deck.updateDisplayScale(prefs.displayScale());
         deck.updateActiveApp(host.activeAppName(), prefs.appScalePreset(host.activeAppPackage()));
         deck.updatePrivacyCurtain(privacyCurtainEnabled);

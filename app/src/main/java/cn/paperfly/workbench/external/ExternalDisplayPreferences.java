@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import cn.paperfly.workbench.data.ExternalKeyboardPreferences;
 import cn.paperfly.workbench.data.TouchScrollPreferences;
+import cn.paperfly.workbench.data.MouseSpeedPreferences;
 import cn.paperfly.workbench.data.OutputPreferences;
 import cn.paperfly.workbench.data.TrackpadPreferences;
 import cn.paperfly.workbench.model.OutputChoice;
@@ -30,6 +31,12 @@ public final class ExternalDisplayPreferences {
     private final SharedPreferences prefs;
     private final OutputPreferences outputs;
     private ExternalKeyboardPreferences keyboard;
+    private MouseSpeedPreferences mouseSpeed;
+
+    public MouseSpeedPreferences mouseSpeed() {
+        if (mouseSpeed == null) mouseSpeed = new MouseSpeedPreferences(prefs);
+        return mouseSpeed;
+    }
 
     public ExternalKeyboardPreferences keyboard() {
         if (keyboard == null) keyboard = new ExternalKeyboardPreferences(prefs);

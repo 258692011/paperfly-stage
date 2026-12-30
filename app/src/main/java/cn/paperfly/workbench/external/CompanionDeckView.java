@@ -576,6 +576,10 @@ public final class CompanionDeckView extends FrameLayout {
         }
     }
 
+    public void setMouseSpeed(int percent) {
+        trackpad.setMouseSpeed(percent);
+    }
+
     public void updateDisplayInfo(ExternalDisplayPolicy.DisplayInfo info, float sensitivity, boolean naturalScroll) {
         if (info != null) {
             displayBadge.setText(info.signalLabel());

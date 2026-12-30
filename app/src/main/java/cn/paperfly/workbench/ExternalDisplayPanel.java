@@ -10,6 +10,7 @@ import android.widget.TextView;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.PointerSensitivity;
 import cn.paperfly.workbench.external.ExternalDisplayPreferences;
+import cn.paperfly.workbench.model.MouseSpeed;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,6 +31,7 @@ final class ExternalDisplayPanel {
         void onSelectScale(ExternalDisplayPolicy.DisplayScale scale);
         void onSelectActiveAppScale(ExternalDisplayPolicy.AppScalePreset preset);
         void onSelectAspectMode(ExternalDisplayPolicy.AspectMode aspectMode);
+        void onMouseSpeed(int percent);
         void onSelectSensitivity(float sensitivity);
         void onTogglePrivacyCurtain();
         default void onSetPrivacyCurtain(boolean enabled) { onTogglePrivacyCurtain(); }
@@ -125,6 +127,12 @@ final class ExternalDisplayPanel {
                     "将工作台移到外屏，用手机触控和输入",
                     null, true, true, true, true, () -> actions.onSelectMode(ExternalDisplayPolicy.Mode.EXTENDED));
         }
+        LinearLayout mouse = paddedColumn(c);
+        WorkbenchUi.slider(c, mouse, "鼠标速度", prefs.mouseSpeed().percent(), MouseSpeed.MIN,
+                MouseSpeed.MAX, MouseSpeed.DEFAULT, "%", actions::onMouseSpeed);
+        mouse.addView(WorkbenchUi.text(c, "适用于连接本机的鼠标，在 PC 多窗口中生效", 12, WorkbenchUi.MUTED));
+        controls.addView(mouse, new LinearLayout.LayoutParams(-1, -2));
+        dialog.groupDivider(controls);
         keyboardOptions(dialog, controls, prefs.keyboard().onPhone(), extended, actions);
         dialog.settingsRow(controls, WorkbenchIcon.Kind.SHORTCUT, "触控板手势",
                 "三指拖移、捏合缩放、轻扫快捷操作与纯触控板",
@@ -263,7 +271,7 @@ final class ExternalDisplayPanel {
             dispPad.addView(aspectTrack, rowLp);
         }
 
-        dispPad.addView(fieldTitle(c, "鼠标与触控板灵敏度", true));
+        dispPad.addView(fieldTitle(c, "触控板灵敏度", true));
         PointerSensitivity selected = PointerSensitivity.fromTouchpad(prefs.touchpadSensitivity());
         LinearLayout sensTrack = buildTrack(c);
         List<TextView> sensButtons = new ArrayList<>();
