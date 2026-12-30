@@ -73,4 +73,13 @@ public final class DesktopTaskbarLayoutTest {
             }
         }
     }
+
+    @Test public void extendedTrayYieldsBarThenChevronWhenSpaceTightens() {
+        assertEquals(ExtendedTrayFit.HIDDEN, extendedTrayFit(200, false, 24, 52, 7));
+        assertEquals(ExtendedTrayFit.FULL, extendedTrayFit(83, true, 24, 52, 7));
+        assertEquals(ExtendedTrayFit.CHEVRON_ONLY, extendedTrayFit(82, true, 24, 52, 7));
+        assertEquals(ExtendedTrayFit.CHEVRON_ONLY, extendedTrayFit(31, true, 24, 0, 7));
+        assertEquals(ExtendedTrayFit.HIDDEN, extendedTrayFit(30, true, 24, 52, 7));
+        assertEquals(ExtendedTrayFit.HIDDEN, extendedTrayFit(0, true, 24, 52, 7));
+    }
 }

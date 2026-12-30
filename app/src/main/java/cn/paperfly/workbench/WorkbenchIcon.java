@@ -13,7 +13,7 @@ final class WorkbenchIcon extends Drawable {
         REMOVE, EXIT, PLUS, CHECK, NEXT, SAVE, RENAME, SHORTCUT, TRASH, IMAGE, MENU, SWITCH_MODE, MULTITASK, LAYOUT_GRID,
         FREEFORM_WINDOWS, OPEN_CANVAS, ONE_STEP, SPATIAL_CANVAS, PC_DESKTOP, CLIPBOARD, CROP_CAPTURE, SHARE, PIN, PASTE, SWAP_SIDE, COLLAPSE,
         FOLDER, SEARCH, SORT, CHEVRON_DOWN, LIVE, DOCK, KEYBOARD, RESIZE, SCREEN_ON, SIDEBAR, PHYSICAL_SCREEN,
-        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND, ENLARGE, STAR, STAR_FILLED, LOCK, UNLOCK, RESET, LOCATION, CHEVRON_UP, BELL, REFRESH }
+        RAIL_TOP, RAIL_BOTTOM, RAIL_LEFT, RAIL_RIGHT, RAIL_HIDE, RAIL_TILTED, RAIL_FLAT, DISPLAY, SLIDERS, CORNER_EXPAND, ENLARGE, STAR, STAR_FILLED, LOCK, UNLOCK, RESET, LOCATION, CHEVRON_UP, BELL, REFRESH, BLUETOOTH, VOLUME, VOLUME_MUTE, CAMERA }
     private static final float[] EXPAND_ARROWS = {
         13.5f,10.5f,17,7,  13.5f,7,17,7,  17,7,17,10.5f,
         10.5f,13.5f,7,17,  7,13.5f,7,17,  7,17,10.5f,17
@@ -301,6 +301,32 @@ final class WorkbenchIcon extends Drawable {
                 line(canvas,14.5f,4.5f,19.5f,4.5f,19.5f,9.5f);
                 canvas.drawLine(10f,14f,4.5f,19.5f,paint);
                 line(canvas,4.5f,14.5f,4.5f,19.5f,9.5f,19.5f);
+                break;
+            case BLUETOOTH:
+                line(canvas,7f,7.5f,16.5f,16.5f,12f,21f,12f,3f,16.5f,7.5f,7f,16.5f);
+                break;
+            case VOLUME:
+                path.rewind();
+                path.moveTo(4f,9.5f);path.lineTo(8f,9.5f);path.lineTo(13f,5.5f);
+                path.lineTo(13f,18.5f);path.lineTo(8f,14.5f);path.lineTo(4f,14.5f);path.close();
+                canvas.drawPath(path,paint);
+                canvas.drawArc(12.5f,8f,17.5f,16f,-55f,110f,false,paint);
+                canvas.drawArc(13.5f,5f,20.5f,19f,-55f,110f,false,paint);
+                break;
+            case VOLUME_MUTE:
+                path.rewind();
+                path.moveTo(4f,9.5f);path.lineTo(8f,9.5f);path.lineTo(13f,5.5f);
+                path.lineTo(13f,18.5f);path.lineTo(8f,14.5f);path.lineTo(4f,14.5f);path.close();
+                canvas.drawPath(path,paint);
+                canvas.drawLine(16f,9.5f,20.5f,14.5f,paint);
+                canvas.drawLine(20.5f,9.5f,16f,14.5f,paint);
+                break;
+            case CAMERA:
+                path.rewind();
+                path.moveTo(4f,8.5f);path.lineTo(7.5f,8.5f);path.lineTo(9.2f,6f);path.lineTo(14.8f,6f);
+                path.lineTo(16.5f,8.5f);path.lineTo(20f,8.5f);path.lineTo(20f,18.5f);path.lineTo(4f,18.5f);path.close();
+                canvas.drawPath(path,paint);
+                canvas.drawCircle(12f,13.3f,3.1f,paint);
                 break;
         }
         canvas.restoreToCount(save);

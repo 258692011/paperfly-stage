@@ -10,11 +10,16 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import cn.paperfly.workbench.model.DesktopTrayPreferences;
+import cn.paperfly.workbench.model.DesktopTrayPreferences.Item;
+import cn.paperfly.workbench.model.DesktopTrayPreferences.Placement;
 import cn.paperfly.workbench.model.WindowPreferences;
 import cn.paperfly.workbench.model.WindowPreferences.Option;
 import cn.paperfly.workbench.model.WindowPreferences.TaskbarHeight;
 
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -96,6 +101,19 @@ final class DesktopPanels {
         WorkbenchUi.Choices icons = choices(panel, "桌面图标大小", new String[]{"小", "标准", "大"},
                 current.iconSize.ordinal());
 
+        LinearLayout trayGroup = panel.settingsGroup("右下角拓展托盘", "长按任务栏托盘可直达");
+        Map<Item, WorkbenchUi.Choices> trayChoices = new EnumMap<>(Item.class);
+        trayChoices.put(Item.BLUETOOTH, trayRow(trayGroup, "蓝牙设备", "免权限显示耳机与外设，点击跳系统蓝牙",
+                current.desktopTray.placement(Item.BLUETOOTH)));
+        trayChoices.put(Item.VOLUME, trayRow(trayGroup, "音量控制", "任务栏喇叭图标与气泡滑块",
+                current.desktopTray.placement(Item.VOLUME)));
+        trayChoices.put(Item.POWER, trayRow(trayGroup, "功耗与温度", "按需显示实时整机功耗与温度",
+                current.desktopTray.placement(Item.POWER)));
+        trayChoices.put(Item.MEMORY, trayRow(trayGroup, "内存占用", "显示系统内存占用比例",
+                current.desktopTray.placement(Item.MEMORY)));
+        trayChoices.put(Item.SCREENSHOT, trayRow(trayGroup, "外屏截图", "连接外接显示器时一键截图",
+                current.desktopTray.placement(Item.SCREENSHOT)));
+
         LinearLayout appearance = panel.settingsGroup("外观", null);
         android.widget.Switch add = panel.switchRow(appearance, WorkbenchIcon.Kind.PLUS,
                 "显示桌面加号", "隐藏后仍可从开始菜单添加", !current.enabled(Option.HIDE_DESKTOP_ADD), null);
@@ -104,10 +122,32 @@ final class DesktopPanels {
         panel.settingsRow(appearance, WorkbenchIcon.Kind.IMAGE, "壁纸与亮度", "选择背景或减轻壁纸遮罩",
                 null, false, true, false, true, background);
         panel.action("取消", false, panel::dismiss);
-        panel.action("应用", true, () -> panel.runAfterDismiss(applyAppearance(preferences,
-                WindowPreferences.IconSize.values()[icons.selected()], TaskbarHeight.values()[height.selected()],
-                !add.isChecked(), compact.isChecked(), apply)));
+        panel.action("应用", true, () -> {
+            EnumMap<Item, Placement> trayMap = new EnumMap<>(Item.class);
+            for (Item item : Item.values()) {
+                trayMap.put(item, Placement.values()[trayChoices.get(item).selected()]);
+            }
+            panel.runAfterDismiss(applyAppearance(preferences,
+                    WindowPreferences.IconSize.values()[icons.selected()], TaskbarHeight.values()[height.selected()],
+                    !add.isChecked(), compact.isChecked(), new DesktopTrayPreferences(trayMap), apply));
+        });
         return panel;
+    }
+
+    private static WorkbenchUi.Choices trayRow(LinearLayout group, String title, String detail, Placement current) {
+        Context c = group.getContext();
+        LinearLayout box = WorkbenchUi.column(c);
+        box.setPadding(dp(c, 12), dp(c, 9), dp(c, 12), dp(c, 9));
+        TextView name = WorkbenchUi.text(c, title, 14, WorkbenchUi.INK);
+        name.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        box.addView(name);
+        TextView sub = WorkbenchUi.text(c, detail, 11.5f, WorkbenchUi.MUTED);
+        sub.setPadding(0, dp(c, 2), 0, dp(c, 6));
+        box.addView(sub);
+        WorkbenchUi.Choices selector = new WorkbenchUi.Choices(c, new String[]{"外显", "托盘", "隐藏"}, current.ordinal());
+        box.addView(selector, new LinearLayout.LayoutParams(-1, -2));
+        group.addView(box, new LinearLayout.LayoutParams(-1, -2));
+        return selector;
     }
 
     private static WorkbenchUi.Choices choices(WorkbenchDialog panel, String title, String[] labels, int selected) {
@@ -124,8 +164,18 @@ final class DesktopPanels {
     static Runnable applyAppearance(Supplier<WindowPreferences> preferences, WindowPreferences.IconSize size,
                                     TaskbarHeight height, boolean hideAdd, boolean compact,
                                     Consumer<WindowPreferences> apply) {
-        return () -> apply.accept(preferences.get().withIconSize(size).withTaskbarHeight(height)
-                .with(Option.HIDE_DESKTOP_ADD, hideAdd)
-                .with(Option.COMPACT_DESKTOP_TITLE, compact));
+        return applyAppearance(preferences, size, height, hideAdd, compact, null, apply);
+    }
+
+    static Runnable applyAppearance(Supplier<WindowPreferences> preferences, WindowPreferences.IconSize size,
+                                    TaskbarHeight height, boolean hideAdd, boolean compact,
+                                    DesktopTrayPreferences tray, Consumer<WindowPreferences> apply) {
+        return () -> {
+            WindowPreferences next = preferences.get().withIconSize(size).withTaskbarHeight(height)
+                    .with(Option.HIDE_DESKTOP_ADD, hideAdd)
+                    .with(Option.COMPACT_DESKTOP_TITLE, compact);
+            if (tray != null) next = next.withDesktopTray(tray);
+            apply.accept(next);
+        };
     }
 }

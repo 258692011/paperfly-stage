@@ -2971,7 +2971,7 @@ public class WorkspaceRepositoryTest {
             Disk disk = new Disk();
             disk.document = root.toString();
             new WorkspaceRepository(disk).load();
-            assertEquals(52, new JSONObject(disk.document).getInt("schemaVersion"));
+            assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
             WorkspaceLibrary loaded = new WorkspaceRepository(disk).load();
             assertEquals(pc ? WindowPreferences.TaskbarHeight.TALL : WindowPreferences.TaskbarHeight.STANDARD,
                     loaded.menuPreferences.windows.taskbarHeight);
@@ -3029,6 +3029,73 @@ public class WorkspaceRepositoryTest {
         }
         rejectWithoutWriting(developmentFixture(52).put("schemaVersion", 50));
         rejectWithoutWriting(developmentFixture(52).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1));
+    }
+
+    @Test public void desktopTrayMigratesAndRetriesWithoutChangingGroupsOrOtherPreferences() throws Exception {
+        Disk disk = new Disk();
+        JSONObject previous = developmentFixture(52);
+        previous.getJSONObject("menuPreferences").getJSONObject("windows").put("taskbarHeight", "TALL");
+        String legacy = disk.document = previous.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(legacy, disk.document);
+        disk.fail = false;
+        WorkspaceLibrary seed = repo.load();
+        assertEquals(cn.paperfly.workbench.model.DesktopTrayPreferences.DEFAULT, seed.menuPreferences.windows.desktopTray);
+        assertEquals(WindowPreferences.TaskbarHeight.TALL, seed.menuPreferences.windows.taskbarHeight);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        cn.paperfly.workbench.model.DesktopTrayPreferences custom = cn.paperfly.workbench.model.DesktopTrayPreferences.DEFAULT
+                .with(cn.paperfly.workbench.model.DesktopTrayPreferences.Item.BLUETOOTH,
+                        cn.paperfly.workbench.model.DesktopTrayPreferences.Placement.TRAY)
+                .with(cn.paperfly.workbench.model.DesktopTrayPreferences.Item.POWER,
+                        cn.paperfly.workbench.model.DesktopTrayPreferences.Placement.BAR)
+                .with(cn.paperfly.workbench.model.DesktopTrayPreferences.Item.MEMORY,
+                        cn.paperfly.workbench.model.DesktopTrayPreferences.Placement.BAR)
+                .with(cn.paperfly.workbench.model.DesktopTrayPreferences.Item.SCREENSHOT,
+                        cn.paperfly.workbench.model.DesktopTrayPreferences.Placement.HIDDEN);
+        WindowPreferences windows = seed.menuPreferences.windows.withDesktopTray(custom);
+        MenuPreferences next = seed.menuPreferences.withWindows(windows);
+        String before = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(next));
+        assertEquals(before, disk.document);
+        disk.fail = false;
+        repo.setMenuPreferences(next);
+        WorkspaceLibrary loaded = new WorkspaceRepository(disk).load();
+        assertEquals(custom, loaded.menuPreferences.windows.desktopTray);
+        assertEquals(WindowPreferences.TaskbarHeight.TALL, loaded.menuPreferences.windows.taskbarHeight);
+        assertEquals("split", loaded.current.cards.get(0).id);
+        assertEquals(seed.current.cards.get(0).apps, loaded.current.cards.get(0).apps);
+        assertEquals("preset", loaded.saved.get(0).id);
+        assertEquals("split", loaded.saved.get(0).cards.get(0).id);
+    }
+
+    @Test public void rejectsMissingInvalidAndOutOfVersionDesktopTrayWithoutWriting() throws Exception {
+        JSONObject missing = developmentFixture(53);
+        missing.getJSONObject("menuPreferences").getJSONObject("windows").remove("desktopTray");
+        rejectWithoutWriting(missing);
+
+        JSONObject missingKey = developmentFixture(53);
+        missingKey.getJSONObject("menuPreferences").getJSONObject("windows")
+                .getJSONObject("desktopTray").remove("BLUETOOTH");
+        rejectWithoutWriting(missingKey);
+
+        JSONObject extraKey = developmentFixture(53);
+        extraKey.getJSONObject("menuPreferences").getJSONObject("windows")
+                .getJSONObject("desktopTray").put("WEATHER", "BAR");
+        rejectWithoutWriting(extraKey);
+
+        for (Object invalid : new Object[]{null, JSONObject.NULL, false, 1, "UNKNOWN"}) {
+            JSONObject bad = developmentFixture(53);
+            bad.getJSONObject("menuPreferences").getJSONObject("windows")
+                    .getJSONObject("desktopTray").put("VOLUME", invalid);
+            rejectWithoutWriting(bad);
+        }
+
+        rejectWithoutWriting(developmentFixture(53).put("schemaVersion", 52));
+        rejectWithoutWriting(developmentFixture(53).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1));
     }
 
     @Test public void orientationMigrationAndRetryKeepDraftAndSavedCardIdentity() throws Exception {
