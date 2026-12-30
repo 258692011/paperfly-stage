@@ -306,6 +306,56 @@ public final class ExternalDisplayPolicyTest {
         assertEquals(181, ExternalDisplayPolicy.resolveAppDpi(181, 0, ExternalDisplayPolicy.AppScalePreset.AUTO));
         assertEquals(181, ExternalDisplayPolicy.resolveAppDpi(181, 99, ExternalDisplayPolicy.AppScalePreset.AUTO));
         assertEquals(181, ExternalDisplayPolicy.resolveAppDpi(181, 641, ExternalDisplayPolicy.AppScalePreset.AUTO));
+
+        // WeChat-style portrait window (824x1316 @ 280 dpi) scales pixels inversely so apps reading
+        // Display-0 density also change visual scale while standard apps keep identical logical dp.
+        ExternalDisplayPolicy.ScaledCanvas smaller = ExternalDisplayPolicy.applyAppDpiCanvas(
+                824, 1316, 280, 0, ExternalDisplayPolicy.AppScalePreset.DESKTOP, true, 2560, 40_000_000L);
+        assertEquals(1030, smaller.width());
+        assertEquals(1644, smaller.height());
+        assertEquals(280, smaller.density());
+
+        ExternalDisplayPolicy.ScaledCanvas custom140 = ExternalDisplayPolicy.applyAppDpiCanvas(
+                824, 1316, 280, 140, ExternalDisplayPolicy.AppScalePreset.AUTO, true, 2560, 40_000_000L);
+        assertEquals(1602, custom140.width());
+        assertEquals(2560, custom140.height());
+        assertEquals(272, custom140.density());
+        // Logical dp matches 824 * 160 / 140 = 941.7 dp within 1dp.
+        assertEquals(942f, custom140.width() * 160f / custom140.density(), 1.5f);
+
+        ExternalDisplayPolicy.ScaledCanvas larger = ExternalDisplayPolicy.applyAppDpiCanvas(
+                824, 1316, 280, 0, ExternalDisplayPolicy.AppScalePreset.LARGE, true, 2560, 40_000_000L);
+        assertEquals(660, larger.width());
+        assertEquals(1054, larger.height());
+        assertEquals(280, larger.density());
+
+        // Extreme high DPI clamps short edge at 320px and spills remainder into density.
+        ExternalDisplayPolicy.ScaledCanvas tinyFloor = ExternalDisplayPolicy.applyAppDpiCanvas(
+                540, 960, 180, 600, ExternalDisplayPolicy.AppScalePreset.AUTO, true, 2560, 40_000_000L);
+        assertEquals(320, tinyFloor.width());
+        assertTrue(tinyFloor.height() >= 320);
+        assertTrue(tinyFloor.density() > 180);
+        assertEquals(540 * 160f / 600f, tinyFloor.width() * 160f / tinyFloor.density(), 2f);
+
+        // Tight pixel budget caps pixel growth and spills remainder into density without exceeding budget.
+        ExternalDisplayPolicy.ScaledCanvas budgetCapped = ExternalDisplayPolicy.applyAppDpiCanvas(
+                1000, 1000, 280, 140, ExternalDisplayPolicy.AppScalePreset.AUTO, true, 2560, 1_500_000L);
+        assertTrue((long) budgetCapped.width() * budgetCapped.height() <= 1_500_000L);
+        assertEquals(1000 * 160f / 140f, budgetCapped.width() * 160f / budgetCapped.density(), 3f);
+
+        // Square buffers within 3200px follow the session budget instead of capping at UHD 8.29MP.
+        ExternalDisplayPolicy.ScaledCanvas squareWithin3200 = ExternalDisplayPolicy.applyAppDpiCanvas(
+                2400, 2400, 280, 210, ExternalDisplayPolicy.AppScalePreset.AUTO, true, 3200, 20_000_000L);
+        assertEquals(3200, squareWithin3200.width());
+        assertEquals(3200, squareWithin3200.height());
+        assertEquals(280, squareWithin3200.density());
+
+        // SPECIAL_NATIVE (allowPixelScale=false) keeps pixel dimensions untouched.
+        ExternalDisplayPolicy.ScaledCanvas noPixelScale = ExternalDisplayPolicy.applyAppDpiCanvas(
+                824, 1316, 280, 140, ExternalDisplayPolicy.AppScalePreset.AUTO, false, 2560, 40_000_000L);
+        assertEquals(824, noPixelScale.width());
+        assertEquals(1316, noPixelScale.height());
+        assertEquals(140, noPixelScale.density());
     }
 
     @Test public void effectiveRefreshRatePrefersConnectedExternalMonitorRate() {

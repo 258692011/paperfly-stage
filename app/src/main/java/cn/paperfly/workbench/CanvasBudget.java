@@ -23,6 +23,14 @@ final class CanvasBudget {
         Reservation current=reservations.get(windowId);
         return current!=null&&current.nativePixels&&pixels>0&&pixels<=limit-(used-current.pixels);
     }
+    /** Maximum single-window pixel area allowed without exceeding the session budget. */
+    long availablePixels(int windowId){
+        Reservation current=reservations.get(windowId);
+        if(current==null)return Math.max(0L,limit-used);
+        long remaining=Math.max(current.pixels,limit-(used-current.pixels));
+        if(!current.nativePixels)return Math.max(current.pixels,Math.min(remaining,1920L*1080L));
+        return remaining;
+    }
     /** Existing phone windows may grow on an external monitor. Never demote an unchanged buffer. */
     CanvasSize fitExternal(int windowId,CanvasSize size){
         Reservation current=reservations.get(windowId);
