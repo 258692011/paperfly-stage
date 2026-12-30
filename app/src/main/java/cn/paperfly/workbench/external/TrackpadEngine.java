@@ -15,6 +15,9 @@ public final class TrackpadEngine {
         void onSecondaryClick(float x, float y);
         void onScroll(float x, float y, float hScroll, float vScroll);
         default void onScrollEnd() {}
+        default void onScrollEnd(boolean cancel) { onScrollEnd(); }
+        /** True when the receiver turns the drag into a native touch swipe with its own fling. */
+        default boolean handlesScrollMomentum() { return false; }
         /** Three fingers in Classic, four in the Mac and compatibility presets. */
         void onShortcutSwipe(SwipeDirection direction);
         /** Scale is relative to the initial span. Phases: begin, update, end, cancel. */
@@ -134,20 +137,28 @@ public final class TrackpadEngine {
         horizontalMomentum = enabled;
     }
 
-    // Compatibility mode can hold a synthetic touch across the entire glide.
-    // Close that stream just once, including when the last finger lifts late.
-    void stopScroll() {
+    private void finishScroll(boolean cancel) {
         scroll.reset();
         if (!scrollOpen) return;
         scrollOpen = false;
-        if (listener != null) listener.onScrollEnd();
+        if (listener != null) listener.onScrollEnd(cancel);
+    }
+
+    // Compatibility mode can hold a synthetic touch across the scroll stream.
+    // Close that stream just once, including when the last finger lifts late.
+    void stopScroll() {
+        finishScroll(true);
     }
 
     private void releaseScroll(long timeMs, boolean fingerRemains) {
+        if (listener != null && listener.handlesScrollMomentum()) {
+            finishScroll(false);
+            return;
+        }
         if (config.inertia && listener != null && scroll.release(timeMs, horizontalMomentum, fingerRemains)) {
             listener.onRequestFrame();
         } else if (!scroll.running()) {
-            stopScroll();
+            finishScroll(false);
         }
     }
 
@@ -499,7 +510,7 @@ public final class TrackpadEngine {
         expirePending(timeMs);
         if (!scroll.running()) return;
         if (scroll.advance(timeMs) && listener != null) listener.onRequestFrame();
-        else stopScroll();
+        else finishScroll(false);
     }
 
     private void expirePending(long timeMs) {

@@ -25,6 +25,12 @@ public final class TouchScrollGestureTest {
             positions.add(y);
             return !failed;
         }
+        public void up(float y) {
+            assertTrue(pressed);
+            pressed = false;
+            events += "U";
+            positions.add(y);
+        }
         public void cancel(float y) {
             assertTrue(pressed);
             pressed = false;
@@ -38,51 +44,89 @@ public final class TouchScrollGestureTest {
 
     @Test public void synchronousEndDuringWheelDispatchDoesNotBlockNextAcquisition() {
         assertTrue(stroke.beginWheel(0, 1));
-        stroke.end(); // A focus change inside the dispatch callback.
+        stroke.end(false); // A focus change inside the dispatch callback.
         assertTrue(stroke.beginWheel(0, 1));
         assertFalse(stroke.beginWheel(0, 1));
-        stroke.end();
+        stroke.end(false);
         assertFalse(stroke.beginWheel(1, 0));
         assertFalse(stroke.beginWheel(0, 1));
-        stroke.end();
+        stroke.end(false);
         assertTrue(stroke.beginWheel(0, -1));
     }
 
-    @Test public void firstTickClearsSlopThenMovesAndReversesWithoutAnotherDown() {
+    @Test public void firstTickClearsSlopThenMovesReversesAndLiftsWithSingleUp() {
         assertTrue(stroke.start(400, 0, 800, 320));
         assertTrue(stroke.advance(-.125f));
         assertTrue(stroke.advance(.25f));
-        stroke.cancel();
-        stroke.cancel();
-        assertEquals("DMMMC", trace.events);
+        assertEquals(7, stroke.end(false));
+        assertEquals(-1, stroke.end(false));
+        assertEquals("DMMMU", trace.events);
         assertEquals(List.of(400f, 380f, 368f, 392f, 392f), trace.positions);
     }
 
-    @Test public void bothEdgesAndLongTravelStayInTheClippedPane() {
-        assertTrue(stroke.start(100, 100, 301, 160));
+    @Test public void bothEdgesAndLongTravelStaySingleStrokeInsideClippedPane() {
+        assertTrue(stroke.start(100, 100, 301, 160, true));
+        assertTrue(stroke.advance(-1));
+        assertTrue(stroke.advance(-1));
+        assertTrue(stroke.advance(-5)); // Already clamped at min: no duplicate DOWN or extra MOVE.
+        assertTrue(stroke.advance(30)); // Reverse all the way to max within the same stroke.
+        assertTrue(stroke.advance(1));  // Already clamped at max: stays single stroke.
+        assertEquals(7, stroke.end(false));
+        assertEquals("DMMMMU", trace.events);
+        for (float y : trace.positions) assertTrue(y > 100 && y < 301);
+        assertTrue(trace.positions.get(2) < trace.positions.get(0));
+        assertEquals(101f, trace.positions.get(3), 0f);
+        assertEquals(299f, trace.positions.get(4), 0f);
+        assertEquals(299f, trace.positions.get(5), 0f);
+    }
+
+    @Test public void coverSafeCancelModeReanchorsAtEdgesAndNeverEmitsUp() {
+        assertTrue(stroke.start(100, 100, 301, 160, false));
         assertTrue(stroke.advance(-1));
         assertTrue(stroke.advance(-1));
         assertTrue(stroke.advance(30));
         assertTrue(stroke.advance(1));
-        stroke.cancel();
+        assertEquals(7, stroke.end(false));
         assertEquals("DMMCDMMCDMMCDMMC", trace.events);
         for (float y : trace.positions) assertTrue(y > 100 && y < 301);
         assertTrue(trace.positions.get(2) < trace.positions.get(0));
         assertTrue(trace.positions.get(14) > trace.positions.get(12));
     }
 
-    @Test public void idleReleaseAllowsAnotherStrokeButFailedMoveClosesImmediately() {
+    @Test public void singleStrokeIdleInterruptLocksRemainderAndStaleTargetDowngradesUpToCancel() {
+        assertTrue(stroke.start(400, 0, 800, 320, true));
+        assertTrue(stroke.advance(-.5f));
+        stroke.interrupt(); // Motionless timeout in single-stroke mode locks out any second DOWN.
+        assertFalse(stroke.advance(-.5f));
+        assertFalse(stroke.advance(.5f));
+        assertEquals(7, stroke.end(false));
+        assertEquals("DMMC", trace.events);
+
+        // If the canvas generation becomes invalid between the last MOVE and lift, send CANCEL.
+        assertTrue(stroke.start(400, 0, 800, 320, true));
+        assertTrue(stroke.advance(-.5f));
+        assertEquals(7, stroke.end(false, false));
+        assertEquals("DMMCDMMC", trace.events);
+    }
+
+    @Test public void idleCancelPreventsLaterUpAndFailedMoveClosesImmediately() {
+        assertTrue(stroke.start(200, 130, 300, 160));
+        assertTrue(stroke.advance(-.5f));
+        stroke.cancel();
+        assertEquals(7, stroke.end(false));
+        assertEquals("DMMC", trace.events);
+
         assertTrue(stroke.start(200, 130, 300, 160));
         assertTrue(stroke.advance(-.5f));
         stroke.cancel();
         trace.failed = true;
         assertFalse(stroke.advance(.5f));
         stroke.cancel();
-        assertEquals("DMMCDMC", trace.events);
+        assertEquals("DMMCDMMCDMC", trace.events);
         assertFalse(trace.pressed);
     }
 
-    @Test public void interruptedBackgroundScrollRestoresFocusOnceAndNeverRetargets() {
+    @Test public void interruptedBackgroundScrollRestoresFocusOnceAndNeverEmitsUp() {
         assertTrue(stroke.start(400, 0, 800, 320));
         assertTrue(stroke.advance(-.5f));
         stroke.interrupt();
@@ -91,25 +135,25 @@ public final class TouchScrollGestureTest {
         assertFalse(stroke.start(400, 0, 800, 320));
         assertFalse(stroke.advance(-.5f));
         assertEquals("DMMC", trace.events);
-        assertEquals(7, stroke.end());
-        assertEquals(-1, stroke.end());
+        assertEquals(7, stroke.end(false));
+        assertEquals(-1, stroke.end(false));
         assertFalse(stroke.interrupted());
         assertTrue(stroke.start(400, 0, 800, 320));
         assertTrue(stroke.advance(-.5f));
-        assertEquals(9, stroke.end());
-        assertEquals("DMMCDMMC", trace.events);
+        assertEquals(9, stroke.end(false));
+        assertEquals("DMMCDMMU", trace.events);
     }
 
     @Test public void onlySuccessfulDownNeedsFocusRestoredEvenAfterIdleOrFailedRestart() {
         assertTrue(stroke.start(400, 0, 800, 320));
         trace.display = -1;
         assertFalse(stroke.advance(.5f));
-        assertEquals(-1, stroke.end());
+        assertEquals(-1, stroke.end(false));
 
         trace.display = 8;
         assertTrue(stroke.start(400, 0, 800, 320));
         assertTrue(stroke.advance(.5f));
-        stroke.cancel(); // The long-press guard released the finger.
+        stroke.cancel(); // The motionless guard released the finger.
         trace.display = -1;
         assertFalse(stroke.advance(.5f));
         stroke.interrupt();
@@ -125,7 +169,7 @@ public final class TouchScrollGestureTest {
         assertTrue(stroke.start(100, 20, 320, 240));
         assertFalse(stroke.advance(Float.NaN));
         assertTrue(stroke.advance(0));
-        stroke.cancel();
+        stroke.end(false);
         assertEquals("", trace.events);
     }
 }
