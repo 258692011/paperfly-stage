@@ -407,6 +407,17 @@ final class StageExternalPresenter {
         return prefs.appCustomDpi(packageName, userId);
     }
 
+    boolean hasAppDpiOverride(String packageName, int userId) {
+        return prefs.appCustomDpi(packageName, userId) > 0
+                || prefs.appScalePreset(packageName, userId) != ExternalDisplayPolicy.AppScalePreset.AUTO;
+    }
+
+    int resolveEffectiveAppDpi(int baseDensityDpi, String packageName, int userId) {
+        if (!isActive()) return baseDensityDpi;
+        return ExternalDisplayPolicy.resolveAppDpi(
+                baseDensityDpi, prefs.appCustomDpi(packageName, userId), prefs.appScalePreset(packageName, userId));
+    }
+
     // Both the initial budget reservation and every later resize use this bound.
     int canvasLimit() {
         int requested = output != null ? output.canvasLimit()
@@ -450,12 +461,20 @@ final class StageExternalPresenter {
     }
 
     CanvasSize applyCanvasOverrides(CanvasSize size, String packageName, int userId) {
+        return applyCanvasOverrides(size, packageName, userId, false, CanvasSize.DEFAULT_MAX_EDGE, 0L);
+    }
+
+    CanvasSize applyCanvasOverrides(CanvasSize size, String packageName, int userId,
+                                    boolean allowPixelScale, int maxEdge, long maxPixels) {
         if (!isActive() || size == null) return size;
         int customDpi = prefs.appCustomDpi(packageName, userId);
         ExternalDisplayPolicy.AppScalePreset preset = prefs.appScalePreset(packageName, userId);
-        int targetDpi = ExternalDisplayPolicy.resolveAppDpi(size.density, customDpi, preset);
-        if (targetDpi == size.density) return size;
-        CanvasSize rescaled = CanvasSize.nativeDisplay(size.width, size.height, targetDpi);
+        ExternalDisplayPolicy.ScaledCanvas scaled = ExternalDisplayPolicy.applyAppDpiCanvas(
+                size.width, size.height, size.density, customDpi, preset, allowPixelScale, maxEdge, maxPixels);
+        if (scaled.width() == size.width && scaled.height() == size.height && scaled.density() == size.density) {
+            return size;
+        }
+        CanvasSize rescaled = CanvasSize.nativeDisplay(scaled.width(), scaled.height(), scaled.density());
         return size.portraitCompatibility ? rescaled.asPortraitCompatibility() : rescaled;
     }
 

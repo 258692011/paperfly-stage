@@ -203,6 +203,71 @@ public final class ExternalDisplayPolicy {
         return applyAppScaleDpi(baseDensityDpi, preset);
     }
 
+    public record ScaledCanvas(int width, int height, int density) {}
+
+    private static final int LIVE_CANVAS_MIN_EDGE = 320;
+    private static final long LIVE_CANVAS_MAX_UHD_PIXELS = 3840L * 2160L;
+
+    /**
+     * Scales canvas pixels inversely with the requested DPI change whenever live-display bounds
+     * and session pixel budget permit, spilling any remaining ratio into VirtualDisplay density.
+     * This keeps logical dp exact for standard Android apps while also scaling apps (such as
+     * WeChat) that read Display-0 / Application density instead of the VirtualDisplay's densityDpi.
+     */
+    public static ScaledCanvas applyAppDpiCanvas(
+            int baseWidth, int baseHeight, int baseDensityDpi,
+            int customDpi, AppScalePreset preset,
+            boolean allowPixelScale, int maxEdge, long maxPixels) {
+        int clampedBase = clampAppDpi(baseDensityDpi);
+        int targetDpi = resolveAppDpi(clampedBase, customDpi, preset);
+        if (targetDpi == clampedBase) {
+            return new ScaledCanvas(baseWidth, baseHeight, clampedBase);
+        }
+        if (!allowPixelScale || baseWidth < LIVE_CANVAS_MIN_EDGE || baseHeight < LIVE_CANVAS_MIN_EDGE) {
+            return new ScaledCanvas(baseWidth, baseHeight, targetDpi);
+        }
+        float idealScale = clampedBase / (float) targetDpi;
+        int edgeLimit = Math.min(UNLIMITED_CANVAS_MAX_EDGE, Math.max(LIVE_CANVAS_MIN_EDGE, maxEdge));
+        int width;
+        int height;
+        if (idealScale > 1f) {
+            int maxBaseEdge = Math.max(baseWidth, baseHeight);
+            float maxScale = edgeLimit / (float) maxBaseEdge;
+            if (edgeLimit > 3200) {
+                float uhdAreaScale = (float) Math.sqrt(
+                        (double) LIVE_CANVAS_MAX_UHD_PIXELS / Math.max(1d, (double) baseWidth * baseHeight));
+                // Match CanvasSize.nativeScale: only edges beyond 3200px are bounded by UHD area.
+                maxScale = Math.min(maxScale, Math.max(3200f / maxBaseEdge, uhdAreaScale));
+            }
+            if (maxPixels > 0L) {
+                float budgetScale = (float) Math.sqrt(
+                        (double) maxPixels / Math.max(1d, (double) baseWidth * baseHeight));
+                maxScale = Math.min(maxScale, budgetScale);
+            }
+            float scale = Math.max(1f, Math.min(idealScale, maxScale));
+            width = Math.max(LIVE_CANVAS_MIN_EDGE, (((int) Math.floor(baseWidth * scale)) / 2) * 2);
+            height = Math.max(LIVE_CANVAS_MIN_EDGE, (((int) Math.floor(baseHeight * scale)) / 2) * 2);
+            if (Math.max(width, height) > edgeLimit
+                    || (Math.max(width, height) > 3200 && (long) width * height > LIVE_CANVAS_MAX_UHD_PIXELS)
+                    || (maxPixels > 0L && (long) width * height > maxPixels && (long) baseWidth * baseHeight <= maxPixels)) {
+                width = baseWidth;
+                height = baseHeight;
+            }
+        } else {
+            float minScale = Math.max(
+                    LIVE_CANVAS_MIN_EDGE / (float) baseWidth,
+                    LIVE_CANVAS_MIN_EDGE / (float) baseHeight);
+            float scale = Math.min(1f, Math.max(idealScale, minScale));
+            width = Math.min(baseWidth, Math.max(LIVE_CANVAS_MIN_EDGE,
+                    (((int) Math.ceil(baseWidth * scale) + 1) / 2) * 2));
+            height = Math.min(baseHeight, Math.max(LIVE_CANVAS_MIN_EDGE,
+                    (((int) Math.ceil(baseHeight * scale) + 1) / 2) * 2));
+        }
+        double actualScale = Math.sqrt(((double) width * height) / Math.max(1d, (double) baseWidth * baseHeight));
+        int effectiveDensity = clampAppDpi((int) Math.round(targetDpi * actualScale));
+        return new ScaledCanvas(width, height, effectiveDensity);
+    }
+
     public static float effectiveRefreshRate(DisplayInfo info, float fallbackRate) {
         if (info != null && info.refreshRate >= 24f && info.refreshRate <= 480f) {
             return info.refreshRate;

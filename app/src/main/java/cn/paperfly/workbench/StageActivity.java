@@ -1146,8 +1146,9 @@ public final class StageActivity extends Activity {
                 if(desktop.front()!=target)StageActivity.this.select(w);
                 DesktopWindowMenu.DpiControl dpiControl=null;
                 if(externalStageActive()&&externalPresenter!=null&&w.preferenceKey!=null){
-                    int liveDpi=w.requestedCanvas!=null?w.requestedCanvas.density
-                            :(w.canvasDensity>0?w.canvasDensity:stageDensityDpi());
+                    int liveDpi=w.externalEffectiveDpi>0?w.externalEffectiveDpi
+                            :(w.requestedCanvas!=null?w.requestedCanvas.density
+                                    :(w.canvasDensity>0?w.canvasDensity:stageDensityDpi()));
                     int customDpi=externalPresenter.appCustomDpi(w.packageName,w.userId);
                     ExternalDisplayPolicy.AppScalePreset preset=customDpi==0
                             ?externalPresenter.appScalePreset(w.packageName,w.userId)
@@ -2083,6 +2084,7 @@ public final class StageActivity extends Activity {
         SurfaceTexture activeSurface;
         boolean desktopRebinding;
         int canvasWidth=logicalWidth,canvasHeight=logicalHeight,canvasDensity=density;
+        int externalEffectiveDpi;
         int bufferEdge,plannedBufferEdge,canvasRevision;
         boolean qualityChosen,nativePixels;
         final PortraitCompatibility.Window portraitLayout=new PortraitCompatibility.Window();
@@ -12452,10 +12454,20 @@ public final class StageActivity extends Activity {
         boolean budgetExternal=external&&nativePixels&&fixedEdge==0
                 &&plan.tier()!=AppCapabilityProfiler.Tier.SPECIAL_NATIVE;
         if(budgetExternal)baseline=canvasBudget.fitExternal(w.id,baseline);
-        boolean hasExternalCustomDpi=external&&externalPresenter!=null
-                &&externalPresenter.appCustomDpi(w.packageName,w.userId)>0;
-        if(externalPresenter!=null){
-            baseline=externalPresenter.applyCanvasOverrides(baseline,w.packageName,w.userId);
+        boolean hasExternalDpiOverride=external&&externalPresenter!=null
+                &&externalPresenter.hasAppDpiOverride(w.packageName,w.userId);
+        if(external&&externalPresenter!=null){
+            w.externalEffectiveDpi=hasExternalDpiOverride
+                    ?externalPresenter.resolveEffectiveAppDpi(baseline.density,w.packageName,w.userId):0;
+            boolean allowPixelScale=plan.tier()!=AppCapabilityProfiler.Tier.SPECIAL_NATIVE
+                    &&(!baseline.portraitCompatibility||desktopMode());
+            int scaleEdge=nativePixels?nativeEdge:Math.min(nativeEdge,1920);
+            long maxPixels=fixedEdge==0&&plan.tier()!=AppCapabilityProfiler.Tier.SPECIAL_NATIVE
+                    ?canvasBudget.availablePixels(w.id):0L;
+            baseline=externalPresenter.applyCanvasOverrides(
+                    baseline,w.packageName,w.userId,allowPixelScale,scaleEdge,maxPixels);
+        }else{
+            w.externalEffectiveDpi=0;
         }
         boolean localIme=!external&&w.bufferEdge==0&&w.plannedBufferEdge==0
                 &&!LiveCanvasPolicy.stableCanvasAllowed(android.os.Build.MANUFACTURER,android.os.Build.DEVICE,
@@ -12510,7 +12522,7 @@ public final class StageActivity extends Activity {
                     &&ViewportPlanner.canRetainAlignedDensity(size,previousDensity,nativeBounds.width(),
                             nativeBounds.height(),displayDensity);
             size=ViewportPlanner.stabilizeDensity(size,previousDensity,
-                    displayDensityChanged||w.explicitDensityChange||applyingImeCompatResize||hasExternalCustomDpi
+                    displayDensityChanged||w.explicitDensityChange||applyingImeCompatResize||hasExternalDpiOverride
                             ||(!stableTurn&&(imeAligned||phoneBase!=null||wasScaled)),
                     preserveDensity,nativeBounds.width(),nativeBounds.height(),displayDensity,isGame);
             if(typingCanvas&&hyperSession.expandedForInput()&&!leavingImeCompat&&!w.explicitDensityChange){
