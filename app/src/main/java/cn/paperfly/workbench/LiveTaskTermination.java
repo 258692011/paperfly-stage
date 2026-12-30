@@ -46,10 +46,17 @@ final class LiveTaskTermination {
     static Result terminate(int ownedDisplayId, String targetPackage, int targetUser, int knownTaskId,
                             Collection<TaskTerminationPolicy.PeerWindow> remainingWindows,
                             Collection<Integer> remainingTaskIds) {
+        return terminate(ownedDisplayId, targetPackage, targetUser, knownTaskId,
+                remainingWindows, remainingTaskIds, true);
+    }
+
+    static Result terminate(int ownedDisplayId, String targetPackage, int targetUser, int knownTaskId,
+                            Collection<TaskTerminationPolicy.PeerWindow> remainingWindows,
+                            Collection<Integer> remainingTaskIds, boolean allowForceStop) {
         DisplaySnapshot snapshot = snapshotDisplayTasks(ownedDisplayId);
         TaskTerminationPolicy.Plan plan = TaskTerminationPolicy.plan(
                 ownedDisplayId, targetPackage, targetUser, knownTaskId,
-                snapshot.tasks, remainingWindows, remainingTaskIds);
+                snapshot.tasks, remainingWindows, remainingTaskIds, allowForceStop);
         // Hide the closing task(s) before removal/force-stop so OEM transitions or display
         // teardown cannot flash their surface behind a wallpaper-backed host on display 0.
         hidePlannedTasks(plan.taskIdsToRemove, snapshot.tokensByTaskId);

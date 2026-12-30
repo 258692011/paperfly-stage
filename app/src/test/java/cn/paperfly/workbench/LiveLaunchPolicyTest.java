@@ -257,4 +257,203 @@ public final class LiveLaunchPolicyTest {
         assertEquals("应用未进入工作台 · 点按重试",
                 LiveLaunchPolicy.userMessageForFailure("此应用未进入工作台显示器，已撤销窗口"));
     }
+
+    @Test public void geminiDelegateHostAllowlistIsStrictAndOneWay() {
+        assertEquals(LiveLaunchPolicy.GOOGLE_HOST_PACKAGE,
+                LiveLaunchPolicy.delegateHostPackage(LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE));
+        assertTrue(LiveLaunchPolicy.hasLaunchDelegate(LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE));
+        assertTrue(LiveLaunchPolicy.isAllowedLaunchDelegate(
+                LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE));
+        assertTrue(LiveLaunchPolicy.matchesRuntimePackage(
+                LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE));
+        assertTrue(LiveLaunchPolicy.matchesRuntimePackage(
+                LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE));
+
+        // Reverse direction and unrelated packages must remain strictly rejected.
+        assertNull(LiveLaunchPolicy.delegateHostPackage(LiveLaunchPolicy.GOOGLE_HOST_PACKAGE));
+        assertFalse(LiveLaunchPolicy.hasLaunchDelegate(LiveLaunchPolicy.GOOGLE_HOST_PACKAGE));
+        assertFalse(LiveLaunchPolicy.isAllowedLaunchDelegate(
+                LiveLaunchPolicy.GOOGLE_HOST_PACKAGE, LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE));
+        assertFalse(LiveLaunchPolicy.isAllowedLaunchDelegate(
+                "com.example.app", LiveLaunchPolicy.GOOGLE_HOST_PACKAGE));
+        assertFalse(LiveLaunchPolicy.isAllowedLaunchDelegate(
+                LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, "com.android.chrome"));
+        assertFalse(LiveLaunchPolicy.isAllowedLaunchDelegate(
+                LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, null));
+        assertFalse(LiveLaunchPolicy.matchesRuntimePackage(null, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE));
+        assertFalse(LiveLaunchPolicy.matchesRuntimePackage(LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, null));
+    }
+
+    @Test public void classifyLaunchCandidateEnforcesDisplayUserTokenAndOwnershipBoundaries() {
+        Object token = new Object();
+        assertEquals(LiveLaunchPolicy.LaunchMatchKind.DELEGATE,
+                LiveLaunchPolicy.classifyLaunchCandidate(
+                        LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE,
+                        0, 0, 12, 12, true, token, false));
+        assertEquals(LiveLaunchPolicy.LaunchMatchKind.DIRECT,
+                LiveLaunchPolicy.classifyLaunchCandidate(
+                        LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE,
+                        0, 0, 12, 12, true, token, false));
+        // Clone user matches only its own userId.
+        assertEquals(LiveLaunchPolicy.LaunchMatchKind.DELEGATE,
+                LiveLaunchPolicy.classifyLaunchCandidate(
+                        LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE,
+                        999, 999, 12, 12, true, token, false));
+        assertEquals(LiveLaunchPolicy.LaunchMatchKind.NONE,
+                LiveLaunchPolicy.classifyLaunchCandidate(
+                        LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE,
+                        999, 0, 12, 12, true, token, false));
+        // Wrong display (e.g. unrelated Google on display 0) is rejected.
+        assertEquals(LiveLaunchPolicy.LaunchMatchKind.NONE,
+                LiveLaunchPolicy.classifyLaunchCandidate(
+                        LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE,
+                        0, 0, 12, 0, true, token, false));
+        // Missing token when required is rejected; null token on legacy API (requireToken=false) is allowed.
+        assertEquals(LiveLaunchPolicy.LaunchMatchKind.NONE,
+                LiveLaunchPolicy.classifyLaunchCandidate(
+                        LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE,
+                        0, 0, 12, 12, true, null, false));
+        assertEquals(LiveLaunchPolicy.LaunchMatchKind.DELEGATE,
+                LiveLaunchPolicy.classifyLaunchCandidate(
+                        LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE,
+                        0, 0, 12, 12, false, null, false));
+        // A task already owned by another workbench window (e.g. live or hibernated Google) is rejected.
+        assertEquals(LiveLaunchPolicy.LaunchMatchKind.NONE,
+                LiveLaunchPolicy.classifyLaunchCandidate(
+                        LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE,
+                        0, 0, 12, 12, true, token, true));
+        // Arbitrary package redirecting to Google is rejected.
+        assertEquals(LiveLaunchPolicy.LaunchMatchKind.NONE,
+                LiveLaunchPolicy.classifyLaunchCandidate(
+                        "com.example.app", LiveLaunchPolicy.GOOGLE_HOST_PACKAGE,
+                        0, 0, 12, 12, true, token, false));
+    }
+
+    @Test public void shouldWaitForLaunchDelegateOnlyWaitsBoundedPollsForKnownStubs() {
+        assertFalse(LiveLaunchPolicy.shouldWaitForLaunchDelegate("com.example.app", 1, 0, 25));
+        assertTrue(LiveLaunchPolicy.shouldWaitForLaunchDelegate(
+                LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, 1, 0, 25));
+        assertTrue(LiveLaunchPolicy.shouldWaitForLaunchDelegate(
+                LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, LiveLaunchPolicy.DELEGATE_TRAMPOLINE_SETTLE_POLLS, 1, 25));
+        assertFalse(LiveLaunchPolicy.shouldWaitForLaunchDelegate(
+                LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, LiveLaunchPolicy.DELEGATE_TRAMPOLINE_SETTLE_POLLS + 1, 2, 25));
+        // Never defer past the final poll attempt.
+        assertFalse(LiveLaunchPolicy.shouldWaitForLaunchDelegate(
+                LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, 1, 24, 25));
+    }
+
+    @Test public void describeMissingTaskHandlesGeminiDelegateEscapesWithoutFalseBlame() {
+        LiveLaunchPolicy.RootSnapshot preExistingBgGoogle = new LiveLaunchPolicy.RootSnapshot(
+                50, 0, 0, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE, false, true);
+        // Unchanged pre-existing background Google on display 0 must not be blamed as escaped.
+        assertEquals("此应用未进入工作台显示器，已撤销窗口",
+                LiveLaunchPolicy.describeMissingTask(
+                        LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, 0, 12,
+                        Collections.singletonList(preExistingBgGoogle),
+                        Collections.singletonList(preExistingBgGoogle)));
+        // A newly-created Google task on display 0 after launching Gemini is reported as escaped.
+        LiveLaunchPolicy.RootSnapshot escapedGoogle = new LiveLaunchPolicy.RootSnapshot(
+                51, 0, 0, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE, true, true);
+        assertTrue(LiveLaunchPolicy.describeMissingTask(
+                LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, 0, 12,
+                Collections.singletonList(preExistingBgGoogle),
+                Arrays.asList(preExistingBgGoogle, escapedGoogle)).contains("display 0"));
+        // Unauthorized redirect from Gemini to another package is still reported as cross-package handoff.
+        LiveLaunchPolicy.RootSnapshot unauthorized = new LiveLaunchPolicy.RootSnapshot(
+                52, 12, 0, "com.android.vending", "com.android.vending", true, false);
+        assertTrue(LiveLaunchPolicy.describeMissingTask(
+                LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, 0, 12,
+                Collections.emptyList(),
+                Collections.singletonList(unauthorized)).contains("com.android.vending"));
+        // Arbitrary app redirecting to Google is still reported as cross-package handoff.
+        LiveLaunchPolicy.RootSnapshot ordinaryToGoogle = new LiveLaunchPolicy.RootSnapshot(
+                53, 12, 0, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE, true, false);
+        assertTrue(LiveLaunchPolicy.describeMissingTask(
+                "com.example.app", 0, 12,
+                Collections.emptyList(),
+                Collections.singletonList(ordinaryToGoogle)).contains(LiveLaunchPolicy.GOOGLE_HOST_PACKAGE));
+    }
+
+    @Test public void preExistingDelegateRootProtectionGuardsDisplayZeroVisibleAndMultiWindowTasks() {
+        // Any task on another virtual or external display must be protected.
+        assertTrue(LiveLaunchPolicy.isProtectedPreExistingDelegateRoot(10, false, 1, "fullscreen"));
+        assertTrue(LiveLaunchPolicy.isProtectedPreExistingDelegateRoot(10, true, 1, "fullscreen"));
+        // Visible display-0 Google tasks (fullscreen or multi-window) must be protected.
+        assertTrue(LiveLaunchPolicy.isProtectedPreExistingDelegateRoot(0, true, 1, "fullscreen"));
+        assertTrue(LiveLaunchPolicy.isProtectedPreExistingDelegateRoot(0, true, 5, "freeform"));
+        // Non-fullscreen display-0 Google tasks (split/freeform/PiP/zoom) must be protected even if not visible.
+        assertTrue(LiveLaunchPolicy.isProtectedPreExistingDelegateRoot(0, false, 2, "pinned"));
+        assertTrue(LiveLaunchPolicy.isProtectedPreExistingDelegateRoot(0, false, 5, "freeform"));
+        assertTrue(LiveLaunchPolicy.isProtectedPreExistingDelegateRoot(0, false, 6, "multi-window"));
+        assertTrue(LiveLaunchPolicy.isProtectedPreExistingDelegateRoot(0, false, 100, "oplus-zoom"));
+        // Invisible fullscreen background task on display 0 remains eligible for Android's own relaunch reuse.
+        assertFalse(LiveLaunchPolicy.isProtectedPreExistingDelegateRoot(0, false, 1, "fullscreen"));
+        assertFalse(LiveLaunchPolicy.isProtectedPreExistingDelegateRoot(0, false, 0, null));
+    }
+
+    @Test public void delayedDelegateTrampolineSettleBindsDelegateOverStub() throws Exception {
+        // Simulate a slow cold-start where the bard stub stays visible for 5 polls before Google arrives.
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicInteger directOnlyPolls = new AtomicInteger();
+        Object token = new Object();
+        String chosen = LiveLaunchPolicy.awaitRoot(new LiveLaunchPolicy.SettleBackend<String>() {
+            @Override public String pollOnce() {
+                int attempt = attempts.getAndIncrement();
+                String observedPkg = attempt < 5
+                        ? LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE
+                        : LiveLaunchPolicy.GOOGLE_HOST_PACKAGE;
+                LiveLaunchPolicy.LaunchMatchKind kind = LiveLaunchPolicy.classifyLaunchCandidate(
+                        LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, observedPkg,
+                        0, 0, 12, 12, true, token, false);
+                if (kind == LiveLaunchPolicy.LaunchMatchKind.DELEGATE) {
+                    return observedPkg;
+                }
+                if (kind == LiveLaunchPolicy.LaunchMatchKind.DIRECT) {
+                    int polls = directOnlyPolls.incrementAndGet();
+                    if (!LiveLaunchPolicy.shouldWaitForLaunchDelegate(
+                            LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, polls, attempt, 25)) {
+                        return observedPkg;
+                    }
+                }
+                return null;
+            }
+            @Override public void sleep(long millis) {}
+        }, 25, 0L);
+        assertEquals(LiveLaunchPolicy.GOOGLE_HOST_PACKAGE, chosen);
+        assertEquals(6, attempts.get());
+
+        // If the stub never delegates (standalone app), fall back to DIRECT after bounded wait.
+        AtomicInteger standaloneAttempts = new AtomicInteger();
+        AtomicInteger standaloneDirect = new AtomicInteger();
+        String standalone = LiveLaunchPolicy.awaitRoot(new LiveLaunchPolicy.SettleBackend<String>() {
+            @Override public String pollOnce() {
+                int attempt = standaloneAttempts.getAndIncrement();
+                int polls = standaloneDirect.incrementAndGet();
+                if (!LiveLaunchPolicy.shouldWaitForLaunchDelegate(
+                        LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, polls, attempt, 25)) {
+                    return LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE;
+                }
+                return null;
+            }
+            @Override public void sleep(long millis) {}
+        }, 25, 0L);
+        assertEquals(LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, standalone);
+        assertEquals(LiveLaunchPolicy.DELEGATE_TRAMPOLINE_SETTLE_POLLS + 1, standaloneAttempts.get());
+    }
+
+    @Test public void strictTaskIdentityRequiresMatchingUserIdTaskIdAndTokenBeforeMigration() {
+        Object token = new Object();
+        Object otherToken = new Object();
+        assertTrue(LiveLaunchPolicy.matchesStrictTaskIdentity(0, 42, token, 0, 42, token, true));
+        assertTrue(LiveLaunchPolicy.matchesStrictTaskIdentity(999, 42, token, 999, 42, token, true));
+        assertTrue(LiveLaunchPolicy.matchesStrictTaskIdentity(0, 42, null, 0, 42, null, false));
+        // Wrong user, wrong taskId, or mismatched/missing token when required must be rejected.
+        assertFalse(LiveLaunchPolicy.matchesStrictTaskIdentity(0, 42, token, 999, 42, token, true));
+        assertFalse(LiveLaunchPolicy.matchesStrictTaskIdentity(0, 42, token, 0, 43, token, true));
+        assertFalse(LiveLaunchPolicy.matchesStrictTaskIdentity(0, 42, token, 0, 42, otherToken, true));
+        assertFalse(LiveLaunchPolicy.matchesStrictTaskIdentity(0, 42, null, 0, 42, token, true));
+        assertFalse(LiveLaunchPolicy.matchesStrictTaskIdentity(0, 42, token, 0, 42, null, true));
+        assertFalse(LiveLaunchPolicy.matchesStrictTaskIdentity(0, -1, token, 0, -1, token, true));
+        assertFalse(LiveLaunchPolicy.matchesStrictTaskIdentity(-1, 42, token, -1, 42, token, true));
+    }
 }

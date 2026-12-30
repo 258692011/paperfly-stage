@@ -84,18 +84,27 @@ final class TaskTerminationPolicy {
     static Plan plan(int ownedDisplayId, String targetPackage, int targetUser, int knownTaskId,
                      List<OwnedTask> displayTasks, Collection<PeerWindow> remainingWindows,
                      Collection<Integer> remainingTaskIds) {
-        boolean forceStop = canForceStop(targetPackage, targetUser, remainingWindows);
+        return plan(ownedDisplayId, targetPackage, targetUser, knownTaskId,
+                displayTasks, remainingWindows, remainingTaskIds, true);
+    }
+
+    static Plan plan(int ownedDisplayId, String targetPackage, int targetUser, int knownTaskId,
+                     List<OwnedTask> displayTasks, Collection<PeerWindow> remainingWindows,
+                     Collection<Integer> remainingTaskIds, boolean allowForceStop) {
+        boolean forceStop = allowForceStop && canForceStop(targetPackage, targetUser, remainingWindows);
         Set<Integer> removeIds = new LinkedHashSet<>();
         boolean hasOtherTasks = false;
         if (ownedDisplayId > 0 && displayTasks != null) {
             for (OwnedTask task : displayTasks) {
                 if (task == null || task.displayId != ownedDisplayId || task.taskId < 0) continue;
-                if (task.userId != targetUser) {
+                if (task.userId != targetUser
+                        || (remainingTaskIds != null && remainingTaskIds.contains(task.taskId))) {
                     hasOtherTasks = true;
                     continue;
                 }
                 if (matchesTargetPackage(task, targetPackage)) {
-                    if (isProtectedWorkbenchPackage(targetPackage)) {
+                    if (isProtectedWorkbenchPackage(targetPackage)
+                            || (!allowForceStop && knownTaskId >= 0 && task.taskId != knownTaskId)) {
                         hasOtherTasks = true;
                     } else {
                         removeIds.add(task.taskId);
