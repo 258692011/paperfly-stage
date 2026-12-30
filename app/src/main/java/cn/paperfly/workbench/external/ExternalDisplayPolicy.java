@@ -147,10 +147,34 @@ public final class ExternalDisplayPolicy {
         return mode == null ? FOLLOW_PHONE_MODE_KEY : mode.name();
     }
 
+    public static final int APP_DPI_MIN = 100;
+    public static final int APP_DPI_MAX = 640;
+    public static final int APP_DPI_STEP = 10;
+
+    public static int clampAppDpi(int dpi) {
+        return Math.max(APP_DPI_MIN, Math.min(APP_DPI_MAX, dpi));
+    }
+
+    public static int snapAppDpi(int dpi) {
+        int clamped = clampAppDpi(dpi);
+        return clampAppDpi(Math.round(clamped / (float) APP_DPI_STEP) * APP_DPI_STEP);
+    }
+
+    public static int stepAppDpi(int currentDpi, int direction) {
+        if (direction == 0) return clampAppDpi(currentDpi);
+        return clampAppDpi(snapAppDpi(currentDpi) + Integer.signum(direction) * APP_DPI_STEP);
+    }
+
     public static int applyAppScaleDpi(int baseDensityDpi, AppScalePreset preset) {
-        int clampedBase = Math.max(100, Math.min(640, baseDensityDpi));
+        int clampedBase = clampAppDpi(baseDensityDpi);
         if (preset == null || preset == AppScalePreset.AUTO) return clampedBase;
-        return Math.max(100, Math.min(640, Math.round(clampedBase * preset.factor)));
+        return clampAppDpi(Math.round(clampedBase * preset.factor));
+    }
+
+    /** Exact per-app DPI overrides percentage presets when set within [APP_DPI_MIN, APP_DPI_MAX]. */
+    public static int resolveAppDpi(int baseDensityDpi, int customDpi, AppScalePreset preset) {
+        if (customDpi >= APP_DPI_MIN && customDpi <= APP_DPI_MAX) return customDpi;
+        return applyAppScaleDpi(baseDensityDpi, preset);
     }
 
     public static float effectiveRefreshRate(DisplayInfo info, float fallbackRate) {

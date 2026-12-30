@@ -152,6 +152,7 @@ public final class CompanionDeckView extends FrameLayout {
     private TextView scaleHeading;
     private boolean fullHdScale;
     private ExternalDisplayPolicy.AppScalePreset activeAppScale = ExternalDisplayPolicy.AppScalePreset.AUTO;
+    private int activeAppCustomDpi;
     private boolean privacyCurtainActive;
     private boolean blackoutActive;
 
@@ -594,17 +595,27 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     public void updateActiveApp(String appName) {
-        updateActiveApp(appName, activeAppScale);
+        updateActiveApp(appName, activeAppScale, activeAppCustomDpi);
     }
 
     public void updateActiveApp(String appName, ExternalDisplayPolicy.AppScalePreset preset) {
+        updateActiveApp(appName, preset, 0);
+    }
+
+    public void updateActiveApp(String appName, ExternalDisplayPolicy.AppScalePreset preset, int customDpi) {
         stopScroll();
         activeAppScale = preset == null ? ExternalDisplayPolicy.AppScalePreset.AUTO : preset;
+        activeAppCustomDpi = customDpi >= ExternalDisplayPolicy.APP_DPI_MIN
+                && customDpi <= ExternalDisplayPolicy.APP_DPI_MAX ? customDpi : 0;
         activeAppLabel.setText(TextUtils.isEmpty(appName) ? "当前焦点：工作台" : "当前焦点：" + appName);
         if (appScaleHeading != null) {
-            appScaleHeading.setText(TextUtils.isEmpty(appName)
-                    ? "当前应用独立缩放（打开应用后生效）"
-                    : "当前应用独立缩放 · " + appName);
+            if (TextUtils.isEmpty(appName)) {
+                appScaleHeading.setText("当前应用独立缩放（打开应用后生效）");
+            } else if (activeAppCustomDpi > 0) {
+                appScaleHeading.setText("当前应用独立缩放 · " + appName + "（固定 " + activeAppCustomDpi + " DPI）");
+            } else {
+                appScaleHeading.setText("当前应用独立缩放 · " + appName);
+            }
         }
         refreshAppScaleButtons();
     }
@@ -655,7 +666,7 @@ public final class CompanionDeckView extends FrameLayout {
 
     private void refreshAppScaleButtons() {
         for (Map.Entry<ExternalDisplayPolicy.AppScalePreset, TextView> entry : appScaleButtons.entrySet()) {
-            boolean selected = entry.getKey() == activeAppScale;
+            boolean selected = activeAppCustomDpi == 0 && entry.getKey() == activeAppScale;
             entry.getValue().setBackground(rounded(selected ? ACCENT : BG_TILE, selected ? 0x66FFFFFF : STROKE_SUBTLE, 12));
             entry.getValue().setTextColor(selected ? ON_ACCENT : INK);
         }
