@@ -474,10 +474,11 @@ public final class StageActivity extends Activity {
     private int imeRouteGeneration;
     private final boolean recoverPhoneIme=PhoneImeRecovery.supported(android.os.Build.VERSION.SDK_INT);
     private record PhoneImeTap(AppWindow target,int display,int input,int dialogs,int route,
-                               long uptimeMs,long elapsedMs,long wallMs,boolean last) {
-        long delay(){return last?PhoneImeRecovery.FINAL_PROBE_MS:PhoneImeRecovery.PROBE_DELAY_MS;}
+                               long uptimeMs,long elapsedMs,long wallMs,boolean last,boolean hide) {
+        long delay(){return hide?PhoneImeRecovery.HIDE_PROBE_DELAY_MS
+                :(last?PhoneImeRecovery.FINAL_PROBE_MS:PhoneImeRecovery.PROBE_DELAY_MS);}
         PhoneImeTap finalCheck(){
-            return new PhoneImeTap(target,display,input,dialogs,route,uptimeMs,elapsedMs,wallMs,true);
+            return new PhoneImeTap(target,display,input,dialogs,route,uptimeMs,elapsedMs,wallMs,true,false);
         }
     }
     private PhoneImeTap phoneImeTap,showingImeTap;
@@ -3774,7 +3775,8 @@ public final class StageActivity extends Activity {
                 boolean imeTap=recoverPhoneIme&&action==MotionEvent.ACTION_UP&&!w.touchMovedBeyondSlop
                         &&w.touchDownElapsedMs>0&&(event.getFlags()&MotionEvent.FLAG_CANCELED)==0
                         &&eventTime-event.getDownTime()<=ViewConfiguration.getLongPressTimeout()
-                        &&canRecoverPhoneIme(w)&&(!phoneImeVisible()||(imeLayer!=null&&imeLayer.hidePending()));
+                        &&canRecoverPhoneIme(w);
+                boolean wantHideProbe=imeTap&&phoneImeVisible()&&(imeLayer==null||!imeLayer.hidePending());
                 long tapElapsed=w.touchDownElapsedMs,tapWall=w.touchDownWallMs;
                 w.finishTouch();
                 adaptFullscreenPrimary();
@@ -3783,8 +3785,8 @@ public final class StageActivity extends Activity {
                     lastTouchUpAt=now;
                     activityProbe.markActive(now);
                     if(imeTap)phoneImeTap=new PhoneImeTap(w,w.display,w.portraitInputGeneration,
-                            dialogNavGeneration,imeRouteGeneration,now,tapElapsed,tapWall,false);
-                    scheduleImeProbe(w,imeTap?PhoneImeRecovery.PROBE_DELAY_MS:220);
+                            dialogNavGeneration,imeRouteGeneration,now,tapElapsed,tapWall,false,wantHideProbe);
+                    scheduleImeProbe(w,imeTap?phoneImeTap.delay():220);
                 }
             }else{
                 if(action!=MotionEvent.ACTION_MOVE||w.lastTouch==null||eventTime-w.lastTouchSnapshotAt>=32L){
@@ -13034,7 +13036,8 @@ public final class StageActivity extends Activity {
         portraitProbePending=true;
         PhoneImeTap tap=phoneImeTap;
         long focusTicket=focusGate.revision();
-        boolean checkPhoneIme=tap!=null&&phoneImeTapCurrent(tap,w)&&!phoneImeVisible()
+        boolean checkPhoneIme=tap!=null&&phoneImeTapCurrent(tap,w)
+                &&(tap.hide?phoneImeVisible():!phoneImeVisible())
                 &&SystemClock.uptimeMillis()-tap.uptimeMs>=tap.delay();
         worker.execute(()->{
             Bundle response=null;
@@ -13055,9 +13058,10 @@ public final class StageActivity extends Activity {
                 if(w==inputTarget()&&w.display==display&&inputGeneration==w.portraitInputGeneration)
                     focusGate.confirm(focusTicket,display,report!=null&&report.getBoolean("inputFocusConfirmed"));
                 if(tap!=null&&phoneImeTap==tap){
-                    if(!phoneImeTapCurrent(tap,tap.target)||phoneImeVisible())phoneImeTap=null;
+                    if(!phoneImeTapCurrent(tap,tap.target)||(tap.hide?!phoneImeVisible():phoneImeVisible()))
+                        phoneImeTap=null;
                     else if(currentImeTap){
-                        phoneImeTap=!tap.last&&report!=null&&report.getBoolean("recheckPhoneIme")
+                        phoneImeTap=!tap.hide&&!tap.last&&report!=null&&report.getBoolean("recheckPhoneIme")
                                 ?tap.finalCheck():null;
                     }
                 }
@@ -13132,11 +13136,10 @@ public final class StageActivity extends Activity {
                         main.postDelayed(portraitTick,recheckDelay);
                     }
                 }
-                if(currentImeTap&&report!=null&&report.getBoolean("showPhoneIme")
-                        &&imeSceneSettled()&&canProbeActivity(w)&&w.display==display
-                        &&inputGeneration==w.portraitInputGeneration
-                        &&phoneImeTapCurrent(tap,w)&&!phoneImeVisible()){
-                    recoverTapKeyboard(tap);
+                if(currentImeTap&&report!=null&&imeSceneSettled()&&canProbeActivity(w)&&w.display==display
+                        &&inputGeneration==w.portraitInputGeneration&&phoneImeTapCurrent(tap,w)){
+                    if(!tap.hide&&report.getBoolean("showPhoneIme")&&!phoneImeVisible())recoverTapKeyboard(tap);
+                    else if(tap.hide&&report.getBoolean("hidePhoneIme")&&phoneImeVisible())dismissExternalPhoneIme();
                 }
                 if(!imeSceneSettled()||!canInspectPortrait(w)
                         ||w.display!=display||revision!=w.canvasRevision||width!=w.canvasWidth||height!=w.canvasHeight

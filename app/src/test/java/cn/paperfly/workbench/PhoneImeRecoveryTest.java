@@ -543,4 +543,109 @@ public class PhoneImeRecoveryTest {
         assertTrue(state.observe(afterCancel, tapAt, 0, tapAt + 800L, 0));
         assertFalse(state.observe(afterCancel, tapAt, 0, tapAt + 801L, 0));
     }
+
+    @Test public void recoversStuckClientHideWhenUserTapsNonEditorInsideApp() {
+        // Real Xiaomi 18 HyperOS 4 failure: app requests HIDE_SOFT_INPUT or HIDE_CLOSE_CURRENT_SESSION
+        // when user taps outside the editor inside the app, but the hide hangs in mActiveEntries for 10s.
+        long tapAt = 519400000L;
+        String stuckHide = entry(69467, "TYPE_HIDE", "STATUS_RUN", "com.xunmeng.pinduoduo:8489f4fd",
+                "2026-12-31 02:14:17.849", tapAt + 35L, "ORIGIN_CLIENT",
+                "HIDE_SOFT_INPUT PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES", 0, 459);
+        PhoneImeRecovery.TrackerState state = new PhoneImeRecovery.TrackerState();
+        PhoneImeRecovery.Snapshot snap = parse(
+                buildDump(459, 10333, 0, stuckHide, ""), 459, 0, "com.xunmeng.pinduoduo");
+        assertTrue(state.observeHide(snap, tapAt, 0, tapAt + 220L, 0));
+        // Monotonic watermark prevents re-hiding from the same entry on a later tap.
+        assertFalse(state.observeHide(snap, tapAt, 0, tapAt + 221L, 0));
+
+        // If a newer SHOW follows the HIDE, do not hide the keyboard.
+        String closeSessionHide = entry(69485, "TYPE_HIDE", "STATUS_RUN", "com.t3tools.t3code:5e91e06a",
+                "2026-12-31 02:14:24.651", tapAt + 5000L, "ORIGIN_CLIENT",
+                "HIDE_CLOSE_CURRENT_SESSION PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES", 0, 459);
+        String newerShow = entry(69486, "TYPE_SHOW", "STATUS_RUN", "com.t3tools.t3code:newshow",
+                "2026-12-31 02:14:24.700", tapAt + 5049L, "ORIGIN_CLIENT",
+                "SHOW_SOFT_INPUT PHASE_WM_SHOW_IME_RUNNER", 0, 459);
+        PhoneImeRecovery.Snapshot superseded = parse(
+                buildDump(459, 10333, 0, closeSessionHide + newerShow, ""), 459, 0, "com.t3tools.t3code");
+        PhoneImeRecovery.TrackerState vetoState = new PhoneImeRecovery.TrackerState();
+        assertFalse(vetoState.observeHide(superseded, tapAt + 4980L, 0, tapAt + 5200L, 0));
+        // Once vetoed by a newer SHOW, the same HIDE id must not fire even if SHOW leaves the snapshot.
+        PhoneImeRecovery.Snapshot hideAlone = parse(
+                buildDump(459, 10333, 0, closeSessionHide, ""), 459, 0, "com.t3tools.t3code");
+        assertFalse(vetoState.observeHide(hideAlone, tapAt + 4980L, 0, tapAt + 5250L, 0));
+        // Standalone HIDE_CLOSE_CURRENT_SESSION on a fresh tracker recovers.
+        assertTrue(new PhoneImeRecovery.TrackerState().observeHide(hideAlone, tapAt + 4980L, 0, tapAt + 5250L, 0));
+    }
+
+    @Test public void observeHideEnforcesStatusClientMatchAndWatermarkEdges() {
+        long tapAt = 519410000L;
+        String successHide = entry(70001, "TYPE_HIDE", "STATUS_SUCCESS", "com.xunmeng.pinduoduo:ok",
+                "2026-12-31 02:15:00.040", tapAt + 40L, "ORIGIN_CLIENT",
+                "HIDE_SOFT_INPUT PHASE_CLIENT_ANIMATION_FINISHED_HIDE", 0, 459);
+        String otherHide = entry(70002, "TYPE_HIDE", "STATUS_UNKNOWN", "com.xunmeng.pinduoduo:unk",
+                "2026-12-31 02:15:00.045", tapAt + 45L, "ORIGIN_CLIENT",
+                "HIDE_SOFT_INPUT PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES", 0, 459);
+        String failedHide = entry(70003, "TYPE_HIDE", "STATUS_FAIL", "com.xunmeng.pinduoduo:fail",
+                "2026-12-31 02:15:00.050", tapAt + 50L, "ORIGIN_CLIENT",
+                "HIDE_SOFT_INPUT PHASE_SERVER_UPDATE_CLIENT_VISIBILITY", 0, 459);
+
+        // Completed SUCCESS / OTHER must not trigger hide recovery.
+        assertFalse(new PhoneImeRecovery.TrackerState().observeHide(
+                parse(buildDump(459, 10333, 0, "", successHide + otherHide), 459, 0, "com.xunmeng.pinduoduo"),
+                tapAt, 0, tapAt + 220L, 0));
+
+        // Completed FAIL / TIMEOUT triggers hide recovery, unless client mismatches or dump truncated.
+        assertTrue(new PhoneImeRecovery.TrackerState().observeHide(
+                parse(buildDump(459, 10333, 0, "", failedHide), 459, 0, "com.xunmeng.pinduoduo"),
+                tapAt, 0, tapAt + 220L, 0));
+        assertFalse(new PhoneImeRecovery.TrackerState().observeHide(
+                parse(buildDump(460, 10333, 0, "", failedHide), 459, 0, "com.xunmeng.pinduoduo"),
+                tapAt, 0, tapAt + 220L, 0));
+        assertFalse(new PhoneImeRecovery.TrackerState().observeHide(
+                parse(buildDump(459, 110333, 0, "", failedHide), 459, 0, "com.xunmeng.pinduoduo"),
+                tapAt, 0, tapAt + 220L, 0));
+        String truncated = "Input Method Manager Service state:\n  mImeTrackerService#History:\n"
+                + "    mActiveEntries: 0 elements\n    mCompletedEntries: 1 elements\n" + failedHide;
+        assertFalse(new PhoneImeRecovery.TrackerState().observeHide(
+                parse(truncated, 459, 0, "com.xunmeng.pinduoduo"), tapAt, 0, tapAt + 220L, 0));
+
+        // Hide before tap must not fire.
+        String oldHide = entry(70000, "TYPE_HIDE", "STATUS_RUN", "com.xunmeng.pinduoduo:old",
+                "2026-12-31 02:14:59.999", tapAt - 1L, "ORIGIN_CLIENT",
+                "HIDE_SOFT_INPUT PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES", 0, 459);
+        assertFalse(new PhoneImeRecovery.TrackerState().observeHide(
+                parse(buildDump(459, 10333, 0, oldHide, ""), 459, 0, "com.xunmeng.pinduoduo"),
+                tapAt, 0, tapAt + 220L, 0));
+
+        // Completed SHOW after active HIDE, and active SHOW after completed HIDE, both suppress hide.
+        String activeHide = entry(70010, "TYPE_HIDE", "STATUS_RUN", "com.xunmeng.pinduoduo:ah",
+                "2026-12-31 02:15:00.040", tapAt + 40L, "ORIGIN_CLIENT",
+                "HIDE_SOFT_INPUT PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES", 0, 459);
+        String completedShow = entry(70011, "TYPE_SHOW", "STATUS_SUCCESS", "com.xunmeng.pinduoduo:cs",
+                "2026-12-31 02:15:00.080", tapAt + 80L, "ORIGIN_CLIENT",
+                "SHOW_SOFT_INPUT PHASE_CLIENT_ANIMATION_FINISHED_SHOW", 0, 459);
+        assertFalse(new PhoneImeRecovery.TrackerState().observeHide(
+                parse(buildDump(459, 10333, 0, activeHide, completedShow), 459, 0, "com.xunmeng.pinduoduo"),
+                tapAt, 0, tapAt + 220L, 0));
+        String activeShow = entry(70012, "TYPE_SHOW", "STATUS_RUN", "com.xunmeng.pinduoduo:as",
+                "2026-12-31 02:15:00.090", tapAt + 90L, "ORIGIN_CLIENT",
+                "SHOW_SOFT_INPUT PHASE_WM_SHOW_IME_RUNNER", 0, 459);
+        assertFalse(new PhoneImeRecovery.TrackerState().observeHide(
+                parse(buildDump(459, 10333, 0, activeShow, failedHide), 459, 0, "com.xunmeng.pinduoduo"),
+                tapAt, 0, tapAt + 220L, 0));
+
+        // Tracker id rollback and explicit reset allow handling lower ids again.
+        PhoneImeRecovery.TrackerState state = new PhoneImeRecovery.TrackerState();
+        PhoneImeRecovery.Snapshot s1 = parse(
+                buildDump(459, 10333, 0, "", failedHide), 459, 0, "com.xunmeng.pinduoduo");
+        assertTrue(state.observeHide(s1, tapAt, 0, tapAt + 220L, 0));
+        String wrappedHide = entry(12, "TYPE_HIDE", "STATUS_FAIL", "com.xunmeng.pinduoduo:wrap",
+                "2026-12-31 02:15:00.050", tapAt + 50L, "ORIGIN_CLIENT",
+                "HIDE_SOFT_INPUT PHASE_SERVER_UPDATE_CLIENT_VISIBILITY", 0, 459);
+        PhoneImeRecovery.Snapshot wrapped = parse(
+                buildDump(459, 10333, 0, "", wrappedHide), 459, 0, "com.xunmeng.pinduoduo");
+        assertTrue(state.observeHide(wrapped, tapAt, 0, tapAt + 220L, 0));
+        state.reset();
+        assertTrue(state.observeHide(s1, tapAt, 0, tapAt + 220L, 0));
+    }
 }
