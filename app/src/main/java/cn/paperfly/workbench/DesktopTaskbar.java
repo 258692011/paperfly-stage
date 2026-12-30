@@ -23,8 +23,10 @@ import android.os.Build;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
@@ -41,6 +43,9 @@ import java.util.Locale;
 import java.util.Map;
 
 import cn.paperfly.workbench.DesktopModeController.SystemPanel;
+import cn.paperfly.workbench.DesktopTaskbarRightClick.MenuKey;
+import cn.paperfly.workbench.DesktopTaskbarRightClick.Outcome;
+import cn.paperfly.workbench.DesktopTaskbarRightClick.SecondaryClick;
 import cn.paperfly.workbench.model.WindowPreferences.TaskbarHeight;
 
 /**
@@ -50,6 +55,7 @@ import cn.paperfly.workbench.model.WindowPreferences.TaskbarHeight;
 @SuppressLint("ViewConstructor")
 final class DesktopTaskbar extends FrameLayout {
     private static final int PANEL_MIN_DP = 38;
+    private static final int MENU_ANCHOR_PX = 2;
     private static final int WIN_BLUE = 0xff60cdff;
     private static final int BAR_TOP_BORDER = 0x26ffffff;
 
@@ -60,6 +66,7 @@ final class DesktopTaskbar extends FrameLayout {
         void onArrange();
         void onSelectTask(String id);
         void onTaskMenu(String id, StageDock.Item shortcut, View anchor);
+        void onTaskbarMenu(View anchor);
         void onShortcut(StageDock.Item shortcut);
         void onShowDesktop();
         void onSystemPanel(SystemPanel panel);
@@ -69,6 +76,14 @@ final class DesktopTaskbar extends FrameLayout {
     private final LinearLayout leftZone, centerZone, rightZone, row, trayPill, notifications, clockBox;
     private final HorizontalScrollView scroll;
     private final View startButton, addButton, arrangeButton, separator, showDesktopSliver;
+    private final MenuAnchor menuAnchor;
+    private final SecondaryClick barRightClick = new SecondaryClick();
+    private final MenuKey menuKey = new MenuKey();
+    private View menuKeyFocus;
+    private final int touchSlop;
+    private float touchDownX, touchDownY;
+    private boolean backgroundHeld;
+    private int menuAnchorX;
     private boolean compactControls;
     private int timeWidth;
     private final TextView statusTitle, statusSub, batteryText, clockTime, clockDate;
@@ -109,11 +124,14 @@ final class DesktopTaskbar extends FrameLayout {
     DesktopTaskbar(Context context, TaskbarHeight height, Actions actions) {
         super(context);
         this.actions = actions;
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         // A maximized window can extend behind the bar when a free window is active.
-        // Consume gaps between buttons without exposing the strip as another action.
+        // Consume gaps between buttons; right-click or long-press opens the taskbar menu.
         setClickable(true);
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        setOnLongClickListener(v -> { showBarMenuAt(touchDownX); return true; });
+        setOnContextClickListener(v -> handleBarContextClick(getWidth() * .5f));
         setWillNotDraw(false);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -129,6 +147,7 @@ final class DesktopTaskbar extends FrameLayout {
         leftZone.setFocusable(true);
         leftZone.setContentDescription("PC 模式状态，点击打开菜单");
         leftZone.setOnClickListener(v -> actions.onWorkspaceMenu());
+        leftZone.setOnContextClickListener(v -> handleBarContextClick(viewCenterXInBar(v)));
 
         View statusDot = new View(context);
         statusDot.setBackground(WorkbenchUi.shape(context, WorkbenchUi.SUCCESS, 4));
@@ -158,13 +177,14 @@ final class DesktopTaskbar extends FrameLayout {
         startButton = new StartButton(context);
         startButton.setOnClickListener(v -> actions.onStart());
         startButton.setOnLongClickListener(v -> { actions.onWorkspaceMenu(); return true; });
-        startButton.setOnContextClickListener(v -> { actions.onWorkspaceMenu(); return true; });
         centerZone.addView(startButton, marginParams(0, LayoutParams.MATCH_PARENT, dp(1)));
 
         addButton = actionButton(WorkbenchIcon.Kind.PLUS, "添加应用", actions::onAdd);
+        addButton.setOnContextClickListener(v -> handleBarContextClick(viewCenterXInBar(v)));
         centerZone.addView(addButton,
                 marginParams(0, LayoutParams.MATCH_PARENT, dp(1)));
         arrangeButton = actionButton(WorkbenchIcon.Kind.LAYOUT_GRID, "排列窗口", actions::onArrange);
+        arrangeButton.setOnContextClickListener(v -> handleBarContextClick(viewCenterXInBar(v)));
         centerZone.addView(arrangeButton,
                 marginParams(0, LayoutParams.MATCH_PARENT, dp(1)));
 
@@ -227,11 +247,14 @@ final class DesktopTaskbar extends FrameLayout {
 
         showDesktopSliver = new ShowDesktopSliver(context);
         showDesktopSliver.setOnClickListener(v -> actions.onShowDesktop());
+        showDesktopSliver.setOnContextClickListener(v -> handleBarContextClick(viewCenterXInBar(v)));
         LinearLayout.LayoutParams sliverLp = new LinearLayout.LayoutParams(dp(12), LayoutParams.MATCH_PARENT);
         sliverLp.leftMargin = dp(2);
         rightZone.addView(showDesktopSliver, sliverLp);
 
         addView(rightZone, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT, Gravity.END | Gravity.CENTER_VERTICAL));
+        menuAnchor = new MenuAnchor(context);
+        addView(menuAnchor, new LayoutParams(MENU_ANCHOR_PX, LayoutParams.MATCH_PARENT));
         setTaskbarHeight(height);
     }
 
@@ -270,6 +293,154 @@ final class DesktopTaskbar extends FrameLayout {
         return (int) Math.ceil(view.getPaint().measureText(text));
     }
 
+    @Override public boolean onInterceptTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN
+                && DesktopTaskbarRightClick.isSecondaryDown(
+                        event.isButtonPressed(MotionEvent.BUTTON_SECONDARY),
+                        event.isButtonPressed(MotionEvent.BUTTON_PRIMARY))) {
+            return !hitsDedicatedRightClickChild(event.getX(), event.getY());
+        }
+        if (action == MotionEvent.ACTION_POINTER_DOWN && barRightClick.isTracking()) {
+            return true;
+        }
+        return super.onInterceptTouchEvent(event);
+    }
+
+    @SuppressLint("ClickableViewAccessibility") // View handles touch long-press; right-click uses SecondaryClick.
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        Outcome right = switch (action) {
+            case MotionEvent.ACTION_DOWN -> barRightClick.onDown(
+                    event.isButtonPressed(MotionEvent.BUTTON_SECONDARY),
+                    event.isButtonPressed(MotionEvent.BUTTON_PRIMARY));
+            case MotionEvent.ACTION_MOVE -> barRightClick.onMove();
+            case MotionEvent.ACTION_UP -> barRightClick.onUp(
+                    event.getX(), event.getY(), getWidth(), getHeight(),
+                    (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0);
+            case MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> barRightClick.onCancel();
+            default -> Outcome.PASS;
+        };
+        if (right == Outcome.TRIGGER) {
+            showBarMenuAt(event.getX());
+            return true;
+        }
+        if (right == Outcome.CONSUME) {
+            backgroundHeld = false;
+            cancelLongPress();
+            return true;
+        }
+        if (action == MotionEvent.ACTION_DOWN) {
+            backgroundHeld = true;
+            touchDownX = event.getX();
+            touchDownY = event.getY();
+        } else if (backgroundHeld && (action == MotionEvent.ACTION_POINTER_DOWN
+                || (action == MotionEvent.ACTION_MOVE
+                && DesktopShortcutLayer.movedBeyondSlop(event.getX() - touchDownX, event.getY() - touchDownY, touchSlop)))) {
+            backgroundHeld = false;
+            cancelLongPress();
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            backgroundHeld = false;
+        }
+        return super.onTouchEvent(event);
+    }
+
+    private boolean hitsDedicatedRightClickChild(float barX, float barY) {
+        if (centerZone.getVisibility() != VISIBLE) return false;
+        float cx = barX - centerZone.getLeft();
+        float cy = barY - centerZone.getTop();
+        if (cx < 0f || cx >= centerZone.getWidth() || cy < 0f || cy >= centerZone.getHeight()) return false;
+        if (startButton.getVisibility() == VISIBLE
+                && cx >= startButton.getLeft() && cx < startButton.getRight()
+                && cy >= startButton.getTop() && cy < startButton.getBottom()) {
+            return true;
+        }
+        if (scroll.getVisibility() != VISIBLE) return false;
+        float scx = cx - scroll.getLeft();
+        float scy = cy - scroll.getTop();
+        int scrollX = scroll.getScrollX() - row.getLeft();
+        int scrollY = scroll.getScrollY() - row.getTop();
+        for (int i = 0, n = row.getChildCount(); i < n; i++) {
+            View child = row.getChildAt(i);
+            if (child.getVisibility() == VISIBLE && DesktopTaskbarRightClick.hitsChildInViewport(
+                    scx, scy, scroll.getWidth(), scroll.getHeight(), scrollX, scrollY,
+                    child.getLeft(), child.getTop(), child.getRight(), child.getBottom())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    boolean handleMenuKey(KeyEvent event) {
+        int action = event.getAction();
+        int code = event.getKeyCode();
+        View focused = hasFocus() ? findFocus() : null;
+        if (action == KeyEvent.ACTION_DOWN) {
+            if (menuKey.isActive() && (focused == null || focused != menuKeyFocus)) {
+                menuKey.onFocusLost();
+            }
+            Outcome outcome = menuKey.onKeyDown(code, StageDock.menuKey(code, event),
+                    event.getRepeatCount(), focused != null);
+            if (outcome != Outcome.PASS) {
+                if (menuKeyFocus == null && focused != null && event.getRepeatCount() == 0) {
+                    menuKeyFocus = focused;
+                }
+                return true;
+            }
+            return false;
+        }
+        if (action == KeyEvent.ACTION_UP) {
+            boolean stillFocused = focused != null && focused == menuKeyFocus;
+            Outcome outcome = menuKey.onKeyUp(code, event.isCanceled(), stillFocused);
+            if (outcome != Outcome.PASS) {
+                menuKeyFocus = null;
+                if (outcome == Outcome.TRIGGER && stillFocused) focused.performContextClick();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override public void clearChildFocus(View child) {
+        menuKey.onFocusLost();
+        super.clearChildFocus(child);
+    }
+
+    private float viewCenterXInBar(View view) {
+        float x = view.getWidth() * .5f;
+        View current = view;
+        while (current != null && current != this) {
+            x += current.getLeft() + current.getTranslationX();
+            android.view.ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        return current == this ? x : getWidth() * .5f;
+    }
+
+    private boolean handleBarContextClick(float barX) {
+        if (barRightClick.onContextClick() == Outcome.TRIGGER) showBarMenuAt(barX);
+        return true;
+    }
+
+    private void showBarMenuAt(float barX) {
+        menuAnchorX = DesktopTaskbarRightClick.anchorLeft(barX, getWidth(), MENU_ANCHOR_PX);
+        menuAnchor.layout(menuAnchorX, 0, menuAnchorX + MENU_ANCHOR_PX, Math.max(1, getHeight()));
+        actions.onTaskbarMenu(menuAnchor);
+    }
+
+    void cancelRightClick() {
+        barRightClick.reset();
+        menuKey.reset();
+        menuKeyFocus = null;
+        backgroundHeld = false;
+        cancelLongPress();
+        ((StartButton) startButton).rightClick.reset();
+        for (int i = 0, n = row.getChildCount(); i < n; i++) {
+            View child = row.getChildAt(i);
+            if (child instanceof TaskSlot slot) slot.rightClick.reset();
+        }
+    }
+
     @Override public boolean onGenericMotionEvent(MotionEvent event) {
         // Children (including the scrollable task list) have already had first refusal.
         return event.getActionMasked() == MotionEvent.ACTION_SCROLL || super.onGenericMotionEvent(event);
@@ -305,6 +476,7 @@ final class DesktopTaskbar extends FrameLayout {
         button.setContentDescription("打开" + panel.label);
         button.setTooltipText(panel.label);
         button.setOnClickListener(v -> actions.onSystemPanel(panel));
+        button.setOnContextClickListener(v -> handleBarContextClick(viewCenterXInBar(v)));
         return button;
     }
 
@@ -395,7 +567,7 @@ final class DesktopTaskbar extends FrameLayout {
         return slot;
     }
 
-    static boolean isTaskAnchor(View anchor) { return anchor instanceof TaskSlot; }
+    static boolean isTaskAnchor(View anchor) { return anchor instanceof TaskSlot || anchor instanceof MenuAnchor; }
 
     void remove(String id) {
         TaskSlot task = tasks.remove(id);
@@ -420,14 +592,17 @@ final class DesktopTaskbar extends FrameLayout {
     }
 
     @Override protected void onDetachedFromWindow() {
+        cancelRightClick();
         unregisterTrayMonitors();
         super.onDetachedFromWindow();
     }
 
     @Override public void onVisibilityAggregated(boolean visible) {
         super.onVisibilityAggregated(visible);
-        if (!visible) removeCallbacks(nextMinute);
-        else if (trayActive) updateClock();
+        if (!visible) {
+            cancelRightClick();
+            removeCallbacks(nextMinute);
+        } else if (trayActive) updateClock();
     }
 
     @Override protected void onDraw(Canvas canvas) {
@@ -554,6 +729,8 @@ final class DesktopTaskbar extends FrameLayout {
         if (scroll.getLayoutParams().width != viewport) revealPending = true;
         scroll.getLayoutParams().width = viewport;
         centerZone.measure(MeasureSpec.makeMeasureSpec(centerBudget, MeasureSpec.AT_MOST), slotHSpec);
+        menuAnchor.measure(MeasureSpec.makeMeasureSpec(MENU_ANCHOR_PX, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(Math.max(1, totalH), MeasureSpec.EXACTLY));
         setMeasuredDimension(totalW, totalH);
     }
 
@@ -581,6 +758,9 @@ final class DesktopTaskbar extends FrameLayout {
         int maxLeft = Math.max(minLeft, rightStart - dp(4) - cw);
         int centerLeft = Math.max(minLeft, Math.min(idealLeft, maxLeft));
         centerZone.layout(centerLeft, childTop, centerLeft + cw, childTop + slotH);
+
+        menuAnchorX = Math.max(0, Math.min(menuAnchorX, Math.max(0, w - MENU_ANCHOR_PX)));
+        menuAnchor.layout(menuAnchorX, 0, menuAnchorX + MENU_ANCHOR_PX, Math.max(1, h));
 
         if (changed || revealPending) revealActive();
         revealPending = false;
@@ -732,8 +912,20 @@ final class DesktopTaskbar extends FrameLayout {
         return WorkbenchUi.dp(getContext(), value);
     }
 
+    /** Transparent 2px anchor positioned at the right-click X coordinate for DockPopover. */
+    private static final class MenuAnchor extends View {
+        MenuAnchor(Context context) {
+            super(context);
+            setWillNotDraw(true);
+            setClickable(false);
+            setFocusable(false);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+    }
+
     /** Windows 11 four-pane luminous blue Start button. */
     private final class StartButton extends View {
+        private final SecondaryClick rightClick = new SecondaryClick();
         private final Paint logoPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private LinearGradient shader;
         private int shaderSize = -1;
@@ -743,7 +935,36 @@ final class DesktopTaskbar extends FrameLayout {
             setBackground(WorkbenchUi.touch(context, 0, 7));
             setFocusable(true);
             setContentDescription("开始菜单");
-            setTooltipText("开始 · 长按打开工作台菜单");
+            setTooltipText("开始 · 长按或右键打开工作台菜单");
+            setOnContextClickListener(v -> {
+                if (rightClick.onContextClick() == Outcome.TRIGGER) actions.onWorkspaceMenu();
+                return true;
+            });
+        }
+
+        @SuppressLint("ClickableViewAccessibility") // Handles mouse/touchpad right-click without triggering click.
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            Outcome outcome = switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN -> rightClick.onDown(
+                        event.isButtonPressed(MotionEvent.BUTTON_SECONDARY),
+                        event.isButtonPressed(MotionEvent.BUTTON_PRIMARY));
+                case MotionEvent.ACTION_MOVE -> rightClick.onMove();
+                case MotionEvent.ACTION_UP -> rightClick.onUp(
+                        event.getX(), event.getY(), getWidth(), getHeight(),
+                        (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0);
+                case MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> rightClick.onCancel();
+                default -> Outcome.PASS;
+            };
+            if (outcome == Outcome.TRIGGER) {
+                actions.onWorkspaceMenu();
+                return true;
+            }
+            return outcome == Outcome.CONSUME || super.onTouchEvent(event);
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            rightClick.reset();
+            super.onDetachedFromWindow();
         }
 
         @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -774,6 +995,7 @@ final class DesktopTaskbar extends FrameLayout {
 
     /** Centered icon-only Win11 task slot with focused pill, running dot, and minimized dimming. */
     private final class TaskSlot extends View {
+        private final SecondaryClick rightClick = new SecondaryClick();
         private final String id;
         private StageDock.Item shortcut;
         private Drawable source, icon;
@@ -790,7 +1012,35 @@ final class DesktopTaskbar extends FrameLayout {
                 else actions.onShortcut(shortcut);
             });
             setOnLongClickListener(v -> showActions());
-            setOnContextClickListener(v -> showActions());
+            setOnContextClickListener(v -> {
+                if (rightClick.onContextClick() == Outcome.TRIGGER) return showActions();
+                return true;
+            });
+        }
+
+        @SuppressLint("ClickableViewAccessibility") // Handles mouse/touchpad right-click without triggering click.
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            Outcome outcome = switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN -> rightClick.onDown(
+                        event.isButtonPressed(MotionEvent.BUTTON_SECONDARY),
+                        event.isButtonPressed(MotionEvent.BUTTON_PRIMARY));
+                case MotionEvent.ACTION_MOVE -> rightClick.onMove();
+                case MotionEvent.ACTION_UP -> rightClick.onUp(
+                        event.getX(), event.getY(), getWidth(), getHeight(),
+                        (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0);
+                case MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> rightClick.onCancel();
+                default -> Outcome.PASS;
+            };
+            if (outcome == Outcome.TRIGGER) {
+                showActions();
+                return true;
+            }
+            return outcome == Outcome.CONSUME || super.onTouchEvent(event);
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            rightClick.reset();
+            super.onDetachedFromWindow();
         }
 
         private boolean showActions() {
@@ -815,7 +1065,7 @@ final class DesktopTaskbar extends FrameLayout {
             setSelected(isFocused);
             String desc = safeLabel + (isMinimized ? "，已最小化，点按恢复"
                     : isFocused ? "，当前窗口，点按最小化" : "，点按置顶");
-            setContentDescription((shortcut == null ? desc : safeLabel + "，已固定，点按打开") + "，长按管理");
+            setContentDescription((shortcut == null ? desc : safeLabel + "，已固定，点按打开") + "，长按或右键管理");
             setTooltipText(safeLabel);
             invalidate();
         }

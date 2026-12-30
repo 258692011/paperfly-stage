@@ -157,7 +157,7 @@ final class ShortcutsPanel {
         gestureRow(c, gestures, "三横线 · 轻点", "打开工作台菜单，点当前模式可切换模式。长按松手编辑胶囊按钮。", true);
         gestureRow(c, gestures, "全景屏 · 四指捏合 / 张开", "捏合查看全景布局，张开回到当前窗口", true);
         gestureRow(c, gestures, "无限屏 · 右上角", "轻点小地图下方的模式名称，可重排窗口或切回台前调度", true);
-        gestureRow(c, gestures, "PC 多窗口 · 开始键", "轻点访问应用与固定区，长按打开工作台菜单。长按桌面空白处调整外观。", true);
+        gestureRow(c, gestures, "PC 多窗口 · 任务栏与桌面", "轻点开始键打开应用面板，长按或右键开始键打开工作台菜单；长按或右键任务栏空白处与应用图标可管理窗口与任务栏，长按或右键桌面空白处调整外观。", true);
         gestureRow(c, gestures, "贴边银条 · 轻点 / 向内轻滑", "展开悬浮胶囊，向边缘推回收起", true);
         gestureRow(c, gestures, "银条或按钮 · 长按", "拖动调高度或换边，原地松手编辑按钮", true);
         gestureRow(c, gestures, "连排分屏 · 轻点银条再按住", "横向滑动快速切窗", true);

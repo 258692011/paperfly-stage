@@ -11,7 +11,9 @@ import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy;
+import cn.paperfly.workbench.external.ExternalDisplayPolicy.PointerSensitivity;
 import cn.paperfly.workbench.external.ExternalDisplayPreferences;
+import cn.paperfly.workbench.model.MouseSpeed;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +36,7 @@ final class ExternalDisplayPanel {
         default void onResetGlobalDpi() {}
         void onSelectActiveAppScale(ExternalDisplayPolicy.AppScalePreset preset);
         void onSelectAspectMode(ExternalDisplayPolicy.AspectMode aspectMode);
+        void onMouseSpeed(int percent);
         void onSelectSensitivity(float sensitivity);
         void onTogglePrivacyCurtain();
         default void onSetPrivacyCurtain(boolean enabled) { onTogglePrivacyCurtain(); }
@@ -279,6 +282,12 @@ final class ExternalDisplayPanel {
                     "将工作台移到外屏，用手机触控和输入",
                     null, true, true, true, true, () -> actions.onSelectMode(ExternalDisplayPolicy.Mode.EXTENDED));
         }
+        LinearLayout mouse = paddedColumn(c);
+        WorkbenchUi.slider(c, mouse, "鼠标速度", prefs.mouseSpeed().percent(), MouseSpeed.MIN,
+                MouseSpeed.MAX, MouseSpeed.DEFAULT, "%", actions::onMouseSpeed);
+        mouse.addView(WorkbenchUi.text(c, "适用于连接本机的鼠标，在 PC 多窗口中生效", 12, WorkbenchUi.MUTED));
+        controls.addView(mouse, new LinearLayout.LayoutParams(-1, -2));
+        dialog.groupDivider(controls);
         keyboardOptions(dialog, controls, prefs.keyboard().onPhone(), extended, actions);
         dialog.settingsRow(controls, WorkbenchIcon.Kind.SHORTCUT, "触控板手势",
                 "三指拖移、捏合缩放、轻扫快捷操作与纯触控板",
@@ -492,24 +501,15 @@ final class ExternalDisplayPanel {
             dispPad.addView(aspectTrack, rowLp);
         }
 
-        dispPad.addView(fieldTitle(c, "鼠标与触控板灵敏度", true));
-        float[] sensState = { prefs.touchpadSensitivity() };
-        float[] values = new float[] { 0.85f, 1.15f, 1.55f };
-        String[] labels = new String[] { "精细", "标准", "灵敏" };
-        List<TextView> sensButtons = new ArrayList<>();
+        dispPad.addView(fieldTitle(c, "触控板灵敏度", true));
+        PointerSensitivity selected = PointerSensitivity.fromTouchpad(prefs.touchpadSensitivity());
         LinearLayout sensTrack = buildTrack(c);
-        Runnable syncSens = () -> {
-            for (int i = 0; i < sensButtons.size(); i++) {
-                applySegState(c, sensButtons.get(i), Math.abs(sensState[0] - values[i]) < 0.15f, true);
-            }
-        };
-        for (int i = 0; i < values.length; i++) {
-            final float value = values[i];
-            TextView option = buildSegOption(c, labels[i], Math.abs(sensState[0] - value) < 0.15f, true);
+        List<TextView> sensButtons = new ArrayList<>();
+        for (PointerSensitivity preset : PointerSensitivity.values()) {
+            TextView option = buildSegOption(c, preset.label, preset == selected, true);
             option.setOnClickListener(v -> {
-                sensState[0] = value;
-                syncSens.run();
-                actions.onSelectSensitivity(value);
+                for (TextView button : sensButtons) applySegState(c, button, button == v, true);
+                actions.onSelectSensitivity(preset.touchpad);
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, WorkbenchUi.dp(c, 36), 1f);
             if (sensTrack.getChildCount() > 0) lp.leftMargin = WorkbenchUi.dp(c, 3);
