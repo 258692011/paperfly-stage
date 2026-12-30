@@ -119,7 +119,7 @@
 
 1. **下载安装**：前往 [码云发行版](https://gitee.com/judydragon/paperfly-stage/releases/latest) 的附件或 [GitHub Releases](https://github.com/businiaoyo/paperfly-stage/releases/latest) 的 Assets，下载 `OpenWorkbench-*-public-debug.apk`（例如 `OpenWorkbench-2.1.0-public-debug.apk`）。页面里的 Source code 压缩包是源码，无法直接安装。
 2. **激活服务**：Android 11 及以上可以直接在激活页点「开始首次配对」，去系统「开发者选项 → 无线调试 → 使用配对码配对设备」，保持弹窗不要关，下拉通知栏在工作台的配对通知里回复 6 位配对码即可。Android 10 请用下面的电脑 USB 或 Shizuku 激活。
-3. **开始使用**：连接成功后点「＋」添加应用即可进入工作台。需要回首页管理组合时，在菜单里点「回到主页面」。设备重启或更新后按提示重新激活一次。
+3. **开始使用**：连接成功后点「＋」添加应用即可进入工作台。系统最近任务里只保留一张纸飞卡片，点它就能回到工作台。需要回首页管理组合时，在菜单里点「回到主页面」。设备重启或更新后按提示重新激活一次。
 
 <details>
 <summary>电脑 USB、Shizuku 与 Root 激活方式</summary>

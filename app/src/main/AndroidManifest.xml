@@ -70,6 +70,7 @@
         <activity android:name=".MainActivity"
             android:theme="@style/HomeTheme"
             android:launchMode="singleTask"
+            android:autoRemoveFromRecents="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:resizeableActivity="true">
@@ -90,6 +91,7 @@
             android:theme="@style/StageTheme"
             android:exported="false"
             android:launchMode="singleTask"
+            android:autoRemoveFromRecents="true"
             android:taskAffinity=".stage"
             android:configChanges="density|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:resizeableActivity="true" />

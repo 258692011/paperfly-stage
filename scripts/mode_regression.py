@@ -141,6 +141,16 @@ def tasks(dump, apps=None):
     return {key: sorted(values) for key, values in result.items()}
 
 
+def workbench_recents(dump):
+    """Count visible cards, including snapshots Android kept after the activity finished."""
+    cards = []
+    for entry in dump.split("* RecentTaskInfo #")[1:]:
+        match = re.search(r"realActivity=\{" + re.escape(HOST) + r"/([^}]+)\}", entry)
+        if match and "isExcluded=false" in entry:
+            cards.append(match[1].rsplit(".", 1)[-1])
+    return cards
+
+
 def scene(xml, rejected=False, apps=None):
     # A cold start can expose the SharedPreferences file before its first write. The bounded
     # sampler must wait for a real scene, while still rejecting malformed, nonempty XML.
@@ -259,6 +269,14 @@ class Regression:
         self.report["steps"][label] = stable
         return stable
 
+    def check_stage_recents(self):
+        def single_stage():
+            cards = workbench_recents(self.shell("dumpsys activity recents"))
+            self.report["last_recents"] = cards
+            return cards == ["StageActivity"]
+
+        wait_for("a single workbench card in Recents", single_stage, timeout=5)
+
     def home_and_back(self):
         self.shell("input -d 0 keyevent HOME")
         handed_back = {p: [(0, ids[1])] for p, ids in self.baseline.items()}
@@ -266,6 +284,7 @@ class Regression:
         self.report["steps"]["home"] = handed_back
         self.shell(f"am start -n {HOST}/cn.paperfly.workbench.MainActivity")
         self.check("reclaimed", expected=CLOCK)
+        self.check_stage_recents()
 
     def host_lists(self):
         # Shared focus can make uiautomator return the guest. Inspect Stage's own view tree.
@@ -400,6 +419,7 @@ class Regression:
 
     def run(self):
         self.check("lazy launch", expected=SETTINGS, cold=True)
+        self.check_stage_recents()
         self.shell("input tap 177 767; sleep .13; input tap 177 940")
         self.check("last selection wins", expected=FILES if FILES in APPS else CONTACTS,
                    condition=lambda s: s["add"]["visible"])
