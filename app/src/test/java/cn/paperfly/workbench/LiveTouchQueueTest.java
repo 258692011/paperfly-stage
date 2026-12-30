@@ -324,4 +324,39 @@ public final class LiveTouchQueueTest {
             }
         }
     }
+
+    @Test(timeout = 3000) public void matchingPostClickHoverDoesNotEndWaitButNewInputDoes() throws Exception {
+        Object session = new Object();
+        LiveTouchQueue queue = new LiveTouchQueue();
+        LiveTouchQueue.Item hover = new LiveTouchQueue.HoverEnter(7, 3, 102, "hover", session);
+        LiveTouchQueue.Item key = LiveTouchQueue.Item.key(7, "key", session);
+        queue.enqueue(hover);
+        Thread worker = new Thread(() -> queue.yieldForMouseUp(10000, 7, 3, 102, session));
+        worker.start();
+        try {
+            while (worker.getState() != Thread.State.TIMED_WAITING) {
+                assertTrue(worker.isAlive());
+                Thread.sleep(1);
+            }
+            queue.enqueue(key);
+            worker.join();
+            assertSame(hover, queue.take());
+            assertSame(key, queue.take());
+        } finally {
+            worker.interrupt();
+        }
+    }
+
+    @Test(timeout = 1500) public void aDifferentHoverOrNewInputNeverWaitsOnMouseUp() {
+        Object session = new Object();
+        LiveTouchQueue queue = new LiveTouchQueue();
+        queue.enqueue(new LiveTouchQueue.HoverEnter(7, 3, 102, "hover", session));
+        queue.yieldForMouseUp(10000, 8, 3, 102, session);
+        queue.yieldForMouseUp(10000, 7, 4, 102, session);
+        queue.yieldForMouseUp(10000, 7, 3, 103, session);
+        queue.yieldForMouseUp(10000, 7, 3, 102, new Object());
+        queue.enqueue(LiveTouchQueue.Item.focus(8, session));
+        queue.yieldForMouseUp(10000, 7, 3, 102, session);
+        assertEquals(2, queue.size());
+    }
 }

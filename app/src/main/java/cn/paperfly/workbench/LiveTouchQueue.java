@@ -44,6 +44,19 @@ final class LiveTouchQueue {
         }
     }
 
+    // Android posts a passive hover immediately after releasing a mouse. Keep it
+    // ordered behind UP, without treating it as the start of another interaction.
+    static final class HoverEnter extends Item {
+        final int device;
+        final long downTime;
+
+        HoverEnter(int displayId, int device, long downTime, Object event, Object token) {
+            super(KIND_TOUCH, displayId, false, COALESCE_NONE, 0, 1, event, token);
+            this.device = device;
+            this.downTime = downTime;
+        }
+    }
+
     static class Item {
         final int kind;
         final int displayId;
@@ -192,6 +205,22 @@ final class LiveTouchQueue {
             wait(millis);
         } catch (InterruptedException stop) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    synchronized void yieldForMouseUp(long millis, int displayId, int device, long downTime, Object token) {
+        long deadline = System.nanoTime() + millis * 1_000_000L;
+        while (millis > 0) {
+            if (!queue.isEmpty() && (queue.size() != 1 || !(queue.peekFirst() instanceof HoverEnter hover)
+                    || hover.token != token || hover.displayId != displayId || hover.device != device
+                    || hover.downTime != downTime)) return;
+            try {
+                wait(millis);
+            } catch (InterruptedException stop) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            millis = (deadline - System.nanoTime()) / 1_000_000L;
         }
     }
 

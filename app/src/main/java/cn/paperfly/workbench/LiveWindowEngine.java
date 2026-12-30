@@ -1195,6 +1195,12 @@ final class LiveWindowEngine {
                     ? LiveActivityLayout.read(visible.taskInfo(), visible.topActivity,
                             width, height, density)
                     : new Bundle();
+            if (sameTopPackage && visible.focused && focusedAtProbeStart) {
+                synchronized (this) {
+                    if (externalStage && windows.get(id) == snapshotWindow && focusedDisplay == id
+                            && focusGeneration == probeFocusGeneration) result.putBoolean("inputFocusConfirmed", true);
+                }
+            }
             if (ownedBase) reportRequestedOrientation(result, snapshotWindow, visible, sameTopPackage);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Object wm = cachedWindowManager;
@@ -1205,9 +1211,11 @@ final class LiveWindowEngine {
                 LiveActivityLayout.reportImeVisibility(result, wm, imeDisplayId);
             }
             reportSecureWindow(result, id, displaySecure, ownedBase ? visible.topActivity : null);
+            boolean imeKnown = result.containsKey("imeVisible");
+            boolean imeVisible = result.getBoolean("imeVisible", false);
             if (checkPhoneIme && sameTopPackage && visible.focused && focusedAtProbeStart && externalStage
                     && imeOnPhone && snapshotWindow.imePolicy == LiveImePolicy.PHONE
-                    && !displaySecure && !result.getBoolean("imeVisible", true)
+                    && !displaySecure && imeKnown
                     && result.getInt("secureWindowKind", -1) == SecureWindowPolicy.KIND_NONE) {
                 PhoneImeRecovery.Snapshot snapshot = LivePhoneImeRecovery.read(id, user, packageName);
                 long nowElapsed = SystemClock.elapsedRealtime();
@@ -1218,9 +1226,16 @@ final class LiveWindowEngine {
                             && externalStage && imeOnPhone && snapshotWindow.imePolicy == LiveImePolicy.PHONE) {
                         if (snapshotWindow.phoneImeTracker == null)
                             snapshotWindow.phoneImeTracker = new PhoneImeRecovery.TrackerState();
-                        if (snapshotWindow.phoneImeTracker.observe(
-                                snapshot, tapElapsedMs, tapWallMs, nowElapsed, nowWall))
-                            result.putBoolean("showPhoneIme", true);
+                        if (!imeVisible) {
+                            if (snapshotWindow.phoneImeTracker.observe(
+                                    snapshot, tapElapsedMs, tapWallMs, nowElapsed, nowWall))
+                                result.putBoolean("showPhoneIme", true);
+                            else if (PhoneImeRecovery.mayRecheck(snapshot, tapElapsedMs, tapWallMs, nowElapsed, nowWall))
+                                result.putBoolean("recheckPhoneIme", true);
+                        } else if (snapshotWindow.phoneImeTracker.observeHide(
+                                snapshot, tapElapsedMs, tapWallMs, nowElapsed, nowWall)) {
+                            result.putBoolean("hidePhoneIme", true);
+                        }
                     }
                 }
             }
@@ -1652,6 +1667,7 @@ final class LiveWindowEngine {
                 if (implicitFocus && handoff != null && handoff.pending()) {
                     if (LiveFocusPolicy.ImeHandoff.isSupportedPointer(
                             pointerCount, event.getToolType(0), event.getButtonState())) {
+                        handoff.rememberMouse(event.getToolType(0), event.getDeviceId());
                         handoff.recordImplicitDown(
                                 id, event.getDownTime(), event.getX(), event.getY(), SystemClock.uptimeMillis());
                     } else {

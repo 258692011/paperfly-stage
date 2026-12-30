@@ -473,8 +473,16 @@ public final class StageActivity extends Activity {
     private HostImeLayer imeLayer;
     private int imeRouteGeneration;
     private final boolean recoverPhoneIme=PhoneImeRecovery.supported(android.os.Build.VERSION.SDK_INT);
-    private record PhoneImeTap(int display,int dialogs,int route,long uptimeMs,long elapsedMs,long wallMs) {}
-    private PhoneImeTap phoneImeTap;
+    private record PhoneImeTap(AppWindow target,int display,int input,int dialogs,int route,
+                               long uptimeMs,long elapsedMs,long wallMs,boolean last,boolean hide) {
+        long delay(){return hide?PhoneImeRecovery.HIDE_PROBE_DELAY_MS
+                :(last?PhoneImeRecovery.FINAL_PROBE_MS:PhoneImeRecovery.PROBE_DELAY_MS);}
+        PhoneImeTap finalCheck(){
+            return new PhoneImeTap(target,display,input,dialogs,route,uptimeMs,elapsedMs,wallMs,true,false);
+        }
+    }
+    private PhoneImeTap phoneImeTap,showingImeTap;
+    private boolean dismissingExternalIme;
     private boolean retryLocalImeOnResume;
     private HostTouchLayer touchLayer;
     private List<android.graphics.Rect> appliedSceneExclusionRects=Collections.emptyList();
@@ -596,13 +604,18 @@ public final class StageActivity extends Activity {
         scene.addView(imeCompatBanner,new FrameLayout.LayoutParams(0,0));
         backdropHost.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 style.backgroundColors()));
-        localRoot=new FrameLayout(this);
+        localRoot=new FrameLayout(this){
+            @Override public android.view.PointerIcon onResolvePointerIcon(MotionEvent event,int index){
+                android.view.PointerIcon icon=externalStageActive()?externalPresenter.companionPointerIcon(event):null;
+                return icon!=null?icon:super.onResolvePointerIcon(event,index);
+            }
+        };
         entryStatus=new StageEntryStatus(localRoot,main);
         localRoot.addView(backdropHost,new FrameLayout.LayoutParams(-1,-1));
         setContentView(localRoot);
         externalPresenter=createExternalPresenter();
         externalPresenter.start();
-        imeLayer=new HostImeLayer(this);
+        imeLayer=new HostImeLayer(this,()->phoneImeTap=null);
         touchLayer=new HostTouchLayer(this,new HostTouchLayer.Target(){
             @Override public boolean dispatchTouch(MotionEvent event){return StageActivity.this.dispatchTouchEvent(event);}
             @Override public boolean dispatchGenericMotion(MotionEvent event){return StageActivity.this.dispatchGenericMotionEvent(event);}
@@ -3514,7 +3527,7 @@ public final class StageActivity extends Activity {
         boolean penRemains=hasRemainingStylusPointer(event,action);
         // A split POINTER_DOWN may become a local DOWN in a different pane.
         if(down&&!penRemains&&stylusGuard.ownedByOther(w.id,eventTime))return true;
-        if(down){portraitHint.hide();w.portraitInputGeneration++;w.portraitSourceValid=false;phoneImeTap=null;}
+        if(down){portraitHint.hide();w.portraitInputGeneration++;w.portraitSourceValid=false;}
         if(ending||w.closing||w.removed){if(w.touching)w.cancelTouch();return false;}
         boolean parallel=parallelMode();
         boolean hyper=hyperMode();
@@ -3667,10 +3680,12 @@ public final class StageActivity extends Activity {
             // Touches delivered via the non-focusable HostTouchLayer do not steal focus to display 0,
             // avoiding the per-touch focusTopTask + syncInputTransactions stall. Direct host
             // touches and target switches still require a focus request ahead of DOWN.
-            // A pad click can be nested inside a proxied phone UP. It still needs the
-            // external focus check and bounded IME handoff, just like a monitor tap.
-            boolean proxied=touchLayer!=null&&touchLayer.isDispatching()&&!externalStageActive();
-            if(!proxied||switched||focusGate.shouldRequestFocusOnTouch(w.display)){
+            // Only reuse an acknowledged, still-current phone-proxy focus. A native
+            // monitor press can focus Presentation even without changing the root task.
+            boolean proxied=touchLayer!=null&&touchLayer.isDispatching();
+            boolean keep=proxied&&(!externalStageActive()
+                    ||focusGate.canKeepFocus(w.display,true,hasWindowFocus()));
+            if(!keep||switched||focusGate.shouldRequestFocusOnTouch(w.display)){
                 focusCurrent();
             }
         }
@@ -3689,7 +3704,7 @@ public final class StageActivity extends Activity {
         if(down){
             requestUnbufferedTouch(w,event);
             w.cancelTouch();w.touching=true;
-            if(desktopMode()&&ExternalPointerTarget.isMouse(event))desktopMouse.down(w,w.display,event.getDeviceId());
+            if(desktopMode()&&ExternalPointerTarget.isMouse(event))desktopMouse.down(w,w.display,event);
             touchForwardedDown=true;
         }
         if(!w.touching)return true;
@@ -3719,8 +3734,8 @@ public final class StageActivity extends Activity {
                     w.touchDownY=toForward.getY();
                     w.touchDownElapsedMs=SystemClock.elapsedRealtime();
                     w.touchDownWallMs=System.currentTimeMillis();
-                    int nonPrimaryButtons=MotionEvent.BUTTON_SECONDARY|MotionEvent.BUTTON_TERTIARY;
-                    w.touchMovedBeyondSlop=(event.getButtonState()&nonPrimaryButtons)!=0;
+                    w.touchMovedBeyondSlop=!LiveFocusPolicy.ImeHandoff.isSupportedPointer(
+                            event.getPointerCount(),event.getToolType(0),event.getButtonState());
                 }else{
                     w.touchDownElapsedMs=0;
                     w.touchDownWallMs=0;
@@ -3729,7 +3744,7 @@ public final class StageActivity extends Activity {
             }else if(w.touchDownElapsedMs>0){
                 if(action==MotionEvent.ACTION_POINTER_DOWN||event.getPointerCount()>1){
                     w.touchMovedBeyondSlop=true;
-                }else if(action==MotionEvent.ACTION_MOVE&&!w.touchMovedBeyondSlop){
+                }else if((action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP)&&!w.touchMovedBeyondSlop){
                     float dx=toForward.getX()-w.touchDownX,dy=toForward.getY()-w.touchDownY;
                     if(dx*dx+dy*dy>(float)touchSlop*touchSlop)w.touchMovedBeyondSlop=true;
                 }
@@ -3764,9 +3779,10 @@ public final class StageActivity extends Activity {
             }
             if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
                 boolean imeTap=recoverPhoneIme&&action==MotionEvent.ACTION_UP&&!w.touchMovedBeyondSlop
-                        &&w.touchDownElapsedMs>0
+                        &&w.touchDownElapsedMs>0&&(event.getFlags()&MotionEvent.FLAG_CANCELED)==0
                         &&eventTime-event.getDownTime()<=ViewConfiguration.getLongPressTimeout()
-                        &&canRecoverPhoneIme(w)&&!phoneImeVisible();
+                        &&canRecoverPhoneIme(w);
+                boolean wantHideProbe=imeTap&&phoneImeVisible()&&(imeLayer==null||!imeLayer.hidePending());
                 long tapElapsed=w.touchDownElapsedMs,tapWall=w.touchDownWallMs;
                 w.finishTouch();
                 adaptFullscreenPrimary();
@@ -3774,8 +3790,9 @@ public final class StageActivity extends Activity {
                     long now=SystemClock.uptimeMillis();
                     lastTouchUpAt=now;
                     activityProbe.markActive(now);
-                    if(imeTap)phoneImeTap=new PhoneImeTap(w.display,dialogNavGeneration,imeRouteGeneration,now,tapElapsed,tapWall);
-                    scheduleImeProbe(w,imeTap?PhoneImeRecovery.PROBE_DELAY_MS:220);
+                    if(imeTap)phoneImeTap=new PhoneImeTap(w,w.display,w.portraitInputGeneration,
+                            dialogNavGeneration,imeRouteGeneration,now,tapElapsed,tapWall,false,wantHideProbe);
+                    scheduleImeProbe(w,imeTap?phoneImeTap.delay():220);
                 }
             }else{
                 if(action!=MotionEvent.ACTION_MOVE||w.lastTouch==null||eventTime-w.lastTouchSnapshotAt>=32L){
@@ -7654,6 +7671,7 @@ public final class StageActivity extends Activity {
         return w!=null&&!w.removed&&!w.closing&&w.ready&&w.display>0&&openCanvasSlot(w)>=0&&!railNeedsResume(w);
     }
     private void focusInputTarget(){
+        if(externalPresenter!=null&&externalPresenter.reconnecting())return;
         syncPlayerBrightness();
         if(desktopMode()&&desktopController.preservePanelFocus())return;
         // Surface reattachment may request focus before the IME layer has received it.
@@ -7673,7 +7691,7 @@ public final class StageActivity extends Activity {
     }
     private void focusPicker(){focusGate.recordFocusRequested(0);try{if(service!=null)service.focusLiveWindow(0,session);}catch(Exception ignored){}}
     private void sendBack(){
-        phoneImeTap=null;
+        cancelTapRecovery();
         // A restored editor may think the automatically shown phone IME is already hidden.
         if(externalStageActive()&&WindowCompat.isImeVisible(localRoot.getRootWindowInsets(),localRoot)
                 &&rebindLiveIme(imeRouteGeneration))return;
@@ -7913,7 +7931,8 @@ public final class StageActivity extends Activity {
     }
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event){
         noteRefreshInput(false);
-        if(externalStageActive())return super.dispatchGenericMotionEvent(event);
+        if(externalStageActive())return externalPresenter.forwardPhoneMouse(event,true)
+                ||super.dispatchGenericMotionEvent(event);
         return dispatchStageGenericMotion(event,false);
     }
     private boolean dispatchStageGenericMotion(MotionEvent event,boolean external){
@@ -7946,17 +7965,24 @@ public final class StageActivity extends Activity {
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event){
         if(externalStageActive()){
+            if(event.getActionMasked()==MotionEvent.ACTION_DOWN)cancelTapRecovery();
             // The phone touchpad drives the monitor. Pace its apps like a local touch.
             int action=event.getActionMasked();
             noteRefreshInput(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL);
-            return super.dispatchTouchEvent(event);
+            return externalPresenter.forwardPhoneMouse(event,false)||super.dispatchTouchEvent(event);
         }
         return dispatchStageTouchPipeline(event);
     }
     private boolean dispatchStageTouchPipeline(MotionEvent event){
         if(ending||switchingDefinition)return true;
         if(board!=null&&board.tiltEnabled())board.observeTouch(event.getActionMasked());
-        if(event.getActionMasked()==MotionEvent.ACTION_DOWN)desktopMouse.exit();
+        if(event.getActionMasked()==MotionEvent.ACTION_DOWN){
+            cancelTapRecovery();
+            // Presentation can take window focus even when only the title bar
+            // or desktop was hit and the phone never got a focus callback.
+            if(externalStageActive()&&(touchLayer==null||!touchLayer.isDispatching()))focusGate.invalidate();
+            desktopMouse.exit();
+        }
         if(transferController!=null&&deepPressDragConfig.twoFingerDrag&&!externalStageActive()
                 &&transferController.dispatchFingers(event,dispatchAfterTransferFingersRef))return true;
         return dispatchAfterTransferFingers(event);
@@ -8055,7 +8081,10 @@ public final class StageActivity extends Activity {
         // relayout IPC never sits ahead of the first touch event into the virtual display.
         if(shouldSyncRefreshRate)syncHostRefreshRate(false);
         boolean proxied=touchLayer!=null&&touchLayer.isDispatching();
-        if(action==MotionEvent.ACTION_DOWN&&!touchForwardedDown&&!proxied)focusGate.invalidate();
+        if(action==MotionEvent.ACTION_DOWN&&!touchForwardedDown){
+            if(!proxied)focusGate.invalidate();
+            dismissExternalPhoneIme();
+        }
         return handled;
     }
     private boolean dispatchStageTouch(MotionEvent event){
@@ -9599,6 +9628,7 @@ public final class StageActivity extends Activity {
         showAppPanel(appPanel,true);
     }
     private void showAppPanel(AppPanel panel,boolean loadCombinations){
+        cancelTapRecovery();
         if(externalStageActive())externalPresenter.preparePicker(panel);
         activeDialog=panel;
         if(externalPresenter!=null)externalPresenter.syncDragPriority();
@@ -11316,7 +11346,8 @@ public final class StageActivity extends Activity {
         IWorkbenchService remote=service;
         worker.execute(()->{
             Bundle result;
-            try{result=remote.setLiveStagePresented(true,session);}
+            try{result=remote.setLiveStagePresented(true,session);
+                if(result!=null&&result.getBoolean("success"))main.post(()->{if(!ending&&externalStageActive())externalPresenter.syncMouseOutput();});}
             catch(Exception error){android.util.Log.w("WorkbenchScene","Workspace surface resume failed",error);result=new Bundle();}
             Bundle reply=result==null?Bundle.EMPTY:result;
             main.post(()->{
@@ -13023,13 +13054,18 @@ public final class StageActivity extends Activity {
         w.portraitProbedAt=SystemClock.uptimeMillis();
         portraitProbePending=true;
         PhoneImeTap tap=phoneImeTap;
-        boolean checkPhoneIme=tap!=null&&tap.display==display&&phoneImeTapCurrent(tap,w);
+        long focusTicket=focusGate.revision();
+        boolean checkPhoneIme=tap!=null&&phoneImeTapCurrent(tap,w)
+                &&(tap.hide?phoneImeVisible():!phoneImeVisible())
+                &&SystemClock.uptimeMillis()-tap.uptimeMs>=tap.delay();
         worker.execute(()->{
             Bundle response=null;
             if(checkPhoneIme){
                 try{response=remote.liveActivityLayoutForPhoneIme(display,tap.elapsedMs,tap.wallMs,session);}
                 catch(RemoteException|RuntimeException|LinkageError unsupported){/* Older helper. */}
             }
+            if(response!=null&&response.getBoolean("showPhoneIme")&&!HostImeLayer.allowSoftKeyboard(this))
+                response.remove("showPhoneIme");
             try{if(response==null||response.isEmpty())response=remote.liveActivityLayout(display,session);}
             catch(Exception error){response=Bundle.EMPTY;}
             Bundle report=response;
@@ -13037,11 +13073,20 @@ public final class StageActivity extends Activity {
                 portraitProbePending=false;
                 // A Back action or another tap can supersede this request while the worker runs.
                 boolean currentImeTap=checkPhoneIme&&phoneImeTap==tap;
-                if(tap!=null&&tap.display==display&&phoneImeTap==tap)phoneImeTap=null;
                 if(ending||paused||stopped||service!=remote)return;
-                if(phoneImeTap!=null&&phoneImeTap!=tap){
+                if(w==inputTarget()&&w.display==display&&inputGeneration==w.portraitInputGeneration)
+                    focusGate.confirm(focusTicket,display,report!=null&&report.getBoolean("inputFocusConfirmed"));
+                if(tap!=null&&phoneImeTap==tap){
+                    if(!phoneImeTapCurrent(tap,tap.target)||(tap.hide?!phoneImeVisible():phoneImeVisible()))
+                        phoneImeTap=null;
+                    else if(currentImeTap){
+                        phoneImeTap=!tap.hide&&!tap.last&&report!=null&&report.getBoolean("recheckPhoneIme")
+                                ?tap.finalCheck():null;
+                    }
+                }
+                if(phoneImeTap!=null){
                     long wait=PhoneImeRecovery.probeRemainingDelayMs(
-                            phoneImeTap.uptimeMs,SystemClock.uptimeMillis(),PhoneImeRecovery.PROBE_DELAY_MS);
+                            phoneImeTap.uptimeMs,SystemClock.uptimeMillis(),phoneImeTap.delay());
                     main.removeCallbacks(portraitTick);
                     main.postDelayed(portraitTick,wait);
                 }
@@ -13104,17 +13149,16 @@ public final class StageActivity extends Activity {
                         long recheckDelay=phoneImeTap!=null
                                 ?PhoneImeRecovery.effectiveProbeDelayMs(
                                         phoneImeTap.uptimeMs,SystemClock.uptimeMillis(),
-                                        PhoneImeRecovery.PROBE_DELAY_MS,350L)
+                                        phoneImeTap.delay(),350L)
                                 :350L;
                         main.removeCallbacks(portraitTick);
                         main.postDelayed(portraitTick,recheckDelay);
                     }
                 }
-                if(currentImeTap&&report!=null&&report.getBoolean("showPhoneIme")
-                        &&imeSceneSettled()&&canProbeActivity(w)&&w.display==display
-                        &&inputGeneration==w.portraitInputGeneration
-                        &&phoneImeTapCurrent(tap,w)&&!phoneImeVisible()){
-                    rebindLiveIme(tap.route,true);
+                if(currentImeTap&&report!=null&&imeSceneSettled()&&canProbeActivity(w)&&w.display==display
+                        &&inputGeneration==w.portraitInputGeneration&&phoneImeTapCurrent(tap,w)){
+                    if(!tap.hide&&report.getBoolean("showPhoneIme")&&!phoneImeVisible())recoverTapKeyboard(tap);
+                    else if(tap.hide&&report.getBoolean("hidePhoneIme")&&phoneImeVisible())dismissExternalPhoneIme();
                 }
                 if(!imeSceneSettled()||!canInspectPortrait(w)
                         ||w.display!=display||revision!=w.canvasRevision||width!=w.canvasWidth||height!=w.canvasHeight
@@ -13704,10 +13748,17 @@ public final class StageActivity extends Activity {
             }
         });
     }
+    boolean forwardDialogMouse(MotionEvent event,boolean generic){
+        return externalStageActive()&&externalPresenter.forwardDialogMouse(event,generic);
+    }
+    android.view.PointerIcon dialogMouseIcon(MotionEvent event){
+        return externalStageActive()?externalPresenter.companionPointerIcon(event):null;
+    }
     private void showWorkbenchDialog(android.app.Dialog dialog){
         showWorkbenchDialog(dialog,false);
     }
     private void showWorkbenchDialog(android.app.Dialog dialog,boolean preferLocalPhone){
+        cancelTapRecovery();
         desktopMouse.exit();
         if(externalAppPicker()!=null)appPanel.dismiss();
         if(splitDivider!=null)splitDivider.cancel();
@@ -15703,7 +15754,10 @@ public final class StageActivity extends Activity {
     }
     @Override public boolean dispatchKeyEvent(KeyEvent e){
         if(ending||switchingDefinition){keyboard.discardPending();return true;}
-        if(e.getAction()==KeyEvent.ACTION_DOWN)noteRefreshInput(false);
+        if(e.getAction()==KeyEvent.ACTION_DOWN){
+            cancelTapRecovery();
+            noteRefreshInput(false);
+        }
         if(keyboard.commandRelease(e))return true;
         if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0&&desktopController!=null)desktopController.releasePanelFocus();
         if(externalPresenter!=null&&externalPresenter.localEditorOwnsKey(e))return dispatchHostKey(e);
@@ -15812,7 +15866,10 @@ public final class StageActivity extends Activity {
         if(w.display!=display||display<=0||!desktopMode()||service==null||ending||w.removed)return false;
         // A newly opened panel can block new input while the old app still needs its EXIT.
         if(event.getActionMasked()!=MotionEvent.ACTION_HOVER_EXIT&&!desktopMouseReady(w))return false;
-        if(DesktopMouse.buttonAction(event.getActionMasked())&&!w.touching)return false;
+        if(DesktopMouse.buttonAction(event.getActionMasked())){
+            if(!w.touching)return false;
+            if(event.getActionButton()!=MotionEvent.BUTTON_PRIMARY)w.touchMovedBeyondSlop=true;
+        }
         return sendLocalMotion(w,event);
     }
     private boolean genericMotion(AppWindow w,MotionEvent e){
@@ -16863,11 +16920,49 @@ public final class StageActivity extends Activity {
         return WindowCompat.isImeVisible(localRoot.getRootWindowInsets(),localRoot);
     }
     private boolean phoneImeTapCurrent(PhoneImeTap tap,AppWindow w){
-        return tap.dialogs==dialogNavGeneration&&tap.route==imeRouteGeneration
-                &&SystemClock.uptimeMillis()-tap.uptimeMs<1000L&&canRecoverPhoneIme(w);
+        return tap.target==w&&tap.display==w.display&&tap.input==w.portraitInputGeneration
+                &&tap.dialogs==dialogNavGeneration&&tap.route==imeRouteGeneration
+                &&SystemClock.uptimeMillis()-tap.uptimeMs<PhoneImeRecovery.EXPIRES_MS
+                &&externalStageActive()&&externalPresenter.canRecoverPhoneIme()
+                &&w==inputTarget()&&canRebindIme(tap.route)&&canProbeActivity(w)&&imeSceneSettled();
+    }
+    private void cancelTapRecovery(){
+        phoneImeTap=null;
+        if(showingImeTap==null&&!dismissingExternalIme)return;
+        showingImeTap=null;
+        dismissingExternalIme=false;
+        if(imeLayer!=null)imeLayer.cancelRebind();
+        // The incoming press, editor or modal selects its own focus target.
+        focusGate.invalidate();
+    }
+    private void dismissExternalPhoneIme(){
+        if(imeLayer==null||imeLayer.rebinding()||!externalStageActive()||!phoneImeVisible()
+                ||externalPresenter==null||externalPresenter.editingCompanionText())return;
+        phoneImeTap=null;
+        focusGate.invalidate();
+        if(imeLayer.dismissPhoneIme(()->dismissingExternalIme&&externalStageActive()&&phoneImeVisible()
+                &&externalPresenter!=null&&!externalPresenter.editingCompanionText(),
+                ()->dismissingExternalIme=false)){
+            dismissingExternalIme=true;
+            focusPicker();
+        }
+    }
+    private void recoverTapKeyboard(PhoneImeTap tap){
+        if(imeLayer==null||imeLayer.rebinding())return;
+        // The host anchor receives focus asynchronously. Recheck the original target
+        // on that frame too, before actually showing the phone keyboard.
+        if(imeLayer.rebind(()->showingImeTap==tap&&phoneImeTapCurrent(tap,tap.target)&&!phoneImeVisible(),()->{
+            showingImeTap=null;
+            if(canRebindIme(tap.route))focusCurrent();
+        })){
+            showingImeTap=tap;
+            focusPicker();
+        }
     }
     private void cancelImeRebind(){
         phoneImeTap=null;
+        showingImeTap=null;
+        dismissingExternalIme=false;
         imeRouteGeneration++;
         if(imeLayer!=null)imeLayer.cancelRebind();
     }
@@ -16924,6 +17019,7 @@ public final class StageActivity extends Activity {
                 }else if(user)notice(enabled?"请点外屏输入框，在本机输入":"请点外屏输入框，在应用窗口内输入");
             });
         });
+        if(extended)externalPresenter.syncMouseOutput();
     }
     // A policy readback alone does not tell us whether Android detached the old IME window.
     // Only an explicit settings change gets this check. A new touch owns its own focus.
@@ -16957,12 +17053,9 @@ public final class StageActivity extends Activity {
         notice("未能启用本机输入法，请重新激活工作台或用「键盘输入」手动发送");
     }
     private boolean rebindLiveIme(int generation){
-        return rebindLiveIme(generation,false);
-    }
-    private boolean rebindLiveIme(int generation,boolean showSearch){
         if(!canRebindIme(generation)||imeLayer==null)return false;
         if(imeLayer.rebinding())return true;
-        if(!imeLayer.rebind(showSearch,()->{if(canRebindIme(generation))focusCurrent();}))return false;
+        if(!imeLayer.rebind(()->{if(canRebindIme(generation))focusCurrent();}))return false;
         focusPicker();
         return true;
     }
@@ -17143,7 +17236,7 @@ public final class StageActivity extends Activity {
                 return w.display;
             }
             @Override public boolean forwardKeyEventToDisplay(int displayId,KeyEvent event){
-                if(displayId<=0||service==null)return false;
+                if(displayId<=0||service==null||externalPresenter.reconnecting())return false;
                 for(AppWindow w:windows){
                     if(w.display==displayId){
                         if(!w.ready||stageSurfaceBlocksInput(w)||railNeedsResume(w))return false;
@@ -17153,6 +17246,19 @@ public final class StageActivity extends Activity {
                 return false;
             }
             @Override public void cancelStageTouches(){cancelPresentationTouches();}
+            @Override public void suspendExternalInput(){
+                cancelImeRebind();
+                keyboard.release(service,session);
+                if(!isForeground())return;
+                // Keep the phone's wait screen in charge even if a remote editor was
+                // mid-show. Dropping the old connection prevents typing into a hidden app.
+                int generation=imeRouteGeneration;
+                if(imeLayer!=null)imeLayer.rebind(()->{
+                    if(!externalPresenter.reconnecting()&&canRebindIme(generation))focusCurrent();
+                });
+                focusPicker();
+            }
+            @Override public void onLocalImeFocused(){cancelTapRecovery();}
             @Override public void beforeLocalSceneDetach(Runnable move){StageActivity.this.beforeLocalSceneDetach(move);}
             @Override public void endMouseHover(){desktopMouse.exit();}
             @Override public void onBackApp(){backFromGesture();}

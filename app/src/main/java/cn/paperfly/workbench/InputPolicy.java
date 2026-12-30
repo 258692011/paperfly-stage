@@ -16,6 +16,12 @@ final class InputPolicy {
 
     private InputPolicy(){}
 
+    static boolean independentMouse(int sources, boolean textKeyboard, int associatedDisplay) {
+        return (sources & SOURCE_MOUSE) == SOURCE_MOUSE
+                && (sources & ~(SOURCE_MOUSE | SOURCE_KEYBOARD)) == 0
+                && !textKeyboard && associatedDisplay == -1;
+    }
+
     static boolean allowedKey(int code){
         return code>=7&&code<=23||code>=29&&code<=77||code==92||code==93
                 ||code>=111&&code<=124||code>=131&&code<=163||code==204

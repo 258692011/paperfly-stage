@@ -35,7 +35,7 @@ public final class ExternalCursorOverlay extends View {
     private float cursorX = 960f;
     private float cursorY = 540f;
     private float scale = 1.35f;
-    private boolean visible = true;
+    private boolean visible;
     private boolean dragging;
     private boolean mousePress;
     private boolean pulseActive;

@@ -103,7 +103,8 @@ public final class TrackpadEngine {
             displayHeight = height;
             updateReach();
         }
-        if (listener != null) listener.onCursorMoved(cursorX, cursorY, isDragging());
+        // A metrics refresh is not a pad gesture. Only real input may reveal
+        // the companion cursor alongside an already attached system mouse.
     }
 
     private void updateReach() {

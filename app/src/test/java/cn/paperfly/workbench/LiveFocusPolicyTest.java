@@ -152,4 +152,37 @@ public class LiveFocusPolicyTest {
         assertEquals(0, handoff.delayMs(4, LiveTouchTracker.ACTION_DOWN, 300, 6, 7, 300));
         assertEquals(0, handoff.delayMs(4, LiveTouchTracker.ACTION_UP, 300, 6, 7, 380));
     }
+
+    @Test public void mouseButtonPairLeavesOnlyTheRemainingHandoffTimeOnUp() {
+        for (boolean implicit : new boolean[]{false, true}) {
+            LiveFocusPolicy.ImeHandoff handoff = new LiveFocusPolicy.ImeHandoff();
+            handoff.start(2, 3, 160, 100);
+            if (implicit) {
+                handoff.rememberMouse(3, 20);
+                handoff.recordImplicitDown(3, 95, 80, 40, 101);
+            } else assertEquals(0, handoff.pointerDelayMs(3, 0, 95, 80, 40, 101, 3, 20, 0));
+            assertEquals(0, handoff.pointerDelayMs(3, 11, 95, 80, 40, 102, 3, 20, 1));
+            assertEquals(0, handoff.pointerDelayMs(3, 2, 95, 81, 40, 110, 3, 20, 0));
+            assertEquals(0, handoff.pointerDelayMs(3, 12, 95, 81, 40, 130, 3, 20, 1));
+            assertEquals(16, handoff.pointerDelayMs(3, 1, 95, 81, 40, 132, 3, 20, 0));
+            assertFalse(handoff.pending());
+        }
+    }
+
+    @Test public void otherButtonsDevicesGesturesAndDragsDoNotInheritMouseHandoff() {
+        int[][] interruptions = {
+                {3, 11, 95, 80, 20, 2}, {3, 12, 95, 80, 30, 1}, {4, 11, 95, 80, 20, 1},
+                {3, 12, 94, 80, 20, 1}, {3, 2, 95, 99, 20, 0}, {3, 3, 95, 80, 20, 0},
+                {3, 1, 95, 80, 21, 0}
+        };
+        for (int[] sample : interruptions) {
+            LiveFocusPolicy.ImeHandoff handoff = new LiveFocusPolicy.ImeHandoff();
+            handoff.start(2, 3, 160, 100);
+            handoff.pointerDelayMs(3, 0, 95, 80, 40, 101, 3, 20, 0);
+            assertEquals(0, handoff.pointerDelayMs(sample[0], sample[1], sample[2], sample[3],
+                    40, 110, 3, sample[4], sample[5]));
+            assertFalse(handoff.pending());
+            assertEquals(0, handoff.pointerDelayMs(3, 1, 95, 80, 40, 132, 3, 20, 0));
+        }
+    }
 }

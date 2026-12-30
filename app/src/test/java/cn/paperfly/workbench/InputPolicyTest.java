@@ -32,4 +32,17 @@ public class InputPolicyTest {
           InputPolicy.SOURCE_TOUCHSCREEN | 0x00000101
   }) assertFalse("source 0x"+Integer.toHexString(source),InputPolicy.allowedPointerSource(source));
  }
+
+ @Test public void onlyAnUnassignedStandaloneMouseMayChangeDisplay(){
+  int mouse=InputPolicy.SOURCE_MOUSE, keyboard=InputPolicy.SOURCE_KEYBOARD;
+  assertTrue(InputPolicy.independentMouse(mouse,false,-1));
+  assertTrue(InputPolicy.independentMouse(mouse|keyboard,false,-1));
+  assertFalse(InputPolicy.independentMouse(mouse|keyboard,true,-1));
+  assertFalse(InputPolicy.independentMouse(keyboard,false,-1));
+  assertFalse(InputPolicy.independentMouse(mouse|InputPolicy.SOURCE_STYLUS,false,-1));
+  assertFalse(InputPolicy.independentMouse(mouse|InputPolicy.SOURCE_TOUCHSCREEN,false,-1));
+  assertFalse(InputPolicy.independentMouse(mouse|InputPolicy.SOURCE_TOUCHPAD,false,-1));
+  assertFalse(InputPolicy.independentMouse(mouse,false,0));
+  assertFalse(InputPolicy.independentMouse(mouse,false,8));
+ }
 }

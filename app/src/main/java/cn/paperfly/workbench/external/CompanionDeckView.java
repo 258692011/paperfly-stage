@@ -334,9 +334,7 @@ public final class CompanionDeckView extends FrameLayout {
     private int mouseLeft, mouseTop, mouseRight, mouseBottom;
 
     private boolean localMouse(MotionEvent event) {
-        if (activeWorkspaceMode == WorkspaceMode.PC_DESKTOP) return ExternalPointerTarget.isMouse(event) && touchpadVisible();
-        return event.isFromSource(InputDevice.SOURCE_MOUSE)
-                && event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE && touchpadVisible();
+        return isAttachedToWindow() && ExternalPointerTarget.isMouse(event);
     }
 
     @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
@@ -345,14 +343,14 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     public PointerIcon forwardedMouseIcon(MotionEvent event) {
-        if (privacyCurtainActive || !localMouse(event)) return null;
+        if (!localMouse(event)) return null;
         if (hiddenPointer == null) hiddenPointer = PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_NULL);
         return hiddenPointer;
     }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
         if (!localMouse(event)) return super.dispatchGenericMotionEvent(event);
-        if (privacyCurtainActive) return true;
+        if (privacyCurtainActive || reconnectNotice != null) return true;
         int action = event.getActionMasked();
         boolean desktop = activeWorkspaceMode == WorkspaceMode.PC_DESKTOP;
         if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) {
@@ -431,7 +429,7 @@ public final class CompanionDeckView extends FrameLayout {
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         if (localMouse(event)) {
-            if (!privacyCurtainActive) mouseTouch(event);
+            if (!privacyCurtainActive && reconnectNotice == null) mouseTouch(event);
             return true;
         }
         if (pressedMouse != NO_MOUSE) cancelInput();
@@ -788,7 +786,8 @@ public final class CompanionDeckView extends FrameLayout {
 
     private void onEditorFocusChanged(View view, boolean focused) {
         actions.onLocalImeEditingChanged(focused);
-        if (focused) PickerSearchInput.showKeyboard((EditText) view);
+        if (pickerSearch != null && view == pickerSearch.phone) pickerSearch.editorFocusChanged(focused);
+        else if (focused) PickerSearchInput.showKeyboard((EditText) view);
     }
 
     public void clearLocalImeFocus() {

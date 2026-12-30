@@ -36,6 +36,7 @@ final class ExternalDisplayPanel {
         default void onResetGlobalDpi() {}
         void onSelectActiveAppScale(ExternalDisplayPolicy.AppScalePreset preset);
         void onSelectAspectMode(ExternalDisplayPolicy.AspectMode aspectMode);
+        boolean nativeMouse();
         void onMouseSpeed(int percent);
         void onSelectSensitivity(float sensitivity);
         void onTogglePrivacyCurtain();
@@ -321,9 +322,15 @@ final class ExternalDisplayPanel {
                     null, true, true, true, true, () -> actions.onSelectMode(ExternalDisplayPolicy.Mode.EXTENDED));
         }
         LinearLayout mouse = paddedColumn(c);
-        WorkbenchUi.slider(c, mouse, "鼠标速度", prefs.mouseSpeed().percent(), MouseSpeed.MIN,
-                MouseSpeed.MAX, MouseSpeed.DEFAULT, "%", actions::onMouseSpeed);
-        mouse.addView(WorkbenchUi.text(c, "适用于连接本机的鼠标，在 PC 多窗口中生效", 12, WorkbenchUi.MUTED));
+        if (extended && actions.nativeMouse()) {
+            mouse.addView(WorkbenchUi.text(c, "鼠标由系统直接送到外屏，指针速度跟随系统设置", 13, WorkbenchUi.MUTED_READABLE));
+        } else {
+            WorkbenchUi.slider(c, mouse, "鼠标速度", prefs.mouseSpeed().percent(), MouseSpeed.MIN,
+                    MouseSpeed.MAX, MouseSpeed.DEFAULT, "%", actions::onMouseSpeed);
+            mouse.addView(WorkbenchUi.text(c, extended
+                    ? "仅调节 PC 模式下由本机转发的鼠标。若系统不支持外屏独占，鼠标仍可能进入手机键盘和系统栏"
+                    : "仅调节 PC 模式下由本机转发的鼠标。系统直连时跟随系统速度", 12, WorkbenchUi.MUTED));
+        }
         controls.addView(mouse, new LinearLayout.LayoutParams(-1, -2));
         dialog.groupDivider(controls);
         keyboardOptions(dialog, controls, prefs.keyboard().onPhone(), extended, actions);

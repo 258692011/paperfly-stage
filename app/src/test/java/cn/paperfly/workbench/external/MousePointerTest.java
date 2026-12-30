@@ -164,4 +164,15 @@ public class MousePointerTest {
         assertEquals(0, pointer.x, 0);
         assertEquals(0, pointer.y, 0);
     }
+
+    @Test public void buttonlessBridgeDownDoesNotInventASecondClickOrReplaceOtherButtons() {
+        int mouse = MotionEvent.TOOL_TYPE_MOUSE;
+        assertTrue(ExternalPointerTarget.missingPrimary(MotionEvent.ACTION_DOWN, 0, 0, mouse, 1f));
+        assertFalse(ExternalPointerTarget.missingPrimary(MotionEvent.ACTION_DOWN, 2, 0, mouse, 1f));
+        assertFalse(ExternalPointerTarget.missingPrimary(MotionEvent.ACTION_DOWN, 0, 2, mouse, 1f));
+        assertFalse(ExternalPointerTarget.missingPrimary(MotionEvent.ACTION_DOWN, 0, 0, mouse, 0f));
+        assertFalse(ExternalPointerTarget.missingPrimary(MotionEvent.ACTION_DOWN, 0, 0, MotionEvent.TOOL_TYPE_FINGER, 1f));
+        assertFalse(ExternalPointerTarget.missingPrimary(MotionEvent.ACTION_UP, 0, 0, mouse, 1f));
+        assertFalse(ExternalPointerTarget.missingPrimary(MotionEvent.ACTION_HOVER_ENTER, 0, 0, mouse, 1f));
+    }
 }

@@ -84,4 +84,25 @@ public class InputFocusGateTest {
         gate.hostFocusChanged(false, 160);
         assertTrue(gate.shouldRequestFocusOnTouch(42));
     }
+
+    @Test public void onlyCurrentAcknowledgedPhoneProxyFocusCanBeReused() {
+        InputFocusGate gate = new InputFocusGate();
+        gate.recordFocusRequested(5);
+        long old = gate.revision();
+        assertFalse(gate.canKeepFocus(5, true, false));
+        gate.confirm(old, 5, true);
+        assertTrue(gate.canKeepFocus(5, true, false));
+        assertFalse(gate.canKeepFocus(5, false, false));
+        assertFalse(gate.canKeepFocus(5, true, true));
+        assertFalse(gate.canKeepFocus(6, true, false));
+        gate.invalidate();
+        gate.recordFocusRequested(5);
+        gate.confirm(old, 5, true);
+        assertFalse(gate.canKeepFocus(5, true, false));
+        gate.confirm(gate.revision(), 5, true);
+        gate.confirm(old, 5, false);
+        assertTrue(gate.canKeepFocus(5, true, false));
+        gate.hostFocusChanged(true, 400);
+        assertFalse(gate.canKeepFocus(5, true, false));
+    }
 }

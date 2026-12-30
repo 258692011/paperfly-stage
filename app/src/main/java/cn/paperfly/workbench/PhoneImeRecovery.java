@@ -13,7 +13,35 @@ import java.util.TimeZone;
  */
 final class PhoneImeRecovery {
     private static final String HOST_PACKAGE = "cn.paperfly.workbench";
-    static final long PROBE_DELAY_MS = 300L;
+    // A cancelled editor token can still be followed by a system CONTROLS_CHANGED
+    // show during the first few frames. Do not take focus while that show settles.
+    static final long PROBE_DELAY_MS = 500L;
+    static final long HIDE_PROBE_DELAY_MS = 220L;
+    static final long FINAL_PROBE_MS = 800L;
+    static final long EXPIRES_MS = 1000L;
+
+    // A search click can still be opening a new editor when the first layout arrives.
+    // No signal yet is different from a completed SHOW or an explicit dismissal.
+    static boolean mayRecheck(Snapshot snapshot, long elapsed, long wall, long now, long wallNow) {
+        if (snapshot == null || now < elapsed || now - elapsed >= EXPIRES_MS)
+            return false;
+        if (snapshot.activeEntries.isEmpty()) {
+            if (snapshot.activeHide) return false;
+        } else {
+            for (Entry e : snapshot.activeEntries) {
+                if (e.kind == Kind.HIDE && withinTapWindow(e, elapsed, wall, now, wallNow))
+                    return false;
+            }
+        }
+        for (Entry e : snapshot.entries) {
+            if (!withinTapWindow(e, elapsed, wall, now, wallNow)) continue;
+            if ((e.kind == Kind.SHOW && e.status == Status.SUCCESS)
+                    || (e.kind == Kind.HIDE && (e.origin == Origin.CLIENT || e.origin == Origin.IME)))
+                return false;
+        }
+        return true;
+    }
+
     static final int MAX_BYTES = 512 * 1024;
     static final int MAX_LINE_BYTES = 4096;
     private static final long ELAPSED_POST_SLACK_MS = 200L;
@@ -77,29 +105,40 @@ final class PhoneImeRecovery {
         final boolean activeHide;
         final int maxSeenId;
         final List<Entry> entries;
+        final List<Entry> activeEntries;
 
         Snapshot(boolean clientMatched, boolean activeShow, boolean activeHide,
                  int maxSeenId, List<Entry> entries) {
+            this(clientMatched, activeShow, activeHide, maxSeenId, entries, java.util.Collections.emptyList());
+        }
+
+        Snapshot(boolean clientMatched, boolean activeShow, boolean activeHide,
+                 int maxSeenId, List<Entry> entries, List<Entry> activeEntries) {
             this.clientMatched = clientMatched;
             this.activeShow = activeShow;
             this.activeHide = activeHide;
             this.maxSeenId = maxSeenId;
             this.entries = entries;
+            this.activeEntries = activeEntries != null ? activeEntries : java.util.Collections.emptyList();
         }
     }
 
     /** Per-window monotonic watermark so the same failed show never triggers recovery twice. */
     static final class TrackerState {
         private int lastHandledId = -1;
+        private int lastHandledHideId = -1;
 
         void reset() {
             lastHandledId = -1;
+            lastHandledHideId = -1;
         }
 
         boolean observe(Snapshot snapshot, long tapElapsedMs, long tapWallMs,
                         long nowElapsedMs, long nowWallMs) {
-            if (snapshot == null || !snapshot.clientMatched
-                    || snapshot.activeShow || snapshot.activeHide) {
+            if (snapshot == null || !snapshot.clientMatched) {
+                return false;
+            }
+            if (snapshot.activeEntries.isEmpty() && (snapshot.activeShow || snapshot.activeHide)) {
                 return false;
             }
             if (snapshot.maxSeenId >= 0 && snapshot.maxSeenId < lastHandledId) {
@@ -119,6 +158,21 @@ final class PhoneImeRecovery {
             }
             if (bestShow == null) return false;
 
+            for (int i = 0; i < snapshot.activeEntries.size(); i++) {
+                Entry active = snapshot.activeEntries.get(i);
+                if (active.kind == Kind.SHOW
+                        && (isAfter(active, bestShow)
+                        || withinTapWindow(active, tapElapsedMs, tapWallMs, nowElapsedMs, nowWallMs))) {
+                    return false;
+                }
+                if (active.kind == Kind.HIDE
+                        && (isAfter(active, bestShow)
+                        || withinTapWindow(active, tapElapsedMs, tapWallMs, nowElapsedMs, nowWallMs))) {
+                    lastHandledId = Math.max(lastHandledId, bestShow.id);
+                    return false;
+                }
+            }
+
             for (int i = 0; i < snapshot.entries.size(); i++) {
                 Entry other = snapshot.entries.get(i);
                 if (other == bestShow || !isAfter(other, bestShow)) continue;
@@ -134,6 +188,61 @@ final class PhoneImeRecovery {
 
             lastHandledId = Math.max(lastHandledId, bestShow.id);
             return true;
+        }
+
+        boolean observeHide(Snapshot snapshot, long tapElapsedMs, long tapWallMs,
+                            long nowElapsedMs, long nowWallMs) {
+            if (snapshot == null || !snapshot.clientMatched) return false;
+            if (snapshot.maxSeenId >= 0 && snapshot.maxSeenId < lastHandledHideId) {
+                lastHandledHideId = -1;
+            }
+            Entry bestHide = null;
+            bestHide = pickHideCandidate(bestHide, snapshot.activeEntries, true,
+                    tapElapsedMs, tapWallMs, nowElapsedMs, nowWallMs);
+            bestHide = pickHideCandidate(bestHide, snapshot.entries, false,
+                    tapElapsedMs, tapWallMs, nowElapsedMs, nowWallMs);
+            if (bestHide == null) return false;
+
+            if (hasShowAfter(snapshot.activeEntries, bestHide) || hasShowAfter(snapshot.entries, bestHide)) {
+                lastHandledHideId = Math.max(lastHandledHideId, bestHide.id);
+                return false;
+            }
+            lastHandledHideId = Math.max(lastHandledHideId, bestHide.id);
+            return true;
+        }
+
+        private Entry pickHideCandidate(Entry best, List<Entry> list, boolean active,
+                                        long tapElapsedMs, long tapWallMs,
+                                        long nowElapsedMs, long nowWallMs) {
+            for (int i = 0; i < list.size(); i++) {
+                Entry entry = list.get(i);
+                if (entry.hostSuccess || entry.kind != Kind.HIDE) continue;
+                if (active) {
+                    if (entry.status != Status.RUN) continue;
+                } else if (entry.status != Status.CANCEL && entry.status != Status.FAIL
+                        && entry.status != Status.TIMEOUT) {
+                    continue;
+                }
+                if (!isRecoverableClientHide(entry)) continue;
+                if (entry.id <= lastHandledHideId) continue;
+                if (!withinTapWindow(entry, tapElapsedMs, tapWallMs, nowElapsedMs, nowWallMs)) continue;
+                if (best == null || entry.id > best.id) best = entry;
+            }
+            return best;
+        }
+
+        private static boolean isRecoverableClientHide(Entry entry) {
+            if (entry.origin == Origin.CLIENT) return true;
+            return "HIDE_CLOSE_CURRENT_SESSION".equals(entry.reason);
+        }
+
+        private static boolean hasShowAfter(List<Entry> list, Entry reference) {
+            for (int i = 0; i < list.size(); i++) {
+                Entry other = list.get(i);
+                if (other == reference || !isAfter(other, reference)) continue;
+                if (other.kind == Kind.SHOW) return true;
+            }
+            return false;
         }
     }
 
@@ -253,6 +362,7 @@ final class PhoneImeRecovery {
         private final String targetPkg;
         private final GregorianCalendar calendar;
         private final List<Entry> entries = new ArrayList<>();
+        private final List<Entry> activeEntries = new ArrayList<>();
 
         private int section = SECTION_NONE;
         private boolean inActiveEntries;
@@ -332,7 +442,7 @@ final class PhoneImeRecovery {
         Snapshot build() {
             flushEntry();
             finishUserSection();
-            return new Snapshot(clientMatched, activeShow, activeHide, maxSeenId, entries);
+            return new Snapshot(clientMatched, activeShow, activeHide, maxSeenId, entries, activeEntries);
         }
 
         private void parseTrackerLine(String trimmed) {
@@ -475,8 +585,14 @@ final class PhoneImeRecovery {
             if (inActiveEntries) {
                 if (curKind == Kind.SHOW && (matchesTarget || matchesHostOnPhone)) {
                     activeShow = true;
-                } else if (curKind == Kind.HIDE && ((matchesTarget && curOrigin == Origin.CLIENT) || matchesImeHide)) {
+                    activeEntries.add(new Entry(curId, curKind, curStatus, curOrigin, curTagPkg, curReason,
+                            curUserId, curDisplayId, curElapsedMs, curWallMs, matchesHostOnPhone));
+                } else if (curKind == Kind.HIDE && ((matchesTarget
+                        && (curOrigin == Origin.CLIENT || "HIDE_CLOSE_CURRENT_SESSION".equals(curReason)))
+                        || matchesImeHide)) {
                     activeHide = true;
+                    activeEntries.add(new Entry(curId, curKind, curStatus, curOrigin, curTagPkg, curReason,
+                            curUserId, curDisplayId, curElapsedMs, curWallMs, false));
                 }
                 return;
             }

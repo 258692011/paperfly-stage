@@ -63,6 +63,8 @@ final class StageExternalPresenter {
         int activeTargetDisplayId();
         boolean forwardKeyEventToDisplay(int displayId, KeyEvent event);
         void cancelStageTouches();
+        void suspendExternalInput();
+        void onLocalImeFocused();
         void beforeLocalSceneDetach(Runnable move);
         void endMouseHover();
         void onBackApp();
@@ -161,6 +163,7 @@ final class StageExternalPresenter {
     }
 
     boolean connected() { return connectedDisplay != null && reconnect == null; }
+    boolean reconnecting() { return reconnect != null; }
 
     void cancelInput() {
         if (companionDeck != null) companionDeck.cancelInput();
@@ -201,12 +204,36 @@ final class StageExternalPresenter {
         });
     }
 
+    private volatile int mouseGeneration;
+    private boolean nativeMouse, outputStopped;
+    private final int[] deckLocation = new int[2];
+
+    void syncMouseOutput() {
+        // A translucent system dialog can pause a still-visible stage. Keep its
+        // mouse on the monitor until the host actually stops or the output goes away.
+        if (!resumed && !outputStopped && isActive() && connected()) return;
+        int target = resumed && isActive() && connected() ? connectedDisplay.displayId : 0;
+        int ticket = ++mouseGeneration;
+        android.os.IBinder session = host.stageSession();
+        worker.execute(() -> {
+            if (ticket != mouseGeneration) return;
+            IWorkbenchService remote = BridgeState.service();
+            if (remote == null) return;
+            try { remote.routeExternalMouse(target, session); }
+            catch (android.os.RemoteException | RuntimeException | LinkageError unsupported) {
+                // Older helpers retain the companion route.
+            }
+        });
+    }
+
     void onSessionReset() {
+        mouseGeneration++;
         priority.detachSession();
     }
 
     void onSessionReady() {
         if (!priority.attachSession()) return;
+        if (isActive()) syncMouseOutput();
         if (connectedDisplay != null && !canPauseGestures) detectGestureConflict();
         syncDragPriority();
     }
@@ -231,7 +258,9 @@ final class StageExternalPresenter {
     }
 
     void onResume() {
+        outputStopped = false;
         resumed = true;
+        if (isActive()) syncMouseOutput();
         syncDragPriority();
         if (monitor != null) monitor.refresh();
         if (reconnect != null) {
@@ -278,12 +307,16 @@ final class StageExternalPresenter {
     }
 
     void onStop(boolean preserveForResume) {
+        outputStopped = true;
         cancelScreenshot();
         if (reconnect != null) {
             exitExtendedMode(true, false);
         } else if (preserveForResume && isActive()) {
             resumeOnStart = true;
             exitExtendedMode(false, false);
+        } else if (isActive()) {
+            // System pickers can stop the host while preserving its Presentation.
+            syncMouseOutput();
         }
     }
 
@@ -492,6 +525,30 @@ final class StageExternalPresenter {
         return companionDeck != null && companionDeck.touchpadVisible();
     }
 
+    // The physical mouse belongs to the output, even over the phone's tools or
+    // manual keyboard. Native Presentation samples bypass this entry point.
+    boolean forwardPhoneMouse(MotionEvent event, boolean generic) {
+        if (companionDeck == null || !cn.paperfly.workbench.external.ExternalPointerTarget.isMouse(event))
+            return false;
+        if (isActive() && reconnect == null && !privacyCurtainEnabled && host.isForeground()) {
+            if (event.getActionMasked() != MotionEvent.ACTION_HOVER_EXIT) nativeMouse = false;
+            if (generic) companionDeck.dispatchGenericMotionEvent(event);
+            else companionDeck.dispatchTouchEvent(event);
+        }
+        return true;
+    }
+
+    boolean forwardDialogMouse(MotionEvent event, boolean generic) {
+        if (companionDeck == null || !cn.paperfly.workbench.external.ExternalPointerTarget.isMouse(event))
+            return false;
+        companionDeck.getLocationOnScreen(deckLocation);
+        float dx = event.getRawX() - event.getX() - deckLocation[0];
+        float dy = event.getRawY() - event.getY() - deckLocation[1];
+        event.offsetLocation(dx, dy);
+        try { return forwardPhoneMouse(event, generic); }
+        finally { event.offsetLocation(-dx, -dy); }
+    }
+
     PointerIcon companionPointerIcon(MotionEvent event) {
         return companionDeck != null ? companionDeck.forwardedMouseIcon(event) : null;
     }
@@ -511,7 +568,7 @@ final class StageExternalPresenter {
     }
 
     boolean localEditorOwnsKey(KeyEvent event) {
-        if (editingCompanionText()) return true;
+        if (reconnecting() || editingCompanionText()) return true;
         if (!hasPendingDraft() || !InputPolicy.allowedKey(event.getKeyCode())) return false;
         if (event.getAction() == KeyEvent.ACTION_DOWN) companionDeck.resumeDraft();
         return true;
@@ -741,6 +798,7 @@ final class StageExternalPresenter {
                         }
                     }
 
+                    @Override public boolean nativeMouse() { return nativeMouse; }
                     @Override public void onMouseSpeed(int percent) {
                         if (!prefs.mouseSpeed().select(percent)) {
                             host.notice("鼠标速度仅在本次使用时生效，未能保存");
@@ -948,6 +1006,7 @@ final class StageExternalPresenter {
         if (reconnect != null || monitor == null || !host.isAlive() || !isActive() || connectedDisplay == null) return;
         long now = SystemClock.uptimeMillis();
         reconnect = new ExternalReconnect(connectedDisplay, now);
+        syncMouseOutput();
         cancelScreenshot();
         conflictGeneration++;
         if (trackpadDialog != null && trackpadDialog.isShowing()) trackpadDialog.dismiss();
@@ -957,6 +1016,8 @@ final class StageExternalPresenter {
         dismissPicker();
         host.cancelStageTouches();
         companionDeck.setReconnecting(true);
+        if (inputRelay != null) inputRelay.cancelPendingEnter();
+        host.suspendExternalInput();
         syncDragPriority();
         Log.i("WorkbenchExternal", manual ? "Refreshing external picture" : "Waiting for display to return");
         main.postDelayed(giveUp, ExternalReconnect.GRACE_MS);
@@ -1021,6 +1082,7 @@ final class StageExternalPresenter {
             finishOpening(target, false);
         }
         companionDeck.setReconnecting(false);
+        syncMouseOutput();
         syncDragPriority();
         Log.i("WorkbenchExternal", refresh ? "External window refreshed" : "External window reopened");
     }
@@ -1237,7 +1299,10 @@ final class StageExternalPresenter {
                             }
                         }
 
-                        @Override public void onNativePress() { cancelInput(); }
+                        @Override public void onNativePress(boolean mouse) {
+                            if (mouse) nativeMouse = true;
+                            cancelInput();
+                        }
                         @Override public void onNativeScroll() {
                             if (companionDeck != null) companionDeck.stopScroll();
                         }
@@ -1337,6 +1402,8 @@ final class StageExternalPresenter {
         }
         ExternalStagePresentation pres = presentation;
         presentation = null;
+        nativeMouse = false;
+        mouseGeneration++;
         if (pres != null) host.setImeOnPhone(false, false);
         stageWidth = stageHeight = densityDpi = windowWidth = windowHeight = 0;
         if (pres != null) {
@@ -1559,6 +1626,7 @@ final class StageExternalPresenter {
     }
 
     private void applyLocalImeEditing(boolean editing) {
+        if (editing) host.onLocalImeFocused();
         if (activity.getWindow() == null) return;
         if (editing) activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
         else activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
