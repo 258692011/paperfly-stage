@@ -2981,6 +2981,46 @@ public class WorkspaceRepositoryTest {
         rejectWithoutWriting(developmentFixture(52).put("schemaVersion", 51));
     }
 
+    @Test public void pcFourFingerBackMigratesDefaultsOffAndProtectsOutOfVersionDocuments() throws Exception {
+        Disk disk = new Disk();
+        JSONObject previous = developmentFixture(52);
+        previous.getJSONObject("menuPreferences").getJSONObject("windows").put("taskbarHeight", "TALL");
+        String legacy = disk.document = previous.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(legacy, disk.document);
+        disk.fail = false;
+        WorkspaceLibrary seed = repo.load();
+        assertFalse(seed.menuPreferences.windows.enabled(WindowPreferences.Option.PC_FOUR_FINGER_BACK));
+        assertEquals(WindowPreferences.TaskbarHeight.TALL, seed.menuPreferences.windows.taskbarHeight);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        WindowPreferences enabled = seed.menuPreferences.windows
+                .with(WindowPreferences.Option.PC_FOUR_FINGER_BACK, true);
+        MenuPreferences next = seed.menuPreferences.withWindows(enabled);
+        String before = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setMenuPreferences(next));
+        assertEquals(before, disk.document);
+        disk.fail = false;
+        repo.setMenuPreferences(next);
+        WorkspaceLibrary loaded = new WorkspaceRepository(disk).load();
+        assertTrue(loaded.menuPreferences.windows.enabled(WindowPreferences.Option.PC_FOUR_FINGER_BACK));
+        assertEquals(enabled, loaded.menuPreferences.windows);
+        assertEquals("split", loaded.current.cards.get(0).id);
+        assertEquals(seed.current.cards.get(0).apps, loaded.current.cards.get(0).apps);
+        assertEquals("preset", loaded.saved.get(0).id);
+        assertEquals("split", loaded.saved.get(0).cards.get(0).id);
+        assertEquals(seed.saved.get(0).cards.get(0).apps, loaded.saved.get(0).cards.get(0).apps);
+
+        JSONObject legacyWithOption = developmentFixture(52);
+        legacyWithOption.getJSONObject("menuPreferences").getJSONObject("windows")
+                .getJSONArray("options").put("PC_FOUR_FINGER_BACK");
+        rejectWithoutWriting(legacyWithOption);
+        rejectWithoutWriting(developmentFixture(53).put("schemaVersion", WorkspaceCodec.SCHEMA_VERSION + 1));
+    }
+
     @Test public void taskbarHeightMigratesAndRetriesWithoutChangingGroupsOrOtherPreferences() throws Exception {
         Disk disk = new Disk();
         JSONObject previous = developmentFixture(50);

@@ -7,6 +7,14 @@ public final class LegacyWorkspaceFixture {
   if(version<53&&root.has("menuPreferences")&&root.getJSONObject("menuPreferences").has("windows")){
    JSONObject windows=root.getJSONObject("menuPreferences").getJSONObject("windows");
    windows.remove("desktopTray");
+   if(windows.has("options")){
+    JSONArray raw=windows.getJSONArray("options"),filtered=new JSONArray();
+    for(int i=0;i<raw.length();i++){
+     String opt=raw.getString(i);
+     if(!"PC_FOUR_FINGER_BACK".equals(opt))filtered.put(opt);
+    }
+    windows.put("options",filtered);
+   }
    if(version<52)windows.remove("taskbarHeight");
    if(version<50)windows.remove("screenOrientation");
   }

@@ -1377,8 +1377,24 @@ public final class StageActivity extends Activity {
                 ()->hyperMode()&&!externalStageActive()&&!dockTouchSequence&&!dockDragging&&!hyperLift.active()
                         &&!hyperQuickNav.isActive()&&!resizing&&!fullscreenMotion.active()
                         &&(appPanel==null||!appPanel.isShowing())&&!transferController.isActiveOverlay(),
-                ()->!touchGesturesEnabled||ending||paused||externalPicker||hubTouchSequence||dockPopover.isShowing()||railRadialMenu!=null&&railRadialMenu.isShowing()||activeDialog!=null&&activeDialog.isShowing()||stylusGuard.active(SystemClock.uptimeMillis()),()->{for(AppWindow w:windows)w.cancelTouch();},command->{
-            if(command==MultitouchGesture.NEXT)cycleWindow(false);else if(command==MultitouchGesture.PREVIOUS)cycleWindow(true);else if(command==MultitouchGesture.HOME)moveTaskToBack(true);
+                ()->ending||paused||externalPicker||hubTouchSequence||dockPopover.isShowing()||railRadialMenu!=null&&railRadialMenu.isShowing()||activeDialog!=null&&activeDialog.isShowing()||stylusGuard.active(SystemClock.uptimeMillis()),
+                ()->touchGesturesEnabled,
+                ()->desktopMode()&&!desktop.moving()&&windowPreferences.enabled(Option.PC_FOUR_FINGER_BACK),
+                ()->{for(AppWindow w:windows)w.cancelTouch();},
+                command->{
+            if(command==MultitouchGesture.NEXT)cycleWindow(false);
+            else if(command==MultitouchGesture.PREVIOUS)cycleWindow(true);
+            else if(command==MultitouchGesture.HOME)moveTaskToBack(true);
+            else if(command==MultitouchGesture.BACK&&desktopMode()&&windowPreferences.enabled(Option.PC_FOUR_FINGER_BACK)){
+                boolean externalIme=externalStageActive()&&localRoot!=null
+                        &&WindowCompat.isImeVisible(localRoot.getRootWindowInsets(),localRoot);
+                AppWindow target=inputTarget();
+                boolean canBackWindow=target!=null&&!target.removed&&!target.closing&&target.ready&&!stageSurfaceBlocksInput(target)&&!railNeedsResume(target)&&service!=null;
+                if(externalIme||canBackWindow){
+                    if(scene!=null)scene.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    sendBack();
+                }
+            }
         });
         packageEvents=new PackageEvents(this,this::packageChanged);StageValidation.attach(this);ParityValidation.attach(this);TabletValidation.attach(this);SplitValidation.attach(this);DockValidation.attach(this);WindowCloseValidation.attach(this);RailMergeValidation.attach(this);
     }
@@ -15910,6 +15926,8 @@ public final class StageActivity extends Activity {
         AppWindow current=inputTarget();
         ShortcutsPanel.show(this,anchor,touchGesturesEnabled,
                 enabled->{touchGesturesEnabled=enabled;saveMenuPreferences();},
+                windowPreferences.enabled(Option.PC_FOUR_FINGER_BACK),
+                enabled->{if(!ending)updateWindowPreferences(windowPreferences.with(Option.PC_FOUR_FINGER_BACK,enabled));},
                 deepPressDragConfig,this::updateDeepPressConfig,
                 this::showWorkbenchDialog,onBack,backLabel,
                 current==null||current.preferenceKey==null?null:current.name,current!=null&&current.preserveSingleHold,enabled->{
