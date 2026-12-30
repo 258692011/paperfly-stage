@@ -49,6 +49,7 @@ final class ExternalDisplayPanel {
     private static final Object PRIVACY_SWITCH_TAG = new Object();
     private static final Object PRIVACY_SYNCING_TAG = new Object();
     private static final Object SCALE_TITLE_TAG = new Object();
+    private static final Object APP_SCALE_TITLE_TAG = new Object();
     private static final Object DPI_BINDING_TAG = new Object();
 
     private static final class DpiPanelBinding extends LinearLayout {
@@ -211,6 +212,28 @@ final class ExternalDisplayPanel {
         }
     }
 
+    static void syncActiveAppScale(WorkbenchDialog dialog, String appName,
+                                   ExternalDisplayPolicy.AppScalePreset preset, int customDpi) {
+        if (dialog == null || appName == null || appName.isEmpty()) return;
+        View titleView = dialog.findPanelViewWithTag(APP_SCALE_TITLE_TAG);
+        if (!(titleView instanceof TextView title)) return;
+        boolean hasCustomDpi = customDpi >= ExternalDisplayPolicy.APP_DPI_MIN
+                && customDpi <= ExternalDisplayPolicy.APP_DPI_MAX;
+        title.setText(hasCustomDpi
+                ? "当前应用独立缩放 · " + appName + "（固定 " + customDpi + " DPI）"
+                : "当前应用独立缩放 · " + appName);
+        ExternalDisplayPolicy.AppScalePreset active = hasCustomDpi
+                ? null
+                : (preset == null ? ExternalDisplayPolicy.AppScalePreset.AUTO : preset);
+        Context c = dialog.getContext();
+        for (ExternalDisplayPolicy.AppScalePreset option : ExternalDisplayPolicy.AppScalePreset.values()) {
+            View button = dialog.findPanelViewWithTag(option);
+            if (button instanceof TextView tv) {
+                applySegState(c, tv, option == active, true);
+            }
+        }
+    }
+
     static void syncPrivacyCurtain(WorkbenchDialog dialog, boolean enabled) {
         if (dialog == null) return;
         View v = dialog.findPanelViewWithTag(PRIVACY_SWITCH_TAG);
@@ -245,6 +268,21 @@ final class ExternalDisplayPanel {
             ExternalDisplayPreferences prefs,
             String activeAppName,
             ExternalDisplayPolicy.AppScalePreset activeAppScale,
+            boolean privacyCurtainActive,
+            Actions actions,
+            Runnable onBack) {
+        return create(activity, anchor, connectedDisplay, activeMode, prefs, activeAppName, activeAppScale, 0,
+                privacyCurtainActive, actions, onBack);
+    }
+
+    static WorkbenchDialog create(Activity activity,
+            View anchor,
+            ExternalDisplayPolicy.DisplayInfo connectedDisplay,
+            ExternalDisplayPolicy.Mode activeMode,
+            ExternalDisplayPreferences prefs,
+            String activeAppName,
+            ExternalDisplayPolicy.AppScalePreset activeAppScale,
+            int activeAppCustomDpi,
             boolean privacyCurtainActive,
             Actions actions,
             Runnable onBack) {
@@ -445,9 +483,16 @@ final class ExternalDisplayPanel {
         dispPad.addView(dpiBinding, new LinearLayout.LayoutParams(-1, -2));
 
         if (activeAppName != null && !activeAppName.isEmpty()) {
-            dispPad.addView(fieldTitle(c, "当前应用独立缩放 · " + activeAppName, true));
+            boolean hasCustomDpi = activeAppCustomDpi >= ExternalDisplayPolicy.APP_DPI_MIN
+                    && activeAppCustomDpi <= ExternalDisplayPolicy.APP_DPI_MAX;
+            TextView appScaleTitle = fieldTitle(c, hasCustomDpi
+                    ? "当前应用独立缩放 · " + activeAppName + "（固定 " + activeAppCustomDpi + " DPI）"
+                    : "当前应用独立缩放 · " + activeAppName, true);
+            appScaleTitle.setTag(APP_SCALE_TITLE_TAG);
+            dispPad.addView(appScaleTitle);
             ExternalDisplayPolicy.AppScalePreset[] appScaleState = {
-                    activeAppScale == null ? ExternalDisplayPolicy.AppScalePreset.AUTO : activeAppScale
+                    hasCustomDpi ? null
+                            : (activeAppScale == null ? ExternalDisplayPolicy.AppScalePreset.AUTO : activeAppScale)
             };
             ExternalDisplayPolicy.AppScalePreset[] allPresets = ExternalDisplayPolicy.AppScalePreset.values();
             List<TextView> appScaleButtons = new ArrayList<>();
@@ -459,8 +504,10 @@ final class ExternalDisplayPanel {
             };
             for (ExternalDisplayPolicy.AppScalePreset preset : allPresets) {
                 TextView option = buildSegOption(c, preset.label, preset == appScaleState[0], true);
+                option.setTag(preset);
                 option.setOnClickListener(v -> {
                     appScaleState[0] = preset;
+                    appScaleTitle.setText("当前应用独立缩放 · " + activeAppName);
                     syncAppScales.run();
                     actions.onSelectActiveAppScale(preset);
                 });

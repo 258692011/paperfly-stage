@@ -362,6 +362,29 @@ public final class ExternalDisplayPolicyTest {
         }
     }
 
+    @Test public void perAppCustomDpiClampsSnapsStepsAndOverridesScalePreset() {
+        assertEquals(100, ExternalDisplayPolicy.clampAppDpi(60));
+        assertEquals(640, ExternalDisplayPolicy.clampAppDpi(900));
+        assertEquals(240, ExternalDisplayPolicy.clampAppDpi(240));
+
+        assertEquals(180, ExternalDisplayPolicy.snapAppDpi(181));
+        assertEquals(190, ExternalDisplayPolicy.snapAppDpi(186));
+        assertEquals(100, ExternalDisplayPolicy.snapAppDpi(80));
+        assertEquals(640, ExternalDisplayPolicy.snapAppDpi(645));
+
+        assertEquals(190, ExternalDisplayPolicy.stepAppDpi(181, 1));
+        assertEquals(170, ExternalDisplayPolicy.stepAppDpi(181, -1));
+        assertEquals(100, ExternalDisplayPolicy.stepAppDpi(100, -1));
+        assertEquals(640, ExternalDisplayPolicy.stepAppDpi(640, 1));
+        assertEquals(240, ExternalDisplayPolicy.stepAppDpi(240, 0));
+
+        assertEquals(280, ExternalDisplayPolicy.resolveAppDpi(181, 280, ExternalDisplayPolicy.AppScalePreset.LARGE));
+        assertEquals(226, ExternalDisplayPolicy.resolveAppDpi(181, 0, ExternalDisplayPolicy.AppScalePreset.LARGE));
+        assertEquals(181, ExternalDisplayPolicy.resolveAppDpi(181, 0, ExternalDisplayPolicy.AppScalePreset.AUTO));
+        assertEquals(181, ExternalDisplayPolicy.resolveAppDpi(181, 99, ExternalDisplayPolicy.AppScalePreset.AUTO));
+        assertEquals(181, ExternalDisplayPolicy.resolveAppDpi(181, 641, ExternalDisplayPolicy.AppScalePreset.AUTO));
+    }
+
     @Test public void effectiveRefreshRatePrefersConnectedExternalMonitorRate() {
         ExternalDisplayPolicy.DisplayInfo monitor60 = new ExternalDisplayPolicy.DisplayInfo(5, "HDMI", 1920, 1080, 160, 60f);
         ExternalDisplayPolicy.DisplayInfo monitor144 = new ExternalDisplayPolicy.DisplayInfo(6, "DP", 2560, 1440, 240, 144f);

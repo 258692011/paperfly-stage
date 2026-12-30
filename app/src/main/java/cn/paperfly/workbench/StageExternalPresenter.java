@@ -49,11 +49,13 @@ final class StageExternalPresenter {
         WorkspaceMode currentWorkspaceMode();
         String activeAppName();
         String activeAppPackage();
+        default int activeAppUserId() { return 0; }
         void switchWorkspaceMode(WorkspaceMode mode, boolean awaitOutputLayout);
         void setImeOnPhone(boolean enabled, boolean user);
         void onStageMetricsChanged(boolean externalActive);
         default void onExternalDpiStateChanged() {}
         void onAppScaleChanged(String packageName);
+        default void onAppScaleChanged(String packageName, int userId) { onAppScaleChanged(packageName); }
         boolean dispatchExternalTouch(MotionEvent event);
         boolean dispatchExternalGenericMotion(MotionEvent event);
         boolean dispatchExternalKey(KeyEvent event);
@@ -110,6 +112,7 @@ final class StageExternalPresenter {
     private View settingsAnchor;
     private Runnable settingsOnBack;
     private String settingsAppPkg;
+    private int settingsAppUserId;
 
     private ExternalDisplayPolicy.DisplayInfo connectedDisplay;
     private final ExternalReconnect.Connection connection = new ExternalReconnect.Connection();
@@ -393,7 +396,15 @@ final class StageExternalPresenter {
     }
 
     ExternalDisplayPolicy.AppScalePreset appScalePreset(String packageName) {
-        return prefs.appScalePreset(packageName);
+        return prefs.appScalePreset(packageName, 0);
+    }
+
+    ExternalDisplayPolicy.AppScalePreset appScalePreset(String packageName, int userId) {
+        return prefs.appScalePreset(packageName, userId);
+    }
+
+    int appCustomDpi(String packageName, int userId) {
+        return prefs.appCustomDpi(packageName, userId);
     }
 
     // Both the initial budget reservation and every later resize use this bound.
@@ -435,17 +446,17 @@ final class StageExternalPresenter {
     }
 
     CanvasSize applyCanvasOverrides(CanvasSize size, String packageName) {
+        return applyCanvasOverrides(size, packageName, 0);
+    }
+
+    CanvasSize applyCanvasOverrides(CanvasSize size, String packageName, int userId) {
         if (!isActive() || size == null) return size;
-        CanvasSize adjusted = size;
-        ExternalDisplayPolicy.AppScalePreset preset = prefs.appScalePreset(packageName);
-        if (preset != ExternalDisplayPolicy.AppScalePreset.AUTO) {
-            int scaledDpi = ExternalDisplayPolicy.applyAppScaleDpi(adjusted.density, preset);
-            if (scaledDpi != adjusted.density) {
-                CanvasSize rescaled = CanvasSize.nativeDisplay(adjusted.width, adjusted.height, scaledDpi);
-                adjusted = adjusted.portraitCompatibility ? rescaled.asPortraitCompatibility() : rescaled;
-            }
-        }
-        return adjusted;
+        int customDpi = prefs.appCustomDpi(packageName, userId);
+        ExternalDisplayPolicy.AppScalePreset preset = prefs.appScalePreset(packageName, userId);
+        int targetDpi = ExternalDisplayPolicy.resolveAppDpi(size.density, customDpi, preset);
+        if (targetDpi == size.density) return size;
+        CanvasSize rescaled = CanvasSize.nativeDisplay(size.width, size.height, targetDpi);
+        return size.portraitCompatibility ? rescaled.asPortraitCompatibility() : rescaled;
     }
 
     void preparePicker(AppPanel picker) {
@@ -512,13 +523,23 @@ final class StageExternalPresenter {
     }
 
     void updateActiveApp(String appName, String packageName) {
+        updateActiveApp(appName, packageName, 0);
+    }
+
+    void updateActiveApp(String appName, String packageName, int userId) {
         if (inputRelay != null) inputRelay.cancelPendingEnter();
         if (companionDeck != null) {
-            companionDeck.updateActiveApp(appName, prefs.appScalePreset(packageName));
+            companionDeck.updateActiveApp(appName, prefs.appScalePreset(packageName, userId),
+                    prefs.appCustomDpi(packageName, userId));
         }
         String nextPkg = packageName == null ? "" : packageName;
-        if (settingsDialog != null && settingsDialog.isShowing() && !nextPkg.equals(settingsAppPkg)) {
-            refreshOpenSettingsPanel();
+        if (settingsDialog != null && settingsDialog.isShowing()) {
+            if (!nextPkg.equals(settingsAppPkg) || userId != settingsAppUserId) {
+                refreshOpenSettingsPanel();
+            } else {
+                ExternalDisplayPanel.syncActiveAppScale(settingsDialog, appName,
+                        prefs.appScalePreset(packageName, userId), prefs.appCustomDpi(packageName, userId));
+            }
         }
     }
 
@@ -614,10 +635,13 @@ final class StageExternalPresenter {
         settingsOnBack = onBack;
         String appName = host.activeAppName();
         final String targetPkg = host.activeAppPackage() == null ? "" : host.activeAppPackage();
+        final int targetUserId = host.activeAppUserId();
         settingsAppPkg = targetPkg;
+        settingsAppUserId = targetUserId;
         boolean privacyOn = presentation != null && presentation.isPrivacyCurtainEnabled();
         WorkbenchDialog dialog = ExternalDisplayPanel.create(
-                activity, anchor, connectedDisplay, mode, prefs, appName, prefs.appScalePreset(targetPkg), privacyOn,
+                activity, anchor, connectedDisplay, mode, prefs, appName,
+                prefs.appScalePreset(targetPkg, targetUserId), prefs.appCustomDpi(targetPkg, targetUserId), privacyOn,
                 new ExternalDisplayPanel.Actions() {
                     @Override public void onRecoverPicture() {
                         beginRecovery(true);
@@ -685,7 +709,7 @@ final class StageExternalPresenter {
                     }
 
                     @Override public void onSelectActiveAppScale(ExternalDisplayPolicy.AppScalePreset preset) {
-                        applyActiveAppScale(targetPkg, preset);
+                        applyActiveAppScale(targetPkg, targetUserId, preset);
                     }
 
                     @Override public void onSelectAspectMode(ExternalDisplayPolicy.AspectMode aspectMode) {
@@ -769,20 +793,66 @@ final class StageExternalPresenter {
     }
 
     private void applyActiveAppScale(ExternalDisplayPolicy.AppScalePreset preset) {
-        applyActiveAppScale(host.activeAppPackage(), preset);
+        applyActiveAppScale(host.activeAppPackage(), host.activeAppUserId(), preset);
     }
 
-    private void applyActiveAppScale(String pkg, ExternalDisplayPolicy.AppScalePreset preset) {
+    private void applyActiveAppScale(String pkg, int userId, ExternalDisplayPolicy.AppScalePreset preset) {
         if (pkg == null || pkg.isEmpty()) {
             host.notice("请先打开应用后再调整独立缩放");
             return;
         }
-        prefs.setAppScalePreset(pkg, preset);
-        if (pkg.equals(host.activeAppPackage())) {
-            updateActiveApp(host.activeAppName(), pkg);
+        boolean saved = prefs.setAppScalePreset(pkg, userId, preset);
+        if (pkg.equals(host.activeAppPackage()) && userId == host.activeAppUserId()) {
+            updateActiveApp(host.activeAppName(), pkg, userId);
         }
-        host.onAppScaleChanged(pkg);
-        host.notice("已调整当前应用外屏缩放：" + preset.label);
+        host.onAppScaleChanged(pkg, userId);
+        host.notice(saved
+                ? "已调整当前应用外屏缩放：" + preset.label
+                : "已保留无法读取的 DPI 设置，本次调整仅在当前会话生效");
+    }
+
+    void applyAppScalePreset(String appName, String pkg, int userId, ExternalDisplayPolicy.AppScalePreset preset) {
+        if (pkg == null || pkg.isEmpty()) return;
+        ExternalDisplayPolicy.AppScalePreset normalized = preset == null
+                ? ExternalDisplayPolicy.AppScalePreset.AUTO : preset;
+        boolean saved = prefs.setAppScalePreset(pkg, userId, normalized);
+        if (pkg.equals(host.activeAppPackage()) && userId == host.activeAppUserId()) {
+            updateActiveApp(host.activeAppName(), pkg, userId);
+        }
+        host.onAppScaleChanged(pkg, userId);
+        if (!saved) {
+            host.notice("已保留无法读取的 DPI 设置，本次调整仅在当前会话生效");
+            return;
+        }
+        String label = appName != null && !appName.isEmpty() ? appName : "此应用";
+        if (normalized == ExternalDisplayPolicy.AppScalePreset.AUTO) {
+            host.notice("已恢复 " + label + " 默认 DPI");
+        } else if (normalized == ExternalDisplayPolicy.AppScalePreset.DESKTOP) {
+            host.notice("已设置 " + label + " 独立 DPI：较小");
+        } else if (normalized == ExternalDisplayPolicy.AppScalePreset.LARGE) {
+            host.notice("已设置 " + label + " 独立 DPI：较大");
+        } else {
+            host.notice("已调整 " + label + " 独立缩放：" + normalized.label);
+        }
+    }
+
+    void applyAppCustomDpi(String appName, String pkg, int userId, int dpi) {
+        if (pkg == null || pkg.isEmpty()) return;
+        int normalized = dpi >= ExternalDisplayPolicy.APP_DPI_MIN && dpi <= ExternalDisplayPolicy.APP_DPI_MAX
+                ? dpi : 0;
+        boolean saved = prefs.setAppCustomDpi(pkg, userId, normalized);
+        if (pkg.equals(host.activeAppPackage()) && userId == host.activeAppUserId()) {
+            updateActiveApp(host.activeAppName(), pkg, userId);
+        }
+        host.onAppScaleChanged(pkg, userId);
+        String label = appName != null && !appName.isEmpty() ? appName : "此应用";
+        if (!saved) {
+            host.notice("已保留无法读取的 DPI 设置，本次调整仅在当前会话生效");
+        } else if (normalized > 0) {
+            host.notice("已设置 " + label + " 独立 DPI：" + normalized);
+        } else {
+            host.notice("已恢复 " + label + " 默认 DPI");
+        }
     }
 
     private void onDisplaysChanged(List<ExternalDisplayPolicy.DisplayInfo> displays) {
@@ -1077,7 +1147,8 @@ final class StageExternalPresenter {
                 prefs.touchpadSensitivity(), prefs.naturalScroll());
         deck.setMouseSpeed(prefs.mouseSpeed().percent());
         deck.updateDisplayScale(prefs.displayScale(), densityDpi, prefs.customDensityDpi());
-        deck.updateActiveApp(host.activeAppName(), prefs.appScalePreset(host.activeAppPackage()));
+        deck.updateActiveApp(host.activeAppName(), prefs.appScalePreset(host.activeAppPackage(), host.activeAppUserId()),
+                prefs.appCustomDpi(host.activeAppPackage(), host.activeAppUserId()));
         deck.updatePrivacyCurtain(privacyCurtainEnabled);
         if (screenshot != null) deck.setScreenshotBusy(true);
         companionDeck = deck;
