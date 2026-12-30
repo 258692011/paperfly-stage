@@ -9,6 +9,7 @@ import android.graphics.drawable.LayerDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.animation.DecelerateInterpolator;
@@ -51,6 +52,7 @@ final class DockPopover {
 
     private final StageScene scene;
     private final FrameLayout overlay;
+    private final DesktopTaskbarRightClick.SecondaryClick overlayRightClick=new DesktopTaskbarRightClick.SecondaryClick();
     private final Runnable onDismiss;
     private final Rect anchorBounds=new Rect(),sceneBounds=new Rect();
     private final Map<View,Integer> accessibility=new LinkedHashMap<>();
@@ -65,11 +67,39 @@ final class DockPopover {
 
     DockPopover(StageScene scene,Runnable onDismiss){
         this.scene=scene;this.onDismiss=onDismiss;
-        overlay=new FrameLayout(scene.getContext());
+        overlay=new FrameLayout(scene.getContext()){
+            @android.annotation.SuppressLint("ClickableViewAccessibility")
+            @Override public boolean onTouchEvent(MotionEvent event){
+                DesktopTaskbarRightClick.Outcome outcome=switch(event.getActionMasked()){
+                    case MotionEvent.ACTION_DOWN->overlayRightClick.onDown(
+                            event.isButtonPressed(MotionEvent.BUTTON_SECONDARY),
+                            event.isButtonPressed(MotionEvent.BUTTON_PRIMARY));
+                    case MotionEvent.ACTION_MOVE->overlayRightClick.onMove();
+                    case MotionEvent.ACTION_UP->overlayRightClick.onUp(
+                            event.getX(),event.getY(),getWidth(),getHeight(),
+                            (event.getFlags()&MotionEvent.FLAG_CANCELED)!=0);
+                    case MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_POINTER_DOWN->overlayRightClick.onCancel();
+                    default->DesktopTaskbarRightClick.Outcome.PASS;
+                };
+                if(outcome==DesktopTaskbarRightClick.Outcome.TRIGGER){
+                    dismiss();
+                    return true;
+                }
+                return outcome==DesktopTaskbarRightClick.Outcome.CONSUME||super.onTouchEvent(event);
+            }
+            @Override protected void onDetachedFromWindow(){
+                overlayRightClick.reset();
+                super.onDetachedFromWindow();
+            }
+        };
         overlay.setClipChildren(false);overlay.setClipToPadding(false);
         overlay.setTranslationZ(dp(100));
         overlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         overlay.setOnClickListener(view->dismiss());
+        overlay.setOnContextClickListener(view->{
+            if(overlayRightClick.onContextClick()==DesktopTaskbarRightClick.Outcome.TRIGGER)dismiss();
+            return true;
+        });
     }
 
     boolean isShowing(){return panel!=null;}
@@ -135,11 +165,50 @@ final class DockPopover {
         }
         anchor=source;folderGrid=grid;measuredWidth=0;
         Context context=scene.getContext();
-        panel=WorkbenchUi.column(context);
+        final boolean interceptMenuSecondary=grid==null;
+        final DesktopTaskbarRightClick.SecondaryClick panelRightClick=new DesktopTaskbarRightClick.SecondaryClick();
+        panel=new LinearLayout(context){
+            @Override public boolean onInterceptTouchEvent(MotionEvent event){
+                if(interceptMenuSecondary){
+                    int action=event.getActionMasked();
+                    if(action==MotionEvent.ACTION_DOWN&&DesktopTaskbarRightClick.isSecondaryDown(
+                            event.isButtonPressed(MotionEvent.BUTTON_SECONDARY),
+                            event.isButtonPressed(MotionEvent.BUTTON_PRIMARY))){
+                        return true;
+                    }
+                    if(action==MotionEvent.ACTION_POINTER_DOWN&&panelRightClick.isTracking())return true;
+                }
+                return super.onInterceptTouchEvent(event);
+            }
+            @android.annotation.SuppressLint("ClickableViewAccessibility")
+            @Override public boolean onTouchEvent(MotionEvent event){
+                if(interceptMenuSecondary){
+                    DesktopTaskbarRightClick.Outcome outcome=switch(event.getActionMasked()){
+                        case MotionEvent.ACTION_DOWN->panelRightClick.onDown(
+                                event.isButtonPressed(MotionEvent.BUTTON_SECONDARY),
+                                event.isButtonPressed(MotionEvent.BUTTON_PRIMARY));
+                        case MotionEvent.ACTION_MOVE->panelRightClick.onMove();
+                        case MotionEvent.ACTION_UP->panelRightClick.onUp(
+                                event.getX(),event.getY(),getWidth(),getHeight(),
+                                (event.getFlags()&MotionEvent.FLAG_CANCELED)!=0);
+                        case MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_POINTER_DOWN->panelRightClick.onCancel();
+                        default->DesktopTaskbarRightClick.Outcome.PASS;
+                    };
+                    if(outcome!=DesktopTaskbarRightClick.Outcome.PASS)return true;
+                }
+                return super.onTouchEvent(event);
+            }
+            @Override protected void onDetachedFromWindow(){
+                panelRightClick.reset();
+                super.onDetachedFromWindow();
+            }
+        };
+        panel.setOrientation(LinearLayout.VERTICAL);
         int padding=panelPadding();
         int verticalPadding=grid==null?padding:dp(FOLDER_VERTICAL_PADDING_DP);
         panel.setPadding(padding,verticalPadding,padding,verticalPadding);
         panel.setClickable(true);panel.setFocusableInTouchMode(true);
+        panel.setOnContextClickListener(view->true);
         panel.setAccessibilityPaneTitle(label);
         panel.setBackground(grid==null?WorkbenchUi.panel(context,16):folderBackground(context));
         panel.setElevation(dp(grid==null?9:8));panel.setClipToOutline(true);

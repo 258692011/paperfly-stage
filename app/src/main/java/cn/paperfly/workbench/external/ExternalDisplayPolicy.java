@@ -27,6 +27,10 @@ public final class ExternalDisplayPolicy {
     /** Default canvas long-edge cap for 4K+ external monitors to protect GPU/RAM bandwidth. */
     public static final int FOUR_K_CANVAS_MAX_EDGE = 2560;
     public static final int UNLIMITED_CANVAS_MAX_EDGE = 3840;
+    /** Bounds and fine step for explicit global external display DPI overrides. */
+    public static final int MIN_CUSTOM_DPI = 120;
+    public static final int MAX_CUSTOM_DPI = 480;
+    public static final int CUSTOM_DPI_STEP = 10;
 
     public record ScreenshotSize(int width, int height) {}
 
@@ -67,6 +71,28 @@ public final class ExternalDisplayPolicy {
 
         DeckTab(String label) {
             this.label = label;
+        }
+    }
+
+    /** The stored value is the touchpad multiplier, independent of physical mouse speed. */
+    public enum PointerSensitivity {
+        FINE("精细", .85f),
+        STANDARD("标准", 1.15f),
+        FAST("灵敏", 1.55f);
+
+        public final String label;
+        public final float touchpad;
+
+        PointerSensitivity(String label, float touchpad) {
+            this.label = label;
+            this.touchpad = touchpad;
+        }
+
+        public static PointerSensitivity fromTouchpad(float value) {
+            // Keep both stored midpoints at Standard. Averaging 1.15f and 1.55f rounds below 1.35f.
+            if (value < 1f) return FINE;
+            if (value > 1.35f) return FAST;
+            return STANDARD;
         }
     }
 
@@ -147,10 +173,99 @@ public final class ExternalDisplayPolicy {
         return mode == null ? FOLLOW_PHONE_MODE_KEY : mode.name();
     }
 
+    public static final int APP_DPI_MIN = 100;
+    public static final int APP_DPI_MAX = 640;
+    public static final int APP_DPI_STEP = 10;
+
+    public static int clampAppDpi(int dpi) {
+        return Math.max(APP_DPI_MIN, Math.min(APP_DPI_MAX, dpi));
+    }
+
+    public static int snapAppDpi(int dpi) {
+        int clamped = clampAppDpi(dpi);
+        return clampAppDpi(Math.round(clamped / (float) APP_DPI_STEP) * APP_DPI_STEP);
+    }
+
+    public static int stepAppDpi(int currentDpi, int direction) {
+        if (direction == 0) return clampAppDpi(currentDpi);
+        return clampAppDpi(snapAppDpi(currentDpi) + Integer.signum(direction) * APP_DPI_STEP);
+    }
+
     public static int applyAppScaleDpi(int baseDensityDpi, AppScalePreset preset) {
-        int clampedBase = Math.max(100, Math.min(640, baseDensityDpi));
+        int clampedBase = clampAppDpi(baseDensityDpi);
         if (preset == null || preset == AppScalePreset.AUTO) return clampedBase;
-        return Math.max(100, Math.min(640, Math.round(clampedBase * preset.factor)));
+        return clampAppDpi(Math.round(clampedBase * preset.factor));
+    }
+
+    /** Exact per-app DPI overrides percentage presets when set within [APP_DPI_MIN, APP_DPI_MAX]. */
+    public static int resolveAppDpi(int baseDensityDpi, int customDpi, AppScalePreset preset) {
+        if (customDpi >= APP_DPI_MIN && customDpi <= APP_DPI_MAX) return customDpi;
+        return applyAppScaleDpi(baseDensityDpi, preset);
+    }
+
+    public record ScaledCanvas(int width, int height, int density) {}
+
+    private static final int LIVE_CANVAS_MIN_EDGE = 320;
+    private static final long LIVE_CANVAS_MAX_UHD_PIXELS = 3840L * 2160L;
+
+    /**
+     * Scales canvas pixels inversely with the requested DPI change whenever live-display bounds
+     * and session pixel budget permit, spilling any remaining ratio into VirtualDisplay density.
+     * This keeps logical dp exact for standard Android apps while also scaling apps (such as
+     * WeChat) that read Display-0 / Application density instead of the VirtualDisplay's densityDpi.
+     */
+    public static ScaledCanvas applyAppDpiCanvas(
+            int baseWidth, int baseHeight, int baseDensityDpi,
+            int customDpi, AppScalePreset preset,
+            boolean allowPixelScale, int maxEdge, long maxPixels) {
+        int clampedBase = clampAppDpi(baseDensityDpi);
+        int targetDpi = resolveAppDpi(clampedBase, customDpi, preset);
+        if (targetDpi == clampedBase) {
+            return new ScaledCanvas(baseWidth, baseHeight, clampedBase);
+        }
+        if (!allowPixelScale || baseWidth < LIVE_CANVAS_MIN_EDGE || baseHeight < LIVE_CANVAS_MIN_EDGE) {
+            return new ScaledCanvas(baseWidth, baseHeight, targetDpi);
+        }
+        float idealScale = clampedBase / (float) targetDpi;
+        int edgeLimit = Math.min(UNLIMITED_CANVAS_MAX_EDGE, Math.max(LIVE_CANVAS_MIN_EDGE, maxEdge));
+        int width;
+        int height;
+        if (idealScale > 1f) {
+            int maxBaseEdge = Math.max(baseWidth, baseHeight);
+            float maxScale = edgeLimit / (float) maxBaseEdge;
+            if (edgeLimit > 3200) {
+                float uhdAreaScale = (float) Math.sqrt(
+                        (double) LIVE_CANVAS_MAX_UHD_PIXELS / Math.max(1d, (double) baseWidth * baseHeight));
+                // Match CanvasSize.nativeScale: only edges beyond 3200px are bounded by UHD area.
+                maxScale = Math.min(maxScale, Math.max(3200f / maxBaseEdge, uhdAreaScale));
+            }
+            if (maxPixels > 0L) {
+                float budgetScale = (float) Math.sqrt(
+                        (double) maxPixels / Math.max(1d, (double) baseWidth * baseHeight));
+                maxScale = Math.min(maxScale, budgetScale);
+            }
+            float scale = Math.max(1f, Math.min(idealScale, maxScale));
+            width = Math.max(LIVE_CANVAS_MIN_EDGE, (((int) Math.floor(baseWidth * scale)) / 2) * 2);
+            height = Math.max(LIVE_CANVAS_MIN_EDGE, (((int) Math.floor(baseHeight * scale)) / 2) * 2);
+            if (Math.max(width, height) > edgeLimit
+                    || (Math.max(width, height) > 3200 && (long) width * height > LIVE_CANVAS_MAX_UHD_PIXELS)
+                    || (maxPixels > 0L && (long) width * height > maxPixels && (long) baseWidth * baseHeight <= maxPixels)) {
+                width = baseWidth;
+                height = baseHeight;
+            }
+        } else {
+            float minScale = Math.max(
+                    LIVE_CANVAS_MIN_EDGE / (float) baseWidth,
+                    LIVE_CANVAS_MIN_EDGE / (float) baseHeight);
+            float scale = Math.min(1f, Math.max(idealScale, minScale));
+            width = Math.min(baseWidth, Math.max(LIVE_CANVAS_MIN_EDGE,
+                    (((int) Math.ceil(baseWidth * scale) + 1) / 2) * 2));
+            height = Math.min(baseHeight, Math.max(LIVE_CANVAS_MIN_EDGE,
+                    (((int) Math.ceil(baseHeight * scale) + 1) / 2) * 2));
+        }
+        double actualScale = Math.sqrt(((double) width * height) / Math.max(1d, (double) baseWidth * baseHeight));
+        int effectiveDensity = clampAppDpi((int) Math.round(targetDpi * actualScale));
+        return new ScaledCanvas(width, height, effectiveDensity);
     }
 
     public static float effectiveRefreshRate(DisplayInfo info, float fallbackRate) {
@@ -618,6 +733,65 @@ public final class ExternalDisplayPolicy {
 
     public static boolean isFullHdViewport(int width, int height) {
         return Math.max(width, height) == 1920 && Math.min(width, height) == 1080;
+    }
+
+    /** 0 means automatic (follow DisplayScale preset); positive values clamp to [MIN_CUSTOM_DPI, MAX_CUSTOM_DPI]. */
+    public static int clampCustomDpi(int dpi) {
+        if (dpi <= 0) return 0;
+        return Math.max(MIN_CUSTOM_DPI, Math.min(MAX_CUSTOM_DPI, dpi));
+    }
+
+    /** Steps DPI by an exact delta while clamping within [MIN_CUSTOM_DPI, MAX_CUSTOM_DPI]. */
+    public static int stepCustomDpi(int currentDpi, int delta) {
+        int clamped = Math.max(MIN_CUSTOM_DPI, Math.min(MAX_CUSTOM_DPI, currentDpi));
+        if (delta == 0) return clamped;
+        return Math.max(MIN_CUSTOM_DPI, Math.min(MAX_CUSTOM_DPI, clamped + delta));
+    }
+
+    public static int customDpiSliderMax() {
+        return (MAX_CUSTOM_DPI - MIN_CUSTOM_DPI) / CUSTOM_DPI_STEP;
+    }
+
+    public static int customDpiToProgress(int dpi) {
+        int clamped = Math.max(MIN_CUSTOM_DPI, Math.min(MAX_CUSTOM_DPI, dpi));
+        return Math.max(0, Math.min(customDpiSliderMax(),
+                Math.round((clamped - MIN_CUSTOM_DPI) / (float) CUSTOM_DPI_STEP)));
+    }
+
+    public static int customDpiFromProgress(int progress) {
+        int clamped = Math.max(0, Math.min(customDpiSliderMax(), progress));
+        return clampCustomDpi(MIN_CUSTOM_DPI + clamped * CUSTOM_DPI_STEP);
+    }
+
+    public static int defaultDensityDpi(int width, int height) {
+        return effectiveDensityDpi(width, height, 160, DisplayScale.STANDARD);
+    }
+
+    /** Resolution-aware one-tap global DPI presets, including lower desktop densities and the standard default. */
+    public static int[] quickDpiOptions(int width, int height) {
+        if (isFullHdViewport(width, height)) {
+            return new int[] { 120, 140, 160, 181, 240 };
+        }
+        int maxEdge = Math.max(Math.max(1, width), Math.max(1, height));
+        int minEdge = Math.min(Math.max(1, width), Math.max(1, height));
+        if (maxEdge <= 1366 && minEdge <= 800) {
+            return new int[] { 120, 140, 160, 200, 240 };
+        }
+        if (maxEdge <= 2048 && minEdge <= 1200) {
+            return new int[] { 120, 160, 181, 213, 266 };
+        }
+        if (maxEdge <= 3500 && minEdge <= 1650) {
+            return new int[] { 160, 200, 240, 280, 320 };
+        }
+        return new int[] { 200, 240, 280, 320, 384 };
+    }
+
+    /** Use the corrected stage dimensions, honoring any explicit custom global DPI override. */
+    public static int effectiveDensityDpi(int width, int height, int nativeDensityDpi,
+            DisplayScale scale, int customDpi) {
+        int explicit = clampCustomDpi(customDpi);
+        if (explicit > 0) return explicit;
+        return effectiveDensityDpi(width, height, nativeDensityDpi, scale);
     }
 
     /** Use the corrected stage dimensions, including for rotated external displays. */

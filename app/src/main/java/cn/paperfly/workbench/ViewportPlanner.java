@@ -42,15 +42,19 @@ final class ViewportPlanner {
 
     private ViewportPlanner() {}
 
-    // The infinite canvas has no fixed pane aspect. Its camera changes the projection,
-    // never the app's buffer. Only an explicit profile can request a different shape.
-    static Shape spatialShape(AppDisplayProfile.Mode mode) {
+    // Explicit-aspect modes (Spatial Canvas and Parallel) fill their pane by default
+    // and only apply fixed ratios when the user selects an explicit display profile.
+    static Shape explicitShape(AppDisplayProfile.Mode mode) {
         return switch (mode) {
             case PORTRAIT -> Shape.PORTRAIT_9_16;
             case MODERATE -> Shape.MODERATE_3_4;
             case LANDSCAPE -> Shape.LANDSCAPE_16_9;
             default -> Shape.FULL_PANE;
         };
+    }
+
+    static Shape spatialShape(AppDisplayProfile.Mode mode) {
+        return explicitShape(mode);
     }
 
     static boolean keepSpatialCanvas(boolean hasDisplay, boolean userChange, boolean imeResize,
@@ -92,7 +96,7 @@ final class ViewportPlanner {
     static Plan plan(int paneWidth, int paneHeight, int cardWidth, int cardHeight,
             int deviceWidth, int deviceHeight, int displayDensity, boolean nativePixels, boolean freeformCard,
             String manufacturer, String device, int sdk, AppCapabilitySignals signals, AppDisplayProfile profile,
-            PortraitCompatibility.Window runtimeObservation, int nativeEdge, boolean spatial) {
+            PortraitCompatibility.Window runtimeObservation, int nativeEdge, boolean explicitAspectMode) {
         AppCapabilitySignals safeSignals = signals == null ? AppCapabilitySignals.unknown("", "") : signals;
         AppDisplayProfile safeProfile = profile == null ? AppDisplayProfile.DEFAULT : profile;
         AppCapabilityProfiler.Tier tier = AppCapabilityProfiler.classify(manufacturer, device, sdk, safeSignals);
@@ -108,7 +112,7 @@ final class ViewportPlanner {
             return new Plan(resolved, Shape.FULL_PANE, tier, false);
         }
 
-        if ((spatial || !freeformCard) && safeProfile.mode == AppDisplayProfile.Mode.LANDSCAPE) {
+        if ((explicitAspectMode || !freeformCard) && safeProfile.mode == AppDisplayProfile.Mode.LANDSCAPE) {
             // A portrait display can still host a landscape app. Respect the service's
             // 320px short edge without clamping one axis of a small split independently.
             int shortEdge = Math.max(320, Math.min(paneHeight, Math.round(paneWidth * PORTRAIT_ASPECT)));
@@ -118,12 +122,12 @@ final class ViewportPlanner {
             return new Plan(landscape, Shape.LANDSCAPE_16_9, tier, ignoreRestrictions);
         }
 
-        Shape shape = spatial ? spatialShape(safeProfile.mode) : selectShape(
+        Shape shape = explicitAspectMode ? explicitShape(safeProfile.mode) : selectShape(
                 paneWidth, paneHeight, deviceWidth, deviceHeight, displayDensity,
                 freeformCard, safeProfile, runtimeObservation);
         if (shape != Shape.FULL_PANE) {
             float aspect = shape == Shape.PORTRAIT_9_16 ? PORTRAIT_ASPECT : MODERATE_ASPECT;
-            if (spatial) {
+            if (explicitAspectMode) {
                 int shortEdge = Math.max(320, Math.min(paneWidth, Math.round(paneHeight * aspect)));
                 CanvasSize portrait = planPortraitCanvas(shortEdge, Math.round(shortEdge / aspect),
                         displayDensity, nativePixels, safeProfile.scale, nativeEdge);

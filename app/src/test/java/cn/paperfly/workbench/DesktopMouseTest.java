@@ -12,29 +12,30 @@ public class DesktopMouseTest {
 
     @Test public void onlyTheDownDeviceCanSendButtonsToTheOriginalWindow() {
         DesktopMouse.Press<Object> press = new DesktopMouse.Press<>();
-        press.down(front, 12, 7);
+        press.down(front, 12, 7, 100L);
         hit.offer(back, 11, MotionEvent.ACTION_HOVER_MOVE, 10, 20, 100, 100);
         press.release(back);
-        assertNull(press.owner(8));
-        assertSame(front, press.owner(7));
+        assertNull(press.owner(8, 100L));
+        assertSame(front, press.owner(7, 100L));
         assertEquals(12, press.display());
         press.release(front);
-        assertNull(press.owner(7));
+        assertNull(press.owner(7, 100L));
     }
 
     @Test public void cancelAndDisplayReplacementDropLateReleases() {
         DesktopMouse.Press<Object> press = new DesktopMouse.Press<>();
-        press.down(back, 11, 0);
-        assertNull(press.owner(-1));
+        press.down(back, 11, 0, 100L);
+        assertNull(press.owner(-1, 100L));
         // Both CANCEL and setLiveDisplay release the old owner before reuse.
         press.release(back);
-        assertNull(press.owner(0));
-        press.down(back, 19, -1);
-        assertNull(press.owner(0));
-        assertSame(back, press.owner(-1));
+        assertNull(press.owner(0, 100L));
+        press.down(back, 19, -1, 200L);
+        assertNull(press.owner(-1, 100L));
+        assertNull(press.owner(0, 100L));
+        assertSame(back, press.owner(-1, 200L));
         assertEquals(19, press.display());
         press.release(back);
-        assertNull(press.owner(-1));
+        assertNull(press.owner(-1, 200L));
     }
 
     @Test public void newFrontWindowSurvivesFinalMoveAndExitOfPreviousWindow() {

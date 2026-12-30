@@ -14,9 +14,12 @@ import cn.paperfly.workbench.model.MenuPreferences;
 import cn.paperfly.workbench.model.MenuSlotAction;
 import cn.paperfly.workbench.model.MenuSlots;
 import cn.paperfly.workbench.model.NotificationTargets;
+import cn.paperfly.workbench.model.OpenCanvasPair;
+import cn.paperfly.workbench.model.OpenCanvasPreferences;
 import cn.paperfly.workbench.model.ParallelLayoutPreferences;
 import cn.paperfly.workbench.model.DesktopGestures;
 import cn.paperfly.workbench.model.DesktopShortcuts;
+import cn.paperfly.workbench.model.DesktopTrayPreferences;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import cn.paperfly.workbench.model.WorkspaceOptions;
@@ -64,7 +67,11 @@ public final class WorkspaceCodec {
     private static final int WINDOW_PREFERENCES = 48;
     private static final int DESKTOP_WINDOW_FORM = 49;
     private static final int SCREEN_ORIENTATION = 50;
-    public static final int SCHEMA_VERSION = SCREEN_ORIENTATION;
+    private static final int OPEN_CANVAS_LAYOUT = 51;
+    private static final int TASKBAR_HEIGHT = 52;
+    private static final int DESKTOP_TRAY = 53;
+    private static final int PC_FOUR_FINGER_BACK = 53;
+    public static final int SCHEMA_VERSION = DESKTOP_TRAY;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -86,6 +93,17 @@ public final class WorkspaceCodec {
                 version = UNIFIED_PREFERENCES;
             }
             JSONObject currentJson = root.getJSONObject("current");
+            // The taskbar preview also wrote 51, without any panorama fields.
+            if (version == OPEN_CANVAS_LAYOUT && root.getJSONObject("menuPreferences")
+                    .getJSONObject("windows").has("taskbarHeight")) {
+                JSONArray scenes = root.getJSONArray("saved");
+                for (int i = -1; i < scenes.length(); i++) {
+                    JSONObject options = (i < 0 ? currentJson : scenes.getJSONObject(i)).getJSONObject("options");
+                    if (options.has("openCanvas")) throw new IllegalArgumentException("Ambiguous schema 51");
+                    options.put("openCanvas", writeOpenCanvas(OpenCanvasPreferences.DEFAULT));
+                }
+                version = TASKBAR_HEIGHT;
+            }
             if (version == 22) {
                 boolean hasImeCompat = root.has("imeWidthCompat");
                 boolean hasWorkspaceMode = root.getJSONObject("menuPreferences").has("workspaceMode");
@@ -707,14 +725,47 @@ public final class WorkspaceCodec {
             preserved.put(new JSONObject().put("package", app.packageName()).put("userId", app.userId()));
         return new JSONObject().put("options", options).put("iconSize", preferences.iconSize.name())
                 .put("screenOrientation", preferences.screenOrientation.name())
+                .put("taskbarHeight", preferences.taskbarHeight.name())
+                .put("desktopTray", writeDesktopTray(preferences.desktopTray))
                 .put("desktopRatios", ratios).put("preserveLongPress", preserved);
+    }
+
+    private JSONObject writeDesktopTray(DesktopTrayPreferences tray) throws JSONException {
+        JSONObject value = new JSONObject();
+        for (DesktopTrayPreferences.Item item : DesktopTrayPreferences.Item.values()) {
+            value.put(item.name(), tray.placement(item).name());
+        }
+        return value;
+    }
+
+    private DesktopTrayPreferences readDesktopTray(JSONObject value) throws JSONException {
+        java.util.EnumMap<DesktopTrayPreferences.Item, DesktopTrayPreferences.Placement> placements =
+                new java.util.EnumMap<>(DesktopTrayPreferences.Item.class);
+        if (value.length() != DesktopTrayPreferences.Item.values().length) {
+            throw new IllegalArgumentException("Invalid desktop tray format");
+        }
+        for (java.util.Iterator<String> keys = value.keys(); keys.hasNext(); ) {
+            String key = keys.next();
+            DesktopTrayPreferences.Item item = DesktopTrayPreferences.Item.valueOf(key);
+            DesktopTrayPreferences.Placement placement =
+                    DesktopTrayPreferences.Placement.valueOf(requiredString(value, key));
+            if (placements.put(item, placement) != null) {
+                throw new IllegalArgumentException("Duplicate desktop tray item");
+            }
+        }
+        return new DesktopTrayPreferences(placements);
     }
 
     private WindowPreferences readWindows(JSONObject value, int version) throws JSONException {
         java.util.EnumSet<WindowPreferences.Option> options = java.util.EnumSet.noneOf(WindowPreferences.Option.class);
         JSONArray choices = value.getJSONArray("options");
         for (int i = 0; i < choices.length(); i++) {
-            if (!(choices.get(i) instanceof String name) || !options.add(WindowPreferences.Option.valueOf(name)))
+            if (!(choices.get(i) instanceof String name))
+                throw new IllegalArgumentException("Invalid window option");
+            WindowPreferences.Option option = WindowPreferences.Option.valueOf(name);
+            if (option == WindowPreferences.Option.PC_FOUR_FINGER_BACK && version < PC_FOUR_FINGER_BACK)
+                throw new IllegalArgumentException("Unexpected window option for schema version");
+            if (!options.add(option))
                 throw new IllegalArgumentException("Invalid window option");
         }
         Map<WindowPreferences.AppKey, WindowPreferences.Ratio> ratios = new LinkedHashMap<>();
@@ -754,8 +805,18 @@ public final class WorkspaceCodec {
         WindowPreferences.ScreenOrientation orientation = version >= SCREEN_ORIENTATION
                 ? WindowPreferences.ScreenOrientation.valueOf(requiredString(value, "screenOrientation"))
                 : WindowPreferences.ScreenOrientation.AUTO;
+        if ((version >= TASKBAR_HEIGHT) != value.has("taskbarHeight"))
+            throw new IllegalArgumentException("Unexpected taskbar height format");
+        WindowPreferences.TaskbarHeight taskbarHeight = version >= TASKBAR_HEIGHT
+                ? WindowPreferences.TaskbarHeight.valueOf(requiredString(value, "taskbarHeight"))
+                : WindowPreferences.DEFAULT.taskbarHeight;
+        if ((version >= DESKTOP_TRAY) != value.has("desktopTray"))
+            throw new IllegalArgumentException("Unexpected desktop tray format");
+        DesktopTrayPreferences desktopTray = version >= DESKTOP_TRAY
+                ? readDesktopTray(value.getJSONObject("desktopTray"))
+                : DesktopTrayPreferences.DEFAULT;
         return new WindowPreferences(options, WindowPreferences.IconSize.valueOf(requiredString(value, "iconSize")),
-                ratios, preserved, orientation);
+                ratios, preserved, orientation, taskbarHeight, desktopTray);
     }
 
     private static double jsonFloat(float value) {
@@ -900,6 +961,8 @@ public final class WorkspaceCodec {
     private List<String> strings(JSONArray values)throws JSONException {List<String> result=new ArrayList<>();for(int i=0;i<values.length();i++){if(!(values.get(i) instanceof String))throw new IllegalArgumentException("Expected string");result.add(values.getString(i));}return result;}
 
     private WorkspaceOptions readOptions(JSONObject options, int version, SchemaFormat format) throws JSONException {
+        if ((version >= OPEN_CANVAS_LAYOUT) != options.has("openCanvas"))
+            throw new IllegalArgumentException("Unexpected Open Canvas layout");
         List<String> recent = strings(options.getJSONArray("recentApps"));
         List<String> minimized = strings(options.getJSONArray("minimizedWindows"));
         LinkedHashSet<String> minimizedIds = new LinkedHashSet<>(minimized);
@@ -927,7 +990,25 @@ public final class WorkspaceCodec {
             throw new IllegalArgumentException("Unexpected parallel card list");
         List<String> parallelVisible = format.hasParallelVisibleCards
                 ? strings(options.getJSONArray("parallelVisibleCards")) : Collections.emptyList();
-        return WorkspaceOptions.fromDockEntries(entries, recent, minimizedIds, visible, autoHide, parallelVisible);
+        WorkspaceOptions result = WorkspaceOptions.fromDockEntries(entries, recent, minimizedIds, visible, autoHide, parallelVisible);
+        return version < OPEN_CANVAS_LAYOUT ? result : result.withOpenCanvas(readOpenCanvas(options.getJSONObject("openCanvas")));
+    }
+
+    private OpenCanvasPreferences readOpenCanvas(JSONObject value) throws JSONException {
+        OpenCanvasPair pair = new OpenCanvasPair(OpenCanvasPair.Axis.valueOf(requiredString(value, "axis")),
+                (float) requiredFiniteNumber(value, "split"), (float) requiredFiniteNumber(value, "firstLarge"),
+                (float) requiredFiniteNumber(value, "secondLarge"));
+        return new OpenCanvasPreferences(requiredInt(value, "pairMask"), requiredInt(value, "trioMask"), pair,
+                strings(value.getJSONArray("slots")), requiredString(value, "focus"), strings(value.getJSONArray("pairOrder")));
+    }
+
+    private JSONObject writeOpenCanvas(OpenCanvasPreferences value) throws JSONException {
+        OpenCanvasPair pair = value.pair();
+        return new JSONObject().put("pairMask", value.pairMask()).put("trioMask", value.trioMask())
+                .put("slots", new JSONArray(value.slots())).put("focus", value.focus())
+                .put("pairOrder", new JSONArray(value.pairOrder()))
+                .put("axis", pair.axis().name()).put("split", jsonFloat(pair.split()))
+                .put("firstLarge", jsonFloat(pair.firstLarge())).put("secondLarge", jsonFloat(pair.secondLarge()));
     }
 
     private String requiredString(JSONObject value, String key) throws JSONException {
@@ -948,6 +1029,7 @@ public final class WorkspaceCodec {
         }
         return new JSONObject().put("dockEntries", entries).put("recentApps", new JSONArray(options.recentApps))
                 .put("parallelVisibleCards", new JSONArray(options.parallelVisibleCards))
+                .put("openCanvas", writeOpenCanvas(options.openCanvas))
                 .put("minimizedWindows", new JSONArray(options.minimizedWindows))
                 .put("dockVisible", options.dockVisible).put("dockAutoHide", options.dockAutoHide);
     }

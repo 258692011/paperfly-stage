@@ -434,15 +434,43 @@ public final class StageChromePolicyTest {
     }
 
     @Test
-    public void spatialWindowAdaptationIsIndependentOfFocusAndSliceReadiness() {
+    public void spatialAndParallelWindowAdaptationAreIndependentOfFocusAndSliceReadiness() {
         for (WorkspaceMode mode : WorkspaceMode.values()) {
             for (boolean focused : new boolean[]{false, true}) {
                 WindowActionSpec menu = WindowActionSpec.build(mode, focused, false, true, true,
                         false, false, false, false, false, false, false, false, false, PairSync.OFF);
-                assertEquals(mode == WorkspaceMode.SPATIAL_CANVAS, menu.showWindowAdaptation(false));
+                boolean expected = mode == WorkspaceMode.SPATIAL_CANVAS || mode == WorkspaceMode.PARALLEL;
+                assertEquals(expected, menu.showWindowAdaptation(false));
                 assertFalse(menu.showWindowAdaptation(true));
             }
         }
+    }
+
+    @Test
+    public void parallelLayoutPickerAlwaysExposesTwoSplitAndScalesGroupsByCardCount() {
+        assertTrue(ParallelLayoutPicker.sectionsFor(1, 1).isEmpty());
+
+        List<ParallelLayoutPicker.Section> twoCards = ParallelLayoutPicker.sectionsFor(2, 2);
+        assertEquals(2, twoCards.size());
+        assertEquals("两分屏", twoCards.get(0).title);
+        assertEquals(List.of(ParallelLayout.Preset.PAIR_LEFT_RIGHT, ParallelLayout.Preset.PAIR_TOP_BOTTOM),
+                twoCards.get(0).presets);
+        assertEquals("四分屏", twoCards.get(1).title);
+        assertEquals(List.of(ParallelLayout.Preset.FOUR_GRID), twoCards.get(1).presets);
+
+        List<ParallelLayoutPicker.Section> threeCards = ParallelLayoutPicker.sectionsFor(3, 3);
+        assertEquals(3, threeCards.size());
+        assertEquals("两分屏", threeCards.get(0).title);
+        assertEquals("三分屏", threeCards.get(1).title);
+        assertEquals(5, threeCards.get(1).presets.size());
+        assertEquals("四分屏", threeCards.get(2).title);
+        assertEquals(List.of(ParallelLayout.Preset.FOUR_GRID), threeCards.get(2).presets);
+
+        List<ParallelLayoutPicker.Section> shrunkenFromFour = ParallelLayoutPicker.sectionsFor(2, 4);
+        assertEquals(3, shrunkenFromFour.size());
+        assertEquals(2, shrunkenFromFour.get(0).presets.size());
+        assertEquals(5, shrunkenFromFour.get(1).presets.size());
+        assertEquals(5, shrunkenFromFour.get(2).presets.size());
     }
 
     @Test public void spatialAspectButtonsGroupAllRatiosAndKeepDockOrder() {

@@ -1,5 +1,7 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.OpenCanvasPair;
+
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;

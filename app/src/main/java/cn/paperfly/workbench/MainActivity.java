@@ -69,7 +69,7 @@ public final class MainActivity extends Activity {
     private int loadGeneration;
     private int dialogNavGeneration;
     private int entryGeneration;
-    private boolean authorized,workspaceLoaded,shortcutLoaded,resumingRetained;
+    private boolean authorized,workspaceLoaded,shortcutLoaded;
     private String shortcutId;
     private String pendingUriToken;
     private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -98,10 +98,14 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);shortcutId=getIntent().getStringExtra(WorkspaceShortcuts.EXTRA_ID);
         boolean showHome=getIntent().getBooleanExtra(EXTRA_SHOW_HOME,false);
-        if(saved==null&&!showHome&&shortcutId==null)readUriToken(getIntent());
-        if(saved==null&&!showHome&&shortcutId==null){
-            if(prepareGestureEntry(getIntent()))routingStage=true;
-            else if(resumeRetained()){resumingRetained=true;finish();return;}
+        if(saved==null){
+            // Match onNewIntent even if loading the requested combination fails.
+            if(showHome||shortcutId!=null)StageActivity.closeForLaunch();
+            else{
+                readUriToken(getIntent());
+                if(prepareGestureEntry(getIntent()))routingStage=true;
+                else if(resumeRetained())return;
+            }
         }
         route=new EntryRoute(saved==null?!showHome:saved.getBoolean("auto_entry"),
                 saved!=null&&saved.getBoolean("home_fallback_ready"));
@@ -305,7 +309,13 @@ public final class MainActivity extends Activity {
         }
         route.stayHome();routingStage=true;renderEntry();
         if(activeDialog!=null&&activeDialog.isShowing())activeDialog.dismiss();
-        startActivity(stageIntent());
+        handOffToStage(stageIntent());
+    }
+    private void handOffToStage(Intent next){
+        // Stage owns a separate task for warm recovery. Retire only this entry
+        // after launching it, so Recents never keeps the loading screen.
+        startActivity(next);
+        finish();
     }
     private Intent stageIntent(){
         Intent next=new Intent(this,StageActivity.class);
@@ -330,7 +340,7 @@ public final class MainActivity extends Activity {
         // Android 16 blend the previous task snapshot (including stale PiP controls)
         // over the newly reclaimed apps. Mark this as an explicit live-session entry.
         if(android.os.Build.VERSION.SDK_INT==36)next.putExtra("workbench_resume_live_session",true);
-        startActivity(next);
+        handOffToStage(next);
         return true;
     }
     private void readUriToken(Intent intent){
@@ -405,20 +415,14 @@ public final class MainActivity extends Activity {
                 renderEntry();
                 return;
             }
-            if(resumeRetained()){
-                // An intent delivered after onStart must not suppress the next visit to Home.
-                resumingRetained=!active;
-                routingStage=true;
-                renderEntry();
-                return;
-            }
+            if(resumeRetained())return;
         }
-        resumingRetained=false;route.launch(showHome);armAutoEntryFallback();
+        route.launch(showHome);armAutoEntryFallback();
         shortcutLoaded=false;launching=false;recentLoading=false;routingStage=false;
         workspaceLoaded=false;StageActivity.closeForLaunch();updateEnter();reloadLibrary();if(controller!=null)controller.refresh();
     }
     @Override protected void onStart(){
-        super.onStart();if(resumingRetained){resumingRetained=false;active=true;return;}
+        super.onStart();if(isFinishing())return;
         UpdateReminder.start(this,reminderChanged);
         rootActivation.observe(rootChanged);
         shizukuActivation.addListener(shizukuChanged);

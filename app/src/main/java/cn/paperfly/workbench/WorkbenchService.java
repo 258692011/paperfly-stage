@@ -41,6 +41,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
             "\\bbounds=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]");
     private final TrackpadGestureGuard trackpadGuard;
     private final ExternalModeOverride monitorMode;
+    private final ExternalMouseRoute mouseRoute;
     private final Context gestureContext;
     private final Object gestureLock = new Object();
     private DesktopGestureMonitor gestures;
@@ -68,6 +69,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     WorkbenchService(int ownerUid, Context serviceContext, boolean legacyWindows) {
         this.ownerUid = ownerUid;
         monitorMode = new ExternalModeOverride(serviceContext);
+        mouseRoute = new ExternalMouseRoute(serviceContext, hostTaskCleanupExecutor);
         gestureContext = legacyWindows ? serviceContext : null;
         trackpadGuard = gestureContext != null && ownerUid < 100000 && android.os.Process.myUid() == 2000
                 ? new TrackpadGestureGuard(gestureContext, this) : null;
@@ -113,9 +115,14 @@ public class WorkbenchService extends IWorkbenchService.Stub {
                     && item.payload instanceof android.view.MotionEvent motion
                     && LiveFocusPolicy.ImeHandoff.isSupportedPointer(
                             motion.getPointerCount(), motion.getToolType(0), motion.getButtonState())) {
-                long delay = imeHandoff.delayMs(item.displayId, motion.getActionMasked(),
-                        motion.getDownTime(), motion.getX(), motion.getY(), SystemClock.uptimeMillis());
-                if (delay > 0) inputQueue.yieldIfIdle(delay);
+                long delay = imeHandoff.pointerDelayMs(item.displayId, motion.getActionMasked(),
+                        motion.getDownTime(), motion.getX(), motion.getY(), SystemClock.uptimeMillis(),
+                        motion.getToolType(0), motion.getDeviceId(), motion.getActionButton());
+                if (delay > 0) {
+                    if (motion.getToolType(0) == android.view.MotionEvent.TOOL_TYPE_MOUSE)
+                        inputQueue.yieldForMouseUp(delay, item.displayId, motion.getDeviceId(), motion.getDownTime(), item.token);
+                    else inputQueue.yieldIfIdle(delay);
+                }
             } else {
                 imeHandoff.clear();
             }
@@ -230,6 +237,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     synchronized void cleanupLocal() {
         cancelPendingBackgroundHibernate();
         surfaceHandoff.awaitIdle();
+        mouseRoute.release();
         monitorMode.release();
         if (trackpadGuard != null) trackpadGuard.release();
         LiveStageCleanup.cleanupTerminal(Build.VERSION.SDK_INT, cleanupBackend);
@@ -237,6 +245,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
     private void detachSession() {
         cancelPendingBackgroundHibernate();
         hostTaskWatcher.clear();
+        mouseRoute.release();
         monitorMode.release();
         if (session != null && sessionDeath != null) session.unlinkToDeath(sessionDeath, 0);
         liveEngine.resetImePreference();
@@ -542,7 +551,10 @@ public class WorkbenchService extends IWorkbenchService.Stub {
             maxQueued = LiveTouchQueue.HOVER_MAX_QUEUED_MOVES;
         }
         LiveTouchQueue.Item dropped = inputQueue.enqueue(
-                LiveTouchQueue.Item.touch(displayId, coalesceGroup, maxQueued, pointerCount, event, token));
+                action == android.view.MotionEvent.ACTION_HOVER_ENTER && pointerCount == 1
+                        && event.getToolType(0) == android.view.MotionEvent.TOOL_TYPE_MOUSE
+                ? new LiveTouchQueue.HoverEnter(displayId, event.getDeviceId(), event.getDownTime(), event, token)
+                : LiveTouchQueue.Item.touch(displayId, coalesceGroup, maxQueued, pointerCount, event, token));
         if (dropped != null && dropped.payload instanceof android.view.MotionEvent droppedEvent) {
             droppedEvent.recycle();
         }
@@ -734,10 +746,16 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         long identity=Binder.clearCallingIdentity();try{return liveEngine.reconfigureOne(displayId,width,height,density,fullscreen,ignoreSizeRestrictions,surfaceHandoff);}finally{Binder.restoreCallingIdentity(identity);}
     }
     @Override public Bundle liveActivityLayout(int displayId, IBinder token) {
+        return liveActivityLayout(displayId, token, false, 0L, 0L);
+    }
+    @Override public Bundle liveActivityLayoutForPhoneIme(int displayId, long tapElapsedMs, long tapWallMs, IBinder token) {
+        return liveActivityLayout(displayId, token, true, tapElapsedMs, tapWallMs);
+    }
+    private Bundle liveActivityLayout(int displayId, IBinder token, boolean afterTap, long tapElapsedMs, long tapWallMs) {
         checkCaller();
         if (token == null || !token.equals(session)) return new Bundle();
         long identity = Binder.clearCallingIdentity();
-        try { return liveEngine.activityLayout(displayId); }
+        try { return liveEngine.activityLayout(displayId, afterTap, tapElapsedMs, tapWallMs); }
         finally { Binder.restoreCallingIdentity(identity); }
     }
     @Override public synchronized boolean restoreLivePictureInPicture(int displayId, String windowId, IBinder token) {
@@ -818,6 +836,15 @@ public class WorkbenchService extends IWorkbenchService.Stub {
         }
     }
 
+    @Override public synchronized void routeExternalMouse(int displayId, IBinder token) {
+        if (!ownsSession(token) || ownerUid >= 100000) return;
+        if (displayId == 0) { mouseRoute.release(); return; }
+        if (!liveEngine.canRequestExternalMode()) return;
+        long identity = Binder.clearCallingIdentity();
+        try { mouseRoute.start(displayId); }
+        finally { Binder.restoreCallingIdentity(identity); }
+    }
+
     @Override public synchronized boolean temporaryExternalMode(int displayId, int modeId,
             int width, int height, float hz, IBinder token) {
         if (!ownsSession(token) || (modeId != 0 && !liveEngine.canRequestExternalMode())) return false;
@@ -844,6 +871,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
             throw new SecurityException("工作台会话已结束");
         // A saved combination may start a fresh session on an already extended stage.
         if (extended) cancelPendingBackgroundHibernate();
+        else mouseRoute.release();
         if (session == null) {
             if (!extended) return LiveImePolicy.ROUTE_SUPPORTED;
             if (liveEngine.hasWindows()) throw new SecurityException("工作台会话已结束");
@@ -860,7 +888,7 @@ public class WorkbenchService extends IWorkbenchService.Stub {
             throw new SecurityException("工作台会话已结束");
         cancelPendingBackgroundHibernate();
         if (!presented && trackpadGuard != null) trackpadGuard.release();
-        if (!presented) monitorMode.release();
+        if (!presented) { mouseRoute.release(); monitorMode.release(); }
         if (session == null) {
             Bundle result = new Bundle();
             result.putBoolean("success", true);

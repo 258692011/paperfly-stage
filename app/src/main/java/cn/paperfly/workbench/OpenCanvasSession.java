@@ -1,5 +1,8 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.OpenCanvasPair;
+import cn.paperfly.workbench.model.OpenCanvasPreferences;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -39,6 +42,83 @@ final class OpenCanvasSession {
     private Expansion expansion;
     private List<String> visibleSnapshot = Collections.emptyList();
     private OpenCanvasLayout restingLayout;
+
+    private OpenCanvasPreferences preferences = OpenCanvasPreferences.DEFAULT;
+
+    /** Seed all slots before the first surface is sized, including any hidden replacement cards. */
+    void restore(List<String> orderedCardIds, OpenCanvasPreferences saved) {
+        clear();
+        preferences = saved;
+        if (saved.slots().isEmpty()) {
+            sync(orderedCardIds);
+            return;
+        }
+        for (String id : saved.slots()) {
+            if (!id.isEmpty() && !orderedCardIds.contains(id)) {
+                sync(orderedCardIds);
+                return;
+            }
+        }
+        available = new ArrayList<>(orderedCardIds);
+        for (int i = 0; i < saved.slots().size(); i++) {
+            String id = saved.slots().get(i);
+            if (!id.isEmpty()) slots[i] = id;
+        }
+        applyLayoutPreference();
+        focusCard(saved.focus());
+    }
+
+    private void applyLayoutPreference() {
+        int count = size();
+        if (count < 2) return;
+        int mask = count == 2 ? preferences.pairMask() : preferences.trioMask();
+        String focus = focusedCardId();
+        panoramicTrio = mask == OpenCanvasPreferences.PANORAMIC;
+        if (!panoramicTrio && slots[2] != null && count == 2) packOccupiedSlots(focus);
+        if (count == 2) {
+            pair = preferences.pair();
+            if (mask != OpenCanvasPreferences.PANORAMIC && !preferences.pairOrder().isEmpty()
+                    && preferences.pairOrder().get(1).equals(slots[0]) && preferences.pairOrder().get(0).equals(slots[1])) {
+                pair = pair.swapped();
+                mask = ((mask & 1) << 1) | ((mask & 2) >> 1);
+            }
+        }
+        for (int i = 0; i < MAX_VISIBLE; i++) expanded[i] = (mask & (1 << i)) != 0;
+        clampState();
+    }
+
+    /** Save committed geometry only. Overview and temporary zoom must not become a new preset. */
+    OpenCanvasPreferences snapshot(OpenCanvasPreferences previous) {
+        int count = size();
+        if (count < 2) return previous;
+        String focus = expansion != null && indexOf(expansion.focus) >= 0 ? expansion.focus : focusedCardId();
+        int mask = 0;
+        for (int i = 0; i < count; i++) {
+            boolean large = expansion == null ? isExpanded(i) : expansion.phoneGrid != null
+                    ? expansion.phoneGrid[i] : isExpanded(i) && !expansion.target.equals(slots[i]);
+            if (large) mask |= 1 << i;
+        }
+        if (count == 2 && panoramicTrio) mask = OpenCanvasPreferences.PANORAMIC;
+        int pairMask = count == 2 ? mask : previous.pairMask();
+        int trioMask = count == 3 ? mask : previous.trioMask();
+        OpenCanvasPair sizes = count == 2 ? pair : previous.pair();
+        if (pairMask == previous.pairMask() && trioMask == previous.trioMask()
+                && sizes.equals(previous.pair()) && previous.focus().equals(focus) && matchesSlots(previous.slots()))
+            return previous;
+        List<String> ids = new ArrayList<>(displaySlotCount());
+        for (int i = 0; i < displaySlotCount(); i++) ids.add(slots[i] == null ? "" : slots[i]);
+        preferences = new OpenCanvasPreferences(pairMask, trioMask, sizes, ids, focus,
+                count == 2 ? collectOccupied() : previous.pairOrder());
+        return preferences;
+    }
+
+    private boolean matchesSlots(List<String> ids) {
+        if (ids.size() != displaySlotCount()) return false;
+        for (int i = 0; i < ids.size(); i++) {
+            if (!ids.get(i).equals(slots[i] == null ? "" : slots[i])) return false;
+        }
+        return true;
+    }
 
     void sync(List<String> orderedCardIds) {
         sync(orderedCardIds, null);
@@ -101,12 +181,7 @@ final class OpenCanvasSession {
 
         int newOccupiedCount = size();
         // Dropping below 2 apps restores the 3-slot panoramic skeleton with "+" placeholders.
-        // Growing from a 2-app non-trio pair to 3 apps enters the panoramic 3-slot pose rather than
-        // dropping into an unusable 3-way equal split.
         if (newOccupiedCount < 2) {
-            panoramicTrio = true;
-            Arrays.fill(expanded, true);
-        } else if (!panoramicTrio && prevOccupiedCount == 2 && newOccupiedCount == MAX_VISIBLE) {
             panoramicTrio = true;
             Arrays.fill(expanded, true);
         }
@@ -117,6 +192,13 @@ final class OpenCanvasSession {
         }
         List<String> nextVisible = collectOccupied();
         if (!prevVisible.equals(nextVisible)) pair = OpenCanvasPair.DEFAULT.withAxis(pair.axis());
+        // Removing the third window restores the original pair, never an unrelated pair's widths.
+        boolean returningPair = newOccupiedCount == 2 && prevOccupiedCount == MAX_VISIBLE
+                && preferences.pairOrder().size() == 2 && nextVisible.containsAll(preferences.pairOrder());
+        if (returningPair || prevOccupiedCount < newOccupiedCount) {
+            expansion = null;
+            applyLayoutPreference();
+        }
         if (expansion != null && (newOccupiedCount < 2 || indexOf(expansion.target) < 0
                 || (expansion.phoneGrid != null && !prevVisible.equals(nextVisible)))) expansion = null;
         clampState();
@@ -131,6 +213,7 @@ final class OpenCanvasSession {
         focusedSlot = 0;
         overview = false;
         pair = OpenCanvasPair.DEFAULT;
+        preferences = OpenCanvasPreferences.DEFAULT;
         expansion = null;
         restingLayout = null;
         invalidateVisibleSnapshot();
@@ -570,6 +653,7 @@ final class OpenCanvasSession {
             return swapped;
         }
         boolean wasPair = !panoramicTrio && size() == 2;
+        boolean filling = slots[targetSlot] == null;
         slots[targetSlot] = cardId;
         if (panoramicTrio || (wasPair && size() == MAX_VISIBLE)) {
             panoramicTrio = true;
@@ -578,6 +662,7 @@ final class OpenCanvasSession {
         overview = false;
         expansion = null;
         focusedSlot = targetSlot;
+        if (filling) applyLayoutPreference();
         clampState();
         invalidateVisibleSnapshot();
         return true;
@@ -605,6 +690,7 @@ final class OpenCanvasSession {
             expansion = null;
             focusedSlot = empty;
             pair = OpenCanvasPair.DEFAULT.withAxis(pair.axis());
+            applyLayoutPreference();
             clampState();
             invalidateVisibleSnapshot();
             return true;

@@ -140,7 +140,8 @@ final class AppLockPolicy {
             if (lockComponent != null) {
                 return new Intercept(root.taskId, targetDisplayId, true, lockComponent);
             }
-            if (root.userId == targetUser && targetPackage.equals(root.basePackage)) {
+            if (root.userId == targetUser
+                    && LiveLaunchPolicy.matchesRuntimePackage(targetPackage, root.basePackage)) {
                 targetArrivedCleanly = true;
             }
         }
@@ -182,7 +183,7 @@ final class AppLockPolicy {
                 if (matchedAppLockComponent(root) != null) {
                     lockVisible = true;
                 } else if (root.userId == targetUser && targetPackage != null
-                        && targetPackage.equals(root.basePackage)) {
+                        && LiveLaunchPolicy.matchesRuntimePackage(targetPackage, root.basePackage)) {
                     targetVisible = true;
                 }
             }

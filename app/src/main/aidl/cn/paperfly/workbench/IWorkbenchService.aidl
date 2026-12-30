@@ -71,5 +71,9 @@ interface IWorkbenchService {
     oneway void livePairedTouch(int displayId, int peerDisplayId, int touchSlop, boolean scroll, boolean tapCandidate, in MotionEvent event, IBinder session) = 59;
     // Only the original task pinned inside this session's own VirtualDisplay.
     boolean restoreLivePictureInPicture(int displayId, String windowId, IBinder session) = 60;
+    // Transaction 61 was an intermediate single-field prototype; 62 carries tap timestamps.
+    Bundle liveActivityLayoutForPhoneIme(int displayId, long tapElapsedMs, long tapWallMs, IBinder session) = 62;
+    // Session-scoped physical output only. Device selection stays entirely inside the helper.
+    void routeExternalMouse(int displayId, IBinder session) = 63;
     void destroy() = 16777114;
 }

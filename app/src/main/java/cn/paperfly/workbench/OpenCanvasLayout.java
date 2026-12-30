@@ -1,5 +1,7 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.OpenCanvasPair;
+
 import java.util.ArrayList;
 import java.util.List;
 

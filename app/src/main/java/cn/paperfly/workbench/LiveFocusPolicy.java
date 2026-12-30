@@ -51,6 +51,9 @@ final class LiveFocusPolicy {
         static final int TOOL_STYLUS = 2;
         static final int TOOL_MOUSE = 3;
         static final int BUTTON_PRIMARY = 1;
+        static final int BUTTON_PRESS = 11, BUTTON_RELEASE = 12; // MotionEvent
+        private int mouseDevice;
+        private boolean primaryMouse;
 
         private int display = -1;
         private long deadline, downTime;
@@ -76,11 +79,12 @@ final class LiveFocusPolicy {
             slop = 8f * localDensityDpi / 160f;
             display = target;
             deadline = now + SETTLE_MS;
+            primaryMouse = false;
             downTime = -1;
         }
 
         boolean pending() { return display > 0; }
-        void clear() { display = -1; }
+        void clear() { display = -1; primaryMouse = false; }
 
         void recordImplicitDown(int target, long down, float px, float py, long now) {
             if (!pending() || target != display || now >= deadline) {
@@ -92,6 +96,33 @@ final class LiveFocusPolicy {
                 x = px;
                 y = py;
             }
+        }
+
+        void rememberMouse(int tool, int device) {
+            primaryMouse = tool == TOOL_MOUSE;
+            mouseDevice = device;
+        }
+
+        // Android sends DOWN, BUTTON_PRESS, BUTTON_RELEASE, UP. Button transitions
+        // belong to the press but are never delayed or replayed. Only UP may yield.
+        long pointerDelayMs(int target, int action, long down, float px, float py, long now,
+                            int tool, int device, int actionButton) {
+            if (action == LiveTouchTracker.ACTION_DOWN) rememberMouse(tool, device);
+            if (action == BUTTON_PRESS || action == BUTTON_RELEASE) {
+                if (!primaryMouse || tool != TOOL_MOUSE || device != mouseDevice
+                        || actionButton != BUTTON_PRIMARY || !sameTap(target, down, px, py, now)) {
+                    clear();
+                }
+                return 0;
+            }
+            if (primaryMouse && (tool != TOOL_MOUSE || device != mouseDevice)) clear();
+            return delayMs(target, action, down, px, py, now);
+        }
+
+        private boolean sameTap(int target, long down, float px, float py, long now) {
+            float dx = px - x, dy = py - y;
+            return pending() && display == target && now < deadline && downTime >= 0
+                    && downTime == down && dx * dx + dy * dy <= slop * slop;
         }
 
         long delayMs(int target, int action, long down, float px, float py, long now) {
@@ -106,9 +137,7 @@ final class LiveFocusPolicy {
                 return 0;
             }
             // Allow minor radial pointer jitter, never defer a drag or a different gesture.
-            float dx = px - x;
-            float dy = py - y;
-            boolean tap = downTime >= 0 && downTime == down && dx * dx + dy * dy <= slop * slop;
+            boolean tap = sameTap(target, down, px, py, now);
             if (tap && action == LiveTouchTracker.ACTION_MOVE) return 0;
             clear();
             return tap && action == LiveTouchTracker.ACTION_UP ? deadline - now : 0;

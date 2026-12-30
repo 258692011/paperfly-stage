@@ -15,7 +15,7 @@ pure_java = {
     'DiagnosticRedactor.java', 'FreeformGestureExclusion.java', 'LiveStageCleanup.java',
     'PlatformCapabilities.java', 'SecureWindowPolicy.java', 'ShellV2Result.java',
     'StylusInputPolicy.java', 'SyncScrollPolicy.java', 'PairSync.java', 'TouchScrollGesture.java', 'SplitEmphasis.java', 'SplitDrop.java',
-    'DesktopSession.java', 'SpatialCanvasSession.java', 'SpatialDisplayPolicy.java', 'SpatialTilt.java', 'SliceGeometry.java', 'SliceSnap.java', 'TransferShelf.java',
+    'DesktopSession.java', 'DesktopTaskbarRightClick.java', 'SpatialCanvasSession.java', 'SpatialDisplayPolicy.java', 'SpatialTilt.java', 'SliceGeometry.java', 'SliceSnap.java', 'TransferShelf.java',
     'StageLayout.java', 'StageCornerGesture.java', 'StagePresentation.java', 'StageMenuCustomization.java', 'StageSelection.java', 'WorkspaceModeSpec.java',
     'StageChromePolicy.java', 'StageSettingsSpec.java', 'WindowActionSpec.java', 'DividerActionSpec.java',
     'HyperRibbonSession.java', 'HyperQuickNavMath.java', 'ResizeVeilPolicy.java',
@@ -29,12 +29,12 @@ pure_java = {
     'TaskTerminationPolicy.java', 'TaskRestore.java', 'EntryRoute.java', 'AdbEndpointIdentity.java',
     'AdbEndpointCatalog.java', 'AdbPrerequisites.java', 'RootActivationPolicy.java',
     'DockModel.java', 'MultitouchGesture.java', 'BridgeSource.java', 'ShizukuAccess.java',
-    'InputFocusGate.java', 'LiveKeyCoordinator.java', 'LiveLaunchPolicy.java', 'AppLockPolicy.java',
+    'InputFocusGate.java', 'MousePorts.java', 'LiveKeyCoordinator.java', 'LiveLaunchPolicy.java', 'AppLockPolicy.java',
     'CrossAppLaunchPolicy.java', 'ExternalTaskActivationPolicy.java', 'NotificationRoutes.java', 'AppCapabilitySignals.java', 'AppCapabilityProfiler.java',
     'ViewportPlanner.java', 'AppSearchIndex.java', 'AppPickerLayout.java', 'RotationHysteresisPolicy.java',
     'AppOrientationPolicy.java', 'LiveTouchQueue.java', 'LiveTouchTracker.java',
     'ActivityProbePolicy.java', 'PowerMonitorPolicy.java', 'StageReclaimPolicy.java',
-    'QuickSettingsTilePolicy.java', 'WorkbenchUriPolicy.java', 'WorkbenchUriDispatch.java', 'DesktopGesture.java', 'DesktopGestureState.java', 'GestureEntry.java', 'CornerEntryPolicy.java', 'DesktopTouchPanel.java', 'LiveCanvasPolicy.java', 'LiveMirrorPolicy.java',
+    'QuickSettingsTilePolicy.java', 'WorkbenchUriPolicy.java', 'WorkbenchUriDispatch.java', 'DesktopGesture.java', 'DesktopGestureState.java', 'GestureEntry.java', 'CornerEntryPolicy.java', 'DesktopTouchPanel.java', 'DesktopTrayPolicy.java', 'LiveCanvasPolicy.java', 'LiveMirrorPolicy.java',
     'ExternalDisplayPolicy.java', 'ExternalOutput.java', 'TrackpadEngine.java', 'TrackpadPointer.java', 'TrackpadScroll.java', 'ExternalInputCodec.java',
 }
 for path in sorted(root.rglob('*.java')):

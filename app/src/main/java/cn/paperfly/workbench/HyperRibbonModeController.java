@@ -122,6 +122,12 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
         return hyperResizeWindowIndex >= 0 || hyperPanning;
     }
 
+    boolean canPanHorizontally(boolean continuing) {
+        return active && hyperPanning == continuing && hyperDragStartSnap == null
+                && !hyperSession.enlarged() && scene.getWidth() > 0
+                && HyperRibbonPanGesture.supported(layout(false));
+    }
+
     boolean moving() {
         return hyperDragStartSnap != null || hyperPanning || hyperFlingScheduled;
     }
@@ -299,6 +305,7 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
     @Override
     public void onScrollStart() {
         if (!active || !layout(false).scrollable) return;
+        scene.removeCallbacks(wheelSettle);
         stopHyperFling();
         hyperPanning = true;
         host.beginInteraction();

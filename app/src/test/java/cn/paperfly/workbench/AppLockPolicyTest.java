@@ -154,4 +154,27 @@ public class AppLockPolicyTest {
                         Collections.singletonList(lockVisible), true, 0, 0,
                         AppLockPolicy.UNLOCK_TIMEOUT_MS));
     }
+
+    @Test
+    public void geminiDelegateHostSatisfiesAppLockArrivalAndUnlockWithUserIsolation() {
+        AppLockPolicy.RootSnapshot geminiOnVirtual = new AppLockPolicy.RootSnapshot(
+                601, 200, 0, true,
+                LiveLaunchPolicy.GOOGLE_HOST_PACKAGE, "com.google.android.apps.search.assistant.surfaces.voice.robin.main.MainActivity",
+                LiveLaunchPolicy.GOOGLE_HOST_PACKAGE, "com.google.android.apps.search.assistant.surfaces.voice.robin.main.MainActivity");
+        assertNull(AppLockPolicy.findIntercept(
+                200, LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, 0, 439,
+                Collections.singletonList(geminiOnVirtual)));
+
+        AppLockPolicy.RootSnapshot geminiUnlockedMain = new AppLockPolicy.RootSnapshot(
+                602, 0, 0, true,
+                LiveLaunchPolicy.GOOGLE_HOST_PACKAGE, "com.google.android.apps.search.assistant.surfaces.voice.robin.main.MainActivity",
+                LiveLaunchPolicy.GOOGLE_HOST_PACKAGE, "com.google.android.apps.search.assistant.surfaces.voice.robin.main.MainActivity");
+        assertEquals(AppLockPolicy.WaitState.UNLOCKED,
+                AppLockPolicy.evaluateUnlockWait(LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, 0, 439,
+                        Collections.singletonList(geminiUnlockedMain), true, 0, 0, 2000L));
+        // Main-user Google must not satisfy a clone-user Gemini unlock wait.
+        assertEquals(AppLockPolicy.WaitState.STILL_WAITING,
+                AppLockPolicy.evaluateUnlockWait(LiveLaunchPolicy.GEMINI_LAUNCHER_PACKAGE, 999, 439,
+                        Collections.singletonList(geminiUnlockedMain), true, 0, 1, 2000L));
+    }
 }

@@ -1,6 +1,7 @@
 package cn.paperfly.workbench.external;
 
 import android.view.MotionEvent;
+import cn.paperfly.workbench.model.MouseSpeed;
 
 /** Mouse travel is already accelerated by Android. Apply one gain, never a second velocity curve. */
 final class MousePointer {
@@ -12,11 +13,11 @@ final class MousePointer {
     private float edgeX, edgeY, gain;
     float x, y;
 
-    void configure(float width, float height, float sensitivity) {
+    void configure(float width, float height, int speedPercent) {
         edgeX = width - 1;
         edgeY = height - 1;
-        // Android reports display pixels. Limit the 4K multiplier for fine edits.
-        gain = Math.max(.8f, Math.min(1.65f, Math.max(width, height) / 1920f)) * (sensitivity / 1.15f);
+        // Monitor resolution sets the bounds, never a second multiplier on mouse deltas.
+        gain = MouseSpeed.gain(speedPercent);
     }
 
     void reset() {

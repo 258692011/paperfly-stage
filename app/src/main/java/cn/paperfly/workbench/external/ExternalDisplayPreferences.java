@@ -2,14 +2,19 @@ package cn.paperfly.workbench.external;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import cn.paperfly.workbench.data.ExternalAppDpiPreferences;
 import cn.paperfly.workbench.data.ExternalKeyboardPreferences;
 import cn.paperfly.workbench.data.TouchScrollPreferences;
+import cn.paperfly.workbench.data.MouseSpeedPreferences;
 import cn.paperfly.workbench.data.OutputPreferences;
 import cn.paperfly.workbench.data.TrackpadPreferences;
 import cn.paperfly.workbench.model.OutputChoice;
 import cn.paperfly.workbench.model.TrackpadConfig;
+import cn.paperfly.workbench.model.WindowPreferences;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.TreeSet;
 import java.util.UUID;
 
@@ -18,6 +23,7 @@ public final class ExternalDisplayPreferences {
     private static final String PREFS_NAME = "external_display_prefs";
     private static final String KEY_MODE = "preferred_mode";
     private static final String KEY_SCALE = "display_scale";
+    private static final String KEY_CUSTOM_DPI = "custom_density_dpi";
     private static final String KEY_ASPECT_MODE = "aspect_mode";
     private static final String KEY_CAP_4K = "cap_4k_canvas";
     private static final String KEY_SENSITIVITY = "touchpad_sensitivity";
@@ -30,10 +36,23 @@ public final class ExternalDisplayPreferences {
     private final SharedPreferences prefs;
     private final OutputPreferences outputs;
     private ExternalKeyboardPreferences keyboard;
+    private MouseSpeedPreferences mouseSpeed;
+    private ExternalAppDpiPreferences appDpi;
+    private final Map<String, ExternalDisplayPolicy.AppScalePreset> sessionScaleOverrides = new HashMap<>();
+
+    public MouseSpeedPreferences mouseSpeed() {
+        if (mouseSpeed == null) mouseSpeed = new MouseSpeedPreferences(prefs);
+        return mouseSpeed;
+    }
 
     public ExternalKeyboardPreferences keyboard() {
         if (keyboard == null) keyboard = new ExternalKeyboardPreferences(prefs);
         return keyboard;
+    }
+
+    private ExternalAppDpiPreferences appDpi() {
+        if (appDpi == null) appDpi = new ExternalAppDpiPreferences(prefs);
+        return appDpi;
     }
     private ExternalDisplayPolicy.DisplayInfo keyedInfo;
     private UUID cachedOutputKey;
@@ -62,7 +81,11 @@ public final class ExternalDisplayPreferences {
     }
 
     public ExternalDisplayPreferences(Context context) {
-        this.prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this(context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE));
+    }
+
+    ExternalDisplayPreferences(SharedPreferences prefs) {
+        this.prefs = prefs;
         this.outputs = new OutputPreferences(prefs);
     }
 
@@ -110,7 +133,30 @@ public final class ExternalDisplayPreferences {
     }
 
     public void setDisplayScale(ExternalDisplayPolicy.DisplayScale scale) {
-        prefs.edit().putString(KEY_SCALE, (scale == null ? ExternalDisplayPolicy.DisplayScale.STANDARD : scale).key).apply();
+        prefs.edit()
+                .putString(KEY_SCALE, (scale == null ? ExternalDisplayPolicy.DisplayScale.STANDARD : scale).key)
+                .remove(KEY_CUSTOM_DPI)
+                .apply();
+    }
+
+    /** 0 means follow the DisplayScale preset; positive values are an explicit global DPI in [120, 480]. */
+    public int customDensityDpi() {
+        try {
+            return ExternalDisplayPolicy.clampCustomDpi(prefs.getInt(KEY_CUSTOM_DPI, 0));
+        } catch (ClassCastException ignored) {
+            return 0;
+        }
+    }
+
+    public void setCustomDensityDpi(int dpi) {
+        int clamped = ExternalDisplayPolicy.clampCustomDpi(dpi);
+        SharedPreferences.Editor editor = prefs.edit();
+        if (clamped <= 0) {
+            editor.remove(KEY_CUSTOM_DPI);
+        } else {
+            editor.putInt(KEY_CUSTOM_DPI, clamped);
+        }
+        editor.apply();
     }
 
     public ExternalDisplayPolicy.AspectMode aspectMode() {
@@ -131,7 +177,8 @@ public final class ExternalDisplayPreferences {
     }
 
     public float touchpadSensitivity() {
-        return Math.max(0.5f, Math.min(2.0f, prefs.getFloat(KEY_SENSITIVITY, 1.15f)));
+        return Math.max(0.5f, Math.min(2.0f, prefs.getFloat(KEY_SENSITIVITY,
+                ExternalDisplayPolicy.PointerSensitivity.STANDARD.touchpad)));
     }
 
     public void setTouchpadSensitivity(float value) {
@@ -177,19 +224,81 @@ public final class ExternalDisplayPreferences {
     }
 
     public ExternalDisplayPolicy.AppScalePreset appScalePreset(String packageName) {
-        if (packageName == null || packageName.isEmpty()) return ExternalDisplayPolicy.AppScalePreset.AUTO;
-        return ExternalDisplayPolicy.AppScalePreset.fromKey(
-                prefs.getString(KEY_APP_SCALE_PREFIX + packageName, ExternalDisplayPolicy.AppScalePreset.AUTO.key));
+        return appScalePreset(packageName, 0);
     }
 
-    public void setAppScalePreset(String packageName, ExternalDisplayPolicy.AppScalePreset preset) {
-        if (packageName == null || packageName.isEmpty()) return;
-        SharedPreferences.Editor editor = prefs.edit();
-        if (preset == null || preset == ExternalDisplayPolicy.AppScalePreset.AUTO) {
-            editor.remove(KEY_APP_SCALE_PREFIX + packageName);
-        } else {
-            editor.putString(KEY_APP_SCALE_PREFIX + packageName, preset.key);
+    public ExternalDisplayPolicy.AppScalePreset appScalePreset(String packageName, int userId) {
+        String key = appScaleKey(packageName, userId);
+        if (key == null) return ExternalDisplayPolicy.AppScalePreset.AUTO;
+        ExternalDisplayPolicy.AppScalePreset sessionOverride = sessionScaleOverrides.get(key);
+        if (sessionOverride != null) return sessionOverride;
+        return ExternalDisplayPolicy.AppScalePreset.fromKey(
+                prefs.getString(key, ExternalDisplayPolicy.AppScalePreset.AUTO.key));
+    }
+
+    public boolean setAppScalePreset(String packageName, ExternalDisplayPolicy.AppScalePreset preset) {
+        return setAppScalePreset(packageName, 0, preset);
+    }
+
+    public boolean setAppScalePreset(String packageName, int userId, ExternalDisplayPolicy.AppScalePreset preset) {
+        String scaleKey = appScaleKey(packageName, userId);
+        if (scaleKey == null) return false;
+        ExternalDisplayPolicy.AppScalePreset normalized = preset == null
+                ? ExternalDisplayPolicy.AppScalePreset.AUTO : preset;
+        WindowPreferences.AppKey key = appKey(packageName, userId);
+        if (key == null) {
+            SharedPreferences.Editor editor = prefs.edit();
+            if (normalized == ExternalDisplayPolicy.AppScalePreset.AUTO) editor.remove(scaleKey);
+            else editor.putString(scaleKey, normalized.key);
+            editor.apply();
+            sessionScaleOverrides.remove(scaleKey);
+            return true;
         }
-        editor.apply();
+        boolean saved = appDpi().set(key, ExternalAppDpiPreferences.UNSET, encoded -> {
+            SharedPreferences.Editor editor = prefs.edit()
+                    .putString(ExternalAppDpiPreferences.PREF_KEY, encoded);
+            if (normalized == ExternalDisplayPolicy.AppScalePreset.AUTO) editor.remove(scaleKey);
+            else editor.putString(scaleKey, normalized.key);
+            editor.apply();
+        });
+        if (saved) sessionScaleOverrides.remove(scaleKey);
+        else sessionScaleOverrides.put(scaleKey, normalized);
+        return saved;
+    }
+
+    public int appCustomDpi(String packageName, int userId) {
+        WindowPreferences.AppKey key = appKey(packageName, userId);
+        return key == null ? ExternalAppDpiPreferences.UNSET : appDpi().get(key);
+    }
+
+    public boolean setAppCustomDpi(String packageName, int userId, int dpi) {
+        WindowPreferences.AppKey key = appKey(packageName, userId);
+        if (key == null) return false;
+        String scaleKey = appScaleKey(packageName, userId);
+        boolean saved = appDpi().set(key, dpi, encoded -> {
+            SharedPreferences.Editor editor = prefs.edit()
+                    .putString(ExternalAppDpiPreferences.PREF_KEY, encoded);
+            if (scaleKey != null) editor.remove(scaleKey);
+            editor.apply();
+        });
+        if (scaleKey != null) {
+            if (saved) sessionScaleOverrides.remove(scaleKey);
+            else sessionScaleOverrides.put(scaleKey, ExternalDisplayPolicy.AppScalePreset.AUTO);
+        }
+        return saved;
+    }
+
+    private static String appScaleKey(String packageName, int userId) {
+        if (packageName == null || packageName.isEmpty() || userId < 0) return null;
+        return userId == 0 ? KEY_APP_SCALE_PREFIX + packageName : KEY_APP_SCALE_PREFIX + userId + "_" + packageName;
+    }
+
+    private static WindowPreferences.AppKey appKey(String packageName, int userId) {
+        if (packageName == null || packageName.isEmpty() || userId < 0) return null;
+        try {
+            return new WindowPreferences.AppKey(packageName, userId);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
     }
 }

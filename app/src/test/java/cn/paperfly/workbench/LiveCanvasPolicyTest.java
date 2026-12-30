@@ -153,4 +153,83 @@ public class LiveCanvasPolicyTest {
         assertFalse(LiveCanvasPolicy.shouldAbortDisplayReleaseOnInsetFailure(true, true));
         assertFalse(LiveCanvasPolicy.shouldAbortDisplayReleaseOnInsetFailure(true, false));
     }
+
+    @Test public void legacyResizeReattachRestoresImeAndRecoversAcrossFaults() throws Exception {
+        // 1. Detach failure: IME still restored, attachment remains true, no redundant reattach.
+        boolean[] attached = {true};
+        boolean[] imeRestored = {false};
+        boolean[] reattachCalled = {false};
+        try {
+            LiveCanvasPolicy.runLegacyResizeReattach(
+                    attached[0], () -> true,
+                    () -> { throw new IllegalStateException("detach-fail"); },
+                    () -> fail("pause must not run after detach failure"),
+                    () -> fail("resize must not run after detach failure"),
+                    () -> reattachCalled[0] = true,
+                    v -> attached[0] = v,
+                    () -> imeRestored[0] = true);
+            fail("Expected detach exception");
+        } catch (IllegalStateException expected) {
+            assertEquals("detach-fail", expected.getMessage());
+        }
+        assertTrue(attached[0]);
+        assertFalse(reattachCalled[0]);
+        assertTrue(imeRestored[0]);
+
+        // 2. Resize failure: surface reattached, IME still restored, primary exception propagated.
+        attached[0] = true;
+        imeRestored[0] = false;
+        reattachCalled[0] = false;
+        try {
+            LiveCanvasPolicy.runLegacyResizeReattach(
+                    attached[0], () -> true,
+                    () -> {}, () -> {},
+                    () -> { throw new IllegalStateException("resize-fail"); },
+                    () -> reattachCalled[0] = true,
+                    v -> attached[0] = v,
+                    () -> imeRestored[0] = true);
+            fail("Expected resize exception");
+        } catch (IllegalStateException expected) {
+            assertEquals("resize-fail", expected.getMessage());
+        }
+        assertTrue(attached[0]);
+        assertTrue(reattachCalled[0]);
+        assertTrue(imeRestored[0]);
+
+        // 3. Reattach failure: stays detached, IME still restored, next resize retries and recovers.
+        attached[0] = true;
+        imeRestored[0] = false;
+        try {
+            LiveCanvasPolicy.runLegacyResizeReattach(
+                    attached[0], () -> true,
+                    () -> {}, () -> {}, () -> {},
+                    () -> { throw new IllegalStateException("reattach-fail"); },
+                    v -> attached[0] = v,
+                    () -> imeRestored[0] = true);
+            fail("Expected reattach exception");
+        } catch (IllegalStateException expected) {
+            assertEquals("reattach-fail", expected.getMessage());
+        }
+        assertFalse(attached[0]);
+        assertTrue(imeRestored[0]);
+
+        // Next resize sees detached state with valid surface and reattaches cleanly without detaching again.
+        imeRestored[0] = false;
+        boolean[] detachCalled = {false};
+        boolean[] resizeCalled = {false};
+        reattachCalled[0] = false;
+        LiveCanvasPolicy.runLegacyResizeReattach(
+                attached[0], () -> true,
+                () -> detachCalled[0] = true,
+                () -> fail("pause skipped when already detached"),
+                () -> resizeCalled[0] = true,
+                () -> reattachCalled[0] = true,
+                v -> attached[0] = v,
+                () -> imeRestored[0] = true);
+        assertFalse(detachCalled[0]);
+        assertTrue(resizeCalled[0]);
+        assertTrue(reattachCalled[0]);
+        assertTrue(attached[0]);
+        assertTrue(imeRestored[0]);
+    }
 }

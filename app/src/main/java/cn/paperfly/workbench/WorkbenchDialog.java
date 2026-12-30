@@ -358,6 +358,18 @@ final class WorkbenchDialog extends Dialog {
     }
     void divider(){View line=new View(getContext());line.setBackgroundColor(WorkbenchUi.LINE);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(1));lp.setMargins(dp(12),dp(8),dp(12),dp(8));body.addView(line,lp);}
     /** Stage menus stay in the host window; text editors keep a separate IME-capable window. */
+    // An editor can require a separate phone Dialog window, outside the Activity's
+    // normal dispatch. Route the mouse only. Fingers and IME interaction stay local.
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        return forwardMouse(event,false)||super.dispatchTouchEvent(event);
+    }
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event){
+        return forwardMouse(event,true)||super.dispatchGenericMotionEvent(event);
+    }
+    private boolean forwardMouse(MotionEvent event,boolean generic){
+        return activity instanceof StageActivity stage && stage.forwardDialogMouse(event,generic);
+    }
+
     void preferHostSurface(){if(!hasEditor(panel))hostSurface=new HostModalSurface(activity,panel,this::dismiss,this::fit);}
     void preferHostSurface(android.widget.FrameLayout targetHost){
         if(targetHost==null){preferHostSurface();return;}
@@ -482,8 +494,15 @@ final class WorkbenchDialog extends Dialog {
         if(resized)panel.requestLayout();
     }
     private int dp(float value){return WorkbenchUi.dp(getContext(),value);}
-    private static final class Panel extends LinearLayout {
+    private final class Panel extends LinearLayout {
         int maxHeight=Integer.MAX_VALUE;
+        @Override public PointerIcon onResolvePointerIcon(MotionEvent event,int index){
+            if(!inHost()&&activity instanceof StageActivity stage){
+                PointerIcon icon=stage.dialogMouseIcon(event);
+                if(icon!=null)return icon;
+            }
+            return super.onResolvePointerIcon(event,index);
+        }
         Panel(Context c){super(c);}
         @Override protected void onMeasure(int width,int height){int limit=Math.min(maxHeight,View.MeasureSpec.getSize(height));super.onMeasure(width,View.MeasureSpec.makeMeasureSpec(limit,View.MeasureSpec.AT_MOST));}
     }
