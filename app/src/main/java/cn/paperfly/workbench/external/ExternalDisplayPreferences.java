@@ -131,7 +131,8 @@ public final class ExternalDisplayPreferences {
     }
 
     public float touchpadSensitivity() {
-        return Math.max(0.5f, Math.min(2.0f, prefs.getFloat(KEY_SENSITIVITY, 1.15f)));
+        return Math.max(0.5f, Math.min(2.0f, prefs.getFloat(KEY_SENSITIVITY,
+                ExternalDisplayPolicy.PointerSensitivity.STANDARD.touchpad)));
     }
 
     public void setTouchpadSensitivity(float value) {

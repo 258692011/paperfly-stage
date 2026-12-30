@@ -3,6 +3,7 @@ package cn.paperfly.workbench.external;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayInfo;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayModeInfo;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayScale;
+import cn.paperfly.workbench.external.ExternalDisplayPolicy.PointerSensitivity;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.Arrays;
 import java.util.Collections;
@@ -12,6 +13,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ExternalDisplayPolicyTest {
+    @Test public void mouseSensitivityMapsStoredValuesWithTiesAtStandard() {
+        assertEquals(PointerSensitivity.FINE, PointerSensitivity.fromTouchpad(.5f));
+        assertEquals(PointerSensitivity.FINE, PointerSensitivity.fromTouchpad(.85f));
+        assertEquals(PointerSensitivity.FINE, PointerSensitivity.fromTouchpad(.99f));
+        assertEquals(PointerSensitivity.STANDARD, PointerSensitivity.fromTouchpad(1f));
+        assertEquals(PointerSensitivity.STANDARD, PointerSensitivity.fromTouchpad(1.15f));
+        assertEquals(PointerSensitivity.STANDARD, PointerSensitivity.fromTouchpad(1.35f));
+        assertEquals(PointerSensitivity.FAST, PointerSensitivity.fromTouchpad(1.36f));
+        assertEquals(PointerSensitivity.FAST, PointerSensitivity.fromTouchpad(1.55f));
+        assertEquals(PointerSensitivity.FAST, PointerSensitivity.fromTouchpad(2f));
+        assertEquals(PointerSensitivity.STANDARD, PointerSensitivity.fromTouchpad(Float.NaN));
+    }
+
     @Test public void screenshotUsesCorrectedAspectAndIsIndependentOfAppResolutionCap() {
         ExternalDisplayPolicy.ViewportSpec viewport = ExternalDisplayPolicy.computeViewport(
                 3408, 2272, 3840, 2160, ExternalDisplayPolicy.AspectMode.AUTO);

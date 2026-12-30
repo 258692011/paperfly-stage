@@ -41,7 +41,8 @@ public final class TrackpadEngine {
 
     private float displayWidth = 1920f, displayHeight = 1080f;
     private float cursorX = 960f, cursorY = 540f;
-    private float padWidth, padHeight, reach = 1f, sensitivity = 1.15f;
+    private float padWidth, padHeight, reach = 1f;
+    private float sensitivity = ExternalDisplayPolicy.PointerSensitivity.STANDARD.touchpad;
     private boolean naturalScroll = true;
 
     private Gesture gesture = Gesture.IDLE;
