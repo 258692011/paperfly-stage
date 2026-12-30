@@ -43,6 +43,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import cn.paperfly.workbench.DesktopModeController.SystemPanel;
+import cn.paperfly.workbench.DesktopTaskbarRightClick.BarTarget;
 import cn.paperfly.workbench.DesktopTaskbarRightClick.MenuKey;
 import cn.paperfly.workbench.DesktopTaskbarRightClick.Outcome;
 import cn.paperfly.workbench.DesktopTaskbarRightClick.SecondaryClick;
@@ -97,6 +98,7 @@ final class DesktopTaskbar extends FrameLayout {
     private final int touchSlop;
     private float touchDownX, touchDownY;
     private boolean backgroundHeld;
+    private boolean rightClickTrayCustomize;
     private int menuAnchorX;
     private boolean compactControls;
     private int timeWidth;
@@ -456,13 +458,28 @@ final class DesktopTaskbar extends FrameLayout {
             default -> Outcome.PASS;
         };
         if (right == Outcome.TRIGGER) {
-            showBarMenuAt(event.getX());
+            boolean downOnTray = rightClickTrayCustomize;
+            rightClickTrayCustomize = false;
+            BarTarget target = DesktopTaskbarRightClick.barRightClickTarget(
+                    downOnTray, hitsExtendedTray(event.getX(), event.getY()));
+            if (target == BarTarget.TRAY_CUSTOMIZE) actions.onTrayCustomize();
+            else if (target == BarTarget.TASKBAR_MENU) showBarMenuAt(event.getX());
             return true;
         }
         if (right == Outcome.CONSUME) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                rightClickTrayCustomize = hitsExtendedTray(event.getX(), event.getY());
+            } else if (action == MotionEvent.ACTION_UP
+                    || action == MotionEvent.ACTION_CANCEL
+                    || action == MotionEvent.ACTION_POINTER_DOWN) {
+                rightClickTrayCustomize = false;
+            }
             backgroundHeld = false;
             cancelLongPress();
             return true;
+        }
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            rightClickTrayCustomize = false;
         }
         if (action == MotionEvent.ACTION_DOWN) {
             backgroundHeld = true;
@@ -503,6 +520,22 @@ final class DesktopTaskbar extends FrameLayout {
             }
         }
         return false;
+    }
+
+    private boolean hitsExtendedTray(float barX, float barY) {
+        if (rightZone.getVisibility() != VISIBLE) return false;
+        float rx = barX - rightZone.getLeft();
+        float ry = barY - rightZone.getTop();
+        int rw = rightZone.getWidth();
+        int rh = rightZone.getHeight();
+        if (trayChevron.getVisibility() == VISIBLE && DesktopTaskbarRightClick.hitsChildInViewport(
+                rx, ry, rw, rh, 0, 0,
+                trayChevron.getLeft(), trayChevron.getTop(), trayChevron.getRight(), trayChevron.getBottom())) {
+            return true;
+        }
+        return extendedBar.getVisibility() == VISIBLE && DesktopTaskbarRightClick.hitsChildInViewport(
+                rx, ry, rw, rh, 0, 0,
+                extendedBar.getLeft(), extendedBar.getTop(), extendedBar.getRight(), extendedBar.getBottom());
     }
 
     boolean handleMenuKey(KeyEvent event) {
@@ -564,6 +597,7 @@ final class DesktopTaskbar extends FrameLayout {
 
     void cancelRightClick() {
         barRightClick.reset();
+        rightClickTrayCustomize = false;
         menuKey.reset();
         menuKeyFocus = null;
         backgroundHeld = false;

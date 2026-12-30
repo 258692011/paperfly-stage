@@ -218,4 +218,15 @@ public final class DesktopTaskbarRightClickTest {
         // Outside viewport left edge must never match even if scrolled.
         assertFalse(DesktopTaskbarRightClick.hitsChildInViewport(-5f, 20f, 80, 48, 40, 0, 2, 0, 46, 48));
     }
+
+    @Test public void barRightClickTargetRoutesExtendedTrayWithoutLeakingToBarMenu() {
+        assertEquals(DesktopTaskbarRightClick.BarTarget.TRAY_CUSTOMIZE,
+                DesktopTaskbarRightClick.barRightClickTarget(true, true));
+        assertEquals(DesktopTaskbarRightClick.BarTarget.NONE,
+                DesktopTaskbarRightClick.barRightClickTarget(true, false));
+        assertEquals(DesktopTaskbarRightClick.BarTarget.TASKBAR_MENU,
+                DesktopTaskbarRightClick.barRightClickTarget(false, false));
+        assertEquals(DesktopTaskbarRightClick.BarTarget.TASKBAR_MENU,
+                DesktopTaskbarRightClick.barRightClickTarget(false, true));
+    }
 }

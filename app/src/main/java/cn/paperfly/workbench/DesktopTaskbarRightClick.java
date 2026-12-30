@@ -13,6 +13,15 @@ final class DesktopTaskbarRightClick {
         PASS, CONSUME, TRIGGER
     }
 
+    enum BarTarget {
+        NONE, TASKBAR_MENU, TRAY_CUSTOMIZE
+    }
+
+    static BarTarget barRightClickTarget(boolean downOnExtendedTray, boolean upOnExtendedTray) {
+        if (downOnExtendedTray) return upOnExtendedTray ? BarTarget.TRAY_CUSTOMIZE : BarTarget.NONE;
+        return BarTarget.TASKBAR_MENU;
+    }
+
     /**
      * Unifies hardware mouse right-clicks (ACTION_DOWN + ACTION_BUTTON_PRESS + ACTION_UP),
      * synthetic touchpad secondary clicks (ACTION_DOWN + ACTION_UP without ACTION_BUTTON_PRESS),
