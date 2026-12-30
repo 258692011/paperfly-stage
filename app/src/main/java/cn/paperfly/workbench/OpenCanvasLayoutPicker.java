@@ -1,5 +1,7 @@
 package cn.paperfly.workbench;
 
+import cn.paperfly.workbench.model.OpenCanvasPair;
+
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;

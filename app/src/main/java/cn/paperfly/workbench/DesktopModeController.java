@@ -19,6 +19,7 @@ import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.Choreographer;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -31,8 +32,13 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import cn.paperfly.workbench.DesktopSession.Window;
+import cn.paperfly.workbench.DesktopTrayPolicy.BluetoothState;
+import cn.paperfly.workbench.DesktopTrayPolicy.MemoryBrief;
+import cn.paperfly.workbench.DesktopTrayPolicy.PowerBrief;
 import cn.paperfly.workbench.external.ExternalPointerTarget;
 import cn.paperfly.workbench.external.ExternalPointerTarget.Shape;
+import cn.paperfly.workbench.model.DesktopTrayPreferences;
+import cn.paperfly.workbench.model.WindowPreferences;
 import cn.paperfly.workbench.model.WorkspaceMode;
 
 /** Each frame sits immediately above its own live surface, below the next app in the stack. */
@@ -72,9 +78,16 @@ final class DesktopModeController implements StageModeController {
         default void workspaceMenu() {}
         default void taskbarSelect(String id) { select(id); }
         default void taskMenu(String id, StageDock.Item shortcut, View anchor) {}
+        default void taskbarMenu(View anchor) {}
         default void openShortcut(StageDock.Item shortcut) {}
         default void showDesktop() {}
         void openSystemPanel(PanelRequest request);
+        default void onTrayToggle(View anchor) {}
+        default void onTrayBluetooth() {}
+        default void onTrayScreenshot() {}
+        default void onTrayCustomize() {}
+        default void onTrayCollapseChanged(boolean collapsed) {}
+        default void onTrayVisibilityChanged(boolean visible) {}
     }
 
     private final FrameLayout scene;
@@ -83,6 +96,8 @@ final class DesktopModeController implements StageModeController {
     private final Map<String, Frame> frames = new HashMap<>();
     private final ArrayList<Frame> frameList = new ArrayList<>();
     private DesktopTaskbar bar;
+    private WindowPreferences.TaskbarHeight taskbarHeight = WindowPreferences.DEFAULT.taskbarHeight;
+    private DesktopTrayPreferences trayPreferences = WindowPreferences.DEFAULT.desktopTray;
     private PanelRequest panelRequest;
     private DesktopShortcutLayer shortcuts;
     private Frame pressed;
@@ -108,8 +123,18 @@ final class DesktopModeController implements StageModeController {
         scene.addView(layer, 0, new FrameLayout.LayoutParams(-1, -1));
     }
 
-    void configureShortcuts(cn.paperfly.workbench.model.WindowPreferences preferences) {
+    void configureAppearance(WindowPreferences preferences) {
         if (shortcuts != null) shortcuts.configure(preferences);
+        trayPreferences = preferences.desktopTray;
+        if (bar != null) bar.setTrayPreferences(trayPreferences);
+        if (taskbarHeight == preferences.taskbarHeight) return;
+        taskbarHeight = preferences.taskbarHeight;
+        if (bar != null) {
+            bar.setTaskbarHeight(taskbarHeight);
+            FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) bar.getLayoutParams();
+            params.height = Math.round(dp * taskbarHeight.dp);
+            bar.setLayoutParams(params);
+        }
     }
 
     void addShortcuts() {
@@ -128,7 +153,7 @@ final class DesktopModeController implements StageModeController {
     @Override public WorkspaceMode mode() { return WorkspaceMode.PC_DESKTOP; }
     @Override public View menuAnchor() { return bar == null ? null : bar.startAnchor(); }
     // The scene is reparented on projection. Its Activity resources still use the
-    // phone's density, even when the desktop and its 48 dp work-area inset do not.
+    // phone's density, even when the desktop and its work-area inset do not.
     private void createTaskbar() {
         dp = effectiveDensity();
         if (shortcuts != null) shortcuts.setDensity(dp);
@@ -136,7 +161,8 @@ final class DesktopModeController implements StageModeController {
         override.densityDpi = Math.round(160 * dp);
         Context context = scene.getContext().createConfigurationContext(override);
         DesktopTaskbar previous = bar;
-        bar = new DesktopTaskbar(context, new DesktopTaskbar.Actions() {
+        final DesktopTaskbar[] created = new DesktopTaskbar[1];
+        bar = new DesktopTaskbar(context, taskbarHeight, new DesktopTaskbar.Actions() {
             @Override public void onStart() { host.startMenu(); }
             @Override public void onWorkspaceMenu() { host.workspaceMenu(); }
             @Override public void onAdd() { host.add(); }
@@ -145,12 +171,22 @@ final class DesktopModeController implements StageModeController {
             @Override public void onTaskMenu(String id, StageDock.Item shortcut, View anchor) {
                 host.taskMenu(id, shortcut, anchor);
             }
+            @Override public void onTaskbarMenu(View anchor) { host.taskbarMenu(anchor); }
             @Override public void onShortcut(StageDock.Item shortcut) { host.openShortcut(shortcut); }
             @Override public void onShowDesktop() { host.showDesktop(); }
             @Override public void onSystemPanel(SystemPanel panel) { requestSystemPanel(panel); }
+            @Override public void onTrayToggle(View anchor) { host.onTrayToggle(anchor); }
+            @Override public void onTrayBluetooth() { host.onTrayBluetooth(); }
+            @Override public void onTrayScreenshot() { host.onTrayScreenshot(); }
+            @Override public void onTrayCustomize() { host.onTrayCustomize(); }
+            @Override public void onTrayCollapseChanged(boolean collapsed) {
+                if (bar == created[0]) host.onTrayCollapseChanged(collapsed);
+            }
         });
+        created[0] = bar;
+        bar.setTrayPreferences(trayPreferences);
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-1,
-                Math.round(dp * DesktopTaskbar.HEIGHT_DP), Gravity.BOTTOM);
+                Math.round(dp * taskbarHeight.dp), Gravity.BOTTOM);
         if (previous != null) {
             params.bottomMargin = ((FrameLayout.LayoutParams) previous.getLayoutParams()).bottomMargin;
             bar.restoreFrom(previous);
@@ -197,7 +233,13 @@ final class DesktopModeController implements StageModeController {
 
     boolean syncTaskbar() {
         boolean show = desktop.showsTaskbar();
-        if (bar != null) bar.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
+        if (bar != null) {
+            int target = show ? View.VISIBLE : View.INVISIBLE;
+            if (bar.getVisibility() != target) {
+                bar.setVisibility(target);
+                host.onTrayVisibilityChanged(show);
+            }
+        }
         return show;
     }
     void setTrayActive(boolean active) {
@@ -208,8 +250,18 @@ final class DesktopModeController implements StageModeController {
         if (bar != null) bar.updateStatus(totalWindows, visibleWindows, powerSummary);
     }
 
+    View trayAnchor() { return bar == null ? null : bar.trayAnchor(); }
+    boolean isTrayBarCollapsed() { return bar == null || bar.isExtendedBarCollapsed(); }
+    void setTrayPopupOpen(boolean open) { if (bar != null) bar.setTrayPopupOpen(open); }
+    void setTrayExternalActive(boolean active) { if (bar != null) bar.setExternalActive(active); }
+    void updateTrayBluetooth(BluetoothState state) { if (bar != null) bar.updateBluetooth(state); }
+    void updateTrayVolume(int percent, boolean muted) { if (bar != null) bar.updateVolume(percent, muted); }
+    void updateTrayPower(PowerBrief brief) { if (bar != null) bar.updatePowerBrief(brief); }
+    void updateTrayMemory(MemoryBrief brief) { if (bar != null) bar.updateMemoryBrief(brief); }
+
     boolean gripPressed() { return pressed != null && pressed.hit == Hit.RESIZE; }
     boolean taskbarFocused() { return (bar != null && bar.hasFocus()) || (shortcuts != null && shortcuts.hasFocus()); }
+    boolean handleTaskbarMenuKey(KeyEvent event) { return bar != null && bar.handleMenuKey(event); }
     boolean hasActiveVeil() { return hasActiveVeil; }
 
     void remove(String id) {
@@ -268,6 +320,7 @@ final class DesktopModeController implements StageModeController {
         // Rotation invalidates queued work, but cannot dismiss a panel already sent to SystemUI.
         if (panelRequest != null && panelRequest.claim()) panelRequest = null;
         if (shortcuts != null) shortcuts.cancelDrag();
+        if (bar != null) bar.cancelRightClick();
         Window restored = desktop.cancel();
         if (pressed != null) {
             pressed.clear();

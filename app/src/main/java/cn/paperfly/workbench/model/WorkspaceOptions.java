@@ -38,27 +38,30 @@ public final class WorkspaceOptions {
     public final List<String> recentApps;
     public final Set<String> minimizedWindows;
     public final List<String> parallelVisibleCards;
+    public final OpenCanvasPreferences openCanvas;
     public final boolean dockVisible, dockAutoHide;
     private final Map<String, DockEntry> dockLocations;
 
     public WorkspaceOptions(List<String> pinned, List<String> recent, Set<String> minimized,
                             boolean visible, boolean autoHide) {
-        this(asDockEntries(pinned), recent, minimized, visible, autoHide, Collections.emptyList());
+        this(asDockEntries(pinned), recent, minimized, visible, autoHide, Collections.emptyList(), OpenCanvasPreferences.DEFAULT);
     }
 
     public static WorkspaceOptions fromDockEntries(List<DockEntry> entries, List<String> recent,
                                                   Set<String> minimized, boolean visible, boolean autoHide) {
-        return new WorkspaceOptions(entries, recent, minimized, visible, autoHide, Collections.emptyList());
+        return new WorkspaceOptions(entries, recent, minimized, visible, autoHide, Collections.emptyList(), OpenCanvasPreferences.DEFAULT);
     }
 
     public static WorkspaceOptions fromDockEntries(List<DockEntry> entries, List<String> recent,
                                                   Set<String> minimized, boolean visible, boolean autoHide,
                                                   List<String> parallelVisibleCards) {
-        return new WorkspaceOptions(entries, recent, minimized, visible, autoHide, parallelVisibleCards);
+        return new WorkspaceOptions(entries, recent, minimized, visible, autoHide, parallelVisibleCards, OpenCanvasPreferences.DEFAULT);
     }
 
     private WorkspaceOptions(Collection<DockEntry> entries, List<String> recent, Set<String> minimized,
-                             boolean visible, boolean autoHide, List<String> parallelVisibleCards) {
+                             boolean visible, boolean autoHide, List<String> parallelVisibleCards,
+                             OpenCanvasPreferences openCanvas) {
+        this.openCanvas = java.util.Objects.requireNonNull(openCanvas);
         List<String> pins = new ArrayList<>();
         Map<String, DockEntry> locations = new LinkedHashMap<>();
         Set<String> ids = new HashSet<>();
@@ -231,7 +234,7 @@ public final class WorkspaceOptions {
 
     private WorkspaceOptions withEntries(List<DockEntry> entries) {
         return entries.equals(dockEntries) ? this
-                : fromDockEntries(entries, recentApps, minimizedWindows, dockVisible, dockAutoHide, parallelVisibleCards);
+                : new WorkspaceOptions(entries, recentApps, minimizedWindows, dockVisible, dockAutoHide, parallelVisibleCards, openCanvas);
     }
 
     public WorkspaceOptions remember(String component) {
@@ -241,7 +244,7 @@ public final class WorkspaceOptions {
         recent.add(0, target.component);
         if (recent.size() > 8) recent.remove(8);
         return recent.equals(recentApps) ? this
-                : fromDockEntries(dockEntries, recent, minimizedWindows, dockVisible, dockAutoHide, parallelVisibleCards);
+                : new WorkspaceOptions(dockEntries, recent, minimizedWindows, dockVisible, dockAutoHide, parallelVisibleCards, openCanvas);
     }
 
     public WorkspaceOptions minimized(String id, boolean value) {
@@ -249,20 +252,25 @@ public final class WorkspaceOptions {
         Set<String> ids = new LinkedHashSet<>(minimizedWindows);
         if (value) ids.add(id);
         else ids.remove(id);
-        return fromDockEntries(dockEntries, recentApps, ids, dockVisible, dockAutoHide, parallelVisibleCards);
+        return new WorkspaceOptions(dockEntries, recentApps, ids, dockVisible, dockAutoHide, parallelVisibleCards, openCanvas);
+    }
+
+    public WorkspaceOptions withOpenCanvas(OpenCanvasPreferences value) {
+        return openCanvas.equals(value) ? this : new WorkspaceOptions(dockEntries, recentApps, minimizedWindows,
+                dockVisible, dockAutoHide, parallelVisibleCards, value);
     }
 
     public WorkspaceOptions parallelVisibleCards(List<String> cardIds) {
         List<String> next = cardIds == null ? Collections.emptyList() : cardIds;
         if (parallelVisibleCards.equals(next)) return this;
-        return fromDockEntries(dockEntries, recentApps, minimizedWindows, dockVisible, dockAutoHide, next);
+        return new WorkspaceOptions(dockEntries, recentApps, minimizedWindows, dockVisible, dockAutoHide, next, openCanvas);
     }
 
     public WorkspaceOptions retainWindows(Set<String> valid) {
         Set<String> ids = new LinkedHashSet<>(minimizedWindows);
         ids.retainAll(valid);
         return ids.equals(minimizedWindows) ? this
-                : fromDockEntries(dockEntries, recentApps, ids, dockVisible, dockAutoHide, parallelVisibleCards);
+                : new WorkspaceOptions(dockEntries, recentApps, ids, dockVisible, dockAutoHide, parallelVisibleCards, openCanvas);
     }
 
     public WorkspaceOptions retain(Set<String> validWindows, Set<String> validCards) {
@@ -272,8 +280,9 @@ public final class WorkspaceOptions {
         for (String cardId : parallelVisibleCards) {
             if (validCards.contains(cardId)) visibleCards.add(cardId);
         }
-        if (ids.equals(minimizedWindows) && visibleCards.equals(parallelVisibleCards)) return this;
-        return fromDockEntries(dockEntries, recentApps, ids, dockVisible, dockAutoHide, visibleCards);
+        OpenCanvasPreferences retained = openCanvas.retain(validCards);
+        if (ids.equals(minimizedWindows) && visibleCards.equals(parallelVisibleCards) && retained == openCanvas) return this;
+        return new WorkspaceOptions(dockEntries, recentApps, ids, dockVisible, dockAutoHide, visibleCards, retained);
     }
 
     public DockDisplayMode dockDisplayMode() {
@@ -286,17 +295,17 @@ public final class WorkspaceOptions {
         boolean nextVisible = mode != DockDisplayMode.OFF;
         boolean nextAutoHide = mode == DockDisplayMode.FOLLOW_CAPSULE;
         if (dockVisible == nextVisible && dockAutoHide == nextAutoHide) return this;
-        return fromDockEntries(dockEntries, recentApps, minimizedWindows, nextVisible, nextAutoHide, parallelVisibleCards);
+        return new WorkspaceOptions(dockEntries, recentApps, minimizedWindows, nextVisible, nextAutoHide, parallelVisibleCards, openCanvas);
     }
 
     public WorkspaceOptions visible(boolean value) {
         return value == dockVisible ? this
-                : fromDockEntries(dockEntries, recentApps, minimizedWindows, value, dockAutoHide, parallelVisibleCards);
+                : new WorkspaceOptions(dockEntries, recentApps, minimizedWindows, value, dockAutoHide, parallelVisibleCards, openCanvas);
     }
 
     public WorkspaceOptions autoHide(boolean value) {
         return value == dockAutoHide ? this
-                : fromDockEntries(dockEntries, recentApps, minimizedWindows, dockVisible, value, parallelVisibleCards);
+                : new WorkspaceOptions(dockEntries, recentApps, minimizedWindows, dockVisible, value, parallelVisibleCards, openCanvas);
     }
 
     public WorkspaceOptions recipe() {

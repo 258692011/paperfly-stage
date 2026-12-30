@@ -149,9 +149,12 @@ public final class CompanionDeckView extends FrameLayout {
     private ExternalDisplayPolicy.DeckTab activeTab = ExternalDisplayPolicy.DeckTab.TOUCHPAD;
     private WorkspaceMode activeWorkspaceMode = WorkspaceMode.PC_DESKTOP;
     private ExternalDisplayPolicy.DisplayScale activeDisplayScale = ExternalDisplayPolicy.DisplayScale.STANDARD;
+    private int activeEffectiveDpi;
+    private int activeCustomDpi;
     private TextView scaleHeading;
     private boolean fullHdScale;
     private ExternalDisplayPolicy.AppScalePreset activeAppScale = ExternalDisplayPolicy.AppScalePreset.AUTO;
+    private int activeAppCustomDpi;
     private boolean privacyCurtainActive;
     private boolean blackoutActive;
 
@@ -331,9 +334,7 @@ public final class CompanionDeckView extends FrameLayout {
     private int mouseLeft, mouseTop, mouseRight, mouseBottom;
 
     private boolean localMouse(MotionEvent event) {
-        if (activeWorkspaceMode == WorkspaceMode.PC_DESKTOP) return ExternalPointerTarget.isMouse(event) && touchpadVisible();
-        return event.isFromSource(InputDevice.SOURCE_MOUSE)
-                && event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE && touchpadVisible();
+        return isAttachedToWindow() && ExternalPointerTarget.isMouse(event);
     }
 
     @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
@@ -342,14 +343,14 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     public PointerIcon forwardedMouseIcon(MotionEvent event) {
-        if (privacyCurtainActive || !localMouse(event)) return null;
+        if (!localMouse(event)) return null;
         if (hiddenPointer == null) hiddenPointer = PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_NULL);
         return hiddenPointer;
     }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
         if (!localMouse(event)) return super.dispatchGenericMotionEvent(event);
-        if (privacyCurtainActive) return true;
+        if (privacyCurtainActive || reconnectNotice != null) return true;
         int action = event.getActionMasked();
         boolean desktop = activeWorkspaceMode == WorkspaceMode.PC_DESKTOP;
         if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) {
@@ -428,7 +429,7 @@ public final class CompanionDeckView extends FrameLayout {
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         if (localMouse(event)) {
-            if (!privacyCurtainActive) mouseTouch(event);
+            if (!privacyCurtainActive && reconnectNotice == null) mouseTouch(event);
             return true;
         }
         if (pressedMouse != NO_MOUSE) cancelInput();
@@ -576,6 +577,10 @@ public final class CompanionDeckView extends FrameLayout {
         }
     }
 
+    public void setMouseSpeed(int percent) {
+        trackpad.setMouseSpeed(percent);
+    }
+
     public void updateDisplayInfo(ExternalDisplayPolicy.DisplayInfo info, float sensitivity, boolean naturalScroll) {
         if (info != null) {
             displayBadge.setText(info.signalLabel());
@@ -583,28 +588,38 @@ public final class CompanionDeckView extends FrameLayout {
             boolean fullHd = ExternalDisplayPolicy.isFullHdViewport(info.width, info.height);
             if (fullHdScale != fullHd) {
                 fullHdScale = fullHd;
-                scaleHeading.setText(fullHd ? "外屏桌面缩放（DPI）" : "外屏桌面缩放（实时铺满）");
                 for (Map.Entry<ExternalDisplayPolicy.DisplayScale, TextView> entry : scaleButtons.entrySet()) {
                     entry.getValue().setText(entry.getKey().optionLabel(fullHd));
                 }
             }
+            refreshScaleHeading();
         }
         trackpad.setSensitivity(sensitivity);
         trackpad.setNaturalScroll(naturalScroll);
     }
 
     public void updateActiveApp(String appName) {
-        updateActiveApp(appName, activeAppScale);
+        updateActiveApp(appName, activeAppScale, activeAppCustomDpi);
     }
 
     public void updateActiveApp(String appName, ExternalDisplayPolicy.AppScalePreset preset) {
+        updateActiveApp(appName, preset, 0);
+    }
+
+    public void updateActiveApp(String appName, ExternalDisplayPolicy.AppScalePreset preset, int customDpi) {
         stopScroll();
         activeAppScale = preset == null ? ExternalDisplayPolicy.AppScalePreset.AUTO : preset;
+        activeAppCustomDpi = customDpi >= ExternalDisplayPolicy.APP_DPI_MIN
+                && customDpi <= ExternalDisplayPolicy.APP_DPI_MAX ? customDpi : 0;
         activeAppLabel.setText(TextUtils.isEmpty(appName) ? "当前焦点：工作台" : "当前焦点：" + appName);
         if (appScaleHeading != null) {
-            appScaleHeading.setText(TextUtils.isEmpty(appName)
-                    ? "当前应用独立缩放（打开应用后生效）"
-                    : "当前应用独立缩放 · " + appName);
+            if (TextUtils.isEmpty(appName)) {
+                appScaleHeading.setText("当前应用独立缩放（打开应用后生效）");
+            } else if (activeAppCustomDpi > 0) {
+                appScaleHeading.setText("当前应用独立缩放 · " + appName + "（固定 " + activeAppCustomDpi + " DPI）");
+            } else {
+                appScaleHeading.setText("当前应用独立缩放 · " + appName);
+            }
         }
         refreshAppScaleButtons();
     }
@@ -627,11 +642,29 @@ public final class CompanionDeckView extends FrameLayout {
     }
 
     public void updateDisplayScale(ExternalDisplayPolicy.DisplayScale scale) {
+        updateDisplayScale(scale, activeEffectiveDpi, 0);
+    }
+
+    public void updateDisplayScale(ExternalDisplayPolicy.DisplayScale scale, int effectiveDpi, int customDpi) {
         activeDisplayScale = scale == null ? ExternalDisplayPolicy.DisplayScale.STANDARD : scale;
+        activeEffectiveDpi = Math.max(0, effectiveDpi);
+        activeCustomDpi = ExternalDisplayPolicy.clampCustomDpi(customDpi);
         for (Map.Entry<ExternalDisplayPolicy.DisplayScale, TextView> entry : scaleButtons.entrySet()) {
-            boolean selected = entry.getKey() == activeDisplayScale;
+            boolean selected = activeCustomDpi <= 0 && entry.getKey() == activeDisplayScale;
             entry.getValue().setBackground(rounded(selected ? ACCENT : BG_TILE, selected ? 0x66FFFFFF : STROKE_SUBTLE, 14));
             entry.getValue().setTextColor(selected ? ON_ACCENT : INK);
+        }
+        refreshScaleHeading();
+    }
+
+    private void refreshScaleHeading() {
+        if (scaleHeading == null) return;
+        if (activeEffectiveDpi > 0) {
+            scaleHeading.setText(activeCustomDpi > 0
+                    ? "外屏全局缩放 · 自定义 " + activeEffectiveDpi + " DPI"
+                    : "外屏全局缩放 · 当前 " + activeEffectiveDpi + " DPI");
+        } else {
+            scaleHeading.setText(fullHdScale ? "外屏桌面缩放（DPI）" : "外屏桌面缩放（实时铺满）");
         }
     }
 
@@ -655,7 +688,7 @@ public final class CompanionDeckView extends FrameLayout {
 
     private void refreshAppScaleButtons() {
         for (Map.Entry<ExternalDisplayPolicy.AppScalePreset, TextView> entry : appScaleButtons.entrySet()) {
-            boolean selected = entry.getKey() == activeAppScale;
+            boolean selected = activeAppCustomDpi == 0 && entry.getKey() == activeAppScale;
             entry.getValue().setBackground(rounded(selected ? ACCENT : BG_TILE, selected ? 0x66FFFFFF : STROKE_SUBTLE, 12));
             entry.getValue().setTextColor(selected ? ON_ACCENT : INK);
         }
@@ -664,6 +697,10 @@ public final class CompanionDeckView extends FrameLayout {
     public boolean touchpadVisible() {
         return reconnectNotice == null && isAttachedToWindow() && guide == null
                 && (blackoutActive || activeTab == ExternalDisplayPolicy.DeckTab.TOUCHPAD);
+    }
+
+    public boolean isGuideVisible() {
+        return guide != null;
     }
 
     public boolean isBlackout() {
@@ -749,7 +786,8 @@ public final class CompanionDeckView extends FrameLayout {
 
     private void onEditorFocusChanged(View view, boolean focused) {
         actions.onLocalImeEditingChanged(focused);
-        if (focused) PickerSearchInput.showKeyboard((EditText) view);
+        if (pickerSearch != null && view == pickerSearch.phone) pickerSearch.editorFocusChanged(focused);
+        else if (focused) PickerSearchInput.showKeyboard((EditText) view);
     }
 
     public void clearLocalImeFocus() {

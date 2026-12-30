@@ -47,4 +47,16 @@ final class DesktopTaskbarLayout {
         int remaining = width - tray - margins - buttons - Math.min(3, tasks) * taskSlot;
         return Math.max(0, Math.min(width / 4, remaining));
     }
+
+    enum ExtendedTrayFit { HIDDEN, CHEVRON_ONLY, FULL }
+
+    /** Decide how much of the right-side extended tray fits after reserving system controls. */
+    static ExtendedTrayFit extendedTrayFit(int extraBudget, boolean anyEnabled,
+                                           int chevronWidth, int barWidth, int dividerWidth) {
+        if (!anyEnabled || extraBudget <= 0) return ExtendedTrayFit.HIDDEN;
+        int fullNeeded = chevronWidth + barWidth + dividerWidth;
+        if (barWidth > 0 && fullNeeded <= extraBudget) return ExtendedTrayFit.FULL;
+        int chevronNeeded = chevronWidth + dividerWidth;
+        return chevronNeeded <= extraBudget ? ExtendedTrayFit.CHEVRON_ONLY : ExtendedTrayFit.HIDDEN;
+    }
 }

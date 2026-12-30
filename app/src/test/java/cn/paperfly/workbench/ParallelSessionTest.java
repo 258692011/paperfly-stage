@@ -548,4 +548,126 @@ public final class ParallelSessionTest {
         assertFalse(tiles.configureScene(all,java.util.Arrays.asList("b","gone"),false));
         assertEquals(java.util.Arrays.asList("d","b","c"),tiles.visibleCardIds());
     }
+
+    @Test public void shrinkingToTwoSplitPreservesPinsAndFocusAndStaysTwoSplitUntilExpanded() {
+        ParallelSession session = new ParallelSession();
+        session.sync(List.of("a", "b", "c", "d"));
+        assertTrue(session.setPinned("b", true));
+        assertTrue(session.applyTileCount(2, "d", false));
+        assertEquals(2, session.visibleLimit());
+        assertSlots(session, "b", "d");
+        assertEquals(0b11, session.occupiedSlots());
+
+        // Hidden and new cards require replacement while in explicit 2-split.
+        assertTrue(session.needsReplacementTarget("c"));
+        assertTrue(session.needsReplacementTarget(null));
+        assertFalse(session.needsReplacementTarget("b"));
+        session.sync(List.of("a", "b", "c", "d", "e"));
+        assertSlots(session, "b", "d");
+
+        // Rotating with one pin replaces only the unpinned tile.
+        assertTrue(session.commit(session.select("c", "b")));
+        assertSlots(session, "b", "c");
+
+        // Without pins, select still replaces instead of growing into 3-split.
+        assertTrue(session.setPinned("b", false));
+        assertTrue(session.needsReplacementTarget("a"));
+        assertTrue(session.commit(session.select("a", "c")));
+        assertSlots(session, "b", "a");
+
+        // Explicit edge insertion expands past the 2-split limit cleanly.
+        assertTrue(drop(session, "d", ParallelSession.insertionTarget(1)));
+        assertSlots(session, "b", "d", "a");
+        assertEquals(3, session.visibleLimit());
+
+        // Expanding back to 4-split pulls the remaining available card back in.
+        assertTrue(session.applyTileCount(4, "b", false));
+        assertEquals(4, session.visibleLimit());
+        assertEquals(4, session.size());
+        assertTrue(session.visibleCardIds().containsAll(List.of("a", "b", "c", "d")));
+    }
+
+    @Test public void shrinkingRefusesWhenMoreCardsArePinnedThanTargetWithoutMutatingEnlargeState() {
+        ParallelSession session = new ParallelSession();
+        session.sync(List.of("a", "b", "c", "d"));
+        assertTrue(session.setPinned("a", true));
+        assertTrue(session.setPinned("b", true));
+        assertTrue(session.setPinned("c", true));
+        assertTrue(session.enlarge("d", 42));
+        assertFalse(session.applyTileCount(2, "d", false));
+        assertTrue(session.enlarged());
+        assertEquals(List.of("d"), session.visibleCardIds());
+        assertEquals(List.of("a", "b", "c", "d"), session.gridCardIds());
+        assertEquals(4, session.visibleLimit());
+        assertEquals(42, session.restore());
+        assertSlots(session, "a", "b", "c", "d");
+    }
+
+    @Test public void closingVisibleCardInExplicitTwoSplitBackfillsFromHiddenAndSurvivesRestore() {
+        ParallelSession session = new ParallelSession();
+        session.sync(List.of("a", "b", "c", "d"));
+        assertTrue(session.setPinned("a", true));
+        assertTrue(session.applyTileCount(2, "b", false));
+        assertSlots(session, "a", "b");
+
+        // Closing b pulls c into the vacated slot while keeping a pinned in slot 0.
+        session.sync(List.of("a", "c", "d"));
+        assertSlots(session, "a", "c");
+        assertTrue(session.pinned("a"));
+        assertEquals(2, session.visibleLimit());
+
+        // Mode switch / restart with the saved 2-card visible list stays 2-split instead of growing to 3.
+        List<String> saved = session.gridCardIds();
+        ParallelSession restored = new ParallelSession();
+        restored.beginRestore(saved, saved.size());
+        restored.sync(List.of("a", "c", "d"));
+        restored.finishRestore();
+        assertEquals(2, restored.visibleLimit());
+        assertSlots(restored, "a", "c");
+    }
+
+    @Test public void shrinkingFromThreeTileSceneToTwoSplitKeepsTwoTilesAcrossRestore() {
+        ParallelSession session = new ParallelSession();
+        List<String> all = List.of("a", "b", "c", "d");
+        assertTrue(session.configureScene(all, List.of("a", "b", "c"), false));
+        assertTrue(session.applyTileCount(2, "a", false));
+        assertEquals(2, session.visibleLimit());
+        assertSlots(session, "b", "c");
+
+        List<String> saved = session.gridCardIds();
+        ParallelSession restored = new ParallelSession();
+        restored.beginRestore(saved, 2);
+        restored.sync(all);
+        restored.finishRestore();
+        assertEquals(2, restored.visibleLimit());
+        assertSlots(restored, "b", "c");
+    }
+
+    @Test public void restoreRespectsExplicitTwoSplitLimitAndDefaultFourGridReset() {
+        ParallelSession session = new ParallelSession();
+        session.beginRestore(List.of("b", "d"), 2);
+        session.sync(List.of("a", "b", "c", "d"));
+        session.finishRestore();
+        assertEquals(2, session.visibleLimit());
+        assertSlots(session, "b", "d");
+
+        // If one saved card disappeared, backfill only up to the restored limit (2).
+        ParallelSession missing = new ParallelSession();
+        missing.beginRestore(List.of("b", "gone"), 2);
+        missing.sync(List.of("a", "b", "c", "d"));
+        missing.finishRestore();
+        assertEquals(2, missing.visibleLimit());
+        assertSlots(missing, "b", "a");
+
+        // Resetting back to default 4-grid with 2 total cards restores limit 4 for future adds.
+        ParallelSession pairOnly = new ParallelSession();
+        pairOnly.sync(List.of("a", "b"));
+        assertTrue(pairOnly.applyTileCount(2, "a", false));
+        assertEquals(2, pairOnly.visibleLimit());
+        assertTrue(pairOnly.applyTileCount(4, "a", true));
+        assertEquals(4, pairOnly.visibleLimit());
+        assertSlots(pairOnly, "a", "b");
+        pairOnly.sync(List.of("a", "b", "c"));
+        assertSlots(pairOnly, "a", "b", "c");
+    }
 }

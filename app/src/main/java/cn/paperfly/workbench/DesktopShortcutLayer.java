@@ -49,6 +49,7 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
     private boolean dragging;
     private IconSize iconSize = IconSize.STANDARD;
     private boolean showAdd = true;
+    private int taskbarDp = WindowPreferences.DEFAULT.taskbarHeight.dp;
     private final java.util.function.Function<String, String> pinLabel;
     private final Consumer<String> togglePin;
 
@@ -114,7 +115,8 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
 
     void configure(WindowPreferences preferences) {
         boolean add = !preferences.enabled(WindowPreferences.Option.HIDE_DESKTOP_ADD);
-        if (iconSize == preferences.iconSize && showAdd == add) return;
+        if (iconSize == preferences.iconSize && showAdd == add && taskbarDp == preferences.taskbarHeight.dp) return;
+        taskbarDp = preferences.taskbarHeight.dp;
         iconSize = preferences.iconSize;
         showAdd = add;
         invalidateGrid();
@@ -222,7 +224,7 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight() - px(24);
         int height = MeasureSpec.getSize(heightSpec) - getPaddingTop() - getPaddingBottom()
-                - px(DesktopTaskbar.HEIGHT_DP + 20);
+                - px(taskbarDp) - px(20);
         GridSize next = GridSize.measure(size, width, height, px(iconDp() + 42), px(iconDp() + 40));
         if (next == null) {
             cancelDrag();

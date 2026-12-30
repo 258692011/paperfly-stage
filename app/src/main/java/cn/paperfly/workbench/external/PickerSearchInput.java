@@ -7,6 +7,7 @@ import android.text.TextWatcher;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import cn.paperfly.workbench.WindowCompat;
 
 /** Binds only the two workbench-owned search fields for the lifetime of the visible picker. */
 final class PickerSearchInput implements TextWatcher {
@@ -14,6 +15,7 @@ final class PickerSearchInput implements TextWatcher {
     final EditText monitor;
     private final Runnable focusPhone;
     private boolean awaitingHost;
+    private int keyboardRequest;
 
     PickerSearchInput(Context context, EditText target, Runnable showTouchpad, Runnable focusHost) {
         monitor = target;
@@ -22,10 +24,15 @@ final class PickerSearchInput implements TextWatcher {
                 super.onWindowFocusChanged(focused);
                 if (focused && awaitingHost) {
                     awaitingHost = false;
-                    if (hasFocus() && isShown()) showKeyboard(this);
+                    if (hasFocus() && isShown()) requestPhoneKeyboard();
                 }
             }
         };
+        phone.setOnApplyWindowInsetsListener((v, insets) -> {
+            // Even a brief successful show ends the attempt. Back must not reopen it.
+            if (WindowCompat.isImeVisible(insets)) keyboardRequest++;
+            return v.onApplyWindowInsets(insets);
+        });
         phone.setSingleLine();
         phone.setHint("搜索应用、拼音");
         phone.setTextSize(15);
@@ -44,7 +51,7 @@ final class PickerSearchInput implements TextWatcher {
             if (!alreadyFocused && !phone.requestFocus()) return;
             awaitingHost = !phone.hasWindowFocus();
             focusHost.run();
-            if (!awaitingHost && alreadyFocused) showKeyboard(phone);
+            if (!awaitingHost && alreadyFocused) requestPhoneKeyboard();
             int start = monitor.getSelectionStart(), end = monitor.getSelectionEnd();
             if (start >= 0 && end >= 0 && Math.max(start, end) <= phone.length()) phone.setSelection(start, end);
         };
@@ -53,6 +60,33 @@ final class PickerSearchInput implements TextWatcher {
             monitor.removeCallbacks(focusPhone);
             monitor.postOnAnimation(focusPhone);
         });
+    }
+
+    void editorFocusChanged(boolean focused) {
+        if (focused) requestPhoneKeyboard();
+        else {
+            awaitingHost = false;
+            keyboardRequest++;
+        }
+    }
+
+    private void requestPhoneKeyboard() {
+        int ticket = ++keyboardRequest;
+        phone.postOnAnimation(() -> phone.post(() -> requestPhoneKeyboard(ticket, true)));
+    }
+
+    private void requestPhoneKeyboard(int ticket, boolean first) {
+        if (ticket != keyboardRequest || !phone.hasFocus() || !phone.isShown() || !phone.isAttachedToWindow()
+                || !monitor.isShown() || !phone.hasWindowFocus()) return;
+        InputMethodManager imm = phone.getContext().getSystemService(InputMethodManager.class);
+        if (imm == null) return;
+        boolean visible = WindowCompat.isImeVisible(phone.getRootWindowInsets(), phone);
+        if (visible && imm.isActive(phone)) return;
+        if (!first && !imm.isActive(phone)) imm.restartInput(phone);
+        imm.showSoftInput(phone, 0);
+        // True from showSoftInput only acknowledges submission. Check the visible
+        // result once and only for the still-active search field.
+        if (first) phone.postDelayed(() -> requestPhoneKeyboard(ticket, false), 200L);
     }
 
     // The host clears ALT_FOCUSABLE_IM on focus. Ask after that frame's window update.
@@ -85,6 +119,7 @@ final class PickerSearchInput implements TextWatcher {
     }
 
     void detach() {
+        keyboardRequest++;
         awaitingHost = false;
         monitor.removeCallbacks(focusPhone);
         monitor.setOnClickListener(null);

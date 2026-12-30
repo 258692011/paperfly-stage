@@ -4,8 +4,20 @@ import org.json.*;
 public final class LegacyWorkspaceFixture {
  public static JSONObject downgrade(JSONObject root,int version)throws Exception{
   root.put("schemaVersion",version);
-  if(version<50&&root.has("menuPreferences")&&root.getJSONObject("menuPreferences").has("windows"))
-   root.getJSONObject("menuPreferences").getJSONObject("windows").remove("screenOrientation");
+  if(version<53&&root.has("menuPreferences")&&root.getJSONObject("menuPreferences").has("windows")){
+   JSONObject windows=root.getJSONObject("menuPreferences").getJSONObject("windows");
+   windows.remove("desktopTray");
+   if(windows.has("options")){
+    JSONArray raw=windows.getJSONArray("options"),filtered=new JSONArray();
+    for(int i=0;i<raw.length();i++){
+     String opt=raw.getString(i);
+     if(!"PC_FOUR_FINGER_BACK".equals(opt))filtered.put(opt);
+    }
+    windows.put("options",filtered);
+   }
+   if(version<52)windows.remove("taskbarHeight");
+   if(version<50)windows.remove("screenOrientation");
+  }
   if(version<49&&root.has("menuPreferences")){
    JSONObject menu=root.getJSONObject("menuPreferences");
    if(menu.has("windows")){
@@ -118,6 +130,7 @@ public final class LegacyWorkspaceFixture {
    style.remove("customPortraitHorizontalRailDp");style.remove("customLandscapeHorizontalRailDp");
    if(style.optInt("cardMode",-1)==cn.paperfly.workbench.model.WorkspaceStyle.CARDS_CUSTOM)style.put("cardMode",0);
   }
+  if(version<51&&definition.has("options"))definition.getJSONObject("options").remove("openCanvas");
   if(version<30&&definition.has("options"))definition.getJSONObject("options").remove("parallelVisibleCards");
   if(version<27)definition.getJSONObject("style").remove("flatRail");
   if(version<24){JSONObject style=definition.getJSONObject("style");style.remove("bottomRail");style.remove("bottomRailInPhonePortrait");}

@@ -45,6 +45,18 @@ Display #3 (activities from top to bottom):
 """
         self.assertEqual({qa.HOST: [(0, 29)], qa.CONTACTS: [(3, 32)]}, qa.tasks(dump))
 
+    def test_recents_counts_stale_home_and_duplicate_stage_but_not_guests_or_hidden_routes(self):
+        def card(package, name, running="true", excluded="false"):
+            return (f"* RecentTaskInfo #0:\n    id=10 userId=0 hasTask={running}\n"
+                    f"    realActivity={{{package}/{package}.{name}}}\n    isExcluded={excluded}\n")
+
+        stage = card(qa.HOST, "StageActivity")
+        dump = card(qa.SETTINGS, "Settings") + stage + card(qa.HOST, "WorkbenchUriActivity", excluded="true")
+        self.assertEqual(["StageActivity"], qa.workbench_recents(dump))
+        self.assertEqual(["StageActivity", "MainActivity"],
+                         qa.workbench_recents(dump + card(qa.HOST, "MainActivity", running="false")))
+        self.assertEqual(["StageActivity", "StageActivity"], qa.workbench_recents(dump + stage))
+
     def test_extra_and_duplicate_cards_fail(self):
         self.windows.append(self.windows[0])
         self.assertIsNone(self.snapshot())

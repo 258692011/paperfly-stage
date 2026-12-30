@@ -3,6 +3,7 @@ package cn.paperfly.workbench.external;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayInfo;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayModeInfo;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayScale;
+import cn.paperfly.workbench.external.ExternalDisplayPolicy.PointerSensitivity;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.Arrays;
 import java.util.Collections;
@@ -12,6 +13,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ExternalDisplayPolicyTest {
+    @Test public void touchpadSensitivityMapsStoredValuesWithTiesAtStandard() {
+        assertEquals(PointerSensitivity.FINE, PointerSensitivity.fromTouchpad(.5f));
+        assertEquals(PointerSensitivity.FINE, PointerSensitivity.fromTouchpad(.85f));
+        assertEquals(PointerSensitivity.FINE, PointerSensitivity.fromTouchpad(.99f));
+        assertEquals(PointerSensitivity.STANDARD, PointerSensitivity.fromTouchpad(1f));
+        assertEquals(PointerSensitivity.STANDARD, PointerSensitivity.fromTouchpad(1.15f));
+        assertEquals(PointerSensitivity.STANDARD, PointerSensitivity.fromTouchpad(1.35f));
+        assertEquals(PointerSensitivity.FAST, PointerSensitivity.fromTouchpad(1.36f));
+        assertEquals(PointerSensitivity.FAST, PointerSensitivity.fromTouchpad(1.55f));
+        assertEquals(PointerSensitivity.FAST, PointerSensitivity.fromTouchpad(2f));
+        assertEquals(PointerSensitivity.STANDARD, PointerSensitivity.fromTouchpad(Float.NaN));
+    }
+
     @Test public void screenshotUsesCorrectedAspectAndIsIndependentOfAppResolutionCap() {
         ExternalDisplayPolicy.ViewportSpec viewport = ExternalDisplayPolicy.computeViewport(
                 3408, 2272, 3840, 2160, ExternalDisplayPolicy.AspectMode.AUTO);
@@ -91,6 +105,69 @@ public final class ExternalDisplayPolicyTest {
         assertEquals(280, ExternalDisplayPolicy.effectiveDensityDpi(2560, 1440, 160, ExternalDisplayPolicy.DisplayScale.STANDARD));
         assertEquals(280, ExternalDisplayPolicy.effectiveDensityDpi(3440, 1440, 160, ExternalDisplayPolicy.DisplayScale.STANDARD));
         assertEquals(384, ExternalDisplayPolicy.effectiveDensityDpi(3840, 2160, 320, ExternalDisplayPolicy.DisplayScale.STANDARD));
+    }
+
+    @Test public void customGlobalDpiOverridesPresetAndClampsBounds() {
+        assertEquals(0, ExternalDisplayPolicy.clampCustomDpi(0));
+        assertEquals(0, ExternalDisplayPolicy.clampCustomDpi(-50));
+        assertEquals(ExternalDisplayPolicy.MIN_CUSTOM_DPI, ExternalDisplayPolicy.clampCustomDpi(80));
+        assertEquals(ExternalDisplayPolicy.MAX_CUSTOM_DPI, ExternalDisplayPolicy.clampCustomDpi(640));
+        assertEquals(140, ExternalDisplayPolicy.clampCustomDpi(140));
+
+        assertEquals(181, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, DisplayScale.STANDARD, 0));
+        assertEquals(160, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, DisplayScale.COMPACT, -1));
+        assertEquals(140, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, DisplayScale.STANDARD, 140));
+        assertEquals(120, ExternalDisplayPolicy.effectiveDensityDpi(1920, 1080, 160, DisplayScale.LARGE, 90));
+        assertEquals(160, ExternalDisplayPolicy.effectiveDensityDpi(2560, 1440, 160, DisplayScale.STANDARD, 160));
+        assertEquals(240, ExternalDisplayPolicy.effectiveDensityDpi(3840, 2160, 320, DisplayScale.STANDARD, 240));
+        assertEquals(480, ExternalDisplayPolicy.effectiveDensityDpi(3840, 2160, 320, DisplayScale.COMPACT, 520));
+    }
+
+    @Test public void quickDpiOptionsOfferSmallerDesktopStepsAndIncludeDefault() {
+        int[][] viewports = new int[][] {
+                { 1280, 720 }, { 1920, 1080 }, { 1080, 1920 }, { 1920, 1200 },
+                { 2560, 1440 }, { 3440, 1440 }, { 3840, 2160 }
+        };
+        for (int[] vp : viewports) {
+            int[] opts = ExternalDisplayPolicy.quickDpiOptions(vp[0], vp[1]);
+            int def = ExternalDisplayPolicy.defaultDensityDpi(vp[0], vp[1]);
+            assertEquals(5, opts.length);
+            boolean hasDefault = false;
+            int smallerCount = 0;
+            for (int i = 0; i < opts.length; i++) {
+                assertTrue(opts[i] >= ExternalDisplayPolicy.MIN_CUSTOM_DPI);
+                assertTrue(opts[i] <= ExternalDisplayPolicy.MAX_CUSTOM_DPI);
+                if (i > 0) assertTrue(opts[i] > opts[i - 1]);
+                if (opts[i] == def) hasDefault = true;
+                if (opts[i] < def) smallerCount++;
+            }
+            assertTrue("Missing default DPI " + def + " for " + vp[0] + "x" + vp[1], hasDefault);
+            assertTrue("Expected at least two smaller DPI steps for " + vp[0] + "x" + vp[1], smallerCount >= 2);
+        }
+    }
+
+    @Test public void stepAndSliderConversionMoveCleanlyAcrossRange() {
+        assertEquals(171, ExternalDisplayPolicy.stepCustomDpi(181, -10));
+        assertEquals(191, ExternalDisplayPolicy.stepCustomDpi(181, 10));
+        assertEquals(181, ExternalDisplayPolicy.stepCustomDpi(ExternalDisplayPolicy.stepCustomDpi(181, 10), -10));
+        assertEquals(203, ExternalDisplayPolicy.stepCustomDpi(213, -10));
+        assertEquals(256, ExternalDisplayPolicy.stepCustomDpi(266, -10));
+        assertEquals(374, ExternalDisplayPolicy.stepCustomDpi(384, -10));
+        assertEquals(170, ExternalDisplayPolicy.stepCustomDpi(180, -10));
+        assertEquals(190, ExternalDisplayPolicy.stepCustomDpi(180, 10));
+        assertEquals(120, ExternalDisplayPolicy.stepCustomDpi(120, -10));
+        assertEquals(120, ExternalDisplayPolicy.stepCustomDpi(121, -10));
+        assertEquals(480, ExternalDisplayPolicy.stepCustomDpi(480, 10));
+        assertEquals(480, ExternalDisplayPolicy.stepCustomDpi(479, 10));
+
+        assertEquals(0, ExternalDisplayPolicy.customDpiToProgress(120));
+        assertEquals(ExternalDisplayPolicy.customDpiSliderMax(), ExternalDisplayPolicy.customDpiToProgress(480));
+        assertEquals(120, ExternalDisplayPolicy.customDpiFromProgress(0));
+        assertEquals(120, ExternalDisplayPolicy.customDpiFromProgress(-5));
+        assertEquals(480, ExternalDisplayPolicy.customDpiFromProgress(ExternalDisplayPolicy.customDpiSliderMax()));
+        assertEquals(480, ExternalDisplayPolicy.customDpiFromProgress(999));
+        assertEquals(180, ExternalDisplayPolicy.customDpiFromProgress(ExternalDisplayPolicy.customDpiToProgress(181)));
+        assertEquals(240, ExternalDisplayPolicy.customDpiFromProgress(ExternalDisplayPolicy.customDpiToProgress(240)));
     }
 
     @Test public void fourKCanvasCapLimitsUltraHighResWhileKeepingTwoKNative() {
@@ -283,6 +360,79 @@ public final class ExternalDisplayPolicyTest {
             assertEquals(mode, ExternalDisplayPolicy.resolveExternalWorkspaceMode(
                     ExternalDisplayPolicy.workspaceModeKey(mode)));
         }
+    }
+
+    @Test public void perAppCustomDpiClampsSnapsStepsAndOverridesScalePreset() {
+        assertEquals(100, ExternalDisplayPolicy.clampAppDpi(60));
+        assertEquals(640, ExternalDisplayPolicy.clampAppDpi(900));
+        assertEquals(240, ExternalDisplayPolicy.clampAppDpi(240));
+
+        assertEquals(180, ExternalDisplayPolicy.snapAppDpi(181));
+        assertEquals(190, ExternalDisplayPolicy.snapAppDpi(186));
+        assertEquals(100, ExternalDisplayPolicy.snapAppDpi(80));
+        assertEquals(640, ExternalDisplayPolicy.snapAppDpi(645));
+
+        assertEquals(190, ExternalDisplayPolicy.stepAppDpi(181, 1));
+        assertEquals(170, ExternalDisplayPolicy.stepAppDpi(181, -1));
+        assertEquals(100, ExternalDisplayPolicy.stepAppDpi(100, -1));
+        assertEquals(640, ExternalDisplayPolicy.stepAppDpi(640, 1));
+        assertEquals(240, ExternalDisplayPolicy.stepAppDpi(240, 0));
+
+        assertEquals(280, ExternalDisplayPolicy.resolveAppDpi(181, 280, ExternalDisplayPolicy.AppScalePreset.LARGE));
+        assertEquals(226, ExternalDisplayPolicy.resolveAppDpi(181, 0, ExternalDisplayPolicy.AppScalePreset.LARGE));
+        assertEquals(181, ExternalDisplayPolicy.resolveAppDpi(181, 0, ExternalDisplayPolicy.AppScalePreset.AUTO));
+        assertEquals(181, ExternalDisplayPolicy.resolveAppDpi(181, 99, ExternalDisplayPolicy.AppScalePreset.AUTO));
+        assertEquals(181, ExternalDisplayPolicy.resolveAppDpi(181, 641, ExternalDisplayPolicy.AppScalePreset.AUTO));
+
+        // WeChat-style portrait window (824x1316 @ 280 dpi) scales pixels inversely so apps reading
+        // Display-0 density also change visual scale while standard apps keep identical logical dp.
+        ExternalDisplayPolicy.ScaledCanvas smaller = ExternalDisplayPolicy.applyAppDpiCanvas(
+                824, 1316, 280, 0, ExternalDisplayPolicy.AppScalePreset.DESKTOP, true, 2560, 40_000_000L);
+        assertEquals(1030, smaller.width());
+        assertEquals(1644, smaller.height());
+        assertEquals(280, smaller.density());
+
+        ExternalDisplayPolicy.ScaledCanvas custom140 = ExternalDisplayPolicy.applyAppDpiCanvas(
+                824, 1316, 280, 140, ExternalDisplayPolicy.AppScalePreset.AUTO, true, 2560, 40_000_000L);
+        assertEquals(1602, custom140.width());
+        assertEquals(2560, custom140.height());
+        assertEquals(272, custom140.density());
+        // Logical dp matches 824 * 160 / 140 = 941.7 dp within 1dp.
+        assertEquals(942f, custom140.width() * 160f / custom140.density(), 1.5f);
+
+        ExternalDisplayPolicy.ScaledCanvas larger = ExternalDisplayPolicy.applyAppDpiCanvas(
+                824, 1316, 280, 0, ExternalDisplayPolicy.AppScalePreset.LARGE, true, 2560, 40_000_000L);
+        assertEquals(660, larger.width());
+        assertEquals(1054, larger.height());
+        assertEquals(280, larger.density());
+
+        // Extreme high DPI clamps short edge at 320px and spills remainder into density.
+        ExternalDisplayPolicy.ScaledCanvas tinyFloor = ExternalDisplayPolicy.applyAppDpiCanvas(
+                540, 960, 180, 600, ExternalDisplayPolicy.AppScalePreset.AUTO, true, 2560, 40_000_000L);
+        assertEquals(320, tinyFloor.width());
+        assertTrue(tinyFloor.height() >= 320);
+        assertTrue(tinyFloor.density() > 180);
+        assertEquals(540 * 160f / 600f, tinyFloor.width() * 160f / tinyFloor.density(), 2f);
+
+        // Tight pixel budget caps pixel growth and spills remainder into density without exceeding budget.
+        ExternalDisplayPolicy.ScaledCanvas budgetCapped = ExternalDisplayPolicy.applyAppDpiCanvas(
+                1000, 1000, 280, 140, ExternalDisplayPolicy.AppScalePreset.AUTO, true, 2560, 1_500_000L);
+        assertTrue((long) budgetCapped.width() * budgetCapped.height() <= 1_500_000L);
+        assertEquals(1000 * 160f / 140f, budgetCapped.width() * 160f / budgetCapped.density(), 3f);
+
+        // Square buffers within 3200px follow the session budget instead of capping at UHD 8.29MP.
+        ExternalDisplayPolicy.ScaledCanvas squareWithin3200 = ExternalDisplayPolicy.applyAppDpiCanvas(
+                2400, 2400, 280, 210, ExternalDisplayPolicy.AppScalePreset.AUTO, true, 3200, 20_000_000L);
+        assertEquals(3200, squareWithin3200.width());
+        assertEquals(3200, squareWithin3200.height());
+        assertEquals(280, squareWithin3200.density());
+
+        // SPECIAL_NATIVE (allowPixelScale=false) keeps pixel dimensions untouched.
+        ExternalDisplayPolicy.ScaledCanvas noPixelScale = ExternalDisplayPolicy.applyAppDpiCanvas(
+                824, 1316, 280, 140, ExternalDisplayPolicy.AppScalePreset.AUTO, false, 2560, 40_000_000L);
+        assertEquals(824, noPixelScale.width());
+        assertEquals(1316, noPixelScale.height());
+        assertEquals(140, noPixelScale.density());
     }
 
     @Test public void effectiveRefreshRatePrefersConnectedExternalMonitorRate() {

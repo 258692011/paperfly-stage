@@ -5,6 +5,19 @@ final class InputFocusGate {
     // A slow or unrelated focus loss must not be taken as acknowledgement of our request.
     private static final long HANDOFF_TIMEOUT_MS = 500L;
     private int focusedDisplay = -1;
+    private long revision;
+    private boolean confirmed;
+
+    long revision() { return revision; }
+
+    void confirm(long ticket, int display, boolean focused) {
+        if (revision == ticket && display > 0 && focusedDisplay == display) confirmed = focused;
+    }
+
+    boolean canKeepFocus(int display, boolean throughPhoneProxy, boolean hostFocused) {
+        return confirmed && throughPhoneProxy && !hostFocused && display > 0 && focusedDisplay == display;
+    }
+
     private long handoffStartedAt = -1;
 
     // The phone pad only points at the remote editor. Let a real phone editor or
@@ -19,6 +32,8 @@ final class InputFocusGate {
     }
 
     void recordFocusRequested(int displayId) {
+        revision++;
+        confirmed = false;
         focusedDisplay = displayId >= 0 ? displayId : -1;
         handoffStartedAt = -1;
     }

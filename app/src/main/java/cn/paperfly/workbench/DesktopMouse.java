@@ -60,14 +60,18 @@ final class DesktopMouse<T extends View> {
     static final class Press<T> {
         private T window;
         private int display, device;
+        private long downTime;
 
-        void down(T target, int display, int device) {
+        void down(T target, int display, int device, long downTime) {
+            this.downTime = downTime;
             window = target;
             this.display = display;
             this.device = device;
         }
 
-        T owner(int device) { return this.device == device ? window : null; }
+        T owner(int device, long downTime) {
+            return this.device == device && this.downTime == downTime ? window : null;
+        }
         int display() { return display; }
         void release(T target) { if (window == target) window = null; }
     }
@@ -122,12 +126,12 @@ final class DesktopMouse<T extends View> {
         }
     }
 
-    void down(T target, int display, int device) {
-        press.down(target, display, device);
+    void down(T target, int display, MotionEvent event) {
+        press.down(target, display, event.getDeviceId(), event.getDownTime());
     }
 
     boolean button(View root, MotionEvent event) {
-        T owner = press.owner(event.getDeviceId());
+        T owner = press.owner(event.getDeviceId(), event.getDownTime());
         if (root == null || owner == null) return false;
         // Button transitions are generic events. Android would hit-test them again
         // even though the corresponding MOVE and UP are captured by the DOWN owner.

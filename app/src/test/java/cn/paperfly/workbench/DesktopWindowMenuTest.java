@@ -2,6 +2,7 @@ package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.DesktopSession.Window;
 import cn.paperfly.workbench.DesktopWindowMenu.Preset;
+import cn.paperfly.workbench.model.WindowPreferences;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -36,7 +37,7 @@ public final class DesktopWindowMenuTest {
             assertTrue(p.matches(a));
             assertEquals(expected[p.ordinal()], a.width / a.height, .005f);
             assertTrue(a.left >= 0 && a.left + a.width <= 1280);
-            assertTrue(a.top >= desk.titleHeight() && a.top + a.height <= 844 - TASKBAR_DP);
+            assertTrue(a.top >= desk.titleHeight() && a.top + a.height <= 844 - WindowPreferences.DEFAULT.taskbarHeight.dp);
             assertTrue(a.canRestoreSize());
             assertFalse(b.canRestoreSize());
             desk.restoreSize(a);
@@ -114,7 +115,7 @@ public final class DesktopWindowMenuTest {
         desk.setAspect(a, Preset.PHONE.ratio);
         desk.toggleLock(a);
         assertTrue(Preset.PHONE.matches(a));
-        assertTrue(a.top + a.height <= 360 - TASKBAR_DP);
+        assertTrue(a.top + a.height <= 360 - WindowPreferences.DEFAULT.taskbarHeight.dp);
         desk.begin(a, false, 300, 25);
         desk.commit(360, 30);
         assertTrue(Preset.PHONE.matches(a));
@@ -139,8 +140,9 @@ public final class DesktopWindowMenuTest {
         desk.setAspect(a, Preset.PHONE.ratio);
         desk.begin(a, EDGE_BOTTOM, 0, 0);
         desk.commit(0, -40);
-        assertEquals(149, a.width, 0);
-        assertEquals(224, a.height, 0);
+        int available = 360 - WindowPreferences.DEFAULT.taskbarHeight.dp - 2 * 6 - TITLE_DP;
+        assertEquals(Math.round(available * Preset.PHONE.ratio), a.width, 0);
+        assertEquals(available - 40, a.height, 0);
         return a.content();
     }
 
@@ -215,5 +217,112 @@ public final class DesktopWindowMenuTest {
         assertEquals(92, DesktopModeController.handleCenter(0, 238, 40, 1280, 1), 0);
         assertEquals(24, DesktopModeController.handleCenter(-432, 600, 40, 1280, 1), 0);
         assertEquals(1256, DesktopModeController.handleCenter(1224, 600, 40, 1280, 1), 0);
+    }
+
+    @Test public void externalDpiBadgeAndSliderMappingCoverDefaultPresetAndCustomValues() {
+        assertEquals("默认 · 181", DesktopWindowMenu.dpiBadgeText(
+                181, 0, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.AUTO, 180, false));
+        assertEquals("较小 · 145", DesktopWindowMenu.dpiBadgeText(
+                145, 0, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.DESKTOP, 150, false));
+        assertEquals("较大 · 226", DesktopWindowMenu.dpiBadgeText(
+                226, 0, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.LARGE, 230, false));
+        assertEquals("手机 150% · 272", DesktopWindowMenu.dpiBadgeText(
+                272, 0, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.PHONE, 270, false));
+        assertEquals("280 DPI", DesktopWindowMenu.dpiBadgeText(
+                181, 280, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.AUTO, 280, false));
+        assertEquals("310 DPI", DesktopWindowMenu.dpiBadgeText(
+                181, 0, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.AUTO, 310, true));
+
+        assertEquals(54, DesktopWindowMenu.dpiMaxProgress());
+        assertEquals(0, DesktopWindowMenu.dpiProgress(100));
+        assertEquals(8, DesktopWindowMenu.dpiProgress(181));
+        assertEquals(54, DesktopWindowMenu.dpiProgress(640));
+        assertEquals(100, DesktopWindowMenu.dpiFromProgress(0));
+        assertEquals(240, DesktopWindowMenu.dpiFromProgress(14));
+        assertEquals(640, DesktopWindowMenu.dpiFromProgress(54));
+        assertEquals(100, DesktopWindowMenu.dpiFromProgress(-5));
+        assertEquals(640, DesktopWindowMenu.dpiFromProgress(99));
+    }
+
+    @Test public void fixedExternalDpiSurvivesBudgetFallbackRecoveryAndResizeStabilization() {
+        // Fill budget so a 4K window falls back to 1920x1080 in CanvasBudget.fitExternal.
+        CanvasBudget budget = new CanvasBudget(4_000_000L);
+        assertTrue(budget.reserve(1, 3_500_000L, 1_500_000L));
+        assertFalse(budget.reserve(2, 8_294_400L, 2_073_600L));
+
+        CanvasSize planned4k = CanvasSize.nativeDisplay(3840, 2160, 384);
+        CanvasSize afterBudget = budget.fitExternal(2, planned4k);
+        assertEquals(1920, afterBudget.width);
+        assertEquals(1080, afterBudget.height);
+
+        // Fixed custom DPI applies after pixel budget so effective logical dp stays at 320 DPI
+        // (scaling pixels down within validLiveBounds so Display-0-density apps also scale).
+        cn.paperfly.workbench.external.ExternalDisplayPolicy.ScaledCanvas fixedScaled =
+                cn.paperfly.workbench.external.ExternalDisplayPolicy.applyAppDpiCanvas(
+                        afterBudget.width, afterBudget.height, afterBudget.density, 320,
+                        cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.AUTO,
+                        true, 1920, budget.availablePixels(2));
+        assertTrue(CanvasSize.validLiveBounds(fixedScaled.width(), fixedScaled.height()));
+        CanvasSize fixedCanvas = CanvasSize.nativeDisplay(fixedScaled.width(), fixedScaled.height(), fixedScaled.density());
+        assertEquals(afterBudget.width * 160f / 320f, fixedCanvas.width * 160f / fixedCanvas.density, 2f);
+
+        // Percentage preset still scales proportionally relative to the budget-adjusted base density.
+        cn.paperfly.workbench.external.ExternalDisplayPolicy.ScaledCanvas largePreset =
+                cn.paperfly.workbench.external.ExternalDisplayPolicy.applyAppDpiCanvas(
+                        afterBudget.width, afterBudget.height, afterBudget.density, 0,
+                        cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.LARGE,
+                        true, 1920, budget.availablePixels(2));
+        assertTrue(CanvasSize.validLiveBounds(largePreset.width(), largePreset.height()));
+        assertEquals(afterBudget.width * 160f / 240f, largePreset.width() * 160f / largePreset.density(), 2f);
+
+        // Density stabilization must honor the planned density when an external override is active.
+        CanvasSize stabilized = ViewportPlanner.stabilizeDensity(fixedCanvas, 160, true, true, 3840, 2160, 384, false);
+        assertEquals(fixedCanvas.density, stabilized.density);
+
+        // After budget recovery (window 1 released, window 2 resized), effective DPI remains 320.
+        budget.release(1);
+        CanvasSize recovered = CanvasSize.nativeDisplay(2560, 1440, 280);
+        cn.paperfly.workbench.external.ExternalDisplayPolicy.ScaledCanvas recoveredScaled =
+                cn.paperfly.workbench.external.ExternalDisplayPolicy.applyAppDpiCanvas(
+                        recovered.width, recovered.height, recovered.density, 320,
+                        cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.AUTO,
+                        true, 2560, budget.availablePixels(2));
+        assertEquals(recovered.width * 160f / 320f, recoveredScaled.width() * 160f / recoveredScaled.density(), 2f);
+    }
+
+    @Test public void fallbackWindowDpiScalingRespectsRemainingSessionBudgetAcrossRepeatedChanges() {
+        // Session has 40M total: window 1 holds 38.8M, fallback window 2 holds 1.0M (0.2M free).
+        CanvasBudget budget = new CanvasBudget(40_000_000L);
+        assertTrue(budget.reserve(1, 38_800_000L, 1_500_000L));
+        assertFalse(budget.reserve(2, 4_000_000L, 1_000_000L));
+        assertEquals(1_200_000L, budget.availablePixels(2));
+
+        // Lowering DPI on fallback window 2 must not push total session usage above 40M.
+        cn.paperfly.workbench.external.ExternalDisplayPolicy.ScaledCanvas step1 =
+                cn.paperfly.workbench.external.ExternalDisplayPolicy.applyAppDpiCanvas(
+                        1000, 1000, 280, 140, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.AUTO,
+                        true, 1920, budget.availablePixels(2));
+        long pixels1 = (long) step1.width() * step1.height();
+        assertTrue(pixels1 <= 1_200_000L);
+        budget.updatePixels(2, pixels1);
+        assertEquals(1_200_000L, budget.availablePixels(2));
+
+        // Repeated adjustment (140 -> 180 -> default) stays within budget and releases pixels cleanly.
+        cn.paperfly.workbench.external.ExternalDisplayPolicy.ScaledCanvas step2 =
+                cn.paperfly.workbench.external.ExternalDisplayPolicy.applyAppDpiCanvas(
+                        1000, 1000, 280, 180, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.AUTO,
+                        true, 1920, budget.availablePixels(2));
+        assertTrue((long) step2.width() * step2.height() <= 1_200_000L);
+        budget.updatePixels(2, (long) step2.width() * step2.height());
+
+        cn.paperfly.workbench.external.ExternalDisplayPolicy.ScaledCanvas restored =
+                cn.paperfly.workbench.external.ExternalDisplayPolicy.applyAppDpiCanvas(
+                        1000, 1000, 280, 0, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.AUTO,
+                        true, 1920, budget.availablePixels(2));
+        assertEquals(1000, restored.width());
+        assertEquals(1000, restored.height());
+        assertEquals(280, restored.density());
+        budget.updatePixels(2, 1_000_000L);
+        assertEquals(1_200_000L, budget.availablePixels(2));
     }
 }
