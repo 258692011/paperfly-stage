@@ -5115,7 +5115,9 @@ public final class StageActivity extends Activity {
     }
     private void updateDesktopViewport(){
         desktop.viewport(scene.getWidth(),scene.getHeight()-desktopBottomInset,stageDensity(),
-                externalDesktopFullscreen&&externalStageActive(),windowPreferences.enabled(Option.COMPACT_DESKTOP_TITLE),
+                externalDesktopFullscreen&&externalStageActive(),
+                windowPreferences.enabled(Option.AUTO_HIDE_TASKBAR),
+                windowPreferences.enabled(Option.COMPACT_DESKTOP_TITLE),
                 windowPreferences.taskbarHeight);
     }
     private void syncDesktopWindows(){
@@ -5182,13 +5184,14 @@ public final class StageActivity extends Activity {
     private void applyDesktopAppearance(WindowPreferences next){
         if(!desktopMenuReady())return;
         boolean heightChanged=next.taskbarHeight!=windowPreferences.taskbarHeight;
+        boolean autoHideChanged=next.enabled(Option.AUTO_HIDE_TASKBAR)!=desktop.autoHideTaskbar();
         updateWindowPreferences(next);
         desktopController.configureAppearance(next);
         syncDesktopTrayMonitors();
-        if(heightChanged||next.enabled(Option.COMPACT_DESKTOP_TITLE)!=desktop.compactTitle()){
+        if(heightChanged||autoHideChanged||next.enabled(Option.COMPACT_DESKTOP_TITLE)!=desktop.compactTitle()){
             liveReflow=true;
             layoutDirty=true;
-            applyingTaskbarHeight=heightChanged;
+            applyingTaskbarHeight=heightChanged||autoHideChanged;
             try{relayout(true);}finally{applyingTaskbarHeight=false;}
         }
     }
@@ -5212,6 +5215,13 @@ public final class StageActivity extends Activity {
                 case TASKBAR_HEIGHT->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.SLIDERS,
                         DesktopTaskbarRightClick.heightEntryLabel(windowPreferences.taskbarHeight),false,false,
                         ()->showDesktopTaskbarHeightMenu(anchor)));
+                case AUTO_HIDE_TASKBAR->{
+                    boolean enabled=windowPreferences.enabled(Option.AUTO_HIDE_TASKBAR);
+                    actions.add(new DockPopover.Action(
+                            enabled?WorkbenchIcon.Kind.CHECK:WorkbenchIcon.Kind.COLLAPSE,
+                            DesktopTaskbarRightClick.autoHideLabel(enabled),false,
+                            ()->applyDesktopAppearance(windowPreferences.with(Option.AUTO_HIDE_TASKBAR,!enabled))));
+                }
                 case PIN_APPS->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.PIN,item.label,false,
                         this::showTaskbarPins));
                 case DESKTOP_SETTINGS->actions.add(new DockPopover.Action(WorkbenchIcon.Kind.APPEARANCE,item.label,false,
@@ -5258,7 +5268,7 @@ public final class StageActivity extends Activity {
         return desktopTrayMonitor;
     }
     private boolean desktopTrayVisible(){
-        return desktopMode()&&desktop.showsTaskbar()&&!paused&&!stopped&&!ending&&desktopController!=null;
+        return desktopMode()&&desktopController!=null&&desktopController.isTaskbarVisible()&&!paused&&!stopped&&!ending;
     }
     private boolean desktopTrayPowerActive(){
         return desktopTrayVisible()
@@ -5311,7 +5321,7 @@ public final class StageActivity extends Activity {
             desktopTrayPopup.dialog.dismiss();
             return;
         }
-        if(!desktopMenuReady()||!desktop.showsTaskbar()
+        if(!desktopMenuReady()||desktopController==null||!desktopController.isTaskbarVisible()
                 ||!DesktopTrayPolicy.showChevron(windowPreferences.desktopTray))return;
         cn.paperfly.workbench.model.DesktopTrayPreferences trayPrefs=windowPreferences.desktopTray;
         boolean needBt=trayPrefs.placement(cn.paperfly.workbench.model.DesktopTrayPreferences.Item.BLUETOOTH)
@@ -8291,7 +8301,7 @@ public final class StageActivity extends Activity {
         boolean handled=oneStepMode()&&oneStepController!=null
                 ?oneStepController.dispatchTouchEvent(event,dispatchStageTouchRef,externalStageActive()?null:backGesture)
                 :desktopMode()&&desktopController!=null
-                ?desktopController.dispatchTopEdgeTouch(event,externalStageActive(),
+                ?desktopController.dispatchEdgeTouch(event,externalStageActive(),
                         !paused&&!externalPicker&&activeDialog==null&&(dockPopover==null||!dockPopover.isShowing())
                                 &&!stylusGuard.active(event.getEventTime()),
                         dispatchStageTouchRef)
@@ -14038,6 +14048,7 @@ public final class StageActivity extends Activity {
             if(!memoryPolicy().active())main.removeCallbacks(memoryTick);
             if(!powerMonitoringActive())stopPowerSampling();
             scheduleDesktopTrayMemory();
+            updateDockHold();
             recoverAfterDialog();
         });dialog.show();backGesture.watchDialog(dialog);focusPicker();updateDockHold();
     }
@@ -14857,6 +14868,11 @@ public final class StageActivity extends Activity {
         return recent;
     }
     private void updateDockHold(){
+        if(desktopController!=null){
+            boolean locked=desktopMode()&&(activeDialog!=null
+                    ||(dockPopover!=null&&dockPopover.isShowing())||desktopTrayPopup!=null);
+            desktopController.setTaskbarOverlayLocked(locked);
+        }
     }
     private void dismissDockInteraction(){
         dismissDockInteraction(true);
