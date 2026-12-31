@@ -336,13 +336,14 @@ public final class DesktopSessionTest {
         assertTrue(right.left > 640);
         desk.toggleMax(a);
         assertTrue(a.maximized());
+        assertSame(a, desk.topMaximized());
         assertEquals(0, a.left, .01f);
-        assertEquals(desk.titleHeight(), a.top, .01f);
+        assertEquals(0, a.top, .01f);
         assertEquals(1280, a.width, .01f);
-        assertEquals(844 - desk.titleHeight(), a.height, .01f);
+        assertEquals(844, a.height, .01f);
         desk.viewport(844, 1280, 1);
         assertEquals(844, a.width, .01f);
-        assertEquals(1280 - desk.titleHeight(), a.height, .01f);
+        assertEquals(1280, a.height, .01f);
         desk.minimize(a);
         desk.raise(a);
         desk.viewport(1280, 844, 1);
@@ -588,13 +589,15 @@ public final class DesktopSessionTest {
         assertFalse(desk.resizing("a"));
         assertFalse(desk.unsnapping("a"));
 
-        // Dragging a maximized window from its title bar unsnaps immediately and resizes.
+        // Dragging a maximized window from its overlaid title bar unsnaps immediately from y=0.
         desk.toggleMax(a);
         assertTrue(a.maximized());
-        desk.begin(a, false, 400, 20);
+        assertEquals(0f, a.top, .01f);
+        desk.begin(a, false, 400, 16);
         desk.drag(440, 120);
         assertTrue(desk.resizing("a"));
         assertTrue(desk.unsnapping("a"));
+        assertEquals(104f + desk.titleHeight(), a.top, 1f);
         assertFalse(desk.resizing("b"));
         desk.commit(440, 120);
         assertFalse(desk.resizing("a"));
@@ -719,5 +722,23 @@ public final class DesktopSessionTest {
         same(free, b);
         desk.raise(a);
         assertFalse(desk.showsTaskbar());
+        assertSame(a, desk.topMaximized());
+        desk.raise(b);
+        assertTrue(desk.showsTaskbar());
+        assertNull(desk.topMaximized());
+        desk.togglePin(a);
+        assertFalse(desk.showsTaskbar());
+        assertSame(a, desk.topMaximized());
+
+        // Pinning a free window must not block an active maximized window behind it
+        // from hiding the taskbar or owning the auto-hide maximized title bar.
+        desk.togglePin(b);
+        assertTrue(desk.pinned(b));
+        assertFalse(b.maximized());
+        desk.raise(a);
+        assertSame(a, desk.front());
+        assertTrue(a.maximized());
+        assertFalse(desk.showsTaskbar());
+        assertSame(a, desk.topMaximized());
     }
 }

@@ -178,10 +178,15 @@ final class DesktopSession {
         return null;
     }
 
-    boolean showsTaskbar() {
-        if (externalFullscreen || (pinned != null && !pinned.minimized && pinned.maximized())) return false;
+    Window topMaximized() {
+        if (pinned != null && !pinned.minimized && pinned.maximized()) return pinned;
         Window active = front();
-        return active == null || !active.maximized();
+        return active != null && active.maximized() ? active : null;
+    }
+
+    boolean showsTaskbar() {
+        if (externalFullscreen) return false;
+        return topMaximized() == null;
     }
 
     void viewport(int width, int height, float density) {
@@ -428,12 +433,12 @@ final class DesktopSession {
         if (window.snap == Snap.NONE) {
             projectFree(window);
         } else if (window.snap == Snap.FULL) {
-            // Keep this canvas full-height even behind a free window. Focus changes only
-            // toggle the bar overlay and never resize this window or its neighbours.
+            // Maximized windows fill the full viewport; the title bar overlays on demand
+            // without resizing the app canvas. Keep full height even behind a free window.
             window.left = 0;
-            window.top = title;
+            window.top = 0;
             window.width = Math.max(1, sceneW);
-            window.height = Math.max(1, sceneH - title);
+            window.height = Math.max(1, sceneH);
         } else {
             boolean half = halvesFit();
             if (!half) {
@@ -687,10 +692,11 @@ final class DesktopSession {
         unsnapping = edges == EDGE_NONE && window.snap != Snap.NONE;
         downX = x;
         downY = y;
+        boolean overlayTitle = window.maximized();
         initialX = window.left;
-        initialY = window.top - title;
+        initialY = overlayTitle ? window.top : window.top - title;
         initialW = window.width;
-        initialH = window.height + title;
+        initialH = overlayTitle ? window.height : window.height + title;
         if (edges == EDGE_NONE && window.snap != Snap.NONE) {
             projectFree(window);
             initialX = x - (x - initialX) * window.width / initialW;

@@ -203,4 +203,33 @@ public final class DesktopModeControllerTest {
         assertEquals(DesktopSession.EDGE_NONE,
                 DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, true, 596, 530));
     }
+
+    @Test public void syntheticCancelFromTopEdgePullDoesNotResetClaimedTitleBar() {
+        DesktopSession desk = new DesktopSession();
+        desk.viewport(1280, 844, 1);
+        DesktopSession.Window win = desk.add("a");
+        desk.toggleMax(win);
+        // Simulate letterboxed top margin (insetY > 0) so initial DOWN hits Frame MARGIN.
+        win.fitCanvas(2560, 1000);
+        assertTrue(win.insetY > 0f);
+        assertTrue(win.inMargin(400f, 10f));
+
+        DesktopModeController controller = new DesktopModeController(null, desk, new TestHost());
+        DesktopMaxTitleBar bar = controller.maxTitleBarForTest();
+        bar.syncTarget(win.id);
+        bar.onTouchDown(400f, 10f, false, 1280f, 844f, desk.titleHeight(), 1f, 8f, 1000L);
+        assertEquals(DesktopMaxTitleBar.TouchDecision.CLAIM_NOW, bar.onTouchMove(400f, 32f));
+        assertTrue(bar.isTouchClaimed());
+        float claimedProgress = bar.progressFor(win.id);
+        assertTrue(claimedProgress > 0.5f);
+
+        controller.cancelWindowGesture();
+        assertTrue(bar.isTouchClaimed());
+        assertEquals(claimedProgress, bar.progressFor(win.id), 0.0001f);
+
+        // Full controller.cancel() (pause/rotation) still clears the overlay state.
+        controller.cancel();
+        assertFalse(bar.isTouchClaimed());
+        assertEquals(0f, bar.progressFor(win.id), 0f);
+    }
 }

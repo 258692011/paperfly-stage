@@ -270,6 +270,7 @@ public final class StageActivity extends Activity {
     private final DesktopSession desktop=new DesktopSession();
     private DesktopModeController desktopController;
     private final DesktopMouse<AppWindow> desktopMouse=new DesktopMouse<>(this::sendDesktopMouse);
+    private final int[] desktopHoverLoc=new int[2];
     private int desktopBottomInset;
     private boolean applyingTaskbarHeight;
     private boolean externalDesktopFullscreen;
@@ -1194,6 +1195,7 @@ public final class StageActivity extends Activity {
                         w.preferenceKey!=null&&windowPreferences.desktopRatios.containsKey(w.preferenceKey),()->rememberDesktopRatio(w,target),
                         changed->{if(changed)commitDesktopChange(target.id,true);else drawDesktopWindows();},dpiControl);
                 showWorkbenchDialog(desktopWindowMenu);
+                desktopController.setWindowMenuOpen(true);
             }
             public void taskbarSelect(String id){
                 if(!desktopMode()||ending||paused||switchingDefinition)return;
@@ -1269,6 +1271,14 @@ public final class StageActivity extends Activity {
             FrameLayout.LayoutParams margins=(FrameLayout.LayoutParams)v.getLayoutParams();
             parallelWindowControls.setTopCutout(insets.getDisplayCutout(),margins.leftMargin,margins.topMargin);
             if(oneStepMode())oneStepController.setHeaderCutout(externalStageActive()?null:insets.getDisplayCutout(),margins);
+            if(desktopController!=null){
+                if(externalStageActive())desktopController.setMaxTitleTopInsets(0,0);
+                else{
+                    android.graphics.Insets bars=WindowCompat.systemBarsAndCutoutInsetsIgnoringVisibility(insets);
+                    android.graphics.Insets cutout=WindowCompat.displayCutoutInsetsIgnoringVisibility(insets);
+                    desktopController.setMaxTitleTopInsets(cutout.top,bars.top);
+                }
+            }
             return insets;
         });
         scene.setOnTouchListener((v,e)->{
@@ -8108,12 +8118,32 @@ public final class StageActivity extends Activity {
             if(DesktopMouse.buttonAction(action)&&desktopMouse.button(
                     external?backdropHost:getWindow().getDecorView(),event))return true;
             if(DesktopMouse.hoverAction(action)){
+                notifyDesktopPointerHover(event,external);
                 desktopMouse.beginHover();
                 try{return dispatchToStageViews(event,external);}
                 finally{desktopMouse.finishHover(event);}
             }
         }
         return dispatchToStageViews(event,external);
+    }
+    private void notifyDesktopPointerHover(MotionEvent event,boolean external){
+        if(desktopController==null||scene==null)return;
+        int action=event.getActionMasked();
+        if(action==MotionEvent.ACTION_HOVER_EXIT||paused||externalPicker||activeDialog!=null
+                ||(dockPopover!=null&&dockPopover.isShowing())){
+            if(action==MotionEvent.ACTION_HOVER_EXIT)desktopController.onPointerHover(0f,0f,false,false);
+            return;
+        }
+        float sx,sy;
+        if(external){
+            sx=event.getX()-scene.getLeft();
+            sy=event.getY()-scene.getTop();
+        }else{
+            scene.getLocationInWindow(desktopHoverLoc);
+            sx=event.getX()-desktopHoverLoc[0];
+            sy=event.getY()-desktopHoverLoc[1];
+        }
+        desktopController.onPointerHover(sx,sy,true,false);
     }
     private boolean dispatchToStageViews(MotionEvent event,boolean external){
         float checkX=external?event.getX():event.getRawX();
@@ -8238,6 +8268,11 @@ public final class StageActivity extends Activity {
         }
         boolean handled=oneStepMode()&&oneStepController!=null
                 ?oneStepController.dispatchTouchEvent(event,dispatchStageTouchRef,externalStageActive()?null:backGesture)
+                :desktopMode()&&desktopController!=null
+                ?desktopController.dispatchTopEdgeTouch(event,externalStageActive(),
+                        !paused&&!externalPicker&&activeDialog==null&&(dockPopover==null||!dockPopover.isShowing())
+                                &&!stylusGuard.active(event.getEventTime()),
+                        dispatchStageTouchRef)
                 :parallelEdgeGesture.dispatch(event,parallelEdgeAvailable()&&!stylusGuard.active(event.getEventTime()),dispatchStageTouchRef);
         if(action==MotionEvent.ACTION_DOWN&&splitDivider!=null)splitDivider.cancelPendingTap();
         if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
@@ -13953,12 +13988,16 @@ public final class StageActivity extends Activity {
         dialogNavGeneration++;
         if(floatingHub!=null&&floatingHub.isExpanded())floatingHub.collapse();
         if(dialog!=stageMenuDialog&&presentation.floatingControlsVisible())setFloatingControlsVisible(false);
+        if(desktopMode()&&desktopController!=null&&dialog!=desktopWindowMenu)desktopController.hideMaximizedTitleBar();
         activeDialog=dialog;syncParallelEdgeGesture();
         if(externalPresenter!=null)externalPresenter.syncDragPriority();
         dialog.setOnDismissListener(d->{
             if(activeDialog==dialog)activeDialog=null;
             if(spatialWindowMenu==dialog)spatialWindowMenu=null;
-            if(desktopWindowMenu==dialog)desktopWindowMenu=null;
+            if(desktopWindowMenu==dialog){
+                desktopWindowMenu=null;
+                if(desktopController!=null)desktopController.setWindowMenuOpen(false);
+            }
             if(desktopTrayPopup!=null&&desktopTrayPopup.dialog==dialog){
                 desktopTrayPopup=null;
                 if(desktopController!=null)desktopController.setTrayPopupOpen(false);
@@ -17373,7 +17412,10 @@ public final class StageActivity extends Activity {
             @Override public void onStageMetricsChanged(boolean externalActive){
                 syncScreenOrientation();
                 if(!externalActive&&!externalStageActive())externalDesktopFullscreen=false;
-                if(desktopController!=null)desktopController.setTrayExternalActive(externalStageActive());
+                if(desktopController!=null){
+                    desktopController.setTrayExternalActive(externalStageActive());
+                    if(externalStageActive())desktopController.setMaxTitleTopInsets(0,0);
+                }
                 syncPlayerBrightness();
                 syncModeControllerDensities();
                 for(AppWindow w:windows){
@@ -17451,7 +17493,16 @@ public final class StageActivity extends Activity {
             }
             @Override public void onLocalImeFocused(){cancelTapRecovery();}
             @Override public void beforeLocalSceneDetach(Runnable move){StageActivity.this.beforeLocalSceneDetach(move);}
-            @Override public void endMouseHover(){desktopMouse.exit();}
+            @Override public void endMouseHover(){
+                desktopMouse.exit();
+                if(desktopController!=null)desktopController.onPointerHover(0f,0f,false,false);
+            }
+            @Override public void onExternalCursorMove(float x,float y,boolean dragging){
+                if(desktopMode()&&desktopController!=null&&scene!=null&&activeDialog==null
+                        &&(dockPopover==null||!dockPopover.isShowing())&&!paused&&!externalPicker){
+                    desktopController.onPointerHover(x-scene.getLeft(),y-scene.getTop(),true,dragging);
+                }
+            }
             @Override public void onBackApp(){backFromGesture();}
             @Override public void onCycleWindow(boolean reverse){cycleWindow(reverse);}
             @Override public void onToggleFullscreen(){
