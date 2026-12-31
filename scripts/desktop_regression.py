@@ -105,7 +105,8 @@ class Desktop(Comparison):
         qa.wait_for(f"PC taskbar visible={taskbar}, canvas={target}", matches)
         # live_scene can retain the letterboxed preview. Select the title after the
         # actual buffer has changed to sample its final corners without moving it.
-        self.tap(left + 260, top + INSET - TITLE // 2)
+        if top + INSET >= TITLE:
+            self.tap(left + 260, top + INSET - TITLE // 2)
 
     def taskbar_center_left(self, count=3):
         # Start(42dp) + Add(40dp) + Arrange(40dp) + Sep(9dp) + count * TaskSlot(46dp) at 320dpi (2px/dp).
@@ -178,14 +179,17 @@ class Desktop(Comparison):
 
     def maximize_and_restore(self, resized):
         self.title_button(resized, 60)
-        target = (0, TITLE, W, H)
+        target = (0, 0, W, H)
         self.settle_canvas(target, taskbar=False)
         large = self.check("maximize", A, condition=lambda w: bounds(w[A]) == target
                            and unchanged(w, resized, (B, C)))
         self.screenshot("maximized")
         self.gesture("tap former taskbar", f"input -d 0 tap {W // 2} {H - TASKBAR // 2}",
                      {A: "01"}, clicked=A)
-        self.title_button(large, 60)
+        # Pull down from the top edge to reveal the auto-hidden maximized title bar, then restore.
+        # On API 36 tablet (24dp status bar = 48px), touch-revealed title bar sits at 48..48+TITLE.
+        self.shell(f"input -d 0 swipe {W // 2} 56 {W // 2} {TITLE + 140} 260")
+        self.tap(W - 2 * 60, 48 + TITLE // 2)
         self.settle_canvas(bounds(resized[A]), taskbar=True)
         return self.check("original geometry", A, condition=lambda w: unchanged(w, resized))
 

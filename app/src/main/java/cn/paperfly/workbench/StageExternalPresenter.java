@@ -67,6 +67,7 @@ final class StageExternalPresenter {
         void onLocalImeFocused();
         void beforeLocalSceneDetach(Runnable move);
         void endMouseHover();
+        default void onExternalCursorMove(float x, float y, boolean dragging) {}
         void onBackApp();
         void onCycleWindow(boolean reverse);
         void onToggleFullscreen();
@@ -1453,6 +1454,9 @@ final class StageExternalPresenter {
         return new CompanionDeckView(activity, new CompanionDeckView.Actions() {
             @Override public void onCursorMove(float x, float y, boolean dragging) {
                 if (presentation != null) presentation.updateCursor(x, y, dragging);
+                if (isActive() && !privacyCurtainEnabled && host.isForeground()) {
+                    host.onExternalCursorMove(x, y, dragging);
+                }
             }
             @Override public void onPrimaryClick(float x, float y) {
                 if (presentation != null) presentation.dispatchSyntheticClick(x, y);
