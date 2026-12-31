@@ -695,16 +695,6 @@ public final class StageActivity extends Activity {
                 if(hyperQuickNav!=null&&hyperQuickNav.isOverviewOpen())hyperQuickNav.hide();
                 handleFloatingHubAction(action,anchor);
             }
-            @Override public void onRestoreLayout(){
-                restoreTemporaryLayout();
-            }
-            @Override public boolean onDismissStageRestore(){
-                if(!globalControl().hasFloatingHub()
-                        ||!presentation.dismissStageRestorePill())return false;
-                updateHandleActions();
-                notice("已收起，可从主菜单还原布局");
-                return true;
-            }
             @Override public void onExpandInput(){
                 expandHyperInput();
             }
@@ -1860,10 +1850,6 @@ public final class StageActivity extends Activity {
     }
     private void restoreTemporaryLayout(){
         if(ending||paused||switchingDefinition||dockDragging)return;
-        if(workspaceMode()==WorkspaceMode.STAGE&&(presentation.stageEnlarged()||emphasis!=null)){
-            restoreStageTemporaryLayout();
-            return;
-        }
         if(parallelMode())restoreParallelGrid();
         else if(spatialMode()){
             board.restoreView();
@@ -9056,32 +9042,17 @@ public final class StageActivity extends Activity {
             scene.setSystemGestureExclusionRects(finalScene);
         }
     }
-    private boolean isTemporaryLayoutActive(){
-        AppWindow main=primary();
-        WorkspaceCard mainCard=main==null?null:slots.card(main.id);
-        boolean stageEnlarged=presentation.stageEnlarged()
-                ||(workspaceMode()==WorkspaceMode.STAGE&&emphasis!=null&&mainCard!=null&&emphasis.applies(mainCard));
-        return StageChromePolicy.showsRestorePill(workspaceMode(),stageEnlarged,
-                parallelMode()&&parallelTiles.enlarged(),
-                hyperMode()&&hyperSession.enlarged(),
-                openCanvasMode()&&openCanvas.canRestoreExpansion(),
-                spatialMode()&&spatial.canRestore());
-    }
     private void previewParallelEdge(float progress){
         parallelEdgeProgress=0;
         if(floatingHub==null)return;
+        if(!hyperMode()||hyperSession.enlarged())floatingHub.setImeExpandVisible(false);
         StageChromePolicy.GlobalControl ctrl=globalControl();
         boolean busy=parallelDragWindow!=null
                 ||(parallelWindowControls!=null&&parallelWindowControls.isPickingSlot())
                 ||(openCanvasOverlay!=null&&openCanvasOverlay.isPickingSlot())
                 ||(hyperMode()&&ribbon.dragging());
-        boolean restoreActive=isTemporaryLayoutActive();
         boolean shown=StageChromePolicy.showsFloatingHub(ctrl,floatingControlsMode(),
-                presentation.floatingControlsVisible(),busy,restoreActive);
-        boolean restoreOnly=ctrl==StageChromePolicy.GlobalControl.STAGE_BAR&&restoreActive;
-        boolean dismissible=ctrl.hasFloatingHub()&&presentation.stageEnlarged();
-        boolean showRestore=restoreActive&&!(dismissible&&presentation.restorePillDismissed());
-        floatingHub.setRestoreState(showRestore,restoreOnly,dismissible&&showRestore);
+                presentation.floatingControlsVisible(),busy);
         if(!shown)floatingHub.collapse();
         floatingHub.setVisibility(shown?View.VISIBLE:View.GONE);
     }
@@ -9105,10 +9076,9 @@ public final class StageActivity extends Activity {
     private void updateHandleActions(){
         if(floatingHub!=null){
             boolean hyper=hyperMode();
-            boolean restore=isTemporaryLayoutActive();
             AppWindow target=hyper?byWindowId(hyperSession.focusedWindowId()):null;
             StageLayout.Bounds pane=hyper&&hyperKeyboardVisible(target)?ribbon.layout(false).boundsOf(target.windowId):null;
-            boolean offer=pane!=null&&!restore&&HyperImeLayout.offer(pane,scene.getWidth(),
+            boolean offer=pane!=null&&!hyperSession.enlarged()&&HyperImeLayout.offer(pane,scene.getWidth(),
                     getResources().getDisplayMetrics().density,target.imeInsetTop);
             floatingHub.setImeExpandVisible(offer);
         }
@@ -9154,28 +9124,6 @@ public final class StageActivity extends Activity {
         try{relayout(true);}finally{applyingStyleLayout=false;}
         if(!canvasSettling())styleResizeFillPending=false;
         focusCurrent();
-    }
-    private void restoreStageTemporaryLayout(){
-        if(ending||paused||switchingDefinition||dockDragging||workspaceMode()!=WorkspaceMode.STAGE)return;
-        AppWindow p=primary();
-        WorkspaceCard card=p==null?null:slots.card(p.id);
-        boolean hadSplitEmphasis=emphasis!=null&&card!=null&&emphasis.applies(card);
-        boolean hadStageEnlarged=presentation.stageEnlarged();
-        if(!hadSplitEmphasis&&!hadStageEnlarged)return;
-        if(!hadStageEnlarged){
-            changeSplitEmphasis(emphasis.returnFocus,card,true);
-            return;
-        }
-        if(hadSplitEmphasis){
-            String returnFocusId=emphasis.returnFocus;
-            emphasis=null;
-            AppWindow focusMember=byWindowId(returnFocusId);
-            if(focusMember!=null&&!focusMember.removed&&!focusMember.closing&&slots.primaryCard(focusMember.id)){
-                slots.select(focusMember.id);
-            }
-        }
-        setStageEnlarged(false);
-        if(hadSplitEmphasis)changed();
     }
     private void handleQuickEnlarge(){
         if(ending||paused||switchingDefinition||dockDragging||resizing)return;

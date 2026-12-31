@@ -67,26 +67,6 @@ public class StagePresentationTest {
         assertTrue(StagePresentation.loadingAspectChanged(0f,0f,.2f,.5f));
     }
 
-    @Test public void dismissingStagePillNeverRestoresTheLayoutOrHidesTheNextReturn(){
-        StagePresentation p=new StagePresentation();
-        p.setWorkspaceMode(WorkspaceMode.STAGE);
-        assertFalse(p.dismissStageRestorePill());
-        assertTrue(p.setStageEnlarged(true));
-        assertTrue(p.dismissStageRestorePill());
-        assertTrue(p.stageEnlarged());
-        assertTrue(p.restorePillDismissed());
-        assertTrue(p.setStageEnlarged(false));
-        assertTrue(p.setStageEnlarged(true));
-        assertFalse(p.restorePillDismissed());
-        assertTrue(p.dismissStageRestorePill());
-        p.setWorkspaceMode(WorkspaceMode.PARALLEL);
-        assertFalse(p.restorePillDismissed());
-        assertFalse(p.dismissStageRestorePill());
-        p.setWorkspaceMode(WorkspaceMode.STAGE);
-        assertTrue(p.setStageEnlarged(true));
-        assertFalse(p.restorePillDismissed());
-    }
-
     @Test public void windowMenusStayIndependentOfDockAndNeverAppearInStageMode() {
         StagePresentation p=new StagePresentation();
         assertTrue(p.parallelMenusPinned());
