@@ -8174,9 +8174,8 @@ public final class StageActivity extends Activity {
     private void notifyDesktopPointerHover(MotionEvent event,boolean external){
         if(desktopController==null||scene==null)return;
         int action=event.getActionMasked();
-        if(action==MotionEvent.ACTION_HOVER_EXIT||paused||externalPicker||activeDialog!=null
-                ||(dockPopover!=null&&dockPopover.isShowing())){
-            if(action==MotionEvent.ACTION_HOVER_EXIT)desktopController.onPointerHover(0f,0f,false,false);
+        if(action==MotionEvent.ACTION_HOVER_EXIT||paused||externalPicker){
+            if(action==MotionEvent.ACTION_HOVER_EXIT)desktopController.onPointerHover(0f,0f,false,false,false);
             return;
         }
         float sx,sy;
@@ -8188,7 +8187,9 @@ public final class StageActivity extends Activity {
             sx=event.getX()-desktopHoverLoc[0];
             sy=event.getY()-desktopHoverLoc[1];
         }
-        desktopController.onPointerHover(sx,sy,true,false);
+        boolean suppressReveal=activeDialog!=null||(dockPopover!=null&&dockPopover.isShowing())
+                ||desktopTrayPopup!=null;
+        desktopController.onPointerHover(sx,sy,true,false,suppressReveal);
     }
     private boolean dispatchToStageViews(MotionEvent event,boolean external){
         float checkX=external?event.getX():event.getRawX();
@@ -17588,9 +17589,10 @@ public final class StageActivity extends Activity {
                 if(desktopController!=null)desktopController.onPointerHover(0f,0f,false,false);
             }
             @Override public void onExternalCursorMove(float x,float y,boolean dragging){
-                if(desktopMode()&&desktopController!=null&&scene!=null&&activeDialog==null
-                        &&(dockPopover==null||!dockPopover.isShowing())&&!paused&&!externalPicker){
-                    desktopController.onPointerHover(x-scene.getLeft(),y-scene.getTop(),true,dragging);
+                if(desktopMode()&&desktopController!=null&&scene!=null&&!paused&&!externalPicker){
+                    boolean suppressReveal=activeDialog!=null||(dockPopover!=null&&dockPopover.isShowing())
+                            ||desktopTrayPopup!=null;
+                    desktopController.onPointerHover(x-scene.getLeft(),y-scene.getTop(),true,dragging,suppressReveal);
                 }
             }
             @Override public void onBackApp(){backFromGesture();}

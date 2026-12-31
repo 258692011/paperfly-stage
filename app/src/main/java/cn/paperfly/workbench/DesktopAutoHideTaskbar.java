@@ -102,6 +102,11 @@ final class DesktopAutoHideTaskbar {
 
     void onPointerHover(float x, float y, boolean hoverActive, boolean dragging,
                         float sceneW, float sceneBottom, float barHeight, float dp, long nowMs) {
+        onPointerHover(x, y, hoverActive, dragging, false, sceneW, sceneBottom, barHeight, dp, nowMs);
+    }
+
+    void onPointerHover(float x, float y, boolean hoverActive, boolean dragging, boolean suppressReveal,
+                        float sceneW, float sceneBottom, float barHeight, float dp, long nowMs) {
         if (!hoverActive) {
             hoverPendingReveal = false;
             hoverInsideBar = false;
@@ -130,6 +135,11 @@ final class DesktopAutoHideTaskbar {
         }
 
         hoverInsideBar = false;
+        if (menuLocked || suppressReveal) {
+            hoverPendingReveal = false;
+            if (timer == PendingTimer.DWELL_REVEAL) clearTimer();
+            return;
+        }
         if (inHorizontal && y >= triggerTop && y <= sceneBottom + 1f) {
             if (progress > 0.05f) {
                 revealByHover();

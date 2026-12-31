@@ -184,6 +184,41 @@ public final class DesktopAutoHideTaskbarTest {
         assertEquals(0f, bar.target(), 0.001f);
     }
 
+    @Test public void rightClickMenuMoveIntoPopupAndCloseHidesBarWithoutExtraMouseMove() {
+        DesktopAutoHideTaskbar bar = new DesktopAutoHideTaskbar();
+        bar.syncActive(true);
+
+        // 1. Hover bottom edge -> reveal taskbar.
+        bar.onPointerHover(320f, SCENE_BOTTOM - 1f, true, false, false, SCENE_W, SCENE_BOTTOM, BAR_H, DP, 1000L);
+        bar.onTimerFired(1000L + DesktopAutoHideTaskbar.HOVER_DWELL_MS);
+        stepToCompletion(bar);
+        assertEquals(1f, bar.target(), 0.001f);
+
+        // 2. Right-click taskbar icon -> menu opens and locks overlay.
+        bar.setMenuLocked(true, 1300L);
+
+        // 3. Move pointer up into the popup menu (above taskbar) while suppressReveal is active.
+        bar.onPointerHover(320f, SCENE_BOTTOM - BAR_H - 120f, true, false, true, SCENE_W, SCENE_BOTTOM, BAR_H, DP, 1400L);
+        assertEquals(1f, bar.target(), 0.001f);
+        assertEquals(PendingTimer.NONE, bar.pendingTimer());
+
+        // 4. Click "Close window" -> menu dismisses and unlocks while pointer stays stationary.
+        bar.setMenuLocked(false, 1600L);
+        assertEquals(PendingTimer.AUTO_HIDE, bar.pendingTimer());
+        assertEquals(1600L + DesktopAutoHideTaskbar.HOVER_HIDE_DELAY_MS, bar.pendingDeadlineMs());
+
+        // 5. After leave delay without any further mouse move, taskbar auto-hides.
+        bar.onTimerFired(1600L + DesktopAutoHideTaskbar.HOVER_HIDE_DELAY_MS);
+        assertEquals(0f, bar.target(), 0.001f);
+        stepToCompletion(bar);
+        assertFalse(bar.isVisible());
+
+        // Hovering bottom edge while a popover/dialog suppresses reveal must NOT pop up a hidden taskbar.
+        bar.onPointerHover(320f, SCENE_BOTTOM - 1f, true, false, true, SCENE_W, SCENE_BOTTOM, BAR_H, DP, 2500L);
+        assertEquals(PendingTimer.NONE, bar.pendingTimer());
+        assertEquals(0f, bar.target(), 0.001f);
+    }
+
     @Test public void schema54RoundTripMigrationAndFutureVersionProtection() throws Exception {
         WorkspaceCodec codec = new WorkspaceCodec();
         WorkspaceLibrary base = new WorkspaceLibrary(

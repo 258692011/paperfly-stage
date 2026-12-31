@@ -126,6 +126,11 @@ final class DesktopMaxTitleBar {
 
     void onPointerHover(float x, float y, boolean active, boolean dragging,
                         float sceneW, float titleH, float topInset, float dp, long nowMs) {
+        onPointerHover(x, y, active, dragging, false, sceneW, titleH, topInset, dp, nowMs);
+    }
+
+    void onPointerHover(float x, float y, boolean active, boolean dragging, boolean suppressReveal,
+                        float sceneW, float titleH, float topInset, float dp, long nowMs) {
         if (!active) {
             hoverPendingReveal = false;
             hoverInsideTitle = false;
@@ -154,6 +159,11 @@ final class DesktopMaxTitleBar {
         }
 
         hoverInsideTitle = false;
+        if (menuLocked || suppressReveal) {
+            hoverPendingReveal = false;
+            if (timer == PendingTimer.DWELL_REVEAL) clearTimer();
+            return;
+        }
         if (inHorizontal && y >= -1f && y <= triggerH) {
             if (progress > 0.05f) {
                 revealByHover();

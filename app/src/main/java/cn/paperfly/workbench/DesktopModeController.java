@@ -412,6 +412,10 @@ final class DesktopModeController implements StageModeController {
     }
 
     void onPointerHover(float sceneX, float sceneY, boolean active, boolean dragging) {
+        onPointerHover(sceneX, sceneY, active, dragging, false);
+    }
+
+    void onPointerHover(float sceneX, float sceneY, boolean active, boolean dragging, boolean suppressReveal) {
         if (scene == null) return;
         syncMaxTitleTarget();
         syncAutoHideTaskbarTarget();
@@ -419,7 +423,7 @@ final class DesktopModeController implements StageModeController {
         if (maxTitleBar.windowId() != null) {
             float prevProgress = maxTitleBar.progress();
             float prevTarget = maxTitleBar.target();
-            maxTitleBar.onPointerHover(sceneX, sceneY, active, dragging,
+            maxTitleBar.onPointerHover(sceneX, sceneY, active, dragging, suppressReveal,
                     scene.getWidth(), desktop.titleHeight(), maxTitleTopInset(), dp, now);
             syncMaxTitleSchedule(now);
             if (prevProgress != maxTitleBar.progress() || prevTarget != maxTitleBar.target()) {
@@ -429,7 +433,7 @@ final class DesktopModeController implements StageModeController {
         if (autoHideTaskbar.isActive()) {
             float prevProgress = autoHideTaskbar.progress();
             float prevTarget = autoHideTaskbar.target();
-            autoHideTaskbar.onPointerHover(sceneX, sceneY, active, dragging,
+            autoHideTaskbar.onPointerHover(sceneX, sceneY, active, dragging, suppressReveal,
                     scene.getWidth(), taskbarSceneBottom(), taskbarHeightPx(), dp, now);
             syncAutoHideTaskbarSchedule(now);
             if (prevProgress != autoHideTaskbar.progress() || prevTarget != autoHideTaskbar.target()) {
@@ -493,6 +497,9 @@ final class DesktopModeController implements StageModeController {
         long now = SystemClock.uptimeMillis();
         if (action == MotionEvent.ACTION_DOWN) {
             if (!allowReveal) {
+                if (ExternalPointerTarget.isMouse(event)) {
+                    onPointerHover(sx, sy, true, false, true);
+                }
                 if (maxTitleBar.isTrackingOrConsuming()) {
                     maxTitleBar.onTouchEnd(sx, sy, true, now);
                     syncMaxTitleSchedule(now);
