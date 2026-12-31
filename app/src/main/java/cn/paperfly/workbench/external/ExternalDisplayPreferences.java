@@ -7,6 +7,7 @@ import cn.paperfly.workbench.data.ExternalKeyboardPreferences;
 import cn.paperfly.workbench.data.TouchScrollPreferences;
 import cn.paperfly.workbench.data.MouseSpeedPreferences;
 import cn.paperfly.workbench.data.OutputPreferences;
+import cn.paperfly.workbench.data.TrackpadDoubleTapDragPreferences;
 import cn.paperfly.workbench.data.TrackpadPreferences;
 import cn.paperfly.workbench.model.OutputChoice;
 import cn.paperfly.workbench.model.TrackpadConfig;
@@ -37,12 +38,18 @@ public final class ExternalDisplayPreferences {
     private final OutputPreferences outputs;
     private ExternalKeyboardPreferences keyboard;
     private MouseSpeedPreferences mouseSpeed;
+    private TrackpadDoubleTapDragPreferences doubleTapDrag;
     private ExternalAppDpiPreferences appDpi;
     private final Map<String, ExternalDisplayPolicy.AppScalePreset> sessionScaleOverrides = new HashMap<>();
 
     public MouseSpeedPreferences mouseSpeed() {
         if (mouseSpeed == null) mouseSpeed = new MouseSpeedPreferences(prefs);
         return mouseSpeed;
+    }
+
+    public TrackpadDoubleTapDragPreferences doubleTapDrag() {
+        if (doubleTapDrag == null) doubleTapDrag = new TrackpadDoubleTapDragPreferences(prefs);
+        return doubleTapDrag;
     }
 
     public ExternalKeyboardPreferences keyboard() {

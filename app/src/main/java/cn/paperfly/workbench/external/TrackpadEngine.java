@@ -49,6 +49,7 @@ public final class TrackpadEngine {
     private int mouseSpeed = MouseSpeed.DEFAULT;
     private float sensitivity = ExternalDisplayPolicy.PointerSensitivity.STANDARD.touchpad;
     private boolean naturalScroll = true;
+    private boolean doubleTapDragEnabled = true;
 
     private Gesture gesture = Gesture.IDLE;
     private Drag drag = Drag.NONE;
@@ -163,6 +164,20 @@ public final class TrackpadEngine {
     }
 
     public boolean naturalScroll() { return naturalScroll; }
+    public boolean doubleTapDragEnabled() { return doubleTapDragEnabled; }
+
+    public void setDoubleTapDragEnabled(boolean enabled) {
+        if (doubleTapDragEnabled == enabled) return;
+        doubleTapDragEnabled = enabled;
+        if (!enabled) {
+            doubleTap = false;
+            lastTap = -1L;
+            if (drag == Drag.DOUBLE_TAP) {
+                gesture = Gesture.IDLE;
+                finishDrag(true);
+            }
+        }
+    }
     public float cursorX() { return cursorX; }
     public float cursorY() { return cursorY; }
     // Only the part outside system bars and IME can deliver mouse events to the pad.
@@ -260,7 +275,7 @@ public final class TrackpadEngine {
         scale = 1f;
         // A touch to stop momentum must not also activate the link under the cursor.
         releaseOnly = braking || dropDue != 0L;
-        doubleTap = !isDragging() && fingers == 1 && lastTap >= 0L
+        doubleTap = doubleTapDragEnabled && !isDragging() && fingers == 1 && lastTap >= 0L
                 && timeMs - lastTap <= DOUBLE_TAP_MS && nearby(x, y);
         lastTap = -1L;
         if (doubleTap && listener != null) listener.onRequestWakeup(timeMs + TAP_MS);
@@ -484,7 +499,7 @@ public final class TrackpadEngine {
         tapX = originX;
         tapY = originY;
         if (peak == 1) {
-            if (!doubleTap) lastTap = timeMs;
+            if (doubleTapDragEnabled && !doubleTap) lastTap = timeMs;
             if (listener != null) listener.onPrimaryClick(cursorX, cursorY);
         } else if (peak == 2) {
             if (config.smartZoom) {

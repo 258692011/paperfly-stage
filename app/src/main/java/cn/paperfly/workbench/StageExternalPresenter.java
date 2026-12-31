@@ -705,6 +705,15 @@ final class StageExternalPresenter {
         if (companionDeck != null) companionDeck.configureTrackpad(config, gestureConflict, canPauseGestures);
     }
 
+    private void saveDoubleTapDrag(boolean enabled) {
+        if (!prefs.doubleTapDrag().select(enabled)) {
+            host.notice("双击长按拖移仅在本次使用时生效，已保留原设置");
+        }
+        if (companionDeck != null) {
+            companionDeck.setDoubleTapDragEnabled(prefs.doubleTapDrag().enabled());
+        }
+    }
+
     private void showTrackpad(boolean local, Runnable back) {
         if (!host.isForeground() || host.modalOpen() || (trackpadDialog != null && trackpadDialog.isShowing())) return;
         exitBlackoutIfNeeded(local);
@@ -715,8 +724,9 @@ final class StageExternalPresenter {
                         gestureConflict, canPauseGestures);
             }
         };
-        trackpadDialog = new TrackpadPanel(activity, prefs.trackpad(), gestureConflict, canPauseGestures,
-                this::saveTrackpad, tutorial, back).dialog();
+        trackpadDialog = new TrackpadPanel(activity, prefs.trackpad(), prefs.doubleTapDrag().enabled(),
+                gestureConflict, canPauseGestures,
+                this::saveTrackpad, this::saveDoubleTapDrag, tutorial, back).dialog();
         host.showDialog(trackpadDialog, local);
     }
 
@@ -861,6 +871,10 @@ final class StageExternalPresenter {
                             companionDeck.updateDisplayInfo(stageDisplayInfo(connectedDisplay, stageWidth, stageHeight),
                                     prefs.touchpadSensitivity(), enabled);
                         }
+                    }
+
+                    @Override public void onToggleDoubleTapDrag(boolean enabled) {
+                        saveDoubleTapDrag(enabled);
                     }
 
                     @Override public void onTogglePromptOnConnect(boolean enabled) {
@@ -1250,6 +1264,7 @@ final class StageExternalPresenter {
         deck.updateDisplayInfo(stageDisplayInfo(info, stageWidth, stageHeight),
                 prefs.touchpadSensitivity(), prefs.naturalScroll());
         deck.setMouseSpeed(prefs.mouseSpeed().percent());
+        deck.setDoubleTapDragEnabled(prefs.doubleTapDrag().enabled());
         deck.updateDisplayScale(prefs.displayScale(), densityDpi, prefs.customDensityDpi());
         deck.updateActiveApp(host.activeAppName(), prefs.appScalePreset(host.activeAppPackage(), host.activeAppUserId()),
                 prefs.appCustomDpi(host.activeAppPackage(), host.activeAppUserId()));

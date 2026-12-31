@@ -1026,4 +1026,101 @@ public final class TrackpadEngineTest {
         assertEquals(0, rec.frames);
         assertEquals(List.of(false, false, true, true), rec.scrollEndCancels);
     }
+
+    @Test public void disabledDoubleTapDragSuppressesMoveAndHoldDragWhilePreservingDoubleClickAndPointer() {
+        RecordingListener rec = new RecordingListener();
+        TrackpadEngine engine = new TrackpadEngine(10f, 2f, rec);
+        engine.setDisplaySize(1920f, 1080f);
+        assertTrue(engine.doubleTapDragEnabled());
+
+        // Disable double-tap-and-hold drag: second press + move moves cursor instead of dragging.
+        engine.setDoubleTapDragEnabled(false);
+        assertFalse(engine.doubleTapDragEnabled());
+        float startX = engine.cursorX();
+        engine.onDown(200f, 200f, 1, 100L);
+        engine.onUp(140L);
+        rec.wakeup = 0L;
+        engine.onDown(200f, 200f, 1, 220L);
+        assertEquals(0L, rec.wakeup);
+        engine.onMove(260f, 220f, 1, 260L);
+        assertFalse(engine.isDragging());
+        assertTrue(engine.cursorX() > startX);
+        engine.onUp(300L);
+        assertEquals("[CLICK]", rec.events.toString());
+
+        // Second press held past TAP_MS does not arm drag.
+        rec.events.clear();
+        engine.onDown(200f, 200f, 1, 500L);
+        engine.onUp(540L);
+        engine.onDown(200f, 200f, 1, 620L);
+        assertEquals(0L, rec.wakeup);
+        engine.onFrame(900L);
+        assertFalse(engine.isDragging());
+        engine.onUp(920L);
+        assertEquals("[CLICK]", rec.events.toString());
+
+        // Rapid double-tap and triple-tap still emit normal primary clicks.
+        rec.events.clear();
+        engine.onDown(200f, 200f, 1, 1100L);
+        engine.onUp(1140L);
+        engine.onDown(200f, 200f, 1, 1200L);
+        engine.onUp(1240L);
+        engine.onDown(200f, 200f, 1, 1300L);
+        engine.onUp(1340L);
+        engine.onFrame(1700L);
+        assertFalse(engine.isDragging());
+        assertEquals("[CLICK, CLICK, CLICK]", rec.events.toString());
+
+        // Re-enabling restores double-tap-and-hold drag; disabling mid-drag cancels cleanly.
+        rec.events.clear();
+        engine.setDoubleTapDragEnabled(true);
+        engine.onDown(200f, 200f, 1, 2000L);
+        engine.onUp(2040L);
+        engine.onDown(200f, 200f, 1, 2120L);
+        engine.onMove(250f, 220f, 1, 2160L);
+        assertTrue(engine.isDragging());
+        engine.setDoubleTapDragEnabled(false);
+        assertFalse(engine.isDragging());
+        assertEquals("[CLICK, DRAG_START, DRAG_MOVE, DRAG_CANCEL]", rec.events.toString());
+    }
+
+    @Test public void disabledDoubleTapDragKeepsThreeFingerDragAndTwoFingerGesturesIntact() {
+        RecordingListener rec = new RecordingListener();
+        TrackpadEngine engine = new TrackpadEngine(12f, 2f, rec);
+        engine.setDisplaySize(1920f, 1080f);
+        engine.setDoubleTapDragEnabled(false);
+
+        // Three-finger drag with regrip still works in Mac preset.
+        threeDown(engine, 100L);
+        engine.onMove(250f, 250f, 3, 160L);
+        assertTrue(engine.isDragging());
+        engine.onUp(220L);
+        engine.onFrame(570L);
+        assertFalse(engine.isDragging());
+        assertEquals("[DRAG_START, DRAG_MOVE, DRAG_END]", rec.events.toString());
+
+        // Two-finger right click and two-finger scroll still work.
+        rec.events.clear();
+        engine.onDown(300f, 300f, 2, 700L);
+        engine.onUp(760L);
+        engine.onFrame(1050L);
+        assertEquals("[RIGHT_CLICK]", rec.events.toString());
+
+        rec.events.clear();
+        engine.onDown(300f, 300f, 2, 1200L);
+        engine.onMove(300f, 240f, 2, 1240L);
+        engine.onUp(1280L);
+        assertTrue(rec.events.contains("SCROLL"));
+        assertTrue(rec.scrollY < 0f);
+
+        // Explicit drag lock remains unaffected.
+        rec.events.clear();
+        engine.setDragLocked(true);
+        assertTrue(engine.isDragLocked());
+        engine.onDown(200f, 200f, 1, 1500L);
+        engine.onMove(250f, 200f, 1, 1550L);
+        engine.onUp(1600L);
+        engine.setDragLocked(false);
+        assertEquals("[DRAG_START, DRAG_MOVE, DRAG_END]", rec.events.toString());
+    }
 }

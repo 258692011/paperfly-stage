@@ -42,6 +42,7 @@ final class ExternalDisplayPanel {
         void onTogglePrivacyCurtain();
         default void onSetPrivacyCurtain(boolean enabled) { onTogglePrivacyCurtain(); }
         void onToggleNaturalScroll(boolean enabled);
+        void onToggleDoubleTapDrag(boolean enabled);
         boolean activeAppTouchScroll();
         void onToggleAppTouchScroll(boolean enabled);
         void onTogglePromptOnConnect(boolean enabled);
@@ -602,6 +603,12 @@ final class ExternalDisplayPanel {
                 on -> on ? "自然滚动" : "传统滚轮",
                 null,
                 actions::onToggleNaturalScroll);
+        dialog.switchRowLive(togglesGroup, WorkbenchIcon.Kind.SHORTCUT, "双击长按拖移",
+                "单指快速双击并按住可拖移窗口或选字；关闭后可避免快速连点误触",
+                prefs.doubleTapDrag().enabled(), true, true,
+                on -> on ? "已开启" : "已关闭",
+                null,
+                actions::onToggleDoubleTapDrag);
         dialog.switchRowLive(togglesGroup, WorkbenchIcon.Kind.DISPLAY, "接入外屏自动提示",
                 "检测到外接显示器接入时弹出快速切换提示",
                 prefs.promptOnConnect(), true, false,
