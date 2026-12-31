@@ -2488,6 +2488,10 @@ public final class StageActivity extends Activity {
         @Override public ExternalPointerTarget.Shape pointerShape(float localX,float localY){
             return ExternalPointerTarget.Shape.ARROW;
         }
+        @Override public android.view.PointerIcon onResolvePointerIcon(MotionEvent event,int pointerIndex){
+            android.view.PointerIcon child=super.onResolvePointerIcon(event,pointerIndex);
+            return child!=null?child:HostPointerIcons.arrow(getContext());
+        }
 
         @Override public long zoomGeneration(android.graphics.Rect area){
             if(ending||paused||stopped||externalPicker||!externalStageActive()||activeDialog!=null
