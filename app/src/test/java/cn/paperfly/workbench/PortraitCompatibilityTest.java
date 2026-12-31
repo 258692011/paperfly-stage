@@ -62,4 +62,20 @@ public class PortraitCompatibilityTest {
                 662, 808, true);
         assertEquals(662f/808, preview.width()/preview.height(), .001f);
     }
+
+    @Test public void dynamicLandscapeRequestClearsStalePortraitCanvasWithoutLetterboxBounds() {
+        PortraitCompatibility.Window window = new PortraitCompatibility.Window();
+        assertTrue(window.observe(new PortraitCompatibility.ActivityLayout(HOME, true, true, 704, 0, 1366, 808),
+                2070, 808));
+        assertNotNull(window.canvas(LANDSCAPE, 520, true));
+
+        // Same manifest-portrait Activity dynamically switches to landscape (e.g. Douyin live stream)
+        // without reporting letterbox bounds: effective fixedPortrait becomes false and clears portraitAspect.
+        boolean effectiveFixedPortrait = AppOrientationPolicy.isEffectiveFixedPortrait(
+                true, AppOrientationPolicy.SCREEN_ORIENTATION_LANDSCAPE);
+        assertFalse(effectiveFixedPortrait);
+        assertTrue(window.observe(new PortraitCompatibility.ActivityLayout(HOME, effectiveFixedPortrait, false, 0, 0, 0, 0),
+                662, 808));
+        assertNull(window.canvas(LANDSCAPE, 520, true));
+    }
 }
