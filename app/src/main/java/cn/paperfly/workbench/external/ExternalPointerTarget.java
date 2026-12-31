@@ -11,6 +11,15 @@ public interface ExternalPointerTarget {
     /** Zero belongs to a trackpad drag that already crossed slop, never to the physical mouse. */
     static int mouseDeviceId(int deviceId) { return deviceId == 0 ? -1 : deviceId; }
 
+    /** Only an active synthetic trackpad drag may bypass Stage side-rail click/scroll delay. */
+    static boolean isSyntheticTrackpadRailDrag(boolean syntheticTrackpadDrag, int source,
+                                               int buttonState, int deviceId) {
+        return syntheticTrackpadDrag
+                && (source & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+                && (buttonState & MotionEvent.BUTTON_PRIMARY) != 0
+                && deviceId == 0;
+    }
+
     static boolean isMouse(MotionEvent event) {
         if (!event.isFromSource(InputDevice.SOURCE_MOUSE)) return false;
         int count = event.getPointerCount();

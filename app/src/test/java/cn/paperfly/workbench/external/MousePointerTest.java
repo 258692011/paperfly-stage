@@ -281,4 +281,112 @@ public class MousePointerTest {
         assertFalse(ExternalPointerTarget.missingPrimary(MotionEvent.ACTION_UP, 0, 0, mouse, 1f));
         assertFalse(ExternalPointerTarget.missingPrimary(MotionEvent.ACTION_HOVER_ENTER, 0, 0, mouse, 1f));
     }
+
+    @Test public void hoverExitAndReenterAtDistantHostCoordinateDoesNotJump() {
+        pointer.configure(1920, 1080, 50);
+        pointer.start(7, 960, 540);
+        pointer.sample(7, 500, 10, 8, -4, 1080, 2400, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(962f, pointer.x, 0f);
+        assertEquals(539f, pointer.y, 0f);
+
+        // Cursor leaves the host window into system bars and re-enters at a far corner with zero relative delta.
+        pointer.hoverExit();
+        pointer.sample(7, 1079, 2399, 0, 0, 1080, 2400, MotionEvent.ACTION_HOVER_ENTER);
+        assertEquals(962f, pointer.x, 0f);
+        assertEquals(539f, pointer.y, 0f);
+
+        // Next regular relative move continues smoothly from the anchored cursor.
+        pointer.sample(7, 1075, 2395, -4, -4, 1080, 2400, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(961f, pointer.x, 0f);
+        assertEquals(538f, pointer.y, 0f);
+    }
+
+    @Test public void hoverExitBeforeClickDragPreservesRelativeGainAndReanchorsCleanly() {
+        pointer.configure(1920, 1080, 100);
+        pointer.start(7, 400, 300);
+        pointer.sample(7, 980, 400, 4, 0, 1000, 800, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(402f, pointer.x, 0f);
+
+        // Android emits HOVER_EXIT right before ACTION_DOWN; drag MOVE can arrive with zero relative axes.
+        pointer.hoverExit();
+        pointer.sample(7, 980, 400, 0, 0, 1000, 800, MotionEvent.ACTION_DOWN);
+        pointer.sample(7, 990, 410, 0, 0, 1000, 800, MotionEvent.ACTION_MOVE);
+        assertEquals(407f, pointer.x, 0f);
+        assertEquals(305f, pointer.y, 0f);
+    }
+
+    @Test public void absoluteOnlyMouseDoesNotJumpOnHoverExitOrReenter() {
+        pointer.configure(1920, 1080, 100);
+        pointer.start(5, 800, 500);
+        pointer.sample(5, 500, 400, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        pointer.sample(5, 520, 410, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(810f, pointer.x, 0f);
+        assertEquals(505f, pointer.y, 0f);
+
+        pointer.hoverExit();
+        pointer.sample(5, 50, 750, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_ENTER);
+        assertEquals(810f, pointer.x, 0f);
+        assertEquals(505f, pointer.y, 0f);
+
+        // Even if HOVER_ENTER arrives without a prior HOVER_EXIT, never synthesize a jump.
+        pointer.sample(5, 600, 200, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_ENTER);
+        assertEquals(810f, pointer.x, 0f);
+        assertEquals(505f, pointer.y, 0f);
+
+        // Batched HOVER_MOVE right after hoverExit re-anchors on first sample and moves on second.
+        pointer.hoverExit();
+        pointer.sample(5, 400, 300, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(810f, pointer.x, 0f);
+        assertEquals(505f, pointer.y, 0f);
+        pointer.sample(5, 420, 310, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(820f, pointer.x, 0f);
+        assertEquals(510f, pointer.y, 0f);
+    }
+
+    @Test public void absoluteOnlyMouseReenteringBesideAnyPhoneEdgeDoesNotTeleport() {
+        // Right edge: 1px step from 999 -> 1000 after re-entry must move by base gain, not jump to 1919.
+        pointer.configure(1920, 1080, 100);
+        pointer.start(5, 810, 500);
+        pointer.sample(5, 500, 400, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        pointer.hoverExit();
+        pointer.sample(5, 999, 400, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_ENTER);
+        assertEquals(810f, pointer.x, 0f);
+        pointer.sample(5, 1000, 400, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(810.5f, pointer.x, 0.001f);
+
+        // Moving away from the edge and then reversing back restores full edge reach smoothly.
+        pointer.sample(5, 900, 400, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        assertTrue(pointer.x < 810f);
+        pointer.sample(5, 1000, 400, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(1919f, pointer.x, 0f);
+
+        // Left, top, and bottom edge re-entries after mode switch (hoverExit) also keep base gain.
+        pointer.start(5, 900, 540);
+        pointer.hoverExit();
+        pointer.sample(5, 1, 1, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_ENTER);
+        pointer.sample(5, 0, 0, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(899.5f, pointer.x, 0.001f);
+        assertEquals(539.5f, pointer.y, 0.001f);
+
+        pointer.hoverExit();
+        pointer.sample(5, 500, 799, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_ENTER);
+        pointer.sample(5, 500, 800, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(540f, pointer.y, 0.001f);
+
+        // Batched historical samples right beside right edge after hoverExit stay bounded.
+        pointer.hoverExit();
+        pointer.sample(5, 998, 400, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        pointer.sample(5, 999, 400, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        pointer.sample(5, 1000, 400, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(900.5f, pointer.x, 0.001f);
+
+        // Near-edge re-entry that clamps to display edge under base gain must respond on first reverse pixel.
+        pointer.start(5, 1918, 500);
+        pointer.hoverExit();
+        pointer.sample(5, 990, 400, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_ENTER);
+        pointer.sample(5, 1000, 400, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(1919f, pointer.x, 0f);
+        pointer.sample(5, 999, 400, 0, 0, 1001, 801, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(1918.5f, pointer.x, 0.001f);
+    }
 }

@@ -167,6 +167,7 @@ final class StageExternalPresenter {
 
     boolean connected() { return connectedDisplay != null && reconnect == null; }
     boolean reconnecting() { return reconnect != null; }
+    boolean isSyntheticTrackpadDragging() { return presentation != null && presentation.isSyntheticTrackpadDragging(); }
 
     void cancelInput() {
         if (companionDeck != null) companionDeck.cancelInput();
@@ -1540,13 +1541,7 @@ final class StageExternalPresenter {
                             : "三指操作被中断，可检查系统三指快捷手势，或用单指双击后拖移");
                 }
             }
-            @Override public void onMouseWheel(float x, float y, float horizontal, float vertical) {
-                if (isActive() && !privacyCurtainEnabled && host.isForeground()) {
-                    // The touchpad API negates horizontal gesture travel into wheel axes.
-                    presentation.dispatchSyntheticScroll(x, y, -horizontal, vertical);
-                }
-            }
-            @Override public void onDesktopMouse(MotionEvent event, float x, float y) {
+            @Override public void onCompanionMouse(MotionEvent event, float x, float y) {
                 if (isActive() && !privacyCurtainEnabled && reconnect == null && host.isForeground()) {
                     presentation.dispatchCompanionMouse(event, x, y);
                 }
