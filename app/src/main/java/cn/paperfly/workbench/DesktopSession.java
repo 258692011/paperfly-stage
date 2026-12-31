@@ -162,6 +162,32 @@ final class DesktopSession {
     boolean moving() { return held != null; }
     boolean resizing(String id) { return held != null && held.id.equals(id) && (resizeEdges != EDGE_NONE || unsnapping); }
     boolean unsnapping(String id) { return held != null && held.id.equals(id) && unsnapping; }
+
+    /**
+     * A settled, fully onscreen PC window with no higher visible window overlapping its content
+     * can safely use a SurfaceControl mirror behind the host buffer. Because any two unoccluded
+     * windows have a strict Z ordering, the eligible set is guaranteed pairwise non-overlapping.
+     */
+    boolean isMirrorEligible(Window window) {
+        if (window == null || window.minimized || held != null || sceneW <= 0 || sceneH <= 0) return false;
+        float left = window.left + window.insetX;
+        float top = window.top + window.insetY;
+        float right = window.left + window.width - window.insetX;
+        float bottom = window.top + window.height - window.insetY;
+        if (right <= left || bottom <= top) return false;
+        if (left < 0f || top < 0f || right > sceneW || bottom > sceneH) return false;
+        float pad = (float) Math.ceil(2f * dp);
+        for (int i = 0, n = stack.size(); i < n; i++) {
+            Window other = stack.get(i);
+            if (other == window || other.minimized || other.z <= window.z) continue;
+            float oLeft = other.left - pad;
+            float oTop = (other.maximized() ? other.top : other.top - title) - pad;
+            float oRight = other.left + other.width + pad;
+            float oBottom = other.top + other.height + pad;
+            if (oLeft < right && oRight > left && oTop < bottom && oBottom > top) return false;
+        }
+        return true;
+    }
     Snap preview() { return preview; }
     // Keyboard focus follows activation order. Only the rendered Z order changes when pinned.
     boolean pinned(Window window) { return window != null && window == pinned; }

@@ -89,6 +89,7 @@ final class DesktopModeController implements StageModeController {
         default void onTrayCustomize() {}
         default void onTrayCollapseChanged(boolean collapsed) {}
         default void onTrayVisibilityChanged(boolean visible) {}
+        default void onVeilSettled() {}
     }
 
     private final FrameLayout scene;
@@ -649,6 +650,7 @@ final class DesktopModeController implements StageModeController {
         long now = SystemClock.uptimeMillis();
         float dt = Math.max(1f, Math.min(48f, now - veilLastTickMs));
         veilLastTickMs = now;
+        boolean wasActive = hasActiveVeil;
         boolean more = false;
         boolean anyActive = false;
         for (int i = 0, n = frameList.size(); i < n; i++) {
@@ -658,6 +660,7 @@ final class DesktopModeController implements StageModeController {
         }
         hasActiveVeil = anyActive;
         if (more) ensureVeilAnim();
+        else if (wasActive && !hasActiveVeil) host.onVeilSettled();
     }
 
     void update(Window window, String label, Drawable icon, boolean focused, float z, float bottomRadiusPx) {

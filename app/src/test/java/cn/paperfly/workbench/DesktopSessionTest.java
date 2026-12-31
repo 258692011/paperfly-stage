@@ -47,6 +47,51 @@ public final class DesktopSessionTest {
         assertFalse(desk.commit(-30, -50));
     }
 
+    @Test public void mirrorEligibilityTracksOcclusionStackingOffscreenAndMotion() {
+        // Default cascade stacks a (front) over b over c with overlapping bounds.
+        assertTrue(desk.isMirrorEligible(a));
+        assertFalse(desk.isMirrorEligible(b));
+        assertFalse(desk.isMirrorEligible(c));
+
+        // Pinning b lifts it above a; now b is unoccluded and a is occluded.
+        desk.togglePin(b);
+        assertTrue(desk.isMirrorEligible(b));
+        assertFalse(desk.isMirrorEligible(a));
+        desk.togglePin(b);
+        assertTrue(desk.isMirrorEligible(a));
+
+        // Minimizing a exposes b (still overlapping c).
+        desk.minimize(a);
+        assertFalse(desk.isMirrorEligible(a));
+        assertTrue(desk.isMirrorEligible(b));
+        assertFalse(desk.isMirrorEligible(c));
+
+        // Non-overlapping snapped halves are both unoccluded and mirror-eligible.
+        desk.snap(a, DesktopSession.Snap.LEFT);
+        desk.snap(b, DesktopSession.Snap.RIGHT);
+        desk.minimize(c);
+        assertTrue(desk.isMirrorEligible(a));
+        assertTrue(desk.isMirrorEligible(b));
+
+        // Maximizing a covers b completely.
+        desk.toggleMax(a);
+        assertTrue(desk.isMirrorEligible(a));
+        assertFalse(desk.isMirrorEligible(b));
+        desk.toggleMax(a);
+
+        // Moving any window disables mirroring until the gesture finishes.
+        desk.begin(a, false, a.left + 20, a.top - 10);
+        assertFalse(desk.isMirrorEligible(a));
+        assertFalse(desk.isMirrorEligible(b));
+        desk.cancel();
+        assertTrue(desk.isMirrorEligible(a));
+
+        // A partially offscreen window falls back to TextureView.
+        desk.place(a, 10, 120);
+        assertTrue(a.left < 0f);
+        assertFalse(desk.isMirrorEligible(a));
+    }
+
     @Test public void compactTitleKeepsContentRatioAndTopEdge() {
         desk.setAspect(a, 4f / 3);
         float edge = a.top - desk.titleHeight();

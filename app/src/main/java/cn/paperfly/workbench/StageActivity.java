@@ -1140,6 +1140,7 @@ public final class StageActivity extends Activity {
                                     if(!deskWin.minimized){
                                         desktop.togglePin(deskWin);
                                         drawDesktopWindows();
+                                        syncDisplayMirrors();
                                         refreshDock();
                                     }
                                 })));
@@ -1193,7 +1194,7 @@ public final class StageActivity extends Activity {
                         ()->desktopMode()&&!ending&&!paused&&!switchingDefinition&&!w.removed&&!w.closing
                                 &&!target.minimized&&desktop.get(target.id)==target&&byWindowId(target.id)==w,
                         w.preferenceKey!=null&&windowPreferences.desktopRatios.containsKey(w.preferenceKey),()->rememberDesktopRatio(w,target),
-                        changed->{if(changed)commitDesktopChange(target.id,true);else drawDesktopWindows();},dpiControl);
+                        changed->{if(changed)commitDesktopChange(target.id,true);else{drawDesktopWindows();syncDisplayMirrors();}},dpiControl);
                 showWorkbenchDialog(desktopWindowMenu);
                 desktopController.setWindowMenuOpen(true);
             }
@@ -1213,11 +1214,13 @@ public final class StageActivity extends Activity {
                 if(!desktopMode()||ending)return;
                 secureWindowBanner.hide();
                 imeCompatBanner.hide();
+                if(anyDisplayMirrorActive&&desktop.moving())syncDisplayMirrors();
                 AppWindow w=byWindowId(id);
                 if(w!=null){
                     positionDesktopWindow(w,desktop.get(id));
                     if(desktop.resizing(id)||desktopController.hasActiveVeil())syncResizeVeil();
                 }
+                if(!desktop.moving())syncDisplayMirrors();
             }
             public void changed(String id,boolean sizeChanged){commitDesktopChange(id,sizeChanged);}
             public void close(String id){
@@ -1261,6 +1264,7 @@ public final class StageActivity extends Activity {
             public void onTrayCustomize(){showDesktopAppearance();}
             public void onTrayCollapseChanged(boolean collapsed){syncDesktopTrayMonitors();}
             public void onTrayVisibilityChanged(boolean visible){syncDesktopTrayMonitors();}
+            public void onVeilSettled(){if(desktopMode()&&!ending)syncDisplayMirrors();}
         });
         registerModeController(desktopController);
         parallelEdgeGesture=new ParallelEdgeGesture(scene,()->setFloatingControlsVisible(true),this::previewParallelEdge);
@@ -2141,7 +2145,7 @@ public final class StageActivity extends Activity {
         final int id,userId;final String component,windowId,packageName;String name;final boolean additionalInstance;TextureView texture;LiveDisplayMirror mirror;final StageLoadingView cover;final RailAppBadge badge;final WindowChrome chrome;HyperFloatingDots hyperDots;
         OpenCanvasPeekGesture.Path peekPath;
         SurfaceTexture activeSurface;
-        boolean desktopRebinding;
+        boolean desktopRebinding,desktopMirrorRefreshing;
         int canvasWidth=logicalWidth,canvasHeight=logicalHeight,canvasDensity=density;
         int externalEffectiveDpi;
         int bufferEdge,plannedBufferEdge,canvasRevision;
@@ -3127,7 +3131,7 @@ public final class StageActivity extends Activity {
         boolean ribbonScroll;
         void setTextureCovered(boolean covered){
             boolean requiresPixels=refreshSample.videoClient||capabilitySignals==null||capabilitySignals.isGame();
-            boolean canSkipDraw=LiveMirrorPolicy.canSkipTextureDraw(covered,hyperMode(),requiresPixels,
+            boolean canSkipDraw=LiveMirrorPolicy.canSkipTextureDraw(covered,hyperMode()||desktopMode(),requiresPixels,
                     secureWindow.kind()!=SecureWindowPolicy.KIND_NONE,activeSurface!=null&&ready,
                     postReclaimPending,wakeGate.pending(),requestedCanvas!=null,inputResize!=null,!canvasCommits.isEmpty());
             LiveMirrorPolicy.TextureMode mode=LiveMirrorPolicy.textureMode(canSkipDraw,
@@ -3145,7 +3149,7 @@ public final class StageActivity extends Activity {
         }
         void deactivateMirror(){
             if(mirror==null)return;
-            if((oneStepMode()||hyperMode()||openCanvasMode()||parallelMode()||returningFromTiles)&&!paused&&!stopped&&!ending)mirror.handOffToTexture();
+            if((oneStepMode()||hyperMode()||openCanvasMode()||parallelMode()||desktopMode()||returningFromTiles)&&!paused&&!stopped&&!ending)mirror.handOffToTexture();
             else mirror.deactivate();
         }
         void releaseMirror(){if(mirror!=null)mirror.releaseControl();}
@@ -3641,6 +3645,7 @@ public final class StageActivity extends Activity {
                     // Content taps switch windows without rebuilding the Dock.
                     desktopController.syncTaskbar();
                     drawDesktopWindows();
+                    syncDisplayMirrors();
                     main.post(this::saveState);
                 }
             }else if(spatialMode()){
@@ -5412,7 +5417,7 @@ public final class StageActivity extends Activity {
         for(AppWindow w:windows){
             if(!desktop.visible(w.windowId)||w.removed||w.closing||w.returningToSystem||w.returnAfterOpen
                     ||!w.ready||w.display<=0||w.activeSurface==null||w.activityPaused||stageSurfaceBlocksInput(w)
-                    ||w.load!=null||w.inputResize!=null||w.desktopRebinding)continue;
+                    ||w.load!=null||w.inputResize!=null||w.desktopRebinding||w.desktopMirrorRefreshing)continue;
             w.cancelTouch();
             targets.add(w);
         }
@@ -5439,26 +5444,41 @@ public final class StageActivity extends Activity {
         // that path until it returns. Direct replacements leave input connected.
         boolean direct=liveSurfaceRefresh;
         w.desktopRebinding=!direct;
-        worker.execute(()->{
-            boolean success=false;
-            try{
-                Surface surface=new Surface(texture);
-                try{
-                    if(direct)success=remote.refreshLiveSurface(display,id,surface,session);
-                    else{
-                        Bundle result=remote.rebindInstanceSurface(id,surface,session);
-                        success=result!=null&&result.getBoolean("success")&&result.getInt("displayId")==display;
-                    }
-                }finally{surface.release();}
-            }catch(Exception error){android.util.Log.w("WorkbenchScene","Desktop surface refresh failed",error);}
-            boolean rebound=success;
-            main.post(()->{
+        w.desktopMirrorRefreshing=true;
+        Runnable dispatchRefresh=()->{
+            if(ending||w.removed||w.closing||service!=remote||w.activeSurface!=texture
+                    ||w.display!=display||w.canvasRevision!=revision){
                 w.desktopRebinding=false;
-                if(!rebound&&!ending&&!paused&&!stopped&&!switchingDefinition&&desktopMode()&&service==remote
-                        &&byWindowId(id)==w&&desktop.visible(id)&&w.display==display
-                        &&w.activeSurface==texture&&w.canvasRevision==revision)notice("画面未能重载，请重试");
+                w.desktopMirrorRefreshing=false;
+                if(!ending&&!w.removed&&!w.closing)syncDisplayMirror(w);
+                return;
+            }
+            if(w.mirror!=null)w.mirror.releaseControl();
+            worker.execute(()->{
+                boolean success=false;
+                try{
+                    Surface surface=new Surface(texture);
+                    try{
+                        if(direct)success=remote.refreshLiveSurface(display,id,surface,session);
+                        else{
+                            Bundle result=remote.rebindInstanceSurface(id,surface,session);
+                            success=result!=null&&result.getBoolean("success")&&result.getInt("displayId")==display;
+                        }
+                    }finally{surface.release();}
+                }catch(Exception error){android.util.Log.w("WorkbenchScene","Desktop surface refresh failed",error);}
+                boolean rebound=success;
+                main.post(()->{
+                    w.desktopRebinding=false;
+                    w.desktopMirrorRefreshing=false;
+                    if(!rebound&&!ending&&!paused&&!stopped&&!switchingDefinition&&desktopMode()&&service==remote
+                            &&byWindowId(id)==w&&desktop.visible(id)&&w.display==display
+                            &&w.activeSurface==texture&&w.canvasRevision==revision)notice("画面未能重载，请重试");
+                    if(!ending&&!w.removed&&!w.closing)syncDisplayMirror(w);
+                });
             });
-        });
+        };
+        if(w.mirror!=null&&w.mirror.isActive())w.mirror.beforeMove(dispatchRefresh);
+        else dispatchRefresh.run();
     }
     private void arrangeDesktop(boolean tile){
         if(!desktopMode()||ending||paused||switchingDefinition)return;
@@ -10535,6 +10555,8 @@ public final class StageActivity extends Activity {
                 &&(transferController==null||!transferController.isActiveOverlay())
                 &&(oneStepController==null||!oneStepMode()||oneStepController.openProgress()==0f||oneStepController.openProgress()==1f)
                 &&parallelDragWindow==null
+                &&!desktop.moving()
+                &&(!desktopMode()||desktopController==null||!desktopController.hasActiveVeil())
                 &&!stageBackgroundPrepared&&!stageSurfacesParked;
     }
     private boolean hasCardMotion(){
@@ -10553,7 +10575,8 @@ public final class StageActivity extends Activity {
         return backdropHost!=null&&backdropHost.scene.isFolderBackdropActive();
     }
     private boolean isFlatNonOverlappingWindow(AppWindow w){
-        if(w==null||spatialMode()||desktopMode())return false;
+        if(w==null||spatialMode())return false;
+        if(desktopMode())return desktop.isMirrorEligible(desktop.get(w.windowId));
         if(parallelMode())return !w.parallelHidden&&w!=parallelDragWindow;
         if(hyperMode())return isHyperWindowOnScreen(w.windowId)&&!ribbon.layout(false).isPartiallyOffScreen(w.windowId);
         if(openCanvasMode()){
@@ -10569,6 +10592,7 @@ public final class StageActivity extends Activity {
     private boolean isDisplayMirrorEligible(AppWindow w){
         if(w==null||!mirrorDisplaySupported||android.os.Build.VERSION.SDK_INT<LiveMirrorPolicy.MIN_SDK)return false;
         if(w==editingSlice||w.region!=null||w.returningToSystem)return false;
+        if(!LiveMirrorPolicy.supportsCornerClipping(w.bottomOnlyOutline(),mirrorCornerRadius(w)))return false;
         boolean flatNonOverlapping=isFlatNonOverlappingWindow(w);
         boolean coverVisible=w.cover!=null&&w.cover.getVisibility()==View.VISIBLE;
         boolean hasOverlayPreview=w.railPreview!=null||w.fullscreenPreview!=null||w.resizeVeilUpdate!=null;
@@ -10583,7 +10607,7 @@ public final class StageActivity extends Activity {
                 coverVisible,
                 hasOverlayPreview,
                 pendingResize,
-                stageSurfaceBlocksInput(w)||w.postReclaimPending||w.wakeGate.pending()||w.coldHandoff!=null,
+                stageSurfaceBlocksInput(w)||w.postReclaimPending||w.wakeGate.pending()||w.coldHandoff!=null||w.desktopRebinding||w.desktopMirrorRefreshing,
                 isDisplayMirrorHostSettled(),
                 usesTextureBackdrop(),
                 flatNonOverlapping,
@@ -10677,8 +10701,8 @@ public final class StageActivity extends Activity {
         boolean eligible=isDisplayMirrorEligible(w);
         if(!eligible){
             if(w.mirror!=null){
-                if(w.display<=0||w.activityPaused)w.mirror.releaseControl();
-                else if((oneStepMode()||openCanvasMode()||parallelMode()||returningFromTiles)&&w.mirror.isEngaged())w.deactivateMirror();
+                if(w.display<=0||w.activityPaused||desktopMode()&&w.parallelHidden)w.mirror.releaseControl();
+                else if((oneStepMode()||openCanvasMode()||parallelMode()||desktopMode()||returningFromTiles)&&w.mirror.isEngaged())w.deactivateMirror();
                 else if(!isFlatNonOverlappingWindow(w))w.mirror.releaseControl();
                 else if(hyperMode())w.deactivateMirror();
                 else w.mirror.sync(false,w.display,w.canvasWidth,w.canvasHeight,0f,null);
@@ -10690,7 +10714,7 @@ public final class StageActivity extends Activity {
             w.mirror.setScreenshotFrame(externalScreenshotFrame);
         }
         if(!w.mirror.isEngaged()&&(hyperMode()&&!externalStageActive()
-                ||workspaceMode()==WorkspaceMode.STAGE))
+                ||workspaceMode()==WorkspaceMode.STAGE||desktopMode()))
             w.mirror.keepTextureUntilAttached();
         float localRadius=mirrorCornerRadius(w);
         w.mirror.sync(true,w.display,w.canvasWidth,w.canvasHeight,localRadius,
@@ -10698,7 +10722,8 @@ public final class StageActivity extends Activity {
         if(w.mirror.isEngaged())anyDisplayMirrorActive=true;
     }
     private float mirrorCornerRadius(AppWindow w){
-        if(LiveMirrorPolicy.hostClipsCorners(hyperMode()&&!externalStageActive(),w.getClipToOutline(),style))
+        if(LiveMirrorPolicy.hostClipsCorners(hyperMode()&&!externalStageActive(),
+                desktopMode(),externalStageActive(),w.getClipToOutline(),style))
             return 0f;
         return LiveMirrorPolicy.localCornerRadiusPx(w.effectiveCornerRadiusPx(),w.getScaleX(),w.getScaleY());
     }
@@ -13388,7 +13413,7 @@ public final class StageActivity extends Activity {
                 if(w.portraitImeKnown||!w.imeResize.needsProbe())
                     w.portraitImeVisible=report!=null&&report.getBoolean("imeVisible");
                 boolean imeWidthOverflow=report!=null&&report.getBoolean("imeWidthOverflow");
-                if(previousIme!=w.portraitImeVisible){w.syncOutline();refreshPrimaryGrips(w);if(desktopMode())drawDesktopWindows();}
+                if(previousIme!=w.portraitImeVisible){w.syncOutline();refreshPrimaryGrips(w);if(desktopMode()){drawDesktopWindows();syncDisplayMirrors();}}
                 if(hyperMode()&&w.windowId.equals(hyperSession.focusedWindowId()))updateHandleActions();
                 // Only a fresh report can show the banner, never cached visibility after a switch.
                 if(ImeCanvasCompat.isCurrentImeProbe(
