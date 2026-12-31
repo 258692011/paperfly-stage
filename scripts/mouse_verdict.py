@@ -31,6 +31,28 @@ def delta(before, after):
     return events
 
 
+def editor_blurred(prior, target, release):
+    """The editor can lose and regain focus even if the final string is correct."""
+    old, new = prior.get("editorEvents"), target.get("editorEvents")
+    if (not isinstance(old, list) or not isinstance(new, list)
+            or len(new) >= 32 or new[:len(old)] != old):
+        raise Unverified("missing or truncated editor history")
+    last = prior["time"]
+    blurred = False
+    changes = 0
+    for when, phase in new[len(old):]:
+        if not last <= when <= target["time"]:
+            raise Unverified("stale or reversed editor events")
+        if phase == "change":
+            changes += 1
+        if when >= release and phase == "blur":
+            blurred = True
+        last = when
+    if target["changes"] and changes != target["changes"]:
+        raise Unverified("incomplete text change history")
+    return blurred
+
+
 def verdict(before, after, key, action):
     windows(before)
     windows(after)
@@ -78,6 +100,8 @@ def verdict(before, after, key, action):
             valid = target[field] == prior[field] + 1
         if not valid:
             errors.append("unexpected " + field)
+    if action == "type" and events and editor_blurred(prior, target, events[-1][1]):
+        errors.append("editor lost window focus after release")
     if action == "wheel" and any(before[k]["focus"] != after[k]["focus"] for k in PACKAGES):
         errors.append("scroll changed editor focus")
     return errors

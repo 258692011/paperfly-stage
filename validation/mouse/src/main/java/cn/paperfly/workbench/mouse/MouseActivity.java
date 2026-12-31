@@ -10,6 +10,8 @@ import android.text.TextWatcher;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -32,6 +34,7 @@ public final class MouseActivity extends Activity {
     private int serial, clicks, contexts, starts, stops, edits, moves;
     private int testKeys, changes, minDragX;
     private long firstChange;
+    private final ArrayDeque<JSONArray> editorEvents = new ArrayDeque<>();
     private String hover = "";
     private EditText editor;
     private SeekBar slider;
@@ -56,7 +59,21 @@ public final class MouseActivity extends Activity {
         button.setOnContextClickListener(v -> { contexts++; refresh(); return true; });
         root.addView(target(button, "button"), dp(92), dp(50));
 
-        editor = new EditText(this);
+        editor = new EditText(this) {
+            @Override public boolean onKeyPreIme(int key, KeyEvent event) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN
+                        && (key == KeyEvent.KEYCODE_X || key == KeyEvent.KEYCODE_Y)) {
+                    mark("preIme");
+                }
+                return super.onKeyPreIme(key, event);
+            }
+
+            @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+                InputConnection connection = super.onCreateInputConnection(info);
+                if (connection != null) mark("connection");
+                return connection;
+            }
+        };
         editor.setHint("Type xy");
         editor.setSingleLine();
         editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -69,6 +86,7 @@ public final class MouseActivity extends Activity {
             if (event.getAction() == KeyEvent.ACTION_DOWN
                     && (code == KeyEvent.KEYCODE_X || code == KeyEvent.KEYCODE_Y)) {
                 testKeys++;
+                mark("key");
             }
             return false;
         });
@@ -78,6 +96,7 @@ public final class MouseActivity extends Activity {
             @Override public void afterTextChanged(Editable s) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 if (changes++ == 0) firstChange = SystemClock.uptimeMillis();
+                mark("change");
             }
         });
         root.addView(target(editor, "editor"), -1, dp(54));
@@ -103,6 +122,17 @@ public final class MouseActivity extends Activity {
         setContentView(root);
         root.requestFocus();
         refresh();
+    }
+
+    // Only timing and phase names, never arbitrary key codes or editor contents.
+    private void mark(String phase) {
+        if (editorEvents.size() == 32) editorEvents.removeFirst();
+        editorEvents.add(new JSONArray().put(SystemClock.uptimeMillis()).put(phase));
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        mark(focused ? "focus" : "blur");
     }
 
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
@@ -163,6 +193,7 @@ public final class MouseActivity extends Activity {
                     .put("keys", testKeys).put("changes", changes).put("firstChange", firstChange)
                     .put("focus", hasWindowFocus() && editor.hasFocus())
                     .put("text", value.isEmpty() || value.equals("xy") ? value : "unexpected")
+                    .put("editorEvents", new JSONArray(editorEvents))
                     .put("seq", serial).put("events", new JSONArray(events)));
         } catch (JSONException failure) {
             throw new IllegalStateException(failure);

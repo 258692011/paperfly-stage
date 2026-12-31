@@ -82,9 +82,11 @@ final class PhoneImeRecovery {
         final long elapsedMs;
         final long wallMs;
         final boolean hostSuccess;
+        final boolean cancelledPostLayout;
 
         Entry(int id, Kind kind, Status status, Origin origin, String tagPkg, String reason,
-              int userId, int displayId, long elapsedMs, long wallMs, boolean hostSuccess) {
+              int userId, int displayId, long elapsedMs, long wallMs, boolean hostSuccess,
+              boolean cancelledPostLayout) {
             this.id = id;
             this.kind = kind;
             this.status = status;
@@ -96,6 +98,7 @@ final class PhoneImeRecovery {
             this.elapsedMs = elapsedMs;
             this.wallMs = wallMs;
             this.hostSuccess = hostSuccess;
+            this.cancelledPostLayout = cancelledPostLayout;
         }
     }
 
@@ -127,14 +130,26 @@ final class PhoneImeRecovery {
     static final class TrackerState {
         private int lastHandledId = -1;
         private int lastHandledHideId = -1;
+        private long pendingPostLayoutElapsedMs = -1L;
+        private long pendingPostLayoutWallMs = -1L;
+        private int pendingPostLayoutId = -1;
 
         void reset() {
             lastHandledId = -1;
             lastHandledHideId = -1;
+            pendingPostLayoutElapsedMs = -1L;
+            pendingPostLayoutWallMs = -1L;
+            pendingPostLayoutId = -1;
         }
 
         boolean observe(Snapshot snapshot, long tapElapsedMs, long tapWallMs,
                         long nowElapsedMs, long nowWallMs) {
+            // A missing elapsed timestamp alone cannot identify a tap in wall-clock fallback.
+            boolean sameTap = tapElapsedMs > 0
+                    ? pendingPostLayoutElapsedMs == tapElapsedMs
+                    : pendingPostLayoutElapsedMs <= 0 && tapWallMs > 0 && pendingPostLayoutWallMs == tapWallMs;
+            int previousId = sameTap ? pendingPostLayoutId : -1;
+            pendingPostLayoutId = -1;
             if (snapshot == null || !snapshot.clientMatched) {
                 return false;
             }
@@ -186,6 +201,15 @@ final class PhoneImeRecovery {
                 }
             }
 
+            // Android can report a WM post-layout cancellation while the IME is still
+            // committing the first key. Taking host focus now invalidates that connection.
+            // Only the same tap and token, still hidden at the one final check, can recover.
+            if (bestShow.cancelledPostLayout && bestShow.id != previousId) {
+                pendingPostLayoutElapsedMs = tapElapsedMs;
+                pendingPostLayoutWallMs = tapWallMs;
+                pendingPostLayoutId = bestShow.id;
+                return false;
+            }
             lastHandledId = Math.max(lastHandledId, bestShow.id);
             return true;
         }
@@ -385,6 +409,7 @@ final class PhoneImeRecovery {
         private Origin curOrigin;
         private String curTagPkg;
         private String curReason;
+        private boolean curCancelledPostLayout;
         private int curUserId;
         private int curDisplayId;
         private long curElapsedMs;
@@ -508,6 +533,7 @@ final class PhoneImeRecovery {
             curOrigin = Origin.OTHER;
             curTagPkg = line.substring(tagStart, tagEnd);
             curReason = "";
+            curCancelledPostLayout = false;
             curUserId = -1;
             curDisplayId = -1;
             curElapsedMs = -1L;
@@ -544,6 +570,8 @@ final class PhoneImeRecovery {
             int start = "reason=".length();
             int end = line.indexOf(' ', start);
             curReason = end > start ? line.substring(start, end) : line.substring(start);
+            curCancelledPostLayout = curKind == Kind.SHOW && curStatus == Status.CANCEL
+                    && line.endsWith(" PHASE_WM_ABORT_SHOW_IME_POST_LAYOUT");
         }
 
         private void parseUserAndDisplay(String line) {
@@ -561,6 +589,11 @@ final class PhoneImeRecovery {
             } else {
                 curUserId = parseSignedIntRange(line, uStart, line.length(), -1);
             }
+        }
+
+        private Entry currentEntry(boolean hostSuccess) {
+            return new Entry(curId, curKind, curStatus, curOrigin, curTagPkg, curReason,
+                    curUserId, curDisplayId, curElapsedMs, curWallMs, hostSuccess, curCancelledPostLayout);
         }
 
         private void flushEntry() {
@@ -585,28 +618,23 @@ final class PhoneImeRecovery {
             if (inActiveEntries) {
                 if (curKind == Kind.SHOW && (matchesTarget || matchesHostOnPhone)) {
                     activeShow = true;
-                    activeEntries.add(new Entry(curId, curKind, curStatus, curOrigin, curTagPkg, curReason,
-                            curUserId, curDisplayId, curElapsedMs, curWallMs, matchesHostOnPhone));
+                    activeEntries.add(currentEntry(matchesHostOnPhone));
                 } else if (curKind == Kind.HIDE && ((matchesTarget
                         && (curOrigin == Origin.CLIENT || "HIDE_CLOSE_CURRENT_SESSION".equals(curReason)))
                         || matchesImeHide)) {
                     activeHide = true;
-                    activeEntries.add(new Entry(curId, curKind, curStatus, curOrigin, curTagPkg, curReason,
-                            curUserId, curDisplayId, curElapsedMs, curWallMs, false));
+                    activeEntries.add(currentEntry(false));
                 }
                 return;
             }
 
             if (inCompletedEntries) {
                 if (matchesTarget) {
-                    entries.add(new Entry(curId, curKind, curStatus, curOrigin, curTagPkg, curReason,
-                            curUserId, curDisplayId, curElapsedMs, curWallMs, false));
+                    entries.add(currentEntry(false));
                 } else if (matchesHostOnPhone && curKind == Kind.SHOW && curStatus == Status.SUCCESS) {
-                    entries.add(new Entry(curId, curKind, curStatus, curOrigin, curTagPkg, curReason,
-                            curUserId, curDisplayId, curElapsedMs, curWallMs, true));
+                    entries.add(currentEntry(true));
                 } else if (matchesImeHide) {
-                    entries.add(new Entry(curId, curKind, curStatus, curOrigin, curTagPkg, curReason,
-                            curUserId, curDisplayId, curElapsedMs, curWallMs, false));
+                    entries.add(currentEntry(false));
                 }
             }
         }

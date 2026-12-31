@@ -16,7 +16,7 @@ from mouse_verdict import FIELDS, PACKAGES, Unverified, roundtrip_verdict, verdi
 
 
 def blank(key):
-    return dict({k: 0 for k in FIELDS}, pkg=PACKAGES[key], session=key, events=[], seq=0,
+    return dict({k: 0 for k in FIELDS}, pkg=PACKAGES[key], session=key, events=[], editorEvents=[], seq=0,
                 display=3 if key == "a" else 4, time=10, hover="", focus=False, text="")
 
 
@@ -73,7 +73,8 @@ class VerdictTest(unittest.TestCase):
         self.start["a"]["hover"] = "editor"
         self.start["b"]["focus"] = True
         target = self.end["a"]
-        target.update(clicks=0, edits=1, changes=2, firstChange=450, text="xy", focus=True)
+        target.update(clicks=0, edits=1, changes=2, firstChange=450, text="xy", focus=True,
+                      editorEvents=[[450, "change"], [490, "change"]])
         for count in (0, 1, 2):
             target["keys"] = count
             self.assertFalse(self.check("type"))
@@ -85,6 +86,28 @@ class VerdictTest(unittest.TestCase):
             target[key] = old
         self.end["b"]["focus"] = True
         self.assertTrue(self.check("type"))
+
+    def test_first_key_focus_loss_fails_even_when_full_text_arrives(self):
+        self.start["a"]["hover"] = "editor"
+        target = self.end["a"]
+        # Reconstruct the interrupted input session relative to mouse UP at 140 ms.
+        target.update(time=1400, clicks=0, edits=1, changes=1, firstChange=1016, text="xy", focus=True,
+                      editorEvents=[[70, "focus"], [152, "connection"], [452, "preIme"],
+                                    [747, "blur"], [955, "focus"], [956, "connection"],
+                                    [983, "preIme"], [1016, "change"]])
+        self.assertIn("editor lost window focus after release", self.check("type"))
+        # A focus transition before UP while switching windows is allowed.
+        target["editorEvents"][0:4] = [[61, "blur"], [70, "focus"], [152, "connection"]]
+        self.assertFalse(self.check("type"))
+
+    def test_missing_or_truncated_focus_history_is_unverified(self):
+        self.start["a"]["hover"] = "editor"
+        target = self.end["a"]
+        target.update(clicks=0, edits=1, changes=1, firstChange=450, text="xy", focus=True)
+        for history in (None, [], [[40, "focus"]] * 32, [[450, "change"], [330, "focus"]]):
+            target["editorEvents"] = history
+            with self.assertRaises(Unverified):
+                self.check("type")
 
     def test_drag_needs_motion_progress_and_stop_without_click(self):
         self.start["a"]["hover"] = "slider"

@@ -428,6 +428,80 @@ public class PhoneImeRecoveryTest {
         return cal.getTimeInMillis();
     }
 
+    // Android 16 can cancel the tracker token before the original keyboard actually appears.
+    // The first key had already arrived at +312 ms when host recovery stole focus at +607 ms.
+    private static PhoneImeRecovery.Snapshot postLayoutCancel(String following) {
+        String show = entry(34, "TYPE_SHOW", "STATUS_CANCEL", "qa.editor:abcd",
+                "2026-12-30 15:17:41.221", 10083, "ORIGIN_CLIENT",
+                "SHOW_SOFT_INPUT PHASE_WM_ABORT_SHOW_IME_POST_LAYOUT", 0, 407);
+        String dump = buildDump(407, 10341, 0, "", show + following)
+                .replace(" (timestamp=10083)", "")
+                .replace("        userId=0 displayId=407\n", "");
+        return parse(dump, 407, 0, "qa.editor");
+    }
+
+    @Test public void postLayoutCancellationKeepsFirstKeyConnectedAndStillRecoversIfStuck() {
+        long wall = utcMillis(2026, 12, 30, 15, 17, 41, 138);
+        PhoneImeRecovery.TrackerState state = new PhoneImeRecovery.TrackerState();
+        PhoneImeRecovery.Snapshot cancelled = postLayoutCancel("");
+        assertFalse(state.observe(cancelled, 10000, wall, 10610, wall + 610));
+        assertTrue(PhoneImeRecovery.mayRecheck(cancelled, 10000, wall, 10610, wall + 610));
+        // Only if the keyboard is still hidden will the engine make this second observation.
+        assertTrue(state.observe(cancelled, 10000, wall, 10910, wall + 910));
+        assertFalse(state.observe(cancelled, 10000, wall, 10911, wall + 911));
+    }
+
+    @Test public void confirmationBelongsToTheSameTapAndCancelledRequest() {
+        long wall = utcMillis(2026, 12, 30, 15, 17, 41, 138);
+        PhoneImeRecovery.TrackerState state = new PhoneImeRecovery.TrackerState();
+        PhoneImeRecovery.Snapshot cancelled = postLayoutCancel("");
+        assertFalse(state.observe(cancelled, 10000, wall, 10610, wall + 610));
+        String newer = entry(35, "TYPE_SHOW", "STATUS_CANCEL", "qa.editor:efab",
+                "2026-12-30 15:17:41.921", 10783, "ORIGIN_CLIENT",
+                "SHOW_SOFT_INPUT PHASE_WM_ABORT_SHOW_IME_POST_LAYOUT", 0, 407);
+        PhoneImeRecovery.Snapshot replaced = postLayoutCancel(newer);
+        // A fresh editor opening at the last check must not lose its first key either.
+        assertFalse(state.observe(replaced, 10000, wall, 10910, wall + 910));
+        assertFalse(state.observe(replaced, 10700, wall + 700, 11310, wall + 1310));
+        state.reset();
+        assertFalse(state.observe(replaced, 10700, wall + 700, 11311, wall + 1311));
+        assertTrue(state.observe(replaced, 10700, wall + 700, 11610, wall + 1610));
+    }
+
+    @Test public void wallClockOnlyTapsDoNotShareAPostLayoutConfirmation() {
+        long wall = utcMillis(2026, 12, 30, 15, 17, 41, 138);
+        PhoneImeRecovery.Snapshot cancelled = postLayoutCancel("");
+        for (long missingElapsed : new long[] { 0, -1 }) {
+            PhoneImeRecovery.TrackerState state = new PhoneImeRecovery.TrackerState();
+            assertFalse(state.observe(cancelled, missingElapsed, wall, 0, wall + 610));
+            // Both taps precede the same request, but only the second is being rechecked.
+            assertFalse(state.observe(cancelled, missingElapsed, wall + 50, 0, wall + 660));
+            assertTrue(state.observe(cancelled, missingElapsed, wall + 50, 0, wall + 960));
+        }
+    }
+
+    @Test public void definiteFailureAtSamePhaseKeepsImmediateRecovery() {
+        long wall = utcMillis(2026, 12, 30, 15, 17, 41, 138);
+        PhoneImeRecovery.TrackerState state = new PhoneImeRecovery.TrackerState();
+        String failed = entry(35, "TYPE_SHOW", "STATUS_FAIL", "qa.editor:efab",
+                "2026-12-30 15:17:41.281", 10143, "ORIGIN_SERVER",
+                "ATTACH_NEW_INPUT PHASE_WM_ABORT_SHOW_IME_POST_LAYOUT", 0, 407);
+        assertTrue(state.observe(postLayoutCancel(failed), 10000, wall, 10610, wall + 610));
+    }
+
+    @Test public void recheckHonorsCompletionOrDismissalWhileFirstKeyIsBeingCommitted() {
+        long wall = utcMillis(2026, 12, 30, 15, 17, 41, 138);
+        for (boolean shown : new boolean[] { true, false }) {
+            PhoneImeRecovery.TrackerState state = new PhoneImeRecovery.TrackerState();
+            assertFalse(state.observe(postLayoutCancel(""), 10000, wall, 10610, wall + 610));
+            String later = entry(35, shown ? "TYPE_SHOW" : "TYPE_HIDE", "STATUS_SUCCESS",
+                    "qa.editor:efab", "2026-12-30 15:17:41.921", 10783, "ORIGIN_CLIENT",
+                    shown ? "SHOW_SOFT_INPUT" : "HIDE_SOFT_INPUT", 0, 407);
+            assertFalse(state.observe(postLayoutCancel(later), 10000, wall, 10910, wall + 910));
+            assertFalse(state.observe(postLayoutCancel(""), 10000, wall, 10912, wall + 912));
+        }
+    }
+
     @Test public void slowSearchCanFailAfterInitialLayoutButIsOnlyRecoveredOnce() {
         PhoneImeRecovery.TrackerState state = new PhoneImeRecovery.TrackerState();
         PhoneImeRecovery.Snapshot empty = parse(buildDump(407, 10341, 0, "", ""), 407, 0, "qa.editor");
