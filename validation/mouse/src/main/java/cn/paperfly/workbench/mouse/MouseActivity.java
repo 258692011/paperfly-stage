@@ -30,7 +30,7 @@ public final class MouseActivity extends Activity {
     private final String session = UUID.randomUUID().toString();
     private final ArrayDeque<JSONArray> events = new ArrayDeque<>();
     private int serial, clicks, contexts, starts, stops, edits, moves;
-    private int testKeys, changes;
+    private int testKeys, changes, minDragX;
     private long firstChange;
     private String hover = "";
     private EditText editor;
@@ -134,7 +134,12 @@ public final class MouseActivity extends Activity {
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_HOVER_ENTER
                 || action == MotionEvent.ACTION_HOVER_EXIT) return;
-        if (action == MotionEvent.ACTION_MOVE) { moves++; return; }
+        if (action == MotionEvent.ACTION_DOWN) minDragX = Math.round(e.getX());
+        if (action == MotionEvent.ACTION_MOVE) {
+            minDragX = Math.min(minDragX, Math.round(e.getX()));
+            moves++;
+            return;
+        }
         if (events.size() == 64) events.removeFirst();
         events.add(new JSONArray().put(++serial).put(e.getEventTime()).put(action).put(e.getSource())
                 .put(e.getButtonState()).put(e.getActionButton()).put(Math.round(e.getX()))
@@ -154,7 +159,7 @@ public final class MouseActivity extends Activity {
                     .put("time", SystemClock.uptimeMillis()).put("hover", hover)
                     .put("clicks", clicks).put("contexts", contexts).put("edits", edits)
                     .put("starts", starts).put("stops", stops).put("progress", slider.getProgress())
-                    .put("scroll", list.getScrollY()).put("moves", moves)
+                    .put("scroll", list.getScrollY()).put("moves", moves).put("minDragX", minDragX)
                     .put("keys", testKeys).put("changes", changes).put("firstChange", firstChange)
                     .put("focus", hasWindowFocus() && editor.hasFocus())
                     .put("text", value.isEmpty() || value.equals("xy") ? value : "unexpected")

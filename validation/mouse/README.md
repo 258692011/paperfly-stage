@@ -12,7 +12,7 @@ scripts/mouse_paths.sh
 
 固定手机区域 1080 × 2400、PC 速度 50%、正设备编号。每步 10 像素，36 步后反向返回。覆盖左右、悬停、拖动、三种外屏宽度和有无相对轴。检查每步方向、初始倍率、无触边、无纵向漂移、相对位移倍率及松手位置。回程偏差超过 1 个外屏像素返回非零。此容差仅用于合成轨迹。
 
-2.3.0 基线的仅坐标分支在接近手机边缘后放大单向位移，12 条往返失败。它们是待修复的验收项。运行常规 Gradle 单测不会运行这条独立命令。
+2.3.0 基线的仅坐标分支在接近手机边缘后放大单向位移，12 条往返失败。修复后 24 条均应通过。日常 Gradle 单测也覆盖非中心起点、两轴独立、按键切换、边界反向、速度及可用区变更。
 
 ## 2　系统回放
 
@@ -57,3 +57,18 @@ python3 -m unittest discover -s scripts -p 'test_mouse*.py'
 adb -s "$ANDROID_SERIAL" uninstall cn.paperfly.workbench.mouse.a
 adb -s "$ANDROID_SERIAL" uninstall cn.paperfly.workbench.mouse.b
 ```
+
+## 4　手机只报告坐标时的原生滑块往返
+
+使用第 2 节的独立 Android 16 模拟器和相同布局。用全新会话单独运行此项，和系统直送回放分开。确认手机可用窗口为 2560 × 1800，外屏工作台为 1600 × 900，鼠标速度默认 50%，A 窗口在前且中心 (800, 450) 落在 A 的滑块上。两个测试应用都未进行操作。安装下列测试包并保持工作台在前台。
+
+```sh
+./gradlew :app:assembleDebugAndroidTest
+adb -s "$ANDROID_SERIAL" install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+python3 scripts/mouse_acceptance.py --serial "$ANDROID_SERIAL" --roundtrip --frames
+adb -s "$ANDROID_SERIAL" uninstall cn.paperfly.workbench.test
+```
+
+仅测试包包含 `MouseRoundTrip`。它通过 `am instrument --no-restart` 在手机端 StageActivity 分发固定的鼠标序列，设备编号为正，相对轴为零。从 (1280, 900) 按下，向左移动 43 步，每步 20 像素，原路返回并松手。未模拟蓝牙接收器、系统路由或人的瞄准过程。运行时请勿操作窗口或切换应用。系统不支持该参数、活动重建或证据不足时请按未验证处理。
+
+核对 A 窗口的真实按下、移动和松手记录。窗口内起点为 (737, 245)，滑块必须向左走至少 250 像素（基础倍率的总行程只有 215 像素），松手位置与起点每轴相差至多 1 像素，滑块最终进度为 79 ± 2。B 必须保持不变。旧版在此布局松手偏左 251 像素。回放结束后，按第 3 节恢复现场。

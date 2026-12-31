@@ -81,3 +81,32 @@ def verdict(before, after, key, action):
     if action == "wheel" and any(before[k]["focus"] != after[k]["focus"] for k in PACKAGES):
         errors.append("scroll changed editor focus")
     return errors
+
+
+def roundtrip_verdict(before, after):
+    """Compare application-local DOWN/UP and require a real leftward slider excursion."""
+    windows(before)
+    windows(after)
+    prior, target = before["a"], after["a"]
+    events = delta(prior, target)
+    errors = []
+    if delta(before["b"], after["b"]) or any(before["b"][k] != after["b"][k] for k in FIELDS):
+        errors.append("other window changed or received input")
+    if [(e[2:6], e[8]) for e in events] != [([0, 8194, 1, 0], 3), ([1, 8194, 0, 0], 3)]:
+        errors.append("expected one primary mouse down and up")
+    else:
+        start, end = events
+        if start[1] >= end[1]:
+            errors.append("invalid drag timestamps")
+        if abs(start[6] - 737) > 1 or abs(start[7] - 245) > 1:
+            raise Unverified("unexpected initial pointer or window geometry")
+        if not 0 <= target["minDragX"] <= start[6] - 250:
+            errors.append("drag did not enter the compensated range")
+        if abs(start[6] - end[6]) > 1 or abs(start[7] - end[7]) > 1:
+            errors.append(f"release drift ({end[6] - start[6]}, {end[7] - start[7]}) px")
+    if (target["starts"] != prior["starts"] + 1 or target["stops"] != prior["stops"] + 1
+            or target["moves"] <= prior["moves"] or not 77 <= target["progress"] <= 81):
+        errors.append("missing drag or unexpected final slider position")
+    if any(prior[k] != target[k] for k in FIELDS if k not in ("starts", "stops", "moves", "progress")):
+        errors.append("unrelated control changed")
+    return errors

@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from threading import Event
 import unittest
@@ -11,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from mouse_acceptance import GESTURES, Session, position, route, run
 from mouse_trace import read_drag
-from mouse_verdict import FIELDS, PACKAGES, Unverified, verdict
+from mouse_verdict import FIELDS, PACKAGES, Unverified, roundtrip_verdict, verdict
 
 
 def blank(key):
@@ -96,6 +97,30 @@ class VerdictTest(unittest.TestCase):
             self.assertTrue(self.check("drag"))
             self.end["a"][key] = old
 
+    def test_coordinate_return_needs_excursion_release_and_peer_isolation(self):
+        down = [1, 40, 0, 8194, 1, 0, 737, 245, 3]
+        up = [2, 440, 1, 8194, 0, 0, 737, 245, 3]
+        a = self.end["a"]
+        a.update(events=[down, up], seq=2, clicks=0, starts=1, stops=1, moves=80,
+                 progress=79, minDragX=285)
+        self.assertFalse(roundtrip_verdict(self.start, self.end))
+        for column, value in [(1, 39), (3, 4098), (6, 486), (7, 247), (8, 1)]:
+            old = up[column]
+            up[column] = value
+            self.assertTrue(roundtrip_verdict(self.start, self.end))
+            up[column] = old
+        for key in ("starts", "stops", "moves", "progress", "minDragX"):
+            old = a[key]
+            a[key] = 737 if key == "minDragX" else 0
+            self.assertTrue(roundtrip_verdict(self.start, self.end))
+            a[key] = old
+        self.end["b"]["moves"] = 1
+        self.assertTrue(roundtrip_verdict(self.start, self.end))
+        self.end["b"]["moves"] = 0
+        down[6] = 525
+        with self.assertRaises(Unverified):
+            roundtrip_verdict(self.start, self.end)
+
     def test_scroll_must_move_content_without_changing_focus(self):
         self.start["a"]["hover"] = "list"
         self.end["a"].update(clicks=0, seq=1, events=[[1, 40, 8, 8194, 0, 0, 9, 10, 3]])
@@ -107,6 +132,21 @@ class VerdictTest(unittest.TestCase):
 
 
 class CaptureTest(unittest.TestCase):
+    def test_invalid_input_creates_no_run_directory(self):
+        script = Path(__file__).resolve().with_name("mouse_acceptance.py")
+        for steps, message in (([], "empty plan"), ([["a", "drag", 1, 1]], "expected single-device")):
+            with self.subTest(steps=steps), tempfile.TemporaryDirectory() as root:
+                plan = Path(root) / "plan.json"
+                plan.write_text(json.dumps(dict(size=[1600, 900], steps=steps)), encoding="utf-8")
+                drag = Path(root) / "drag.txt"
+                drag.write_text("invalid recording", encoding="utf-8")
+                process = subprocess.run([sys.executable, str(script), "--serial", "testdev",
+                                          "--plan", str(plan), "--drag", str(drag)],
+                                         cwd=root, text=True, capture_output=True, timeout=10)
+                self.assertNotEqual(0, process.returncode)
+                self.assertIn(message, process.stderr)
+                self.assertFalse((Path(root) / ".runtime").exists())
+
     def test_drag_round_trip_and_bad_inputs(self):
         lines = []
         stamp = 0

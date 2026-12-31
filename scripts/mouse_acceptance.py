@@ -15,7 +15,7 @@ import time
 from xml.etree import ElementTree
 
 from mouse_trace import GESTURES, read_drag
-from mouse_verdict import FIELDS, PACKAGES, TARGETS, Unverified, verdict, windows
+from mouse_verdict import FIELDS, PACKAGES, TARGETS, Unverified, roundtrip_verdict, verdict, windows
 
 HOST = "cn.paperfly.workbench"
 NAME = "Workbench QA Mouse"
@@ -70,7 +70,7 @@ class Session:
         windows(result)
         return result
 
-    def prepare(self, size):
+    def check_desktop(self, size):
         if self.shell("getprop", "ro.kernel.qemu").strip() != "1":
             raise Unverified("use an isolated emulator")
         root = ElementTree.fromstring(self.shell("run-as", HOST, "cat", "shared_prefs/workspace.xml"))
@@ -88,6 +88,9 @@ class Session:
         if NAME in self.shell("dumpsys", "input"):
             raise Unverified("another test mouse is present")
         self.last = state
+
+    def prepare(self, size):
+        self.check_desktop(size)
         self.mouse = subprocess.Popen(self.adb + ["shell", "-T", "uinput", "-"],
                                       stdin=subprocess.PIPE, text=True)
         self.emit(command="register", name=NAME, vid=1155, pid=6502, bus="bluetooth",
@@ -104,15 +107,18 @@ class Session:
                 time.sleep(.15)
         self.inject(2, 0, 1)
         time.sleep(.25)
+        return dict(builds=self.builds(), device=self.route[0], display=self.route[1], size=size,
+                    sdk=self.shell("getprop", "ro.build.version.sdk").strip(),
+                    path="uinput-overlay", initial=self.last)
+
+    def builds(self, *extras):
         builds = {}
-        for pkg in [HOST, *PACKAGES.values()]:
+        for pkg in [HOST, *PACKAGES.values(), *extras]:
             apk = self.shell("pm", "path", pkg).strip().removeprefix("package:")
             if not re.fullmatch(r"/data/app/[-a-zA-Z0-9/_.=~]+/base.apk", apk):
                 raise Unverified("expected a single debug APK")
             builds[pkg] = self.shell("sha256sum", apk).split()[0]
-        return dict(builds=builds, device=self.route[0], display=self.route[1], size=size,
-                    sdk=self.shell("getprop", "ro.build.version.sdk").strip(),
-                    path="uinput-overlay", initial=state)
+        return builds
 
     def emit(self, **command):
         self.commands.append([time.monotonic_ns(), command])
@@ -271,6 +277,29 @@ class Session:
             raise Unverified(", ".join(issues))
 
 
+class CoordinateSession(Session):
+    """An Activity-level trace with no relative axes. No kernel or display routing claims."""
+
+    def prepare(self, size):
+        self.check_desktop(size)
+        if any(v["seq"] or v["moves"] or v["progress"] != 25 or v["text"] for v in self.last.values()):
+            raise Unverified("start with two fresh probes on the default desktop")
+        return dict(builds=self.builds(HOST + ".test"), size=size, path="phone-activity-coordinates",
+                    sdk=self.shell("getprop", "ro.build.version.sdk").strip(), initial=self.last)
+
+    def step(self, record, gesture):
+        record["before"] = self.last
+        cmd = ["am", "instrument", "-w", "--no-restart", HOST + ".test/.MouseRoundTrip"]
+        self.commands.append([time.monotonic_ns(), cmd])
+        result = record["instrumentation"] = subprocess.check_output(
+            self.adb + ["shell", *cmd], text=True, timeout=30)
+        if ("INSTRUMENTATION_CODE: -1" not in result.splitlines()
+                or "INSTRUMENTATION_RESULT: trace=sent, check probe events" not in result.splitlines()):
+            raise Unverified("coordinate trace did not complete")
+        after = record["after"] = self.snapshot()
+        return roundtrip_verdict(self.last, after)
+
+
 def run(session, plan, gestures, frames=False):
     evidence = dict(plan=plan, steps=[], status="UNVERIFIED", commands=session.commands)
     path = session.folder / "result.json"
@@ -311,14 +340,27 @@ def run(session, plan, gestures, frames=False):
     return {"PASS": 0, "FAIL": 1, "UNVERIFIED": 2}[evidence["status"]]
 
 
+def result_folder():
+    Path(".runtime").mkdir(exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix="mouse-", dir=".runtime"))
+    print(folder, flush=True)
+    return folder
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
-    parser.add_argument("--plan", type=Path, default=Path("validation/mouse/desktop.json"))
+    parser.add_argument("--plan", type=Path)
+    parser.add_argument("--roundtrip", action="store_true", help="fixed phone coordinate trace (androidTest)")
     parser.add_argument("--frames", action="store_true", help="save external frames for visual review")
     parser.add_argument("--drag", type=Path, help="single-device getevent -qt recording")
     args = parser.parse_args()
-    plan = json.loads(args.plan.read_text(encoding="utf-8"))
+    if args.roundtrip and (args.plan or args.drag):
+        parser.error("--roundtrip uses its own fixed plan and trace")
+    if args.roundtrip:
+        plan = {"size": [1600, 900], "steps": [["a", "roundtrip", 800, 450]]}
+        return run(CoordinateSession(args.serial, result_folder()), plan, {"roundtrip": None}, args.frames)
+    plan = json.loads((args.plan or Path("validation/mouse/desktop.json")).read_text(encoding="utf-8"))
     width, height = plan["size"]
     if not plan["steps"]:
         parser.error("empty plan")
@@ -328,10 +370,7 @@ def main():
     gestures = GESTURES.copy()
     if args.drag:
         gestures["drag"] = read_drag(args.drag.read_text(encoding="utf-8").splitlines())
-    Path(".runtime").mkdir(exist_ok=True)
-    folder = Path(tempfile.mkdtemp(prefix="mouse-", dir=".runtime"))
-    print(folder, flush=True)
-    return run(Session(args.serial, folder), plan, gestures, args.frames)
+    return run(Session(args.serial, result_folder()), plan, gestures, args.frames)
 
 
 if __name__ == "__main__":
