@@ -14942,6 +14942,7 @@ public final class StageActivity extends Activity {
         if(nextPersistent)presentation.setFloatingControlsVisible(false);
         syncPersistentDockInsets();
         refreshDock();
+        if(oneStepMode()&&oneStepController!=null)oneStepController.syncWindows();
         syncFloatingHubAndDockBounds();
         syncSideSecondaryAction();
         if(prevPersistent!=nextPersistent||(!floatingControlsMode()&&prevDockCanvas!=reservesDockCanvas(currentLayout))){
@@ -16490,17 +16491,24 @@ public final class StageActivity extends Activity {
                 }
                 return result;
             }
-            @Override public List<String> priorityComponents(){
-                List<String> list=new ArrayList<>();
-                if(draft!=null){
-                    WorkspaceOptions opts=draft.snapshot().options;
-                    for(cn.paperfly.workbench.model.DockEntry entry:opts.dockEntries){
-                        if(entry.isFolder())list.addAll(entry.members);
-                        else if(entry.component!=null)list.add(entry.component);
-                    }
-                }
-                list.addAll(recentAppsForPicker());
-                return list;
+            @Override public WorkspaceOptions workspaceOptions(){
+                return draft==null?WorkspaceOptions.DEFAULT:draft.snapshot().options;
+            }
+            @Override public void onUpdateWorkspaceOptions(WorkspaceOptions next){
+                if(!ending&&draft!=null&&next!=null)updateOptions(next);
+            }
+            @Override public void onManagePinnedApps(){
+                if(ending||paused||switchingDefinition||draft==null)return;
+                new DockPreferencesPanel(StageActivity.this,()->draft.snapshot().options,StageActivity.this::updateOptions,
+                        dialog->{
+                            if(dialog instanceof AppPanel){
+                                if(appPanel!=null&&appPanel.isShowing())appPanel.dismiss();
+                                dismissDockInteraction();
+                                if(floatingHub!=null&&floatingHub.isExpanded())floatingHub.collapse();
+                                appPanel=(AppPanel)dialog;
+                                showAppPanel(appPanel,false);
+                            }else showWorkbenchDialog(dialog);
+                        },StageActivity.this::dockAppLabel,dockFolders,true).pickPins(null);
             }
             @Override public void onLaunchApp(String component,int userId,int maxSideSlots){
                 launchOneStepApp(component,userId,maxSideSlots);
