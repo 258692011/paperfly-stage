@@ -21,6 +21,7 @@ import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -1102,6 +1103,11 @@ final class DesktopModeController implements StageModeController {
         @Override public Shape pointerShape(float x, float y) {
             Hit target = hit(x, y);
             return target.pointer(target == Hit.RESIZE ? resizeMaskAt(x, y) : DesktopSession.EDGE_NONE);
+        }
+
+        @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+            return HostPointerIcons.forShape(getContext(),
+                    pointerShape(event.getX(pointerIndex), event.getY(pointerIndex)));
         }
 
         private boolean isOverlayMaximized() {

@@ -135,6 +135,8 @@ PC 多窗口的空桌面保留「添加快捷方式」，冷启动没有窗口�
 
 PC 多窗口标题栏的空白区域和缩放边缘以按下时的输入来源决定起拖距离。鼠标主键使用桌面密度换算的 2 dp，至少 1 像素，最多为系统触摸阈值。投屏后窗口仍持有手机 Context，因此不能直接用手机的手指阈值判断鼠标拖动。移动量仍从原始按下点计算。标题菜单、窗口按钮、手指、触控板合成的零号设备以及其他按键保留原阈值。
 
+本机实体鼠标与外屏直连物理鼠标在工作台宿主 UI 上由 `HostPointerIcons` 统一将 `ExternalPointerTarget.Shape` 映射为系统原生 `PointerIcon` 并按 `Shape` 数组缓存复用，悬停热路径零额外分配且不探测第三方应用内部控件。`DesktopModeController.Frame` 直接复用 `pointerShape(x, y)` 实现与伴侣光标一致的标题栏拖动（`TYPE_GRAB`）、按钮（`TYPE_HAND`）、四边与四角缩放双箭头及最大化覆盖标题栏形态；`DesktopTaskbar`、`StageDock`、`WorkbenchFloatingHub`、`OneStepHeaderView`、`DesktopShortcutLayer` 及 `WorkbenchDialog`/`WorkbenchUi` 仅对可交互叶控件设置 `TYPE_HAND`，容器自身保持 `getPointerIcon() == null` 并通过 `onResolvePointerIcon` 在空白区回退 `TYPE_ARROW`（`AppWindow` 同样返回 `TYPE_ARROW` 防止下层窗口标题栏或桌面图标透传），从而不干扰 `ExternalPointerHit` 的命中判定。`HostTouchLayer`、`StageActivity` 与 `WorkbenchDialog.Panel` 均优先返回 `CompanionDeckView.forwardedMouseIcon()`（伴侣转发活跃时返回 `TYPE_NULL` 隐藏系统指针），仅在未启用伴侣转发时向宿主视图树解析原生指针。
+
 ## 扩展模式的双指滑动兼容
 
 手机或平板触控板的纵向滚动由 `StageTouchScroll` 在首个合成滚轮事件送达应用窗口时决定是否转成手指拖动。首帧复用场景命中、裁剪和输入门禁。后续触点跟随同一窗口、显示器和画布版本。窗口失效后丢弃该次手势的剩余位移。成功发送按下事件后，保留该显示器编号到整次手势结束，以便滚动后台窗口中断时也能恢复当前输入焦点。实体鼠标、横向手势、工作台控件和未开启兼容的应用保留滚轮路径。

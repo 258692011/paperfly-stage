@@ -9,6 +9,7 @@ import android.graphics.Typeface;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -149,7 +150,12 @@ final class WorkbenchFloatingHub extends FrameLayout {
         edgeBar.setContentDescription("工作台侧边栏把手，轻点或向内拉展开，长按拖动换边或调高度，长按松手编辑");
         edgeBar.setTooltipText("轻点或内拉展开 · 长按拖动换位");
 
-        capsule = new LinearLayout(context);
+        capsule = new LinearLayout(context) {
+            @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+                PointerIcon child = super.onResolvePointerIcon(event, pointerIndex);
+                return child != null ? child : HostPointerIcons.arrow(getContext());
+            }
+        };
         capsule.setOrientation(LinearLayout.VERTICAL);
         capsule.setGravity(Gravity.CENTER);
         capsule.setBackground(WorkbenchUi.glass(context, 22));
@@ -165,6 +171,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
         imeExpandPill.setPadding(dp(10), dp(7), dp(12), dp(7));
         imeExpandPill.setFocusable(true);
         imeExpandPill.setContentDescription("临时展开当前输入窗口");
+        HostPointerIcons.setHand(imeExpandPill);
         ImageView expandIcon = WorkbenchUi.icon(context, WorkbenchIcon.Kind.RESIZE, WorkbenchUi.ON_ACCENT);
         imeExpandPill.addView(expandIcon, new LinearLayout.LayoutParams(dp(15), dp(15)));
         TextView expandLabel = WorkbenchUi.text(context, "展开输入", 12, WorkbenchUi.ON_ACCENT);
@@ -922,6 +929,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
                 child.setEnabled(interactive);
                 child.setClickable(interactive);
                 child.setLongClickable(interactive);
+                HostPointerIcons.setHand(child, interactive);
             }
         }
     }
@@ -1111,8 +1119,15 @@ final class WorkbenchFloatingHub extends FrameLayout {
         EdgeBarView(Context context) {
             super(context);
             setFocusable(true);
+            HostPointerIcons.setHand(this);
             haloPaint.setStyle(Paint.Style.FILL);
             barPaint.setStyle(Paint.Style.FILL);
+        }
+
+        @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+            return HostPointerIcons.forShape(getContext(), dragging
+                    ? cn.paperfly.workbench.external.ExternalPointerTarget.Shape.GRAB
+                    : cn.paperfly.workbench.external.ExternalPointerTarget.Shape.HAND);
         }
 
         @Override protected void onDraw(Canvas canvas) {

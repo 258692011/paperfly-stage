@@ -26,6 +26,7 @@ import android.view.Display;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
@@ -185,6 +186,7 @@ final class DesktopTaskbar extends FrameLayout {
         leftZone.setContentDescription("PC 模式状态，点击打开菜单");
         leftZone.setOnClickListener(v -> actions.onWorkspaceMenu());
         leftZone.setOnContextClickListener(v -> handleBarContextClick(viewCenterXInBar(v)));
+        HostPointerIcons.setHand(leftZone);
 
         View statusDot = new View(context);
         statusDot.setBackground(WorkbenchUi.shape(context, WorkbenchUi.SUCCESS, 4));
@@ -257,6 +259,7 @@ final class DesktopTaskbar extends FrameLayout {
         trayChevron.setTooltipText("拓展托盘 · 长按自定义");
         trayChevron.setOnClickListener(v -> actions.onTrayToggle(trayChevron));
         bindCustomizeTrigger(trayChevron);
+        HostPointerIcons.setHand(trayChevron);
         rightZone.addView(trayChevron, new LinearLayout.LayoutParams(dp(24), LayoutParams.MATCH_PARENT));
 
         extendedBar = new LinearLayout(context);
@@ -368,6 +371,7 @@ final class DesktopTaskbar extends FrameLayout {
         button.setTooltipText(label);
         button.setOnClickListener(click);
         bindCustomizeTrigger(button);
+        HostPointerIcons.setHand(button);
         return button;
     }
 
@@ -384,6 +388,7 @@ final class DesktopTaskbar extends FrameLayout {
         singleLine(view);
         view.setOnClickListener(click);
         bindCustomizeTrigger(view);
+        HostPointerIcons.setHand(view);
         return view;
     }
 
@@ -615,6 +620,11 @@ final class DesktopTaskbar extends FrameLayout {
         return event.getActionMasked() == MotionEvent.ACTION_SCROLL || super.onGenericMotionEvent(event);
     }
 
+    @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+        PointerIcon child = super.onResolvePointerIcon(event, pointerIndex);
+        return child != null ? child : HostPointerIcons.arrow(getContext());
+    }
+
     void restoreFrom(DesktopTaskbar previous) {
         setVisibility(previous.getVisibility());
         trayActive = previous.trayActive;
@@ -779,6 +789,7 @@ final class DesktopTaskbar extends FrameLayout {
         button.setTooltipText(panel.label);
         button.setOnClickListener(v -> actions.onSystemPanel(panel));
         button.setOnContextClickListener(v -> handleBarContextClick(viewCenterXInBar(v)));
+        HostPointerIcons.setHand(button);
         return button;
     }
 
@@ -1244,6 +1255,7 @@ final class DesktopTaskbar extends FrameLayout {
         button.setContentDescription(label);
         button.setTooltipText(label);
         button.setOnClickListener(v -> click.run());
+        HostPointerIcons.setHand(button);
         return button;
     }
 
@@ -1282,6 +1294,7 @@ final class DesktopTaskbar extends FrameLayout {
             setFocusable(true);
             setContentDescription("开始菜单");
             setTooltipText("开始 · 长按或右键打开工作台菜单");
+            HostPointerIcons.setHand(this);
             setOnContextClickListener(v -> {
                 if (rightClick.onContextClick() == Outcome.TRIGGER) actions.onWorkspaceMenu();
                 return true;
@@ -1353,6 +1366,7 @@ final class DesktopTaskbar extends FrameLayout {
             this.id = id;
             setBackground(WorkbenchUi.touch(getContext(), 0, 7));
             setFocusable(true);
+            HostPointerIcons.setHand(this);
             setOnClickListener(v -> {
                 if (shortcut == null) actions.onSelectTask(this.id);
                 else actions.onShortcut(shortcut);
@@ -1556,6 +1570,7 @@ final class DesktopTaskbar extends FrameLayout {
             setFocusable(true);
             setContentDescription("蓝牙设备，点按打开系统蓝牙");
             setTooltipText("蓝牙 · 点按打开系统蓝牙");
+            HostPointerIcons.setHand(this);
             btPaint.setStrokeCap(Paint.Cap.ROUND);
             btPaint.setStrokeJoin(Paint.Join.ROUND);
         }
@@ -1603,6 +1618,7 @@ final class DesktopTaskbar extends FrameLayout {
             setFocusable(true);
             setContentDescription("显示桌面");
             setTooltipText("显示桌面（一键最小化 / 还原）");
+            HostPointerIcons.setHand(this);
         }
 
         @Override protected void onDraw(Canvas canvas) {

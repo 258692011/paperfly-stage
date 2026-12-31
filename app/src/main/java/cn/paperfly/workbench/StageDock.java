@@ -9,6 +9,7 @@ import android.graphics.drawable.InsetDrawable;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewParent;
@@ -217,6 +218,11 @@ final class StageDock extends LinearLayout {
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event){return chromeInteractive&&super.dispatchTouchEvent(event);}
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event){return chromeInteractive&&super.dispatchGenericMotionEvent(event);}
+    @Override public PointerIcon onResolvePointerIcon(MotionEvent event,int pointerIndex){
+        if(!chromeInteractive)return null;
+        PointerIcon child=super.onResolvePointerIcon(event,pointerIndex);
+        return child!=null?child:HostPointerIcons.arrow(getContext());
+    }
     boolean pressing(){return pressedTile!=null;}
     void cancelPress(){if(pressedTile!=null)pressedTile.abortPress();}
     View tile(String key){return tiles.get(key);}
@@ -270,6 +276,7 @@ final class StageDock extends LinearLayout {
         private boolean swallowRelease,dragging;
         Tile(){
             super(StageDock.this.getContext());setFocusable(true);
+            HostPointerIcons.setHand(this);
             touchSlop=ViewConfiguration.get(getContext()).getScaledTouchSlop();
             icon=new ImageView(getContext());icon.setScaleType(ImageView.ScaleType.FIT_CENTER);icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);addView(icon);
             preview=new FrameLayout(getContext());preview.setBackground(WorkbenchUi.field(getContext(),10));

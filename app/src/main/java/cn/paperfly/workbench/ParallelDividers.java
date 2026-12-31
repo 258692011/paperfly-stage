@@ -249,8 +249,9 @@ final class ParallelDividers extends FrameLayout {
             setVisibility(GONE);
             setFocusable(true);
             describe();
-            setPointerIcon(PointerIcon.getSystemIcon(context, column
-                    ? PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW : PointerIcon.TYPE_VERTICAL_DOUBLE_ARROW));
+            setPointerIcon(HostPointerIcons.forShape(context, column
+                    ? cn.paperfly.workbench.external.ExternalPointerTarget.Shape.HORIZONTAL
+                    : cn.paperfly.workbench.external.ExternalPointerTarget.Shape.VERTICAL));
         }
 
         void describe() {

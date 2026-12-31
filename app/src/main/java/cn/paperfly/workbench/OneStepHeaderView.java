@@ -8,6 +8,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -142,6 +143,7 @@ final class OneStepHeaderView extends FrameLayout {
         modeKey.setOnClickListener(v -> {
             if (listener != null) listener.onSwitchMode(v);
         });
+        HostPointerIcons.setHand(modeKey);
 
         // Transfer shelf keycap: [• 暂存 N]
         shelfKey = new LinearLayout(context);
@@ -164,6 +166,7 @@ final class OneStepHeaderView extends FrameLayout {
         shelfKey.setOnClickListener(v -> {
             if (listener != null) listener.onOpenShelf(v);
         });
+        HostPointerIcons.setHand(shelfKey);
 
         videoBtn = WorkbenchUi.text(context, "钉视频", 11, OneStepCraftUi.ink(theme));
         videoBtn.setGravity(Gravity.CENTER);
@@ -173,6 +176,7 @@ final class OneStepHeaderView extends FrameLayout {
         videoBtn.setTooltipText("将主窗视频固定到顶部，也可把侧窗拖到顶栏");
         videoBtn.setBackground(OneStepCraftUi.keycap(context, 7, theme));
         videoBtn.setOnClickListener(v -> listener.onVideoPin());
+        HostPointerIcons.setHand(videoBtn);
         videoDrop = WorkbenchUi.text(context, "松手将视频固定到顶部", 15, 0xffffffff);
         videoDrop.setGravity(Gravity.CENTER);
         videoDrop.setBackgroundColor(0xf0188055);
@@ -208,6 +212,7 @@ final class OneStepHeaderView extends FrameLayout {
         cornerKey.setOnClickListener(v -> {
             if (listener != null) listener.onToggleExpand();
         });
+        HostPointerIcons.setHand(cornerKey);
 
         // Iconic Smartisan subtle micro-shadow on white copy over warm walnut / sage surfaces
         applyLabelShadow(modeLabel, theme);
@@ -413,6 +418,12 @@ final class OneStepHeaderView extends FrameLayout {
         return chromeInteractive && openProgress > 0.2f && super.dispatchGenericMotionEvent(event);
     }
 
+    @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+        if (!chromeInteractive || openProgress <= 0.2f) return null;
+        PointerIcon child = super.onResolvePointerIcon(event, pointerIndex);
+        return child != null ? child : HostPointerIcons.arrow(getContext());
+    }
+
     boolean hitsChrome(float x, float y) {
         return getVisibility() == VISIBLE && openProgress > 0.2f
                 && x >= getLeft() && x <= getRight() && y >= getTop() && y <= getBottom();
@@ -589,6 +600,7 @@ final class OneStepHeaderView extends FrameLayout {
                 return true;
             });
             attachSecondaryClick(box, app);
+            HostPointerIcons.setHand(box);
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(slotW, -1);
             if (i > 0 && !justAddedDivider) lp.setMarginStart(margin);
@@ -605,6 +617,7 @@ final class OneStepHeaderView extends FrameLayout {
         addBtn.setOnClickListener(v -> {
             if (listener != null) listener.onAddApp();
         });
+        HostPointerIcons.setHand(addBtn);
         int addSize = iconSizePx - dp(2);
         LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(addSize, addSize);
         if (!apps.isEmpty()) addLp.setMarginStart(dp(6));
