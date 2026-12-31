@@ -197,4 +197,176 @@ public class TaskTerminationPolicyTest {
         assertFalse(ordinaryWithPeerOnDisplay.forceStop);
         assertTrue(ordinaryWithPeerOnDisplay.hasOtherTasksOnDisplay);
     }
+
+    @Test
+    public void hibernatedCloseVerifiesLiveSystemTaskAndProtectsPhysicalScreenReuse() {
+        TaskTerminationPolicy.SystemTask hostStage = new TaskTerminationPolicy.SystemTask(
+                1, 0, 0, TaskTerminationPolicy.WORKBENCH_PACKAGE, TaskTerminationPolicy.WORKBENCH_PACKAGE,
+                true, true, false, null);
+        TaskTerminationPolicy.SystemTask backgroundOwned = new TaskTerminationPolicy.SystemTask(
+                51, 0, 0, "com.example.app", "com.example.app",
+                false, false, true, null);
+
+        // Verified backgrounded hibernated task with no peers or other system tasks -> removeTask + forceStop.
+        TaskTerminationPolicy.Plan solo = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true,
+                Arrays.asList(hostStage, backgroundOwned),
+                Collections.singletonList(new TaskTerminationPolicy.PeerWindow("com.other.app", 0)),
+                Collections.singletonList(99), true);
+        assertEquals(Collections.singletonList(51), solo.taskIdsToRemove);
+        assertTrue(solo.forceStop);
+        assertFalse(solo.hasOtherTasksOnDisplay);
+
+        // Reopened original task on physical screen (visible, focused, moved to another display, or nested) -> preserve.
+        TaskTerminationPolicy.SystemTask reopenedVisible = new TaskTerminationPolicy.SystemTask(
+                51, 0, 0, "com.example.app", "com.example.app", true, false, true, null);
+        TaskTerminationPolicy.Plan visiblePlan = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true,
+                Arrays.asList(hostStage, reopenedVisible),
+                Collections.emptyList(), Collections.emptyList(), true);
+        assertTrue(visiblePlan.taskIdsToRemove.isEmpty());
+        assertFalse(visiblePlan.forceStop);
+
+        TaskTerminationPolicy.SystemTask reopenedFocused = new TaskTerminationPolicy.SystemTask(
+                51, 0, 0, "com.example.app", "com.example.app", false, true, true, null);
+        TaskTerminationPolicy.Plan focusedPlan = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true,
+                Arrays.asList(hostStage, reopenedFocused),
+                Collections.emptyList(), Collections.emptyList(), true);
+        assertTrue(focusedPlan.taskIdsToRemove.isEmpty());
+        assertFalse(focusedPlan.forceStop);
+
+        TaskTerminationPolicy.SystemTask movedDisplay = new TaskTerminationPolicy.SystemTask(
+                51, 2, 0, "com.example.app", "com.example.app", false, false, true, null);
+        TaskTerminationPolicy.Plan movedPlan = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true,
+                Arrays.asList(hostStage, movedDisplay),
+                Collections.emptyList(), Collections.emptyList(), true);
+        assertTrue(movedPlan.taskIdsToRemove.isEmpty());
+        assertFalse(movedPlan.forceStop);
+
+        TaskTerminationPolicy.SystemTask splitContainerWithKnown = new TaskTerminationPolicy.SystemTask(
+                90, 0, 0, null, null, true, false, false, new int[]{51, 52});
+        TaskTerminationPolicy.Plan nestedPlan = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true,
+                Arrays.asList(hostStage, splitContainerWithKnown),
+                Collections.emptyList(), Collections.emptyList(), true);
+        assertTrue(nestedPlan.taskIdsToRemove.isEmpty());
+        assertFalse(nestedPlan.forceStop);
+
+        // User opened a new task of the same package on physical screen -> remove only old owned task, never forceStop.
+        TaskTerminationPolicy.SystemTask newPhysicalTask = new TaskTerminationPolicy.SystemTask(
+                88, 0, 0, "com.example.app", "com.example.app", true, true, false, null);
+        TaskTerminationPolicy.Plan withNewTask = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true,
+                Arrays.asList(hostStage, backgroundOwned, newPhysicalTask),
+                Collections.emptyList(), Collections.emptyList(), true);
+        assertEquals(Collections.singletonList(51), withNewTask.taskIdsToRemove);
+        assertFalse(withNewTask.forceStop);
+
+        // Original task gone while user opened a new task -> neither removeTask nor forceStop.
+        TaskTerminationPolicy.Plan goneWithNewTask = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true,
+                Arrays.asList(hostStage, newPhysicalTask),
+                Collections.emptyList(), Collections.emptyList(), true);
+        assertTrue(goneWithNewTask.taskIdsToRemove.isEmpty());
+        assertFalse(goneWithNewTask.forceStop);
+
+        // Recycled task ID / mismatched token -> skip destructive ops.
+        TaskTerminationPolicy.SystemTask wrongToken = new TaskTerminationPolicy.SystemTask(
+                51, 0, 0, "com.example.app", "com.example.app", false, false, false, null);
+        TaskTerminationPolicy.Plan wrongTokenPlan = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true,
+                Arrays.asList(hostStage, wrongToken),
+                Collections.emptyList(), Collections.emptyList(), true);
+        assertTrue(wrongTokenPlan.taskIdsToRemove.isEmpty());
+        assertFalse(wrongTokenPlan.forceStop);
+
+        // Query failed (null / empty) or missing expected token -> conservative skip.
+        TaskTerminationPolicy.Plan queryFailed = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true, null,
+                Collections.emptyList(), Collections.emptyList(), true);
+        assertTrue(queryFailed.taskIdsToRemove.isEmpty());
+        assertFalse(queryFailed.forceStop);
+
+        TaskTerminationPolicy.Plan emptySnapshot = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true, Collections.emptyList(),
+                Collections.emptyList(), Collections.emptyList(), true);
+        assertTrue(emptySnapshot.taskIdsToRemove.isEmpty());
+        assertFalse(emptySnapshot.forceStop);
+
+        TaskTerminationPolicy.Plan noToken = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, false,
+                Arrays.asList(hostStage, backgroundOwned),
+                Collections.emptyList(), Collections.emptyList(), true);
+        assertTrue(noToken.taskIdsToRemove.isEmpty());
+        assertFalse(noToken.forceStop);
+
+        // Peer window of same package+user, shared task, delegated host, or opaque split container -> protected.
+        TaskTerminationPolicy.Plan peerSamePkg = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true,
+                Arrays.asList(hostStage, backgroundOwned),
+                Collections.singletonList(new TaskTerminationPolicy.PeerWindow("com.example.app", 0)),
+                Collections.singletonList(52), true);
+        assertEquals(Collections.singletonList(51), peerSamePkg.taskIdsToRemove);
+        assertFalse(peerSamePkg.forceStop);
+
+        TaskTerminationPolicy.Plan sharedTask = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true,
+                Arrays.asList(hostStage, backgroundOwned),
+                Collections.singletonList(new TaskTerminationPolicy.PeerWindow("com.example.app", 0)),
+                Collections.singletonList(51), true);
+        assertTrue(sharedTask.taskIdsToRemove.isEmpty());
+        assertFalse(sharedTask.forceStop);
+
+        TaskTerminationPolicy.SystemTask delegatedOwned = new TaskTerminationPolicy.SystemTask(
+                81, 0, 0, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE, LiveLaunchPolicy.GOOGLE_HOST_PACKAGE,
+                false, false, true, null);
+        TaskTerminationPolicy.Plan delegated = TaskTerminationPolicy.planHibernated(
+                LiveLaunchPolicy.GOOGLE_HOST_PACKAGE, 0, 81, true,
+                Arrays.asList(hostStage, delegatedOwned),
+                Collections.emptyList(), Collections.emptyList(), false);
+        assertEquals(Collections.singletonList(81), delegated.taskIdsToRemove);
+        assertFalse(delegated.forceStop);
+
+        TaskTerminationPolicy.SystemTask otherSplitContainer = new TaskTerminationPolicy.SystemTask(
+                91, 0, 0, null, null, false, false, false, new int[]{60, 61});
+        TaskTerminationPolicy.Plan opaqueSplit = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true,
+                Arrays.asList(hostStage, backgroundOwned, otherSplitContainer),
+                Collections.emptyList(), Collections.emptyList(), true);
+        assertEquals(Collections.singletonList(51), opaqueSplit.taskIdsToRemove);
+        assertFalse(opaqueSplit.forceStop);
+
+        // Single-child root whose sole child is itself ([51]) is a valid standalone leaf task.
+        TaskTerminationPolicy.SystemTask selfLeaf = new TaskTerminationPolicy.SystemTask(
+                51, 0, 0, "com.example.app", "com.example.app", false, false, true, new int[]{51});
+        TaskTerminationPolicy.Plan selfLeafPlan = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true,
+                Arrays.asList(hostStage, selfLeaf),
+                Collections.emptyList(), Collections.emptyList(), true);
+        assertEquals(Collections.singletonList(51), selfLeafPlan.taskIdsToRemove);
+        assertTrue(selfLeafPlan.forceStop);
+
+        // Single-child root whose sole child differs from root id ([52]) is an opaque container:
+        // must neither removeTask(51) nor forceStopPackage.
+        TaskTerminationPolicy.SystemTask mismatchedChildContainer = new TaskTerminationPolicy.SystemTask(
+                51, 0, 0, "com.example.app", "com.example.app", false, false, true, new int[]{52});
+        TaskTerminationPolicy.Plan mismatchedChildPlan = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true,
+                Arrays.asList(hostStage, mismatchedChildContainer),
+                Collections.emptyList(), Collections.emptyList(), true);
+        assertTrue(mismatchedChildPlan.taskIdsToRemove.isEmpty());
+        assertFalse(mismatchedChildPlan.forceStop);
+
+        // Another opaque single-child container (root 92 wrapping child 63) blocks package-wide forceStop.
+        TaskTerminationPolicy.SystemTask otherSingleChildContainer = new TaskTerminationPolicy.SystemTask(
+                92, 0, 0, null, null, false, false, false, new int[]{63});
+        TaskTerminationPolicy.Plan otherSingleChildPlan = TaskTerminationPolicy.planHibernated(
+                "com.example.app", 0, 51, true,
+                Arrays.asList(hostStage, selfLeaf, otherSingleChildContainer),
+                Collections.emptyList(), Collections.emptyList(), true);
+        assertEquals(Collections.singletonList(51), otherSingleChildPlan.taskIdsToRemove);
+        assertFalse(otherSingleChildPlan.forceStop);
+    }
 }
