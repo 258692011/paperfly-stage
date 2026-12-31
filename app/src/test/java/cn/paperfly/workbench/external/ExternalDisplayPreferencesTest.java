@@ -2,6 +2,7 @@ package cn.paperfly.workbench.external;
 
 import android.content.SharedPreferences;
 import cn.paperfly.workbench.data.ExternalAppDpiPreferences;
+import cn.paperfly.workbench.data.TrackpadDoubleTapDragPreferences;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayInfo;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy.DisplayModeInfo;
@@ -182,6 +183,24 @@ public class ExternalDisplayPreferencesTest {
         assertEquals(0, afterDirection2.appCustomDpi("com.example.a", 0));
         assertEquals(AppScalePreset.DESKTOP, afterDirection2.appScalePreset("com.example.a", 0));
         assertEquals(280, afterDirection2.appCustomDpi("com.example.b", 0));
+    }
+
+    @Test public void doubleTapDragPersistsIndependentlyAndProtectsFutureVersions() {
+        MemorySharedPreferences store = new MemorySharedPreferences();
+        ExternalDisplayPreferences prefs = new ExternalDisplayPreferences(store);
+        assertTrue(prefs.doubleTapDrag().enabled());
+
+        assertTrue(prefs.doubleTapDrag().select(false));
+        assertFalse(new ExternalDisplayPreferences(store).doubleTapDrag().enabled());
+        assertNull(store.data.get("trackpad"));
+
+        // Future version payload is preserved on disk while honoring session toggle.
+        store.data.put(TrackpadDoubleTapDragPreferences.PREF_KEY, "2:off");
+        ExternalDisplayPreferences futurePrefs = new ExternalDisplayPreferences(store);
+        assertTrue(futurePrefs.doubleTapDrag().enabled());
+        assertFalse(futurePrefs.doubleTapDrag().select(false));
+        assertFalse(futurePrefs.doubleTapDrag().enabled());
+        assertEquals("2:off", store.data.get(TrackpadDoubleTapDragPreferences.PREF_KEY));
     }
 
     private static final class MemorySharedPreferences implements SharedPreferences {

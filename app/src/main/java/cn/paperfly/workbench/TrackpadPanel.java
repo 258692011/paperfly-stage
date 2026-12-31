@@ -26,8 +26,10 @@ final class TrackpadPanel {
     private SwipeDirection selected = SwipeDirection.LEFT;
     private TrackpadConfig config;
 
-    TrackpadPanel(Activity activity, TrackpadConfig initial, boolean conflict, boolean canPause,
-                  Consumer<TrackpadConfig> apply, Runnable tutorial, Runnable back) {
+    TrackpadPanel(Activity activity, TrackpadConfig initial, boolean doubleTapDragEnabled,
+                  boolean conflict, boolean canPause,
+                  Consumer<TrackpadConfig> apply, Consumer<Boolean> onDoubleTapDrag,
+                  Runnable tutorial, Runnable back) {
         config = initial;
         this.apply = apply;
         dialog = new WorkbenchDialog(activity, "触控板手势", null, 460).panelSurface();
@@ -51,6 +53,9 @@ final class TrackpadPanel {
             warning.setText((conflict ? "检测到系统三指快捷手势，当前无法自动暂停。" : "若三指操作被系统拦截，")
                     + "可用单指双击，第二下按住拖移。");
         }
+        dialog.switchRowLive(mode, null, "双击长按拖移",
+                "单指快速双击并按住可拖移窗口或选字；关闭后可避免快速连点误触",
+                doubleTapDragEnabled, true, onDoubleTapDrag);
         toggle(mode, "纯触控板", "收起控制台，留出更大的操作区域", Option.PURE, config.pure, false);
 
         LinearLayout shortcuts = dialog.settingsGroup("轻扫快捷操作", "先选方向，再选动作");
