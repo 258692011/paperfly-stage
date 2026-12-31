@@ -69,4 +69,33 @@ public class DesktopMouseTest {
         assertTrue(DesktopMouse.buttonAction(MotionEvent.ACTION_BUTTON_PRESS));
         assertTrue(DesktopMouse.buttonAction(MotionEvent.ACTION_BUTTON_RELEASE));
     }
+
+    @Test public void parallelTileCrossHoverAndDividerGapResolveSingleOwner() {
+        Object tileLeft = new Object(), tileRight = new Object();
+        // Crossing directly from left tile to right tile: right tile enters while left tile exits.
+        hit.offer(tileRight, 22, MotionEvent.ACTION_HOVER_ENTER, 4f, 120f, 960, 1080);
+        hit.offer(tileLeft, 21, MotionEvent.ACTION_HOVER_EXIT, 964f, 120f, 960, 1080);
+        assertSame(tileRight, hit.window);
+        assertEquals(22, hit.display);
+        assertEquals(4f, hit.x, 0f);
+
+        // Moving onto a parallel divider gutter exits the previous tile with no window hit.
+        hit.offer(tileRight, 22, MotionEvent.ACTION_HOVER_EXIT, -4f, 120f, 960, 1080);
+        assertNull(hit.window);
+    }
+
+    @Test public void crossPaneDragKeepsButtonReleaseBoundToOriginTile() {
+        Object tileLeft = new Object(), tileRight = new Object();
+        DesktopMouse.Press<Object> press = new DesktopMouse.Press<>();
+        press.down(tileLeft, 21, 9, 500L);
+        // Pointer drags over right tile before releasing button: button owner stays tileLeft.
+        hit.offer(tileRight, 22, MotionEvent.ACTION_HOVER_MOVE, 20f, 30f, 960, 1080);
+        assertSame(tileLeft, press.owner(9, 500L));
+        assertEquals(21, press.display());
+        // Releasing another tile never clears tileLeft's ownership.
+        press.release(tileRight);
+        assertSame(tileLeft, press.owner(9, 500L));
+        press.release(tileLeft);
+        assertNull(press.owner(9, 500L));
+    }
 }

@@ -95,6 +95,66 @@ public final class TrackpadEngineTest {
         assertTrue(listener.events.contains("CLICK"));
     }
 
+    @Test public void switchingFromPcToParallelModeKeepsMouseAnchoredWithoutTeleport() {
+        RecordingListener listener = new RecordingListener();
+        TrackpadEngine pad = new TrackpadEngine(8, 1, listener);
+        pad.setDisplaySize(1920, 1080);
+        pad.setMouseSpeed(50);
+
+        // Move in PC mode so external cursor sits near center while hidden phone pointer is pinned at edge.
+        MousePointer pointer = pad.beginMouse(7);
+        pointer.sample(7, 1079, 2399, 40, -20, 1080, 2400, MotionEvent.ACTION_HOVER_MOVE);
+        pad.finishMouse();
+        assertEquals(970f, pad.cursorX(), 0f);
+        assertEquals(535f, pad.cursorY(), 0f);
+
+        // Click switches to PARALLEL mode; post-click HOVER_ENTER arrives at the pinned phone edge.
+        pad.onMouseHoverExit();
+        pointer = pad.beginMouse(7);
+        pointer.sample(7, 1079, 2399, 0, 0, 1080, 2400, MotionEvent.ACTION_HOVER_ENTER);
+        pad.finishMouse();
+        assertEquals(970f, pad.cursorX(), 0f);
+        assertEquals(535f, pad.cursorY(), 0f);
+
+        // Subsequent travel and drag in PARALLEL stay isotropic at configured MouseSpeed.
+        pointer = pad.beginMouse(7);
+        pointer.sample(7, 1079, 2399, -20, 12, 1080, 2400, MotionEvent.ACTION_HOVER_MOVE);
+        pad.finishMouse();
+        assertEquals(965f, pad.cursorX(), 0f);
+        assertEquals(538f, pad.cursorY(), 0f);
+    }
+
+    @Test public void touchpadMoveFollowedByMouseContinuesFromTouchpadCursorWithoutJump() {
+        RecordingListener listener = new RecordingListener();
+        TrackpadEngine pad = new TrackpadEngine(8, 1, listener);
+        pad.setDisplaySize(1920, 1080);
+        pad.setPadSize(1080, 800);
+        pad.setMouseSpeed(50);
+
+        // Move cursor with touchpad finger (resets mouse anchor on finger down).
+        pad.resetMouse();
+        pad.onDown(200, 200, 1, 100);
+        pad.onMove(260, 240, 1, 120);
+        pad.onUp(140);
+        float afterPadX = pad.cursorX();
+        float afterPadY = pad.cursorY();
+        assertTrue(afterPadX > 960f);
+        assertTrue(afterPadY > 540f);
+
+        // Mouse re-engages at an unrelated phone coordinate: no teleport back to phone origin.
+        MousePointer pointer = pad.beginMouse(7);
+        pointer.sample(7, 10, 10, 0, 0, 1080, 2400, MotionEvent.ACTION_HOVER_ENTER);
+        pad.finishMouse();
+        assertEquals(afterPadX, pad.cursorX(), 0f);
+        assertEquals(afterPadY, pad.cursorY(), 0f);
+
+        pointer = pad.beginMouse(7);
+        pointer.sample(7, 18, 14, 8, 4, 1080, 2400, MotionEvent.ACTION_HOVER_MOVE);
+        pad.finishMouse();
+        assertEquals(afterPadX + 2f, pad.cursorX(), 0.001f);
+        assertEquals(afterPadY + 1f, pad.cursorY(), 0.001f);
+    }
+
     private static final class RecordingListener implements TrackpadEngine.Listener {
         final List<String> events = new ArrayList<>();
         float lastX, lastY, secondaryX;

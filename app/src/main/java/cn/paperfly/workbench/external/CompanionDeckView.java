@@ -59,8 +59,7 @@ public final class CompanionDeckView extends FrameLayout {
         void onPureChanged(boolean pure);
         void onTutorialSeen();
         void onCancelSyntheticInput();
-        void onMouseWheel(float x, float y, float horizontal, float vertical);
-        void onDesktopMouse(MotionEvent event, float x, float y);
+        void onCompanionMouse(MotionEvent event, float x, float y);
         void onDragInterrupted();
         void onTrackpadSettings();
         void onTouchpadVisibilityChanged();
@@ -360,23 +359,18 @@ public final class CompanionDeckView extends FrameLayout {
         if (!localMouse(event)) return super.dispatchGenericMotionEvent(event);
         if (privacyCurtainActive || reconnectNotice != null) return true;
         int action = event.getActionMasked();
-        boolean desktop = activeWorkspaceMode == WorkspaceMode.PC_DESKTOP;
         if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) {
-            if (desktop && pressedMouse == event.getDeviceId()) {
-                actions.onDesktopMouse(event, trackpad.cursorX(), trackpad.cursorY());
+            if (pressedMouse == event.getDeviceId()) {
+                actions.onCompanionMouse(event, trackpad.cursorX(), trackpad.cursorY());
             }
-        } else if (desktop && action == MotionEvent.ACTION_HOVER_EXIT && pressedMouse == NO_MOUSE) {
-            actions.onDesktopMouse(event, trackpad.cursorX(), trackpad.cursorY());
+        } else if (action == MotionEvent.ACTION_HOVER_EXIT && pressedMouse == NO_MOUSE) {
+            trackpad.onMouseHoverExit();
+            actions.onCompanionMouse(event, trackpad.cursorX(), trackpad.cursorY());
         } else if (pressedMouse == NO_MOUSE && (action == MotionEvent.ACTION_HOVER_MOVE
                 || action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_SCROLL)) {
             if (positionMouse(event)) {
                 stopScroll();
-                float x = trackpad.cursorX(), y = trackpad.cursorY();
-                if (desktop) actions.onDesktopMouse(event, x, y);
-                else if (action == MotionEvent.ACTION_SCROLL) {
-                    actions.onMouseWheel(x, y, event.getAxisValue(MotionEvent.AXIS_HSCROLL),
-                            event.getAxisValue(MotionEvent.AXIS_VSCROLL));
-                } else actions.onCursorMove(x, y, false);
+                actions.onCompanionMouse(event, trackpad.cursorX(), trackpad.cursorY());
             }
         }
         return true;
@@ -384,9 +378,6 @@ public final class CompanionDeckView extends FrameLayout {
 
     private boolean positionMouse(MotionEvent event) {
         int width = getWidth() - mouseLeft - mouseRight, height = getHeight() - mouseTop - mouseBottom;
-        if (activeWorkspaceMode != WorkspaceMode.PC_DESKTOP) {
-            return trackpad.positionMouse(event.getX(), event.getY(), mouseLeft, mouseTop, width, height);
-        }
         if (width < 2 || height < 2) return false;
         int device = event.getDeviceId();
         MousePointer pointer = trackpad.beginMouse(device);
@@ -420,19 +411,7 @@ public final class CompanionDeckView extends FrameLayout {
             return;
         }
         if (action == MotionEvent.ACTION_UP) pressedMouse = NO_MOUSE;
-        float x = trackpad.cursorX(), y = trackpad.cursorY();
-        if (activeWorkspaceMode == WorkspaceMode.PC_DESKTOP) {
-            actions.onDesktopMouse(event, x, y);
-        } else if (action == MotionEvent.ACTION_DOWN) {
-            // Other modes use the existing drag stream and a complete secondary click on DOWN.
-            if (event.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) {
-                pressedMouse = NO_MOUSE;
-                actions.onSecondaryClick(x, y);
-            } else if (event.isButtonPressed(MotionEvent.BUTTON_PRIMARY) || event.getButtonState() == 0) {
-                actions.onPrimaryDragStart(x, y, true, ExternalPointerTarget.mouseDeviceId(event.getDeviceId()));
-            } else pressedMouse = NO_MOUSE;
-        } else if (action == MotionEvent.ACTION_MOVE) actions.onPrimaryDragMove(x, y);
-        else if (action == MotionEvent.ACTION_UP) actions.onPrimaryDragEnd(x, y, false);
+        actions.onCompanionMouse(event, trackpad.cursorX(), trackpad.cursorY());
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
@@ -643,7 +622,7 @@ public final class CompanionDeckView extends FrameLayout {
         if (mode != activeWorkspaceMode) {
             if (pressedMouse != NO_MOUSE) cancelInput();
             else stopScroll();
-            trackpad.resetMouse();
+            trackpad.onMouseHoverExit();
         }
         // Horizontal wheel events are discrete window switches in panoramic mode.
         trackpad.setHorizontalMomentum(mode != WorkspaceMode.OPEN_CANVAS);

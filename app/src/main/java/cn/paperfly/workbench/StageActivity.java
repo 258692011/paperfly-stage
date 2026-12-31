@@ -3760,7 +3760,7 @@ public final class StageActivity extends Activity {
         if(down){
             requestUnbufferedTouch(w,event);
             w.cancelTouch();w.touching=true;
-            if(desktopMode()&&ExternalPointerTarget.isMouse(event))desktopMouse.down(w,w.display,event);
+            if(ExternalPointerTarget.isMouse(event))desktopMouse.down(w,w.display,event);
             touchForwardedDown=true;
         }
         if(!w.touching)return true;
@@ -3774,6 +3774,7 @@ public final class StageActivity extends Activity {
             return true;
         }
         MotionEvent mapped=w.cropApplied?obtainUncroppedMotionEvent(w,event):normalizedMouseCopy(event);
+        if(mapped!=null&&w.cropApplied&&needsMouseSourceNormalization(mapped))mapped.setSource(InputPolicy.SOURCE_MOUSE);
         MotionEvent toForward=mapped!=null?mapped:event;
         try{
             if(w.supportsPlayerBrightness){
@@ -8158,12 +8159,12 @@ public final class StageActivity extends Activity {
     }
     private boolean dispatchStageGenericMotion(MotionEvent event,boolean external){
         if(external)noteRefreshInput(false);
-        if(desktopMode()&&ExternalPointerTarget.isMouse(event)){
+        if(ExternalPointerTarget.isMouse(event)){
             int action=event.getActionMasked();
             if(DesktopMouse.buttonAction(action)&&desktopMouse.button(
                     external?backdropHost:getWindow().getDecorView(),event))return true;
             if(DesktopMouse.hoverAction(action)){
-                notifyDesktopPointerHover(event,external);
+                if(desktopMode())notifyDesktopPointerHover(event,external);
                 desktopMouse.beginHover();
                 try{return dispatchToStageViews(event,external);}
                 finally{desktopMouse.finishHover(event);}
@@ -16163,11 +16164,13 @@ public final class StageActivity extends Activity {
         return !paused&&!stopped&&!externalPicker&&activeDialog==null
                 &&(dockPopover==null||!dockPopover.isShowing())&&!dockDragging
                 &&(transferController==null||!transferController.isArmedOrActive())
+                &&(!parallelMode()||(parallelResizeAxis==null
+                        &&(parallelWindowControls==null||!parallelWindowControls.isPickingSlot())))
                 &&!w.returningToSystem&&!w.closeAfterOpen&&!w.frameTimedOut&&!w.wakeGate.pending()
                 &&w.isShown()&&w.getAlpha()>0f&&acceptsGenericMotion(w);
     }
     private boolean sendDesktopMouse(AppWindow w,int display,MotionEvent event){
-        if(w.display!=display||display<=0||!desktopMode()||service==null||ending||w.removed)return false;
+        if(w.display!=display||display<=0||service==null||ending||w.removed)return false;
         // A newly opened panel can block new input while the old app still needs its EXIT.
         if(event.getActionMasked()!=MotionEvent.ACTION_HOVER_EXIT&&!desktopMouseReady(w))return false;
         if(DesktopMouse.buttonAction(event.getActionMasked())){
@@ -16177,11 +16180,14 @@ public final class StageActivity extends Activity {
         return sendLocalMotion(w,event);
     }
     private boolean genericMotion(AppWindow w,MotionEvent e){
-        if(desktopMode()&&ExternalPointerTarget.isMouse(e)){
-            // A covered, loading or resizing PC window must not pass the wheel to the one behind it.
+        if(ExternalPointerTarget.isMouse(e)){
             int action=e.getActionMasked();
+            if(!desktopMode()&&!acceptsGenericMotion(w))return false;
+            // A covered, loading or resizing window must not pass hover, buttons or wheel behind it.
             if(DesktopMouse.buttonAction(action))return true;
+            if(w.slice!=null&&!w.slice.contains(e.getX(),e.getY()))return true;
             if(DesktopMouse.hoverAction(action)){
+                if(!desktopMode()&&!desktopMouseReady(w))return false;
                 desktopMouse.offer(w,w.display,e);
                 return true;
             }
@@ -16198,18 +16204,23 @@ public final class StageActivity extends Activity {
         }
         return sendLocalMotion(w,e);
     }
+    private static boolean needsMouseSourceNormalization(MotionEvent event){
+        int source=event.getSource();
+        return source!=InputPolicy.SOURCE_MOUSE
+                &&(source&InputPolicy.SOURCE_MOUSE)==InputPolicy.SOURCE_MOUSE
+                &&ExternalPointerTarget.isMouse(event);
+    }
     // Normalize only single mouse samples with known auxiliary source bits. Keep
     // the service allowlist and the original event used by the host unchanged.
     private MotionEvent normalizedMouseCopy(MotionEvent event){
-        int source=event.getSource();
-        if(source==InputPolicy.SOURCE_MOUSE||(source&InputPolicy.SOURCE_MOUSE)!=InputPolicy.SOURCE_MOUSE
-                ||!desktopMode()||!ExternalPointerTarget.isMouse(event))return null;
+        if(!needsMouseSourceNormalization(event))return null;
         MotionEvent copy=MotionEvent.obtain(event);
         copy.setSource(InputPolicy.SOURCE_MOUSE);
         return copy;
     }
     private boolean sendLocalMotion(AppWindow w,MotionEvent e){
         MotionEvent mapped=w.cropApplied?obtainUncroppedMotionEvent(w,e):normalizedMouseCopy(e);
+        if(mapped!=null&&w.cropApplied&&needsMouseSourceNormalization(mapped))mapped.setSource(InputPolicy.SOURCE_MOUSE);
         try{service.liveTouch(w.display,mapped!=null?mapped:e,session);return true;}
         catch(Exception error){return false;}
         finally{if(mapped!=null)mapped.recycle();}

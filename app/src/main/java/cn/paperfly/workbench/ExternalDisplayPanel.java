@@ -328,8 +328,8 @@ final class ExternalDisplayPanel {
             WorkbenchUi.slider(c, mouse, "鼠标速度", prefs.mouseSpeed().percent(), MouseSpeed.MIN,
                     MouseSpeed.MAX, MouseSpeed.DEFAULT, "%", actions::onMouseSpeed);
             mouse.addView(WorkbenchUi.text(c, extended
-                    ? "仅调节 PC 模式下由本机转发的鼠标。若系统不支持外屏独占，鼠标仍可能进入手机键盘和系统栏"
-                    : "仅调节 PC 模式下由本机转发的鼠标。系统直连时跟随系统速度", 12, WorkbenchUi.MUTED));
+                    ? "调节外屏各模式下由本机转发的鼠标速度。若系统不支持外屏独占，鼠标仍可能进入手机键盘和系统栏"
+                    : "调节外屏各模式下由本机转发的鼠标速度。系统直连时跟随系统速度", 12, WorkbenchUi.MUTED));
         }
         controls.addView(mouse, new LinearLayout.LayoutParams(-1, -2));
         dialog.groupDivider(controls);

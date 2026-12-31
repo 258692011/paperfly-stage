@@ -8,6 +8,7 @@ final class MousePointer {
     private static final int NONE = Integer.MIN_VALUE;
     private int device = NONE;
     private boolean hasRelative;
+    private boolean hoverExited;
     private long lastEnter = -1;
     private float lastX, lastY;
     private float edgeX, edgeY, gain;
@@ -23,6 +24,13 @@ final class MousePointer {
     void reset() {
         device = NONE;
         hasRelative = false;
+        hoverExited = false;
+        lastEnter = -1;
+    }
+
+    /** Re-anchor host coordinates on hover exit or mode switch without losing relative-axis capability. */
+    void hoverExit() {
+        hoverExited = true;
         lastEnter = -1;
     }
 
@@ -42,14 +50,17 @@ final class MousePointer {
 
     void sample(int id, float px, float py, float dx, float dy, int width, int height, int action) {
         if (width < 2 || height < 2 || !Float.isFinite(px) || !Float.isFinite(py)) return;
-        boolean moving = action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_HOVER_ENTER
+        boolean hoverEnter = action == MotionEvent.ACTION_HOVER_ENTER;
+        boolean moving = action == MotionEvent.ACTION_HOVER_MOVE || hoverEnter
                 || action == MotionEvent.ACTION_MOVE;
         if (!Float.isFinite(dx) || !Float.isFinite(dy)) dx = dy = 0;
         if (moving && (dx != 0 || dy != 0)) hasRelative = true;
         if (moving && hasRelative) {
             // Android can interpolate drag coordinates while repeating the last relative
             // axes. Count the coordinate difference once, except at a pinned phone edge.
-            if (device == id && (action == MotionEvent.ACTION_MOVE || (dx == 0 && dy == 0))) {
+            // Never synthesize a coordinate jump across a hover exit or re-entry boundary.
+            if (device == id && !hoverExited && !hoverEnter
+                    && (action == MotionEvent.ACTION_MOVE || (dx == 0 && dy == 0))) {
                 dx = dragDelta(lastX, px, dx, width);
                 dy = dragDelta(lastY, py, dy, height);
             }
@@ -59,11 +70,12 @@ final class MousePointer {
             // Coordinate-only accessibility/test input has no preceding mouse travel.
             x = clamp(px / (width - 1) * edgeX, edgeX);
             y = clamp(py / (height - 1) * edgeY, edgeY);
-        } else if (moving && device == id) {
+        } else if (moving && device == id && !hoverExited && !hoverEnter) {
             x = travel(x, lastX, px, width - 1, edgeX);
             y = travel(y, lastY, py, height - 1, edgeY);
         }
         device = id;
+        hoverExited = false;
         lastX = px;
         lastY = py;
     }

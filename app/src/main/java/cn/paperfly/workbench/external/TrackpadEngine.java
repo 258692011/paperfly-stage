@@ -189,6 +189,7 @@ public final class TrackpadEngine {
     }
 
     void resetMouse() { mouse.reset(); }
+    void onMouseHoverExit() { mouse.hoverExit(); }
 
     public boolean isDragging() { return drag != Drag.NONE; }
     boolean interruptedThreeFingerDrag() {
