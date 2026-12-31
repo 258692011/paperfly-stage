@@ -15,3 +15,5 @@ include ':probe'
 project(':probe').projectDir = file('validation/probe')
 include ':reader'
 project(':reader').projectDir = file('validation/reader')
+include ':mouseProbe'
+project(':mouseProbe').projectDir = file('validation/mouse')

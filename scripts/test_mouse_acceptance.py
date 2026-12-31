@@ -1,0 +1,195 @@
+import copy
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+from threading import Event
+import unittest
+from unittest.mock import Mock, patch
+
+from mouse_acceptance import GESTURES, Session, position, route, run
+from mouse_trace import read_drag
+from mouse_verdict import FIELDS, PACKAGES, Unverified, verdict
+
+
+def blank(key):
+    return dict({k: 0 for k in FIELDS}, pkg=PACKAGES[key], session=key, events=[], seq=0,
+                display=3 if key == "a" else 4, time=10, hover="", focus=False, text="")
+
+
+class VerdictTest(unittest.TestCase):
+    def setUp(self):
+        self.start = {k: blank(k) for k in PACKAGES}
+        self.start["a"]["hover"] = "button"
+        self.end = copy.deepcopy(self.start)
+        for target in self.end.values():
+            target["time"] = 600
+        self.events = [[1, 40, 0, 8194, 1, 0, 65, 90, 3], [2, 40, 11, 8194, 1, 1, 65, 90, 3],
+                       [3, 140, 12, 8194, 0, 1, 65, 90, 3], [4, 140, 1, 8194, 0, 0, 65, 90, 3]]
+        self.end["a"].update(events=self.events, seq=4, clicks=1)
+
+    def check(self, action="click"):
+        return verdict(self.start, self.end, "a", action)
+
+    def test_click_requires_one_callback_without_effects_on_peer(self):
+        self.assertFalse(self.check())
+        for count in (0, 2):
+            self.end["a"]["clicks"] = count
+            self.assertTrue(self.check())
+        self.end["a"]["clicks"] = 1
+        for field in ("clicks", "edits", "moves", "changes", "keys"):
+            self.end["b"][field] += 1
+            self.assertTrue(self.check())
+            self.end["b"][field] -= 1
+
+    def test_missing_release_extra_up_wrong_tool_source_button_order_and_coordinate(self):
+        for index, column, invalid in [(3, 2, 12), (2, 2, 1), (0, 8, 1), (2, 3, 4098),
+                                       (2, 5, 2), (1, 1, 30), (3, 6, 110)]:
+            with self.subTest(index=index, column=column):
+                old = self.events[index][column]
+                self.events[index][column] = invalid
+                self.assertTrue(self.check())
+                self.events[index][column] = old
+        self.end["a"]["seq"] += 1
+        self.events.append([5, *self.events[-1][1:]])
+        self.assertTrue(self.check())
+
+    def test_unavailable_evidence_is_not_a_product_failure_or_pass(self):
+        for key, value in (("session", "recreated"), ("seq", 6), ("time", 90), ("display", 4)):
+            with self.subTest(field=key):
+                old = self.end["a"][key]
+                self.end["a"][key] = value
+                with self.assertRaises(Unverified):
+                    self.check()
+                self.end["a"][key] = old
+        self.start["a"]["hover"] = ""
+        with self.assertRaises(Unverified):
+            self.check()
+
+    def test_ime_commit_without_key_callbacks_requires_new_text_and_focus(self):
+        self.start["a"]["hover"] = "editor"
+        self.start["b"]["focus"] = True
+        target = self.end["a"]
+        target.update(clicks=0, edits=1, changes=2, firstChange=450, text="xy", focus=True)
+        for count in (0, 1, 2):
+            target["keys"] = count
+            self.assertFalse(self.check("type"))
+        for key, value in (("changes", 0), ("firstChange", 30), ("text", "y"), ("focus", False),
+                           ("edits", 2), ("keys", 3)):
+            old = target[key]
+            target[key] = value
+            self.assertTrue(self.check("type"))
+            target[key] = old
+        self.end["b"]["focus"] = True
+        self.assertTrue(self.check("type"))
+
+    def test_drag_needs_motion_progress_and_stop_without_click(self):
+        self.start["a"]["hover"] = "slider"
+        self.events[-1][6] += 100
+        self.end["a"].update(clicks=0, starts=1, stops=1, moves=4, progress=30)
+        self.assertFalse(self.check("drag"))
+        for key in ("starts", "stops", "moves", "progress", "clicks"):
+            old = self.end["a"][key]
+            self.end["a"][key] = int(key == "clicks")
+            self.assertTrue(self.check("drag"))
+            self.end["a"][key] = old
+
+    def test_scroll_must_move_content_without_changing_focus(self):
+        self.start["a"]["hover"] = "list"
+        self.end["a"].update(clicks=0, seq=1, events=[[1, 40, 8, 8194, 0, 0, 9, 10, 3]])
+        self.assertTrue(self.check("wheel"))
+        self.end["a"]["scroll"] = 22
+        self.assertFalse(self.check("wheel"))
+        self.end["b"]["focus"] = True
+        self.assertTrue(self.check("wheel"))
+
+
+class CaptureTest(unittest.TestCase):
+    def test_drag_round_trip_and_bad_inputs(self):
+        lines = []
+        stamp = 0
+        for delay, (kind, code, value) in GESTURES["drag"]:
+            stamp += delay
+            lines.extend([f"[ {stamp / 1000:.6f}] {kind:04x} {code:04x} {value:08x}",
+                          f"[ {stamp / 1000:.6f}] 0000 0000 00000000"])
+        self.assertEqual(read_drag(lines), GESTURES["drag"])
+        for bad in (lines[:-1], lines[2:], lines[::-1], lines + lines, [lines[0].replace("0110", "001e"),
+                    *lines[1:]], [*lines[:2], lines[2].replace("00000004", "ffffffff"), *lines[3:]]):
+            with self.assertRaises(ValueError):
+                read_drag(bad)
+
+    def test_route_belongs_to_our_device(self):
+        dump = ("  Device 15: Workbench QA Mouse\n    AssociatedDisplayUniqueIdByPort: overlay:1\n"
+                "      DisplayId: 9\n  Device 16: Other\n      DisplayId: 8\n"
+                "name='c00 cn.paperfly.workbench', mDeviceStates=15:[hoveringPointers="
+                "[Pointer(id=0, MOUSE) at (130.4, 72.5)]]")
+        self.assertEqual(route(dump), (15, 9))
+        self.assertEqual(position(dump, 15), (130.4, 72.5))
+        with self.assertRaises(Unverified):
+            route(dump.replace("overlay:1", "<none>"))
+        with self.assertRaises(Unverified):
+            position(dump, 16)
+
+    def test_shared_line_does_not_mix_pointer_positions(self):
+        line = ("name='c00 cn.paperfly.workbench', mDeviceStates=15:[touchingPointers=[], "
+                "hoveringPointers=[]], 16:[hoveringPointers=[Pointer(id=0, MOUSE) at (55, 72)]]")
+        with self.assertRaises(Unverified):
+            position(line, 15)
+        self.assertEqual(position(line, 16), (55, 72))
+        both = line.replace("hoveringPointers=[]", "hoveringPointers=[Pointer(id=0, MOUSE) at (4, 6)]")
+        self.assertEqual(position(both, 15), (4, 6))
+
+    def test_pipe_failure_still_reaps_mouse_and_checks_removal(self):
+        session = Session("testdev", None)
+        session.mouse = Mock()
+        session.mouse.stdin.close.side_effect = BrokenPipeError()
+        session.mouse.wait.return_value = 1
+        session.shell = Mock(return_value="")
+        with self.assertRaises(Unverified):
+            session.close()
+        session.mouse.wait.assert_called_once_with(timeout=5)
+        session.shell.assert_called_once_with("dumpsys", "input")
+
+    def test_timeout_still_checks_removal_after_kill(self):
+        session = Session("testdev", None)
+        session.mouse = Mock()
+        session.mouse.wait.side_effect = [subprocess.TimeoutExpired("uinput", 5), -9]
+        session.shell = Mock(return_value="")
+        with self.assertRaises(Unverified):
+            session.close()
+        session.mouse.kill.assert_called_once()
+        self.assertEqual(session.mouse.wait.call_count, 2)
+        session.shell.assert_called_once_with("dumpsys", "input")
+
+    def test_frames_published_after_collector_stops_even_on_error(self):
+        started = Event()
+        def frame(*args, **kwargs):
+            started.set()
+            return b"not a screenshot"
+
+        session = Session("testdev", None)
+        session.shell = Mock(return_value='Display 25 (Virtual display): displayName="Overlay #1"')
+        evidence = {}
+        with patch("mouse_acceptance.subprocess.check_output", side_effect=frame):
+            with self.assertRaisesRegex(Unverified, "incomplete external frame"):
+                with session.frames(evidence):
+                    self.assertTrue(started.wait(2))
+                    published_during_capture = "frames" in evidence
+        self.assertFalse(published_during_capture)
+        self.assertEqual(evidence["frames"], [])
+
+    def test_stop_at_first_error_and_preserve_cleanup(self):
+        plan = dict(size=[1600, 900], steps=[["a", "click", 130, 292], ["b", "type", 850, 190]])
+        for result, code in ((["missed"], 1), (Unverified("missing"), 2), ([], 0)):
+            with tempfile.TemporaryDirectory() as root:
+                session = Mock(folder=Path(root), commands=[])
+                session.prepare.return_value = {}
+                session.step.side_effect = [result, []]
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    self.assertEqual(run(session, plan, GESTURES), code)
+                session.close.assert_called_once()
+                saved = json.loads((Path(root) / "result.json").read_text())
+                self.assertEqual(len(saved["steps"]), 1 if code else 2)
+                self.assertEqual(saved["status"], ("PASS", "FAIL", "UNVERIFIED")[code])
