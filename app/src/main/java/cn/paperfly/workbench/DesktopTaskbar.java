@@ -22,6 +22,7 @@ import android.os.BatteryManager;
 import android.os.Build;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -893,6 +894,7 @@ final class DesktopTaskbar extends FrameLayout {
     }
 
     @Override protected void onDetachedFromWindow() {
+        updateTaskbarLayer(false);
         cancelRightClick();
         removeCallbacks(reportCollapseChanged);
         pendingCollapseReport = false;
@@ -902,10 +904,26 @@ final class DesktopTaskbar extends FrameLayout {
 
     @Override public void onVisibilityAggregated(boolean visible) {
         super.onVisibilityAggregated(visible);
+        updateTaskbarLayer(visible);
         if (!visible) {
             cancelRightClick();
             removeCallbacks(nextMinute);
         } else if (trayActive) updateClock();
+    }
+
+    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        updateTaskbarLayer(isShown() && getWindowVisibility() == VISIBLE);
+    }
+
+    // Reuse the mostly static glyphs while the external scene composites live app frames.
+    // View invalidations still update the clock, tray, pressed states and scrolling icons.
+    private void updateTaskbarLayer(boolean visible) {
+        Display display = visible && isHardwareAccelerated() ? getDisplay() : null;
+        boolean cache = display != null && display.getDisplayId() != Display.DEFAULT_DISPLAY
+                && DesktopTaskbarLayout.fitsLayerBudget(getWidth(), getHeight());
+        int type = cache ? LAYER_TYPE_HARDWARE : LAYER_TYPE_NONE;
+        if (getLayerType() != type) setLayerType(type, null);
     }
 
     @Override protected void onDraw(Canvas canvas) {
