@@ -2,6 +2,7 @@ package cn.paperfly.workbench.test;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.app.UiAutomation;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.SharedPreferences;
@@ -20,9 +21,11 @@ import cn.paperfly.workbench.external.ExternalCursorOverlay;
 
 import org.json.JSONArray;
 
-/** Emulator-only input at the phone's Activity boundary. The two probes judge delivery. */
+/** Emulator-only mouse input at the phone window or its Activity. The two probes judge delivery. */
 public final class MouseRoundTrip extends Instrumentation {
     private StageActivity stage;
+    private boolean systemInput;
+    private UiAutomation automation;
     private long down;
     private boolean delivered;
     private static final int MOVE_COUNT = 86;
@@ -31,6 +34,7 @@ public final class MouseRoundTrip extends Instrumentation {
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        systemInput = args != null && "system".equals(args.getString("input"));
         start();
     }
 
@@ -47,8 +51,15 @@ public final class MouseRoundTrip extends Instrumentation {
                     || !windows.getJSONObject(0).getString("component").startsWith("cn.paperfly.workbench.mouse.a/")
                     || !windows.getJSONObject(1).getString("component").startsWith("cn.paperfly.workbench.mouse.b/"))
                 throw new IllegalStateException("expected only Mouse A and Mouse B");
+            if (systemInput) {
+                if (Build.VERSION.SDK_INT != 36) throw new IllegalStateException("API 36 required");
+                automation = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+                if (automation == null) throw new IllegalStateException("no system input automation");
+                requirePhoneFocus();
+            }
             send(MotionEvent.ACTION_HOVER_MOVE, 1280);
             SystemClock.sleep(450);
+            if (systemInput) requirePhoneFocus();
             down = SystemClock.uptimeMillis();
             send(MotionEvent.ACTION_DOWN, 1280);
             try {
@@ -68,7 +79,7 @@ public final class MouseRoundTrip extends Instrumentation {
                 throw failure;
             }
             SystemClock.sleep(450);
-            result.putString("moveDispatch", new JSONArray(dispatch).toString());
+            result.putString(systemInput ? "systemDispatch" : "moveDispatch", new JSONArray(dispatch).toString());
             result.putString("trace", "sent, check probe events");
             finish(Activity.RESULT_OK, result);
         } catch (Exception e) {
@@ -103,6 +114,18 @@ public final class MouseRoundTrip extends Instrumentation {
         return false;
     }
 
+    private void requirePhoneFocus() {
+        runOnMainSync(() -> delivered = !stage.isDestroyed() && !stage.isFinishing() && stage.hasWindowFocus());
+        if (!delivered) throw new IllegalStateException("expected focused phone workbench");
+    }
+
+    private void recordMove(MotionEvent event) {
+        if (event.getActionMasked() != MotionEvent.ACTION_MOVE) return;
+        dispatch[moves * 2] = event.getEventTime();
+        dispatch[moves * 2 + 1] = SystemClock.uptimeMillis();
+        moves++;
+    }
+
     private void send(int action, float x) {
         MotionEvent.PointerProperties tool = new MotionEvent.PointerProperties();
         tool.id = 0;
@@ -113,16 +136,21 @@ public final class MouseRoundTrip extends Instrumentation {
         boolean pressed = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE;
         point.pressure = pressed ? 1 : 0;
         long time = SystemClock.uptimeMillis();
-        MotionEvent event = MotionEvent.obtain(down == 0 ? time : down, time, action, 1,
-                new MotionEvent.PointerProperties[]{tool}, new MotionEvent.PointerCoords[]{point}, 0,
-                pressed ? MotionEvent.BUTTON_PRIMARY : 0, 1, 1, 91, 0, InputDevice.SOURCE_MOUSE, 0);
+        MotionEvent.PointerProperties[] tools = {tool};
+        MotionEvent.PointerCoords[] points = {point};
+        int buttons = pressed ? MotionEvent.BUTTON_PRIMARY : 0;
+        long start = down == 0 ? time : down;
+        MotionEvent event = systemInput && Build.VERSION.SDK_INT >= 34
+                ? MotionEvent.obtain(start, time, action, 1, tools, points, 0, buttons, 1, 1,
+                        91, 0, InputDevice.SOURCE_MOUSE, Display.DEFAULT_DISPLAY, 0, MotionEvent.CLASSIFICATION_NONE)
+                : MotionEvent.obtain(start, time, action, 1, tools, points, 0, buttons, 1, 1,
+                        91, 0, InputDevice.SOURCE_MOUSE, 0);
         try {
-            runOnMainSync(() -> {
-                if (action == MotionEvent.ACTION_MOVE) {
-                    dispatch[moves * 2] = event.getEventTime();
-                    dispatch[moves * 2 + 1] = SystemClock.uptimeMillis();
-                    moves++;
-                }
+            if (systemInput) {
+                recordMove(event);
+                delivered = automation.injectInputEvent(event, action != MotionEvent.ACTION_MOVE);
+            } else runOnMainSync(() -> {
+                recordMove(event);
                 delivered = !stage.isDestroyed() && !stage.isFinishing()
                         && (action == MotionEvent.ACTION_HOVER_MOVE
                         ? stage.dispatchGenericMotionEvent(event) : stage.dispatchTouchEvent(event));

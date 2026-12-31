@@ -13,6 +13,26 @@ import cn.paperfly.workbench.DesktopModeController.Hit;
 import static org.junit.Assert.*;
 
 public final class DesktopModeControllerTest {
+    @Test public void mouseStartsMovingAndSizingAtDesktopDensity() {
+        for (Hit hit : new Hit[]{Hit.MOVE, Hit.RESIZE}) {
+            assertEquals(2, hit.dragSlop(16, 1f, true, 42, 1));
+            assertEquals(3, hit.dragSlop(16, 1.5f, true, -1, 1));
+            assertEquals(4, hit.dragSlop(4, 3f, true, 42, 1));
+            assertEquals(1, hit.dragSlop(8, .3f, true, 42, 1));
+        }
+    }
+
+    @Test public void touchTrackpadAndCaptionActionsKeepTheirExistingTolerance() {
+        for (Hit hit : Hit.values()) {
+            assertEquals(16, hit.dragSlop(16, 1f, false, 42, 1));
+            assertEquals(16, hit.dragSlop(16, 1f, true, 0, 1));
+            for (int buttons : new int[]{0, 2, 3, 4})
+                assertEquals(16, hit.dragSlop(16, 1f, true, 42, buttons));
+            if (hit != Hit.MOVE && hit != Hit.RESIZE)
+                assertEquals(16, hit.dragSlop(16, 1f, true, 42, 1));
+        }
+    }
+
     @Test public void blankDesktopDragCannotTurnIntoSettingsLongPress() {
         assertFalse(DesktopShortcutLayer.movedBeyondSlop(0, 0, 12));
         assertFalse(DesktopShortcutLayer.movedBeyondSlop(12, 0, 12));

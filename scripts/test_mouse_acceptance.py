@@ -167,6 +167,24 @@ class DragEvidenceTest(unittest.TestCase):
         self.assertEqual(timing, dict(sent=86, received=3, matched=2, driverWaitMedianMs=4,
                                       dispatchToAppMedianMs=12))
 
+    def test_system_trace_excludes_superseded_and_unmatched_draws(self):
+        trace = self.trace.replace("moveDispatch", "systemDispatch")
+        target = dict(self.target, moveDraws=[0, 900, 1751])
+        self.assertEqual(move_timing(trace, target, True),
+                         dict(sent=86, received=3, matched=2, drawn=1,
+                              systemToAppMedianMs=12, systemToDrawMedianMs=27))
+        with self.assertRaises(Unverified):
+            move_timing(trace, target)
+        with self.assertRaises(Unverified):
+            move_timing(self.trace, target, True)
+
+    def test_system_trace_requires_consistent_and_complete_draw_evidence(self):
+        trace = self.trace.replace("moveDispatch", "systemDispatch")
+        for draws in (None, [900], [0, 900, 0], [31, 900, 1751], [876, 900, 1751], [1000, 900, 1751],
+                      [33, 900, 1901], [33, False, 1751]):
+            with self.subTest(draws=draws), self.assertRaises(Unverified):
+                move_timing(trace, dict(self.target, moveDraws=draws), True)
+
     def test_truncated_reversed_and_stale_timing_are_unverified(self):
         for trace in ("", self.trace + "\n" + self.trace, self.trace.replace("20, 24,", "20, 19,")):
             with self.assertRaises(Unverified):

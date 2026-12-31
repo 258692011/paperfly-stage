@@ -37,6 +37,7 @@ public final class MouseActivity extends Activity {
     private final long[] moveTimes = new long[128];
     private final long[] arrivals = new long[moveTimes.length];
     private final int[] moveX = new int[moveTimes.length];
+    private final long[] firstDraw = new long[moveTimes.length];
     private long firstChange;
     private final ArrayDeque<JSONArray> editorEvents = new ArrayDeque<>();
     private String hover = "";
@@ -105,7 +106,14 @@ public final class MouseActivity extends Activity {
         });
         root.addView(target(editor, "editor"), -1, dp(54));
 
-        slider = new SeekBar(this);
+        slider = new SeekBar(this) {
+            @Override protected void onDraw(android.graphics.Canvas canvas) {
+                super.onDraw(canvas);
+                // A batched MOVE may be superseded before the control draws. Leave its slot empty.
+                if (moves > 0 && moves <= firstDraw.length && firstDraw[moves - 1] == 0 && isPressed())
+                    firstDraw[moves - 1] = SystemClock.uptimeMillis();
+            }
+        };
         slider.setProgress(25);
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onStartTrackingTouch(SeekBar bar) { starts++; }
@@ -194,8 +202,10 @@ public final class MouseActivity extends Activity {
             // Only expose the expected test token, never arbitrary editor contents.
             String value = editor.getText().toString();
             JSONArray samples = new JSONArray();
+            JSONArray draws = new JSONArray();
             for (int i = 0; i < Math.min(moves, moveTimes.length); i++) {
                 samples.put(new JSONArray().put(moveTimes[i]).put(arrivals[i]).put(moveX[i]));
+                draws.put(firstDraw[i]);
             }
             out.println("MOUSE_STATE " + new JSONObject().put("pkg", getPackageName())
                     .put("session", session).put("display", getDisplay().getDisplayId())
@@ -203,7 +213,7 @@ public final class MouseActivity extends Activity {
                     .put("clicks", clicks).put("contexts", contexts).put("edits", edits)
                     .put("starts", starts).put("stops", stops).put("progress", slider.getProgress())
                     .put("scroll", list.getScrollY()).put("moves", moves).put("minDragX", minDragX)
-                    .put("moveSamples", samples)
+                    .put("moveSamples", samples).put("moveDraws", draws)
                     .put("keys", testKeys).put("changes", changes).put("firstChange", firstChange)
                     .put("focus", hasWindowFocus() && editor.hasFocus())
                     .put("text", value.isEmpty() || value.equals("xy") ? value : "unexpected")

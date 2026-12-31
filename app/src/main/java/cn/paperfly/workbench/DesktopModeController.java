@@ -747,6 +747,14 @@ final class DesktopModeController implements StageModeController {
     enum Hit {
         NONE, MARGIN, MOVE, MENU, RESIZE, MINIMIZE, MAXIMIZE, CLOSE;
 
+        int dragSlop(int touchSlop, float density, boolean mouse, int deviceId, int buttons) {
+            // Frame's Context may still use the phone density. Keep a small
+            // double-click tolerance in desktop pixels for primary mouse drags.
+            if ((this != MOVE && this != RESIZE) || !mouse || deviceId == 0
+                    || buttons != MotionEvent.BUTTON_PRIMARY) return touchSlop;
+            return Math.min(touchSlop, Math.max(1, Math.round(2 * density)));
+        }
+
         Shape pointer(int resizeMask) {
             return switch (this) {
                 case NONE -> null;
@@ -944,7 +952,8 @@ final class DesktopModeController implements StageModeController {
                 startHeight = window.height;
                 startX = x;
                 startY = y;
-                slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                slop = target.dragSlop(ViewConfiguration.get(getContext()).getScaledTouchSlop(), dp,
+                        ExternalPointerTarget.isMouse(event), event.getDeviceId(), event.getButtonState());
                 if (!focused && (hit == Hit.MOVE || hit == Hit.MENU || hit == Hit.RESIZE || hit == Hit.MARGIN)) host.select(window.id);
                 invalidate();
                 return true;

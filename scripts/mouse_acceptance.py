@@ -22,9 +22,10 @@ HOST = "cn.paperfly.workbench"
 NAME = "Workbench QA Mouse"
 
 
-def move_timing(output, target):
-    """Separate waits for the driver UI thread from delivery to the test app."""
-    lines = re.findall(r"^INSTRUMENTATION_RESULT: moveDispatch=(.+)$", output, re.M)
+def move_timing(output, target, system_input=False):
+    """Keep the system input boundary distinct from direct Activity dispatch."""
+    field = "systemDispatch" if system_input else "moveDispatch"
+    lines = re.findall(rf"^INSTRUMENTATION_RESULT: {field}=(.+)$", output, re.M)
     if len(lines) != 1:
         raise Unverified("missing or ambiguous MOVE dispatch trace")
     pairs = json.loads(lines[0])
@@ -53,6 +54,27 @@ def move_timing(output, target):
         last_event, last_arrival = event, arrival
     if not delays or min(s[2] for s in samples) != target["minDragX"]:
         raise Unverified("missing MOVE timestamp matches or leftward excursion")
+    if system_input:
+        draws = target.get("moveDraws")
+        if not isinstance(draws, list) or len(draws) != len(samples):
+            raise Unverified("missing slider draw samples")
+        rendered = []
+        last_draw = down
+        for index, ((event, arrival, _), draw) in enumerate(zip(samples, draws)):
+            # The control records only the latest MOVE. A later receipt
+            # supersedes that sample before any subsequent draw.
+            until = samples[index + 1][1] if index + 1 < len(samples) else target["time"]
+            if type(draw) is not int or (draw and not max(arrival, last_draw) <= draw <= until):
+                raise Unverified("invalid slider draw time")
+            if draw:
+                last_draw = draw
+                if event in sent:
+                    rendered.append(draw - sent[event])
+        if not rendered:
+            raise Unverified("no matched slider draw")
+        return dict(sent=len(sent), received=len(samples), matched=len(delays),
+                    systemToAppMedianMs=statistics.median(delays), drawn=len(rendered),
+                    systemToDrawMedianMs=statistics.median(rendered))
     return dict(sent=len(sent), received=len(samples), matched=len(delays),
                 driverWaitMedianMs=statistics.median(d - t for t, d in sent.items()),
                 dispatchToAppMedianMs=statistics.median(delays))
@@ -315,18 +337,26 @@ class Session:
 
 
 class CoordinateSession(Session):
-    """An Activity-level trace with no relative axes. No kernel or display routing claims."""
+    """Fixed phone coordinates with no relative axes. No kernel routing claims."""
+
+    def __init__(self, serial, folder, system_input=False):
+        super().__init__(serial, folder)
+        self.system_input = system_input
 
     def prepare(self, size):
         self.check_desktop(size)
         if any(v["seq"] or v["moves"] or v["progress"] != 25 or v["text"] for v in self.last.values()):
             raise Unverified("start with two fresh probes on the default desktop")
-        return dict(builds=self.builds(HOST + ".test"), size=size, path="phone-activity-coordinates",
+        path = "phone-system-coordinates" if self.system_input else "phone-activity-coordinates"
+        return dict(builds=self.builds(HOST + ".test"), size=size, path=path,
                     sdk=self.shell("getprop", "ro.build.version.sdk").strip(), initial=self.last)
 
     def step(self, record, gesture):
         record["before"] = self.last
-        cmd = ["am", "instrument", "-w", "--no-restart", HOST + ".test/.MouseRoundTrip"]
+        cmd = ["am", "instrument", "-w", "--no-restart"]
+        if self.system_input:
+            cmd += ["-e", "input", "system"]
+        cmd.append(HOST + ".test/.MouseRoundTrip")
         self.commands.append([time.monotonic_ns(), cmd])
         result = record["instrumentation"] = subprocess.check_output(
             self.adb + ["shell", *cmd], text=True, timeout=30)
@@ -336,7 +366,7 @@ class CoordinateSession(Session):
         after = record["after"] = self.snapshot()
         errors = roundtrip_verdict(self.last, after)
         if not errors:
-            record["moveTiming"] = move_timing(result, after["a"])
+            record["moveTiming"] = move_timing(result, after["a"], self.system_input)
         return errors
 
 
@@ -392,14 +422,18 @@ def main():
     parser.add_argument("--serial", required=True)
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--roundtrip", action="store_true", help="fixed phone coordinate trace (androidTest)")
+    parser.add_argument("--system-input", action="store_true", help="send --roundtrip via Android on display 0")
     parser.add_argument("--frames", action="store_true", help="save external frames for visual review")
     parser.add_argument("--drag", type=Path, help="single-device getevent -qt recording")
     args = parser.parse_args()
+    if args.system_input and not args.roundtrip:
+        parser.error("--system-input requires --roundtrip")
     if args.roundtrip and (args.plan or args.drag):
         parser.error("--roundtrip uses its own fixed plan and trace")
     if args.roundtrip:
         plan = {"size": [1600, 900], "steps": [["a", "roundtrip", 800, 450]]}
-        return run(CoordinateSession(args.serial, result_folder()), plan, {"roundtrip": None}, args.frames)
+        return run(CoordinateSession(args.serial, result_folder(), args.system_input),
+                   plan, {"roundtrip": None}, args.frames)
     plan = json.loads((args.plan or Path("validation/mouse/desktop.json")).read_text(encoding="utf-8"))
     width, height = plan["size"]
     if not plan["steps"]:
