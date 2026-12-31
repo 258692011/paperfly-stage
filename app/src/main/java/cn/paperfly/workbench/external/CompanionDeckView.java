@@ -54,7 +54,8 @@ public final class CompanionDeckView extends FrameLayout {
         void onPrimaryDragEnd(float x, float y, boolean cancel);
         void onSecondaryClick(float x, float y);
         void onScroll(float x, float y, float hScroll, float vScroll);
-        void onScrollEnd();
+        boolean handlesScrollMomentum();
+        void onScrollEnd(boolean cancel);
         void onPureChanged(boolean pure);
         void onTutorialSeen();
         void onCancelSyntheticInput();
@@ -190,7 +191,8 @@ public final class CompanionDeckView extends FrameLayout {
             @Override public void onScroll(float x, float y, float hScroll, float vScroll) {
                 actions.onScroll(x, y, hScroll, vScroll);
             }
-            @Override public void onScrollEnd() { actions.onScrollEnd(); }
+            @Override public boolean handlesScrollMomentum() { return actions.handlesScrollMomentum(); }
+            @Override public void onScrollEnd(boolean cancel) { actions.onScrollEnd(cancel); }
             @Override public void onPinch(float x, float y, float scale, int phase) {
                 actions.onPinch(x, y, scale, phase);
             }

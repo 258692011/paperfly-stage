@@ -100,7 +100,13 @@ public final class TrackpadEngineTest {
         float lastX, lastY, secondaryX;
         float scrollX, scrollY;
         int scrollEnds;
-        @Override public void onScrollEnd() { scrollEnds++; }
+        boolean nativeMomentum;
+        final List<Boolean> scrollEndCancels = new ArrayList<>();
+        @Override public boolean handlesScrollMomentum() { return nativeMomentum; }
+        @Override public void onScrollEnd(boolean cancel) {
+            scrollEnds++;
+            scrollEndCancels.add(cancel);
+        }
         SwipeDirection swipe;
         int frames;
         long wakeup;
@@ -979,5 +985,45 @@ public final class TrackpadEngineTest {
         assertEquals(960f, rec.secondaryX, 0f);
         assertEquals(position, rec.lastX, 0f);
         assertEquals(position, e.cursorX(), 0f);
+    }
+
+    @Test public void nativeMomentumReceiverSkipsSyntheticWheelInertiaAndSignalsLiftVsCancel() {
+        RecordingListener rec = new RecordingListener();
+        rec.nativeMomentum = true;
+        TrackpadEngine e = phone(rec, 3, 1920);
+
+        // Staggered fast flick: first finger lift finishes with cancel=false and zero inertia frames.
+        e.onDown(200, 500, 1, 100);
+        e.onPointerCountChanged(260, 500, 2, 110);
+        e.onMove(260, 410, 2, 130);
+        e.onMove(260, 320, 2, 150);
+        float atLift = rec.scrollY;
+        e.onPointerCountChanged(200, 320, 1, 158);
+        assertEquals(0, rec.frames);
+        assertEquals(List.of(false), rec.scrollEndCancels);
+        e.onMove(200, 300, 1, 166);
+        e.onUp(175);
+        e.onFrame(200);
+        assertEquals(atLift, rec.scrollY, 0f);
+        assertEquals(0, rec.frames);
+        assertEquals(List.of(false), rec.scrollEndCancels);
+
+        // Simultaneous lift also finishes cleanly without wheel inertia.
+        e.onDown(200, 500, 2, 300);
+        e.onMove(200, 350, 2, 340);
+        e.onUp(350);
+        assertEquals(0, rec.frames);
+        assertEquals(List.of(false, false), rec.scrollEndCancels);
+
+        // Joining a third finger or cancelling signals cancel=true.
+        e.onDown(200, 500, 2, 500);
+        e.onMove(200, 380, 2, 540);
+        e.onPointerCountChanged(240, 380, 3, 550);
+        e.onUp(590);
+        e.onDown(200, 500, 2, 700);
+        e.onMove(200, 380, 2, 740);
+        e.onCancel();
+        assertEquals(0, rec.frames);
+        assertEquals(List.of(false, false, true, true), rec.scrollEndCancels);
     }
 }

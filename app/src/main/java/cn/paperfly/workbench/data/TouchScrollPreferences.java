@@ -9,6 +9,15 @@ import org.json.JSONObject;
 
 /** Per-package overrides, independent of saved workspaces and the phone gesture preset. */
 public final class TouchScrollPreferences {
+    public enum Mode {
+        /** Keep synthetic ACTION_SCROLL wheel events with touchpad wheel momentum. */
+        WHEEL,
+        /** Legacy Bilibili-safe drag: re-anchors at edges and closes with ACTION_CANCEL. */
+        TOUCH_CANCEL,
+        /** Single-stroke native finger swipe (ACTION_DOWN -> MOVE -> UP), no wheel inertia. */
+        TOUCH_SWIPE
+    }
+
     private static final String KEY = "app_touch_scroll";
     private static final int VERSION = 1;
     private final Map<String, Boolean> overrides = new HashMap<>();
@@ -46,8 +55,31 @@ public final class TouchScrollPreferences {
         return value != null ? value : byDefault(pkg);
     }
 
-    private static boolean byDefault(String pkg) {
+    public Mode mode(String pkg) {
+        if (!enabled(pkg)) return Mode.WHEEL;
+        return isCoverSafeCancelDefault(pkg) ? Mode.TOUCH_CANCEL : Mode.TOUCH_SWIPE;
+    }
+
+    private static boolean isCoverSafeCancelDefault(String pkg) {
         return "tv.danmaku.bili".equals(pkg) || "tv.danmaku.bilibilihd".equals(pkg);
+    }
+
+    private static boolean byDefault(String pkg) {
+        if (pkg == null) return false;
+        if (isCoverSafeCancelDefault(pkg)) return true;
+        switch (pkg) {
+            case "com.ss.android.ugc.aweme":
+            case "com.ss.android.ugc.aweme.lite":
+            case "com.ss.android.ugc.live":
+            case "com.zhiliaoapp.musically":
+            case "com.ss.android.ugc.trill":
+            case "com.smile.gifmaker":
+            case "com.kuaishou.nebula":
+            case "com.xingin.xhs":
+                return true;
+            default:
+                return false;
+        }
     }
 
     public boolean save(SharedPreferences prefs, String pkg, boolean enabled) {

@@ -1478,9 +1478,12 @@ final class StageExternalPresenter {
                     touchScroll.dispatch(presentation, x, y, hScroll, vScroll);
                 }
             }
-            @Override public void onScrollEnd() {
+            @Override public boolean handlesScrollMomentum() {
+                return touchScroll != null && touchScroll.handlesNativeMomentum();
+            }
+            @Override public void onScrollEnd(boolean cancel) {
                 if (touchScroll == null) return;
-                int display = touchScroll.end();
+                int display = touchScroll.end(cancel);
                 // A synthetic DOWN may implicitly focus a background PC window. Keep the
                 // original keyboard and Back target, just like scrolling with a real wheel.
                 if (display > 0 && isActive() && host.isForeground() && display != host.activeTargetDisplayId()) {

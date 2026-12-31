@@ -592,7 +592,7 @@ final class ExternalDisplayPanel {
         }
         if (extended && activeAppName != null && !activeAppName.isEmpty()) {
             dialog.switchRowLive(togglesGroup, WorkbenchIcon.Kind.SWITCH_MODE, "双指滑动兼容",
-                    activeAppName + " · 列表滑不动时开启，双指上下滑模拟手指拖动",
+                    activeAppName + " · 列表滑不动或刷短视频连跳时开启，双指上下滑模拟手指跟手拖动",
                     actions.activeAppTouchScroll(), true, true,
                     on -> on ? "触摸滑动" : "鼠标滚轮", null, actions::onToggleAppTouchScroll);
         }
