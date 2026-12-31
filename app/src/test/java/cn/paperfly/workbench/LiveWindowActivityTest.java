@@ -715,4 +715,50 @@ public class LiveWindowActivityTest {
         assertArrayEquals(new int[]{11},result.changedDisplays());
         assertTrue(paused.active);
     }
+
+    @Test public void resumeRevealsOwnersOwnTaskWithoutMutatingCoResidentCrossUserShareOverlay(){
+        Window mainWeChat=new Window(10,0,false);
+        LiveWindowActivity.Task ownTask=new LiveWindowActivity.Task(101,10,0,new Object(),false,true,false);
+        LiveWindowActivity.Task cloneShareOverlay=new LiveWindowActivity.Task(305,10,999,new Object(),true,true,true);
+        mainWeChat.tokens.add(ownTask.token);
+        Fake fake=new Fake(cloneShareOverlay,ownTask);
+
+        LiveWindowActivity.Result resumed=change(List.of(mainWeChat),new int[]{10},true,fake);
+        assertTrue(resumed.detail,resumed.success);
+        assertTrue(mainWeChat.active);
+        assertEquals(1,fake.calls.size());
+        assertEquals(List.of(101),fake.calls.get(0).ids());
+        assertEquals(Collections.singleton(ownTask.token),fake.calls.get(0).tokens);
+        assertFalse(mainWeChat.tokens.contains(cloneShareOverlay.token));
+
+        // Pausing a display that still holds a cross-user overlay must continue to fail closed.
+        Fake pauseFake=new Fake(cloneShareOverlay,ownTask);
+        LiveWindowActivity.Result paused=change(List.of(mainWeChat),new int[]{10},false,pauseFake);
+        assertFalse(paused.success);
+        assertTrue(pauseFake.calls.isEmpty());
+        assertTrue(mainWeChat.active);
+    }
+
+    @Test public void resumeStillRejectsForeignOnlyDisplayAndBackgroundRestoreSkipsIt(){
+        Window mainWeChat=new Window(10,0,false);
+        Window otherApp=new Window(11,0,false);
+        LiveWindowActivity.Task foreignOnly=task(305,10,999,true);
+        LiveWindowActivity.Task ownOther=task(201,11,0,false);
+
+        Fake directResume=new Fake(foreignOnly);
+        LiveWindowActivity.Result rejected=change(List.of(mainWeChat),new int[]{10},true,directResume);
+        assertFalse(rejected.success);
+        assertEquals(-1,rejected.emptyDisplay);
+        assertTrue(directResume.calls.isEmpty());
+        assertFalse(mainWeChat.active);
+
+        Fake background=new Fake(foreignOnly,ownOther);
+        LiveWindowActivity.Result restored=LiveWindowActivity.restoreForBackground(
+                List.of(mainWeChat,otherApp),background);
+        assertTrue(restored.detail,restored.success);
+        assertEquals(1,background.calls.size());
+        assertEquals(List.of(201),background.calls.get(0).ids());
+        assertFalse(mainWeChat.active);
+        assertFalse(otherApp.active);
+    }
 }

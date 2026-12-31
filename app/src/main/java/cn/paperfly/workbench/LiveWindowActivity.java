@@ -318,13 +318,27 @@ final class LiveWindowActivity {
         List<Task> selectedTasks=new ArrayList<>();
         Set<Integer> populated=new LinkedHashSet<>();
         Set<Integer> livePopulated=new LinkedHashSet<>();
+        Set<Integer> foreignUserDisplays=null;
         if(snapshot!=null)for(Task task:snapshot){
             if(task==null||!requested.contains(task.display))continue;
             Window owner=owned.get(task.display);
             if(task.id<0||task.token==null)return new Result(false,"显示器根任务身份无效："+task.display);
-            if(task.user!=owner.userId())return new Result(false,"显示器根任务用户不匹配："+task.display);
+            if(task.user!=owner.userId()){
+                // Never mutate a foreign-user task. Pausing a display with a cross-user share
+                // overlay must still fail closed, while resuming may reveal the owner's own
+                // verified task without touching the transient foreign-user task above it.
+                if(!active)return new Result(false,"显示器根任务用户不匹配："+task.display);
+                if(foreignUserDisplays==null)foreignUserDisplays=new LinkedHashSet<>();
+                foreignUserDisplays.add(task.display);
+                continue;
+            }
             selectedTasks.add(task);populated.add(task.display);
             if(task.hasTopActivity)livePopulated.add(task.display);
+        }
+        if(foreignUserDisplays!=null&&!skipEmpty){
+            for(int display:foreignUserDisplays){
+                if(!populated.contains(display))return new Result(false,"显示器根任务用户不匹配："+display);
+            }
         }
         List<Integer> missingList=null;
         List<Integer> emptyList=null;
