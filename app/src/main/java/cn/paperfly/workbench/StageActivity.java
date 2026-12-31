@@ -11129,7 +11129,7 @@ public final class StageActivity extends Activity {
         unregisterScreenOffUnlockReceiver();
         refreshRatePolicy.onInteraction(SystemClock.uptimeMillis());
         syncHostRefreshRate(returningFromStop);
-        if(rotationController!=null){syncScreenOrientation();rotationController.onResume();}
+        if(rotationController!=null){syncScreenOrientation();syncAppRequestedOrientation();rotationController.onResume();}
         syncPowerOverlay();
         schedulePower(true);
         if(switchingDefinition){syncTouchLayer();return;}
@@ -13534,8 +13534,10 @@ public final class StageActivity extends Activity {
                     if(w==inputTarget())updateImeCompatBanner(w,polledImePackage);
                 }
                 if(!floatingControlsMode()&&w.portraitSourceValid&&!w.portraitImeVisible){
+                    boolean fixedPortrait=AppOrientationPolicy.isEffectiveFixedPortrait(
+                            report.getBoolean("fixedPortrait"),w.requestedOrientation);
                     PortraitCompatibility.ActivityLayout layout=new PortraitCompatibility.ActivityLayout(component,
-                            report.getBoolean("fixedPortrait"),report.getBoolean("letterboxed"),
+                            fixedPortrait,report.getBoolean("letterboxed"),
                             report.getInt("left"),report.getInt("top"),report.getInt("right"),report.getInt("bottom"));
                     if(w.portraitLayout.observe(layout,width,height))
                         w.portraitChoiceChanged=true;
@@ -13553,15 +13555,26 @@ public final class StageActivity extends Activity {
 
     private void syncAppRequestedOrientation(){
         if(rotationController==null)return;
+        WorkspaceMode mode=workspaceMode();
+        boolean external=externalPresenter!=null&&externalPresenter.hasExtendedSession();
         AppWindow mainWindow=floatingControlsMode()?null:primary();
         WorkspaceCard card=mainWindow==null?null:slots.card(mainWindow.id);
-        boolean singlePrimary=mainWindow!=null&&card!=null&&card.apps.size()==1;
+        boolean primaryValid=mainWindow!=null&&!mainWindow.removed&&!mainWindow.closing
+                &&!mainWindow.failed&&mainWindow.ready&&card!=null;
+        int primaryCardApps=card==null?0:card.apps.size();
+        boolean videoPinned=oneStepVideo.active();
         // Never restore a mini-program lock from a side card. Its top task can change while paused.
-        if(miniProgramDisplay>=0&&(!singlePrimary||mainWindow.display!=miniProgramDisplay
-                ||mainWindow.failed||mainWindow.closing||externalStageActive()))miniProgramDisplay=-1;
-        AppOrientationPolicy.Request request=miniProgramDisplay>=0?AppOrientationPolicy.Request.MINI_PROGRAM_PORTRAIT
-                :singlePrimary?AppOrientationPolicy.classify(mainWindow.requestedOrientation):AppOrientationPolicy.Request.NONE;
-        rotationController.setAppRequestedOrientation(singlePrimary?mainWindow.id:-1,request);
+        if(miniProgramDisplay>=0&&(!primaryValid||primaryCardApps!=1||mainWindow.display!=miniProgramDisplay
+                ||external||(mode==WorkspaceMode.ONE_STEP&&videoPinned)))miniProgramDisplay=-1;
+        boolean miniProgram=miniProgramDisplay>=0;
+        boolean railHidden=railHidden();
+        int openCards=slots.size();
+        boolean tracked=AppOrientationPolicy.tracksWorkbenchAppOrientation(
+                mode,external,primaryValid,primaryCardApps,openCards,railHidden,videoPinned,miniProgram);
+        AppOrientationPolicy.Request request=AppOrientationPolicy.resolveWorkbenchAppRequest(
+                mode,external,primaryValid,primaryCardApps,openCards,railHidden,videoPinned,miniProgram,
+                primaryValid?mainWindow.requestedOrientation:android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        rotationController.setAppRequestedOrientation(tracked?mainWindow.id:-1,request);
     }
 
     private boolean canShowSecureBanner(AppWindow w){
@@ -17678,6 +17691,7 @@ public final class StageActivity extends Activity {
             @Override public void setImeOnPhone(boolean enabled,boolean user){setExternalImeOnPhone(enabled,false,user);}
             @Override public void onStageMetricsChanged(boolean externalActive){
                 syncScreenOrientation();
+                syncAppRequestedOrientation();
                 if(!externalActive&&!externalStageActive())externalDesktopFullscreen=false;
                 if(desktopController!=null){
                     desktopController.setTrayExternalActive(externalStageActive());

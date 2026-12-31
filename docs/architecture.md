@@ -532,6 +532,8 @@ flowchart TD
 
 配置版本 50 在 `menuPreferences.windows.screenOrientation` 保存本机工作台的方向偏好。旧配置迁移为 `AUTO`，不修改草稿、组合和单应用画布比例。切到 `LANDSCAPE` 或 `PORTRAIT` 后，`StageRotationController` 停止方向传感器监听，继续记录前台应用的请求供恢复自动时使用。仅调整宿主 Activity 的方向，不写系统设置。系统多窗口或扩展显示会话中暂停本机锁定，回到本机时重新同步。
 
+在 `AUTO` 模式下，虚拟屏应用请求横屏（`LANDSCAPE` / `REVERSE_LANDSCAPE` / `SENSOR_LANDSCAPE` / 已在横屏时的 `LOCKED`）由纯 Java 的 `AppOrientationPolicy.resolveWorkbenchAppRequest` 统一裁决是否允许带动紧凑屏手机宿主旋转：仅在本机台前调度（`STAGE`）、主窗为已就绪单应用卡片且无其他可见应用栏小窗时（仅剩单张卡片，或已隐藏应用栏 / 放大主窗）才跟随应用进入横屏，退出横屏、还原布局或新增侧栏卡片后按既有 `rotationAfterOverrideCleared`（保留横持物理方向，不回竖重建）恢复。多窗台前调度且应用栏（含手机竖屏顶部小窗）可见、分屏/自由多应用卡片、怀旧服（含与不含顶部钉视频）、多任务平铺/连排分屏/全景屏/PC 多窗口/无限屏及扩展大屏会话均不再由虚拟屏应用的横屏请求强制旋转宿主。微信小程序竖屏保护（`MINI_PROGRAM_PORTRAIT`）在本机台前调度与未钉视频的怀旧服单成员主窗中继续生效，怀旧服顶部钉视频激活时屏蔽自动旋转以保护顶部视频布局。同时，`AppOrientationPolicy.isEffectiveFixedPortrait` 在清单声明固定竖屏的 Activity 动态切换至横屏请求时解除 `PortraitCompatibility` 的竖窗记忆，避免横屏直播/视频在横屏宿主内被误锁为窄竖窗比例。
+
 手动跨方向请求沿用 600 毫秒过渡保护。仅发出新请求时安排一次复查，转向完成或暂停时取消。若系统把宿主限制在黑边内，解除方向请求并提示，保留已选偏好，允许用户重新点选重试。
 
 配置版本 48 引入 `menuPreferences.windows`，由不可变的 `WindowPreferences` 记录怀旧服方位、应用栏加号与角标、胶囊方向、PC 桌面图标大小与加号、标题栏和壁纸遮罩。应用比例与单指长按偏好按包名和用户隔离。旧配置迁移时保留原行为，新增 `LANDSCAPE` 窗口适配模式只在版本 48 起接受。偏好复用菜单配置队列，不修改保存组合、工作台草稿或当前运行状态。缺字段、重复条目及错误类型按损坏配置处理。
