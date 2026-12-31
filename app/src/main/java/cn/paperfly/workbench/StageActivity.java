@@ -61,7 +61,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 import cn.paperfly.workbench.ParallelLayout.Axis;
 import cn.paperfly.workbench.external.ExternalPointerTarget;
+import cn.paperfly.workbench.data.LocalAppDpiPreferences;
 import cn.paperfly.workbench.data.WorkspacePersistence;
+import cn.paperfly.workbench.model.AppDpiOverride;
 import cn.paperfly.workbench.model.MenuPreferences;
 import cn.paperfly.workbench.model.WindowPreferences;
 import cn.paperfly.workbench.model.WindowPreferences.Option;
@@ -312,7 +314,8 @@ public final class StageActivity extends Activity {
     private final int[] controlLocation=new int[2];
     private final StageControlHit controlHit=this::hitsControl;
     private AppPanel appPanel;
-    private android.app.Dialog activeDialog,memoryDialog,stageMenuDialog,spatialWindowMenu,desktopWindowMenu;
+    private android.app.Dialog activeDialog,memoryDialog,stageMenuDialog,spatialWindowMenu,desktopWindowMenu,windowActionMenu;
+    private LocalAppDpiPreferences localAppDpiPreferences;
     private int dialogNavGeneration;
     private Runnable backgroundPickReturn;
     private LinearLayout memoryRows,powerRows;
@@ -576,6 +579,19 @@ public final class StageActivity extends Activity {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
         persistence=WorkspacePersistence.get(this);
+        localAppDpiPreferences=LocalAppDpiPreferences.get(this);
+        localAppDpiPreferences.preload(()->{
+            if(ending||externalStageActive())return;
+            boolean updated=false;
+            for(AppWindow w:windows){
+                if(!w.removed&&!localAppDpiOverride(w.preferenceKey).isDefault()){
+                    w.explicitDensityChange=true;
+                    if(w.requested)w.reflowAfterOpen=true;
+                    updated=true;
+                }
+            }
+            if(updated){layoutDirty=true;relayout(false);}
+        });
         railActivity.setSupported(PlatformCapabilities.supportsRailPause(android.os.Build.VERSION.SDK_INT));
         metadataReader=new AppMetadataReader(this);
         rotationController=new StageRotationController(this);
@@ -1158,27 +1174,8 @@ public final class StageActivity extends Activity {
                 if(!desktopMode()||ending||paused||switchingDefinition||activeDialog!=null
                         ||w==null||w.removed||w.closing||target.minimized||desktop.get(target.id)!=target)return;
                 if(desktop.front()!=target)StageActivity.this.select(w);
-                DesktopWindowMenu.DpiControl dpiControl=null;
-                if(externalStageActive()&&externalPresenter!=null&&w.preferenceKey!=null){
-                    int liveDpi=w.externalEffectiveDpi>0?w.externalEffectiveDpi
-                            :(w.requestedCanvas!=null?w.requestedCanvas.density
-                                    :(w.canvasDensity>0?w.canvasDensity:stageDensityDpi()));
-                    int customDpi=externalPresenter.appCustomDpi(w.packageName,w.userId);
-                    ExternalDisplayPolicy.AppScalePreset preset=customDpi==0
-                            ?externalPresenter.appScalePreset(w.packageName,w.userId)
-                            :ExternalDisplayPolicy.AppScalePreset.AUTO;
-                    dpiControl=new DesktopWindowMenu.DpiControl(liveDpi,customDpi,preset,
-                            selectedPreset->{
-                                if(externalStageActive()&&externalPresenter!=null){
-                                    externalPresenter.applyAppScalePreset(w.name,w.packageName,w.userId,selectedPreset);
-                                }
-                            },
-                            dpi->{
-                                if(externalStageActive()&&externalPresenter!=null){
-                                    externalPresenter.applyAppCustomDpi(w.name,w.packageName,w.userId,dpi);
-                                }
-                            });
-                }
+                WindowDpiSection.DpiControl sharedDpi=buildWindowDpiControl(w);
+                DesktopWindowMenu.DpiControl dpiControl=sharedDpi==null?null:new DesktopWindowMenu.DpiControl(sharedDpi);
                 desktopWindowMenu=DesktopWindowMenu.create(StageActivity.this,anchor,w.name,desktop,target,
                         ()->desktopMode()&&!ending&&!paused&&!switchingDefinition&&!w.removed&&!w.closing
                                 &&!target.minimized&&desktop.get(target.id)==target&&byWindowId(target.id)==w,
@@ -1826,7 +1823,8 @@ public final class StageActivity extends Activity {
                 if(!w.removed&&!w.closing){slots.select(w.id);switchWorkspaceMode(WorkspaceMode.STAGE);}
             }
             @Override public void closeWindow(){closeParallelCard(cardId);}
-        });
+        },()->canAdaptParallelWindow(w)&&!w.removed,buildWindowDpiControl(w));
+        windowActionMenu=d;
         showWorkbenchDialog(d);
     }
     private boolean canAdaptParallelWindow(AppWindow w){
@@ -2035,7 +2033,9 @@ public final class StageActivity extends Activity {
                 slots.select(w.id);switchWorkspaceMode(WorkspaceMode.STAGE);
             }
             @Override public void closeWindow(){closeParallelCard(cardId);}
-        });
+        },()->openCanvasMode()&&!ending&&!paused&&!stopped&&!switchingDefinition
+                &&!w.removed&&!w.closing&&byWindowId(w.windowId)==w,buildWindowDpiControl(w));
+        windowActionMenu=d;
         showWorkbenchDialog(d);
     }
     private AppWindow addTarget(AppTarget target){return addTarget(target,false,false);}
@@ -2129,7 +2129,7 @@ public final class StageActivity extends Activity {
         SurfaceTexture activeSurface;
         boolean desktopRebinding;
         int canvasWidth=logicalWidth,canvasHeight=logicalHeight,canvasDensity=density;
-        int externalEffectiveDpi;
+        int appEffectiveDpi;
         int bufferEdge,plannedBufferEdge,canvasRevision;
         boolean qualityChosen,nativePixels;
         final PortraitCompatibility.Window portraitLayout=new PortraitCompatibility.Window();
@@ -2154,7 +2154,7 @@ public final class StageActivity extends Activity {
         CanvasUpdate inputResize;
         // The IME's scale guard and its reminder both use the original, unscaled pane.
         CanvasSize phonePaneBase,requestedPhonePaneBase;
-        boolean fullscreenCanvasFailed,canvasStale,railRotationPending,canvasImeAligned,requestedImeAligned,canvasImeHeightClamped,requestedImeHeightClamped,pendingPhysicalReturn;
+        boolean fullscreenCanvasFailed,canvasStale,railRotationPending,canvasImeAligned,requestedImeAligned,canvasImeHeightClamped,requestedImeHeightClamped,canvasDpiPixelScaled,requestedDpiPixelScaled,canvasHasAppDpiOverride,requestedHasAppDpiOverride,pendingPhysicalReturn;
         ImageView fullscreenPreview;
         CanvasUpdate fullscreenPreviewUpdate;
         long fullscreenPreviewAfter;
@@ -3094,6 +3094,8 @@ public final class StageActivity extends Activity {
                 phonePaneBase=requestedPhonePaneBase;
                 canvasImeAligned=requestedImeAligned;
                 canvasImeHeightClamped=requestedImeHeightClamped;
+                canvasDpiPixelScaled=requestedDpiPixelScaled;
+                canvasHasAppDpiOverride=requestedHasAppDpiOverride;
             }
             fullscreenCanvasFailed=false;
             canvasWidth=size.width;canvasHeight=size.height;canvasDensity=size.density;
@@ -5547,8 +5549,9 @@ public final class StageActivity extends Activity {
             }
             @Override public void openOnPhysical(){StageActivity.this.openOnPhysicalDisplay(window);}
             @Override public void closeWindow(){if(byWindowId(id)==window)remove(window);}
-        });
+        },()->canAdaptSpatialWindow(window)&&!window.removed,buildWindowDpiControl(window));
         spatialWindowMenu=menu;
+        windowActionMenu=menu;
         showWorkbenchDialog(menu);
     }
     private boolean canAdaptSpatialWindow(AppWindow w){
@@ -5834,7 +5837,9 @@ public final class StageActivity extends Activity {
                 if(hyperMode()&&!w.removed&&!w.closing)pickApp(null,w);
             }
             @Override public void closeWindow(){StageActivity.this.remove(w);}
-        });
+        },()->hyperMode()&&!ending&&!paused&&!stopped&&!switchingDefinition
+                &&!w.removed&&!w.closing&&byWindowId(w.windowId)==w,buildWindowDpiControl(w));
+        windowActionMenu=menu;
         showWorkbenchDialog(menu);
     }
     private void replaceHyperWindow(AppWindow previous,AppTarget target){
@@ -12643,6 +12648,11 @@ public final class StageActivity extends Activity {
         boolean disallowPortraitWindow=(floatingControlsMode()&&!parallelMode())||(card!=null&&card.effectiveFreeform())
                 ||(!parallelMode()&&w.displayProfile.mode==AppDisplayProfile.Mode.LANDSCAPE&&(fullscreenTarget||enlargedTarget));
         boolean external=externalStageActive();
+        AppDpiOverride localDpi=external?AppDpiOverride.DEFAULT:localAppDpiOverride(w.preferenceKey);
+        boolean hasExternalDpiOverride=external&&externalPresenter!=null
+                &&externalPresenter.hasAppDpiOverride(w.packageName,w.userId);
+        boolean hasLocalDpiOverride=!external&&!localDpi.isDefault();
+        boolean hasAppDpiOverride=hasExternalDpiOverride||hasLocalDpiOverride;
         int fixedEdge=w.bufferEdge>0?w.bufferEdge:w.plannedBufferEdge;
         int nativeEdge=CanvasSize.renderEdgeLimit(external?externalPresenter.canvasLimit():0,fixedEdge);
         ViewportPlanner.Plan plan=ViewportPlanner.plan(
@@ -12655,21 +12665,6 @@ public final class StageActivity extends Activity {
         boolean budgetExternal=external&&nativePixels&&fixedEdge==0
                 &&plan.tier()!=AppCapabilityProfiler.Tier.SPECIAL_NATIVE;
         if(budgetExternal)baseline=canvasBudget.fitExternal(w.id,baseline);
-        boolean hasExternalDpiOverride=external&&externalPresenter!=null
-                &&externalPresenter.hasAppDpiOverride(w.packageName,w.userId);
-        if(external&&externalPresenter!=null){
-            w.externalEffectiveDpi=hasExternalDpiOverride
-                    ?externalPresenter.resolveEffectiveAppDpi(baseline.density,w.packageName,w.userId):0;
-            boolean allowPixelScale=plan.tier()!=AppCapabilityProfiler.Tier.SPECIAL_NATIVE
-                    &&(!baseline.portraitCompatibility||desktopMode());
-            int scaleEdge=nativePixels?nativeEdge:Math.min(nativeEdge,1920);
-            long maxPixels=fixedEdge==0&&plan.tier()!=AppCapabilityProfiler.Tier.SPECIAL_NATIVE
-                    ?canvasBudget.availablePixels(w.id):0L;
-            baseline=externalPresenter.applyCanvasOverrides(
-                    baseline,w.packageName,w.userId,allowPixelScale,scaleEdge,maxPixels);
-        }else{
-            w.externalEffectiveDpi=0;
-        }
         boolean localIme=!external&&w.bufferEdge==0&&w.plannedBufferEdge==0
                 &&!LiveCanvasPolicy.stableCanvasAllowed(android.os.Build.MANUFACTURER,android.os.Build.DEVICE,
                         android.os.Build.VERSION.SDK_INT,w.packageName);
@@ -12693,6 +12688,40 @@ public final class StageActivity extends Activity {
                 size=candidate;
             }
         }
+        // Apply per-app independent DPI on top of the effective default canvas (including compact
+        // phone pane / IME width alignment) so smaller/larger/custom always scale monotonically
+        // from the default DPI shown in the menu.
+        boolean dpiPixelScaled=false;
+        if(external&&externalPresenter!=null){
+            w.appEffectiveDpi=hasExternalDpiOverride
+                    ?externalPresenter.resolveEffectiveAppDpi(size.density,w.packageName,w.userId):0;
+            boolean allowPixelScale=plan.tier()!=AppCapabilityProfiler.Tier.SPECIAL_NATIVE;
+            int scaleEdge=nativePixels?nativeEdge:Math.min(nativeEdge,1920);
+            long maxPixels=fixedEdge==0&&plan.tier()!=AppCapabilityProfiler.Tier.SPECIAL_NATIVE
+                    ?canvasBudget.availablePixels(w.id):0L;
+            CanvasSize scaled=externalPresenter.applyCanvasOverrides(
+                    size,w.packageName,w.userId,allowPixelScale,scaleEdge,maxPixels);
+            dpiPixelScaled=scaled.width!=size.width||scaled.height!=size.height;
+            size=scaled;
+        }else if(hasLocalDpiOverride){
+            ExternalDisplayPolicy.AppScalePreset preset=WindowDpiSection.toScalePreset(localDpi.preset);
+            int customDpi=localDpi.hasCustomDpi()?localDpi.customDpi:0;
+            w.appEffectiveDpi=ExternalDisplayPolicy.resolveAppDpi(size.density,customDpi,preset);
+            boolean allowPixelScale=plan.tier()!=AppCapabilityProfiler.Tier.SPECIAL_NATIVE;
+            int scaleEdge=nativePixels?nativeEdge:Math.min(nativeEdge,1920);
+            long maxPixels=fixedEdge==0&&plan.tier()!=AppCapabilityProfiler.Tier.SPECIAL_NATIVE
+                    ?canvasBudget.availablePixels(w.id):0L;
+            ExternalDisplayPolicy.ScaledCanvas scaled=ExternalDisplayPolicy.applyAppDpiCanvas(
+                    size.width,size.height,size.density,
+                    customDpi,preset,allowPixelScale,scaleEdge,maxPixels);
+            if(scaled.width()!=size.width||scaled.height()!=size.height||scaled.density()!=size.density){
+                dpiPixelScaled=scaled.width()!=size.width||scaled.height()!=size.height;
+                CanvasSize rescaled=CanvasSize.nativeDisplay(scaled.width(),scaled.height(),scaled.density());
+                size=size.portraitCompatibility?rescaled.asPortraitCompatibility():rescaled;
+            }
+        }else{
+            w.appEffectiveDpi=0;
+        }
         if(w.qualityChosen&&w.bufferEdge==0&&w.plannedBufferEdge==0
                 &&!WindowCanvasPolicy.requiresNativeCanvas(android.os.Build.MANUFACTURER,w.component)){
             canvasBudget.updatePixels(w.id,(long)size.width*size.height);
@@ -12704,7 +12733,8 @@ public final class StageActivity extends Activity {
         int previousWidth=prior==null?w.canvasWidth:prior.width,previousHeight=prior==null?w.canvasHeight:prior.height,
                 previousDensity=prior==null?w.canvasDensity:prior.density;
         boolean previousPortrait=prior==null?w.portraitCanvas:prior.portraitCompatibility;
-        boolean typingCanvas=hyper&&nativePixels&&localIme&&!imeAligned
+        boolean previousHasAppDpiOverride=prior==null?w.canvasHasAppDpiOverride:w.requestedHasAppDpiOverride;
+        boolean typingCanvas=hyper&&nativePixels&&localIme&&!imeAligned&&!hasAppDpiOverride
                 &&w.displayProfile.scale==AppDisplayProfile.Scale.STANDARD
                 &&!isGame
                 &&!WindowCanvasPolicy.requiresNativeCanvas(android.os.Build.MANUFACTURER,w.component);
@@ -12723,7 +12753,8 @@ public final class StageActivity extends Activity {
                     &&ViewportPlanner.canRetainAlignedDensity(size,previousDensity,nativeBounds.width(),
                             nativeBounds.height(),displayDensity);
             size=ViewportPlanner.stabilizeDensity(size,previousDensity,
-                    displayDensityChanged||w.explicitDensityChange||applyingImeCompatResize||hasExternalDpiOverride
+                    displayDensityChanged||w.explicitDensityChange||applyingImeCompatResize
+                            ||hasAppDpiOverride||previousHasAppDpiOverride!=hasAppDpiOverride
                             ||(!stableTurn&&(imeAligned||phoneBase!=null||wasScaled)),
                     preserveDensity,nativeBounds.width(),nativeBounds.height(),displayDensity,isGame);
             if(typingCanvas&&hyperSession.expandedForInput()&&!leavingImeCompat&&!w.explicitDensityChange){
@@ -12739,8 +12770,13 @@ public final class StageActivity extends Activity {
                 &&android.os.Build.VERSION.SDK_INT>=36&&w.openedIgnoreRestrictions!=w.plannedIgnoreRestrictions;
         boolean changed=!size.matches(previousWidth,previousHeight,previousDensity,previousPortrait)||ignoreChanged;
         if(!changed&&w.getLayoutParams()!=null){
-            if(prior==null){w.phonePaneBase=phoneBase;w.canvasImeAligned=imeAligned;w.canvasImeHeightClamped=imeHeightClamped;}
-            else{w.requestedPhonePaneBase=phoneBase;w.requestedImeAligned=imeAligned;w.requestedImeHeightClamped=imeHeightClamped;}
+            if(prior==null){
+                w.phonePaneBase=phoneBase;w.canvasImeAligned=imeAligned;w.canvasImeHeightClamped=imeHeightClamped;
+                w.canvasDpiPixelScaled=dpiPixelScaled;w.canvasHasAppDpiOverride=hasAppDpiOverride;
+            }else{
+                w.requestedPhonePaneBase=phoneBase;w.requestedImeAligned=imeAligned;w.requestedImeHeightClamped=imeHeightClamped;
+                w.requestedDpiPixelScaled=dpiPixelScaled;w.requestedHasAppDpiOverride=hasAppDpiOverride;
+            }
             return false;
         }
         if(w.display<0){
@@ -12755,6 +12791,10 @@ public final class StageActivity extends Activity {
             w.requestedImeAligned=imeAligned;
             w.canvasImeHeightClamped=imeHeightClamped;
             w.requestedImeHeightClamped=imeHeightClamped;
+            w.canvasDpiPixelScaled=dpiPixelScaled;
+            w.requestedDpiPixelScaled=dpiPixelScaled;
+            w.canvasHasAppDpiOverride=hasAppDpiOverride;
+            w.requestedHasAppDpiOverride=hasAppDpiOverride;
             w.applyCanvasSize(size);
         }
         else if(w.ready&&(w.bufferEdge>0||deferFallback||prior!=null||hyper||ocSlot>=0||desktopMode()||(tile>=0||splitCommitting||freeformResizeCommitting)&&preserveDensity
@@ -12763,12 +12803,16 @@ public final class StageActivity extends Activity {
             w.requestedPhonePaneBase=phoneBase;
             w.requestedImeAligned=imeAligned;
             w.requestedImeHeightClamped=imeHeightClamped;
+            w.requestedDpiPixelScaled=dpiPixelScaled;
+            w.requestedHasAppDpiOverride=hasAppDpiOverride;
         }
         else if(preserveDensity){
             w.requestedCanvas=size;
             w.requestedPhonePaneBase=phoneBase;
             w.requestedImeAligned=imeAligned;
             w.requestedImeHeightClamped=imeHeightClamped;
+            w.requestedDpiPixelScaled=dpiPixelScaled;
+            w.requestedHasAppDpiOverride=hasAppDpiOverride;
         }
         else{
             w.phonePaneBase=phoneBase;
@@ -12777,6 +12821,10 @@ public final class StageActivity extends Activity {
             w.requestedImeAligned=imeAligned;
             w.canvasImeHeightClamped=imeHeightClamped;
             w.requestedImeHeightClamped=imeHeightClamped;
+            w.canvasDpiPixelScaled=dpiPixelScaled;
+            w.requestedDpiPixelScaled=dpiPixelScaled;
+            w.canvasHasAppDpiOverride=hasAppDpiOverride;
+            w.requestedHasAppDpiOverride=hasAppDpiOverride;
             w.applyCanvasSize(size);
         }
         return changed;
@@ -13004,7 +13052,8 @@ public final class StageActivity extends Activity {
     private StageLayout.Bounds presentCanvas(StageLayout.Bounds pane,AppWindow w,boolean fill){
         if(w.plannedShape==ViewportPlanner.Shape.LANDSCAPE_16_9)
             return StageLayout.fitCanvas(pane,w.canvasWidth,w.canvasHeight);
-        if(w.portraitCanvas)return StageLayout.fitPortraitCanvas(pane,w.canvasWidth,w.canvasHeight,nativePixelCanvas(w));
+        if(w.portraitCanvas)return StageLayout.fitPortraitCanvas(pane,w.canvasWidth,w.canvasHeight,
+                nativePixelCanvas(w)&&!w.canvasDpiPixelScaled);
         if(nativePixelCanvas(w)&&StageLayout.fitsAtNativeScale(pane,w.canvasWidth,w.canvasHeight))
             return StageLayout.fitCanvasAtNativeScale(pane,w.canvasWidth,w.canvasHeight);
         return fill?pane:StageLayout.fitCanvas(pane,w.canvasWidth,w.canvasHeight);
@@ -13057,7 +13106,8 @@ public final class StageActivity extends Activity {
                 ?oneStepMember(w,previewing(w)?splitPreview:presentedSplit(card),slotTarget)
                 :memberBounds(w,slotTarget);
         if(previewingMember(w))return w.portraitCanvas
-                ?StageLayout.fitPortraitCanvas(pane,w.canvasWidth,w.canvasHeight,nativePixelCanvas(w)):pane;
+                ?StageLayout.fitPortraitCanvas(pane,w.canvasWidth,w.canvasHeight,
+                        nativePixelCanvas(w)&&!w.canvasDpiPixelScaled):pane;
         // Collapsing the rail does not resize the live app. Preserve the entire buffer,
         // including bottom actions, when the available rectangle changes aspect ratio.
         if(oneStep&&oneStepController.openProgress()<1f&&slots.primaryCard(w.id)&&!card.effectiveFreeform())
@@ -13472,7 +13522,7 @@ public final class StageActivity extends Activity {
         if(!imeSceneSettled()||(secureWindowBanner!=null&&secureWindowBanner.getVisibility()==View.VISIBLE)){
             imeCompatBanner.hide();return;
         }
-        if(w==null||!canInspectPortrait(w)||!w.portraitImeKnown||w.requestedCanvas!=null){
+        if(w==null||!canInspectPortrait(w)||!w.portraitImeKnown||w.requestedCanvas!=null||w.canvasHasAppDpiOverride){
             imeCompatBanner.hide();return;
         }
         if(!w.portraitImeVisible){
@@ -13942,6 +13992,7 @@ public final class StageActivity extends Activity {
         dialog.setOnDismissListener(d->{
             if(activeDialog==dialog)activeDialog=null;
             if(spatialWindowMenu==dialog)spatialWindowMenu=null;
+            if(windowActionMenu==dialog)windowActionMenu=null;
             if(desktopWindowMenu==dialog){
                 desktopWindowMenu=null;
                 if(desktopController!=null)desktopController.setWindowMenuOpen(false);
@@ -14400,7 +14451,7 @@ public final class StageActivity extends Activity {
         SplitEmphasis atOpen=emphasis;
         boolean restore=atOpen!=null&&atOpen.applies(card);
         WindowActionSpec spec=WindowActionSpec.stageSplit(directed,restore);
-        showWorkbenchDialog(WindowActionMenu.create(this,anchor,member.name,member.badge.icon.getDrawable(),spec,null,
+        WorkbenchDialog splitMenu=WindowActionMenu.create(this,anchor,member.name,member.badge.icon.getDrawable(),spec,null,
                 new WindowActionMenu.Callbacks(){
             public void toggleDirectedSwitch(){
                 if(!currentSplitPane(card,member)||slots.card(member.id)!=card||!slots.toggleDirectedSwitch(member.id))return;
@@ -14417,7 +14468,93 @@ public final class StageActivity extends Activity {
             public void closeWindow(){
                 if(currentSplitPane(card,member))remove(member);
             }
-        }));
+        },()->!ending&&!paused&&!stopped&&!switchingDefinition&&currentSplitPane(card,member),
+                buildWindowDpiControl(member));
+        windowActionMenu=splitMenu;
+        showWorkbenchDialog(splitMenu);
+    }
+
+    private AppDpiOverride localAppDpiOverride(WindowPreferences.AppKey key){
+        return localAppDpiPreferences==null?AppDpiOverride.DEFAULT:localAppDpiPreferences.get(key);
+    }
+
+    private WindowDpiSection.DpiControl buildWindowDpiControl(AppWindow w){
+        if(w==null||w.preferenceKey==null)return null;
+        int liveDpi=w.appEffectiveDpi>0?w.appEffectiveDpi
+                :(w.requestedCanvas!=null?w.requestedCanvas.density
+                        :(w.canvasDensity>0?w.canvasDensity:stageDensityDpi()));
+        if(externalStageActive()&&externalPresenter!=null){
+            int customDpi=externalPresenter.appCustomDpi(w.packageName,w.userId);
+            ExternalDisplayPolicy.AppScalePreset preset=customDpi==0
+                    ?externalPresenter.appScalePreset(w.packageName,w.userId)
+                    :ExternalDisplayPolicy.AppScalePreset.AUTO;
+            return new WindowDpiSection.DpiControl(liveDpi,customDpi,preset,
+                    selectedPreset->{
+                        if(externalStageActive()&&externalPresenter!=null){
+                            externalPresenter.applyAppScalePreset(w.name,w.packageName,w.userId,selectedPreset);
+                        }
+                    },
+                    dpi->{
+                        if(externalStageActive()&&externalPresenter!=null){
+                            externalPresenter.applyAppCustomDpi(w.name,w.packageName,w.userId,dpi);
+                        }
+                    });
+        }
+        AppDpiOverride localOverride=localAppDpiOverride(w.preferenceKey);
+        int customDpi=localOverride.hasCustomDpi()?localOverride.customDpi:0;
+        ExternalDisplayPolicy.AppScalePreset preset=customDpi==0
+                ?WindowDpiSection.toScalePreset(localOverride.preset)
+                :ExternalDisplayPolicy.AppScalePreset.AUTO;
+        return new WindowDpiSection.DpiControl(liveDpi,customDpi,preset,
+                selectedPreset->{
+                    if(!externalStageActive()){
+                        applyLocalAppDpiOverride(w.name,w.preferenceKey,
+                                AppDpiOverride.ofPreset(WindowDpiSection.toLocalPreset(selectedPreset)));
+                    }
+                },
+                dpi->{
+                    if(!externalStageActive()){
+                        int normalized=AppDpiOverride.isValidCustomDpi(dpi)?dpi:AppDpiOverride.UNSET_DPI;
+                        applyLocalAppDpiOverride(w.name,w.preferenceKey,
+                                AppDpiOverride.ofCustomDpi(normalized));
+                    }
+                });
+    }
+
+    private void applyLocalAppDpiOverride(String appName,WindowPreferences.AppKey key,AppDpiOverride override){
+        if(localAppDpiPreferences==null||key==null||ending)return;
+        AppDpiOverride normalized=override==null?AppDpiOverride.DEFAULT:override;
+        String label=appName!=null&&!appName.isEmpty()?appName:"此应用";
+        localAppDpiPreferences.set(key,normalized,status->{
+            if(ending)return;
+            if(status==LocalAppDpiPreferences.SaveStatus.PROTECTED_DATA){
+                notice("已保留无法读取的 DPI 设置，本次调整仅在当前会话生效");
+            }else if(status==LocalAppDpiPreferences.SaveStatus.WRITE_FAILED){
+                notice("保存 DPI 设置失败，本次调整仅在当前会话生效");
+            }else if(normalized.hasCustomDpi()){
+                notice("已设置 "+label+" 独立 DPI："+normalized.customDpi);
+            }else if(normalized.preset==AppDpiOverride.Preset.SMALLER){
+                notice("已设置 "+label+" 独立 DPI：较小");
+            }else if(normalized.preset==AppDpiOverride.Preset.LARGER){
+                notice("已设置 "+label+" 独立 DPI：较大");
+            }else{
+                notice("已恢复 "+label+" 默认 DPI");
+            }
+        });
+        refreshAppDpiWindows(key.packageName(),key.userId());
+    }
+
+    private void refreshAppDpiWindows(String packageName,int userId){
+        if(desktopWindowMenu!=null&&desktopWindowMenu.isShowing())desktopWindowMenu.dismiss();
+        if(windowActionMenu!=null&&windowActionMenu.isShowing())windowActionMenu.dismiss();
+        for(AppWindow w:windows){
+            if(packageName.equals(w.packageName)&&(userId<0||w.userId==userId)){
+                w.explicitDensityChange=true;
+                if(w.requested)w.reflowAfterOpen=true;
+            }
+        }
+        layoutDirty=true;
+        relayout(false);
     }
     private void splitWindowActions(WorkspaceCard card,int boundary,boolean horizontal,View anchor){
         AppWindow current=primary();
@@ -17379,6 +17516,7 @@ public final class StageActivity extends Activity {
             }
             @Override public void onExternalDpiStateChanged(){
                 if(desktopWindowMenu!=null&&desktopWindowMenu.isShowing())desktopWindowMenu.dismiss();
+                if(windowActionMenu!=null&&windowActionMenu.isShowing())windowActionMenu.dismiss();
                 if(stageMenuDialog instanceof WorkbenchDialog && stageMenuDialog.isShowing() && externalStageActive()){
                     StageMenu.updateExternalDpi((WorkbenchDialog)stageMenuDialog,
                             externalPresenter.effectiveGlobalDpi(),
@@ -17391,15 +17529,7 @@ public final class StageActivity extends Activity {
                 onAppScaleChanged(packageName,-1);
             }
             @Override public void onAppScaleChanged(String packageName,int userId){
-                if(desktopWindowMenu!=null&&desktopWindowMenu.isShowing())desktopWindowMenu.dismiss();
-                for(AppWindow w:windows){
-                    if(packageName.equals(w.packageName)&&(userId<0||w.userId==userId)){
-                        w.explicitDensityChange=true;
-                        if(w.requested)w.reflowAfterOpen=true;
-                    }
-                }
-                layoutDirty=true;
-                relayout(false);
+                refreshAppDpiWindows(packageName,userId);
             }
             @Override public boolean dispatchExternalTouch(MotionEvent event){
                 return dispatchStageTouchPipeline(event);

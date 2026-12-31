@@ -16,6 +16,7 @@ import android.widget.TextView;
 import cn.paperfly.workbench.model.AppDisplayProfile;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /**
  * Unified anchored single-window action menu shared across Stage split, Parallel, Hyper Ribbon,
@@ -79,6 +80,12 @@ final class WindowActionMenu {
 
     static WorkbenchDialog create(Activity activity, View anchor, String appName, Drawable appIcon,
                                   WindowActionSpec spec, HyperOptions hyper, Callbacks callbacks) {
+        return create(activity, anchor, appName, appIcon, spec, hyper, callbacks, null, null);
+    }
+
+    static WorkbenchDialog create(Activity activity, View anchor, String appName, Drawable appIcon,
+                                  WindowActionSpec spec, HyperOptions hyper, Callbacks callbacks,
+                                  BooleanSupplier valid, WindowDpiSection.DpiControl dpiControl) {
         WorkbenchDialog dialog = new WorkbenchDialog(activity, appName, null, MENU_WIDTH_DP).menuSurface();
         if (anchor != null) dialog.anchoredBelowCentered(anchor);
         Context c = dialog.getContext();
@@ -160,6 +167,15 @@ final class WindowActionMenu {
         // 3. Hyper Ribbon unified layout card: size segmented track + inline reorder controls
         if (spec.showHyperWidthTiers && hyper != null) {
             addHyperLayoutCard(dialog, hyper, callbacks);
+        }
+
+        // 3.5. Per-app independent DPI control card (local & external)
+        if (dpiControl != null) {
+            LinearLayout dpiCard = createGroupCard(c);
+            WindowDpiSection.addToGroupCard(dialog, dpiCard, c, valid == null ? () -> true : valid, dpiControl);
+            LinearLayout.LayoutParams dpiLp = new LinearLayout.LayoutParams(-1, -2);
+            dpiLp.bottomMargin = dp(c, 8);
+            dialog.body.addView(dpiCard, dpiLp);
         }
 
         // 4. Compact grouped action card
