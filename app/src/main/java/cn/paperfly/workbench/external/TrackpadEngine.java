@@ -169,13 +169,9 @@ public final class TrackpadEngine {
     public void setDoubleTapDragEnabled(boolean enabled) {
         if (doubleTapDragEnabled == enabled) return;
         doubleTapDragEnabled = enabled;
-        if (!enabled) {
-            doubleTap = false;
-            lastTap = -1L;
-            if (drag == Drag.DOUBLE_TAP) {
-                gesture = Gesture.IDLE;
-                finishDrag(true);
-            }
+        if (!enabled && drag == Drag.DOUBLE_TAP) {
+            gesture = Gesture.IDLE;
+            finishDrag(true);
         }
     }
     public float cursorX() { return cursorX; }
@@ -275,10 +271,10 @@ public final class TrackpadEngine {
         scale = 1f;
         // A touch to stop momentum must not also activate the link under the cursor.
         releaseOnly = braking || dropDue != 0L;
-        doubleTap = doubleTapDragEnabled && !isDragging() && fingers == 1 && lastTap >= 0L
+        doubleTap = !isDragging() && fingers == 1 && lastTap >= 0L
                 && timeMs - lastTap <= DOUBLE_TAP_MS && nearby(x, y);
         lastTap = -1L;
-        if (doubleTap && listener != null) listener.onRequestWakeup(timeMs + TAP_MS);
+        if (doubleTap && doubleTapDragEnabled && listener != null) listener.onRequestWakeup(timeMs + TAP_MS);
         if (fingers >= 3) acceptChord();
     }
 
@@ -410,7 +406,7 @@ public final class TrackpadEngine {
             if (dropDue != 0L) finishDrag(false);
             // Keep the first right click pending while a second two-finger tap can join.
             if (secondaryDue != 0L && !canJoinTap) emitSecondary();
-            if (count == 3 || doubleTap) {
+            if (count == 3 || (doubleTap && doubleTapDragEnabled)) {
                 gesture = Gesture.DRAG;
                 beginDrag(count == 3 ? Drag.THREE : Drag.DOUBLE_TAP);
             } else if (count == 2 && pinch) {
@@ -499,7 +495,7 @@ public final class TrackpadEngine {
         tapX = originX;
         tapY = originY;
         if (peak == 1) {
-            if (doubleTapDragEnabled && !doubleTap) lastTap = timeMs;
+            if (!doubleTap) lastTap = timeMs;
             if (listener != null) listener.onPrimaryClick(cursorX, cursorY);
         } else if (peak == 2) {
             if (config.smartZoom) {
@@ -536,7 +532,7 @@ public final class TrackpadEngine {
             if (timeMs < secondaryDue) {
                 if (listener != null) listener.onRequestWakeup(secondaryDue);
             } else if (gesture == Gesture.IDLE) emitSecondary();
-        } else if (gesture == Gesture.UNDECIDED && doubleTap) {
+        } else if (gesture == Gesture.UNDECIDED && doubleTap && doubleTapDragEnabled) {
             if (timeMs - downTime >= TAP_MS) {
                 gesture = Gesture.DRAG;
                 beginDrag(Drag.DOUBLE_TAP);

@@ -1123,4 +1123,50 @@ public final class TrackpadEngineTest {
         engine.setDragLocked(false);
         assertEquals("[DRAG_START, DRAG_MOVE, DRAG_END]", rec.events.toString());
     }
+
+    @Test public void disabledDoubleTapDragPreservesSecondTapJitterTolerance() {
+        for (boolean enabled : new boolean[]{true, false}) {
+            RecordingListener rec = new RecordingListener();
+            TrackpadEngine engine = new TrackpadEngine(10f, 2f, rec);
+            engine.setDisplaySize(1920f, 1080f);
+            engine.setDoubleTapDragEnabled(enabled);
+            float startX = engine.cursorX();
+
+            // Single 9px jitter on second tap (< slop=10) still clicks twice without moving cursor.
+            engine.onDown(200f, 200f, 1, 100L);
+            engine.onUp(130L);
+            engine.onDown(200f, 200f, 1, 190L);
+            engine.onMove(209f, 200f, 1, 210L);
+            engine.onUp(230L);
+            assertEquals("[CLICK, CLICK]", rec.events.toString());
+            assertEquals(startX, engine.cursorX(), 0f);
+
+            // Multiple tiny consecutive jitters staying within slop (total 9px < 10) still click twice.
+            rec.events.clear();
+            engine.onDown(200f, 200f, 1, 600L);
+            engine.onUp(630L);
+            engine.onDown(200f, 200f, 1, 690L);
+            engine.onMove(203f, 200f, 1, 702L);
+            engine.onMove(206f, 200f, 1, 714L);
+            engine.onMove(209f, 200f, 1, 726L);
+            engine.onUp(740L);
+            assertEquals("[CLICK, CLICK]", rec.events.toString());
+            assertEquals(startX, engine.cursorX(), 0f);
+        }
+
+        // Deliberate movement past slop on second tap moves pointer (no drag) when disabled.
+        RecordingListener rec = new RecordingListener();
+        TrackpadEngine engine = new TrackpadEngine(10f, 2f, rec);
+        engine.setDisplaySize(1920f, 1080f);
+        engine.setDoubleTapDragEnabled(false);
+        float startX = engine.cursorX();
+        engine.onDown(200f, 200f, 1, 100L);
+        engine.onUp(130L);
+        engine.onDown(200f, 200f, 1, 190L);
+        engine.onMove(215f, 200f, 1, 220L);
+        engine.onUp(260L);
+        assertFalse(engine.isDragging());
+        assertTrue(engine.cursorX() > startX);
+        assertEquals("[CLICK]", rec.events.toString());
+    }
 }

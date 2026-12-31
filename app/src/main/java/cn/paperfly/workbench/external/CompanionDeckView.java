@@ -512,7 +512,7 @@ public final class CompanionDeckView extends FrameLayout {
             pure = next.pure;
             selectTab(ExternalDisplayPolicy.DeckTab.TOUCHPAD);
         }
-        touchpadHint.setText(TrackpadGuide.hint(next));
+        touchpadHint.setText(TrackpadGuide.hint(next, trackpad.doubleTapDragEnabled()));
         if (!next.tutorialSeen || guide != null) showGuide();
         actions.onTouchpadVisibilityChanged();
     }
@@ -521,7 +521,7 @@ public final class CompanionDeckView extends FrameLayout {
         if (config == null) return;
         if (blackoutActive) setBlackout(false);
         if (guide != null) {
-            guide.bind(config, gestureConflict, canPauseGestures);
+            guide.bind(config, trackpad.doubleTapDragEnabled(), gestureConflict, canPauseGestures);
             return;
         }
         cancelInput();
@@ -532,7 +532,7 @@ public final class CompanionDeckView extends FrameLayout {
             dismissTrackpadGuide();
             actions.onTrackpadSettings();
         });
-        guide.bind(config, gestureConflict, canPauseGestures);
+        guide.bind(config, trackpad.doubleTapDragEnabled(), gestureConflict, canPauseGestures);
         guide.setPadding(mainColumn.getPaddingLeft(), mainColumn.getPaddingTop(),
                 mainColumn.getPaddingRight(), mainColumn.getPaddingBottom());
         mainColumn.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -597,6 +597,10 @@ public final class CompanionDeckView extends FrameLayout {
 
     public void setDoubleTapDragEnabled(boolean enabled) {
         trackpad.setDoubleTapDragEnabled(enabled);
+        if (config != null) {
+            touchpadHint.setText(TrackpadGuide.hint(config, enabled));
+            if (guide != null) guide.bind(config, enabled, gestureConflict, canPauseGestures);
+        }
     }
 
     public void updateDisplayInfo(ExternalDisplayPolicy.DisplayInfo info, float sensitivity, boolean naturalScroll) {
