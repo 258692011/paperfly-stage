@@ -2,6 +2,14 @@
 
 运行 `python3 scripts/check-architecture.py` 可刷新本地架构健康图。打开 `.runtime/architecture-health.html` 查看职责分布、边界检查结果和近期频繁改动的大文件。
 
+## 跨应用分享与分身任务归位
+
+`CrossAppLaunchPolicy` 在自有虚拟显示器之间执行跨应用分享与跳转归位时，始终严格按目标窗口自身的 `userId`、`packageName`、`taskId` 与 `taskToken` 核验任务身份，不混用不同用户的任务。主用户与已核实分身（如主微信与分身微信）互享时，被拉至焦点来源屏的目标任务与已完成分享后的唯一替换根（要求来源屏仍保有已核实的调用方根任务 `hasCallerRoot` 且目标屏为空）均允许归回各自所属用户的目标虚拟屏；`RecentTaskAccess.moveTaskToOwnedDisplay` 在跨屏移动后统一等待 `awaitTaskArrival` 核实任务到达，避免异步 reparent 导致归位回执与恢复可见性丢失。
+
+`LiveWindowActivity.setActive` 保持跨用户写边界：暂停（`active=false`）遇到异用户根任务继续 fail-closed；恢复（`active=true`）在目标屏仍保有自身有效根任务时仅恢复本用户任务，不触碰同屏暂驻的异用户分享覆盖任务，避免主/分身窗口互相锁死，纯异用户屏继续拒绝。暂离交还（`handoffTasksForBackground`）在复用已有任务快照时，对暂驻在异用户自有屏上的本会话精确核实任务（`CrossAppLaunchPolicy.findDisplacedCrossUserOwnedTasks`）经 `LiveTaskHandoff.returnTasksBehind` 同步归还物理屏后台并恢复焦点能力；回台 `reconcileStage` 先归位工作台内跨屏滞留任务再接回物理屏任务。
+
+暂停侧卡空屏恢复（`LiveWindowEngine.recoverPausedTask` 与 `EmptyDisplayRecovery`）同时支持主用户与经 `CloneApplications` 核实的克隆用户；当分享失败等原因导致原位恢复拒绝或失败、且在宿主可见状态下复核该显示器仍为空时，返回结构化 `emptyDisplays` / `missingDisplays`，让宿主回退到无损释放空屏并重新打开，而不是吞掉空屏标记陷入永久恢复失败。冷启动或空屏恢复若复用到仍带 `setHidden(true)` 的历史暂停任务，服务层显式解除隐藏并恢复焦点能力。
+
 ## PC 多窗口标题栏与窗口比例
 
 `DesktopModeController` 让标题栏三点、命中区与弹出位置共用可见范围内的同一中心。轻点打开 `DesktopWindowMenu`，按住后拖动沿用窗口移动手势。置顶时以图钉代替三点。置顶只改变绘制层级，键盘焦点仍跟随当前激活窗口。单独最小化或移除窗口会取消其置顶。扩展大屏投屏模式下，`DesktopWindowMenu` 额外提供单应用「独立 DPI」调节（默认 / 较小 / 较大 / 自定义四档；选择自定义展开 100–640 步进 10 的滑块与微调）。默认、较小与较大复用外屏缩放档位（自动 / 80% / 125%），自定义数值由 `data/ExternalAppDpiPreferences` 按包名与 `userId` 保存在 `external_display_prefs` 的独立版本化字段 `app_custom_dpi`（不改动工作台草稿、保存组合及本机 DPI，损坏或未来版本保留原数据）。外屏应用独立 DPI 会在画布长边上限与会话像素预算内优先按比例反向缩放虚拟屏像素缓冲（剩余比例落入虚拟屏密度），在保持标准应用逻辑 dp 一致的同时，也使读取物理主屏密度的应用（如微信）生效，并与手机控制台及外屏设置面板互相同步。

@@ -336,12 +336,10 @@ final class RecentTaskAccess {
                 }
                 if (moveThroughDisplay) {
                     tasks.moveRootToDisplay(fresh, targetDisplay);
-                    if (area != null || transitionReveal) {
-                        if (!awaitTaskArrival(tasks, targetDisplay, taskId, targetUser, token, component)) {
-                            throw new IllegalStateException("归位后无法核实应用任务");
-                        }
-                        if (area != null) area.attach(token);
+                    if (!awaitTaskArrival(tasks, targetDisplay, taskId, targetUser, token, component)) {
+                        throw new IllegalStateException("归位后无法核实应用任务");
                     }
+                    if (area != null) area.attach(token);
                 } else {
                     area.attach(token);
                 }

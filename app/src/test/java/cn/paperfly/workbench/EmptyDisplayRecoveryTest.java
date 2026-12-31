@@ -160,4 +160,24 @@ public class EmptyDisplayRecoveryTest {
         assertFalse(EmptyDisplayRecovery.shouldRestoreFocus(10, 11, -1L, 5L));
         assertFalse(EmptyDisplayRecovery.shouldRestoreFocus(-1, -1, 4L, 4L));
     }
+
+    @Test public void pausedRecoveryAuthorizesVerifiedCloneAndFallsBackOnlyOnVerifiedEmptyDisplay() {
+        // Both owner user and verified clone user can attempt paused recovery when window state matches.
+        assertTrue(EmptyDisplayRecovery.canAttemptPausedRecovery(12, true, false, true, true, true));
+        assertFalse(EmptyDisplayRecovery.canAttemptPausedRecovery(0, true, false, true, true, true));
+        assertFalse(EmptyDisplayRecovery.canAttemptPausedRecovery(12, false, false, true, true, true));
+        assertFalse(EmptyDisplayRecovery.canAttemptPausedRecovery(12, true, true, true, true, true));
+        assertFalse(EmptyDisplayRecovery.canAttemptPausedRecovery(12, true, false, false, true, true));
+        assertFalse(EmptyDisplayRecovery.canAttemptPausedRecovery(12, true, false, true, false, true));
+        assertFalse(EmptyDisplayRecovery.canAttemptPausedRecovery(12, true, false, true, true, false));
+
+        // After a share failure (e.g. Gallery -> QQ or WeChat <-> Clone) leaves the paused display
+        // empty and in-place recovery declines, fallback to non-destructive release + reopen requires
+        // Stage presented, host visible, same paused window, and display confirmed empty.
+        assertTrue(EmptyDisplayRecovery.shouldReportEmptyPausedFallback(true, true, true, true));
+        assertFalse(EmptyDisplayRecovery.shouldReportEmptyPausedFallback(false, true, true, true));
+        assertFalse(EmptyDisplayRecovery.shouldReportEmptyPausedFallback(true, false, true, true));
+        assertFalse(EmptyDisplayRecovery.shouldReportEmptyPausedFallback(true, true, false, true));
+        assertFalse(EmptyDisplayRecovery.shouldReportEmptyPausedFallback(true, true, true, false));
+    }
 }

@@ -371,4 +371,128 @@ public class CrossAppLaunchPolicyTest {
         WindowSnapshot paused = new WindowSnapshot("video", 10, "video", 0, 101, video.taskToken, false, false);
         assertEquals(hidden, CrossAppLaunchPolicy.findDisplacedTask(inbox, List.of(paused, inbox), List.of(hidden, caller)));
     }
+
+    @Test public void primaryAndCloneSamePackageMutualShareHandoffsStrictlyByUserId() {
+        Object mainToken = new Object();
+        Object cloneToken = new Object();
+        Object newCloneToken = new Object();
+        Object newMainToken = new Object();
+        WindowSnapshot wxMain = new WindowSnapshot(
+                "w-wx-0", 10, "com.tencent.mm", 0, 101, mainToken, true, false, "com.tencent.mm.ui.LauncherUI");
+        WindowSnapshot wxClone = new WindowSnapshot(
+                "w-wx-999", 12, "com.tencent.mm", 999, 202, cloneToken, false, false, "com.tencent.mm.ui.LauncherUI");
+        List<WindowSnapshot> windows = List.of(wxMain, wxClone);
+
+        // Direction 1 (exact): Primary WeChat shares to paused Clone WeChat; clone's tracked task
+        // moves onto display 10 (even still hidden) and must return strictly to display 12 (user 999).
+        RootSnapshot mainRoot = new RootSnapshot(101, 10, 0, true, "com.tencent.mm", "com.tencent.mm", mainToken, true);
+        RootSnapshot cloneDisplacedHidden = new RootSnapshot(
+                202, 10, 999, false, "com.tencent.mm", "com.tencent.mm", cloneToken, true);
+        CrossAppLaunchPolicy.HandoffPlan toClone = CrossAppLaunchPolicy.findCrossAppHandoff(
+                10, windows, List.of(cloneDisplacedHidden, mainRoot));
+        assertNotNull(toClone);
+        assertEquals("w-wx-999", toClone.targetWindowId);
+        assertEquals(12, toClone.targetDisplayId);
+        assertEquals(202, toClone.taskId);
+        assertTrue(toClone.targetWasPaused);
+
+        // Direction 1 (completed-share replacement): Clone WeChat replaces its task with a sole-entry
+        // LauncherUI on display 10 while primary WeChat's verified caller root remains on display 10.
+        RootSnapshot cloneReplacement = new RootSnapshot(
+                305, 10, 999, true, "com.tencent.mm", "com.tencent.mm", newCloneToken, true,
+                null, "com.tencent.mm.ui.LauncherUI");
+        CrossAppLaunchPolicy.HandoffPlan cloneReplacedPlan = CrossAppLaunchPolicy.findCrossAppHandoff(
+                10, windows, List.of(cloneReplacement, mainRoot));
+        assertNotNull(cloneReplacedPlan);
+        assertEquals("w-wx-999", cloneReplacedPlan.targetWindowId);
+        assertEquals(12, cloneReplacedPlan.targetDisplayId);
+        assertEquals(305, cloneReplacedPlan.taskId);
+        assertTrue(cloneReplacedPlan.requireSoleEntry);
+
+        // Without the verified caller root on display 10, cross-user replacement must still fail closed.
+        assertNull(CrossAppLaunchPolicy.findCrossAppHandoff(10, windows, List.of(cloneReplacement)));
+
+        // Direction 2 (reverse): Active Clone WeChat (display 12, user 999) shares to paused Primary WeChat
+        // (display 10, user 0); replacement LauncherUI (user 0) returns strictly to display 10.
+        WindowSnapshot wxMainPaused = new WindowSnapshot(
+                "w-wx-0", 10, "com.tencent.mm", 0, 101, mainToken, false, false, "com.tencent.mm.ui.LauncherUI");
+        WindowSnapshot wxCloneActive = new WindowSnapshot(
+                "w-wx-999", 12, "com.tencent.mm", 999, 202, cloneToken, true, false, "com.tencent.mm.ui.LauncherUI");
+        RootSnapshot cloneRoot = new RootSnapshot(202, 12, 999, false, "com.tencent.mm", "com.tencent.mm", cloneToken, true);
+        RootSnapshot mainReplacement = new RootSnapshot(
+                306, 12, 0, true, "com.tencent.mm", "com.tencent.mm", newMainToken, true,
+                "com.tencent.mm.ui.LauncherUI", "com.tencent.mm.ui.LauncherUI");
+        CrossAppLaunchPolicy.HandoffPlan toMain = CrossAppLaunchPolicy.findCrossAppHandoff(
+                12, List.of(wxMainPaused, wxCloneActive), List.of(mainReplacement, cloneRoot));
+        assertNotNull(toMain);
+        assertEquals("w-wx-0", toMain.targetWindowId);
+        assertEquals(10, toMain.targetDisplayId);
+        assertEquals(306, toMain.taskId);
+        assertTrue(toMain.targetWasPaused);
+
+        // Wrong userId on replacement must never cross into the other WeChat window.
+        RootSnapshot wrongUserRoot = new RootSnapshot(
+                307, 12, 128, true, "com.tencent.mm", "com.tencent.mm", new Object(), true,
+                "com.tencent.mm.ui.LauncherUI", "com.tencent.mm.ui.LauncherUI");
+        assertNull(CrossAppLaunchPolicy.findCrossAppHandoff(
+                12, List.of(wxMainPaused, wxCloneActive), List.of(wrongUserRoot, cloneRoot)));
+    }
+
+    @Test public void acceleratedAndProbeReturnAuthorizationMatchesFocusState() {
+        assertTrue(CrossAppLaunchPolicy.canReturnFromSource(10, 10, true));
+        assertFalse(CrossAppLaunchPolicy.canReturnFromSource(10, -1, true));
+        assertFalse(CrossAppLaunchPolicy.canReturnFromSource(10, 12, true));
+        assertFalse(CrossAppLaunchPolicy.canReturnFromSource(0, 0, true));
+
+        assertTrue(CrossAppLaunchPolicy.canReturnFromSource(10, 10, false));
+        assertTrue(CrossAppLaunchPolicy.canReturnFromSource(10, -1, false));
+        assertFalse(CrossAppLaunchPolicy.canReturnFromSource(10, 12, false));
+        assertFalse(CrossAppLaunchPolicy.canReturnFromSource(-1, -1, false));
+    }
+
+    @Test public void backgroundHandoffSelectsOnlyExactVerifiedDisplacedCrossUserOwnedTasks() {
+        Object mainToken = new Object();
+        Object cloneToken = new Object();
+        Object qqToken = new Object();
+        WindowSnapshot wxMain = new WindowSnapshot("w-wx-0", 10, "com.tencent.mm", 0, 101, mainToken, true, false);
+        WindowSnapshot wxClone = new WindowSnapshot("w-wx-999", 12, "com.tencent.mm", 999, 202, cloneToken, false, false);
+        WindowSnapshot qqMain = new WindowSnapshot("w-qq-0", 14, "com.tencent.mobileqq", 0, 303, qqToken, false, false);
+        List<WindowSnapshot> windows = List.of(wxMain, wxClone, qqMain);
+
+        // Clone WeChat (202, user 999) sits on display 10 (user 0); QQ (303, user 0) sits on display 10 (same user 0).
+        RootSnapshot mainOn10 = new RootSnapshot(101, 10, 0, true, "com.tencent.mm", "com.tencent.mm", mainToken, true);
+        RootSnapshot cloneOn10 = new RootSnapshot(202, 10, 999, false, "com.tencent.mm", "com.tencent.mm", cloneToken, true);
+        RootSnapshot qqOn10 = new RootSnapshot(303, 10, 0, false, "com.tencent.mobileqq", "com.tencent.mobileqq", qqToken, true);
+        RootSnapshot foreignUnowned = new RootSnapshot(999, 10, 999, true, "com.tencent.mm", "com.tencent.mm", new Object(), true);
+
+        List<TaskHandoff.Task> selected = CrossAppLaunchPolicy.findDisplacedCrossUserOwnedTasks(
+                windows, List.of(mainOn10, cloneOn10, qqOn10, foreignUnowned), true);
+        assertEquals(1, selected.size());
+        assertEquals(202, selected.get(0).id);
+        assertEquals(10, selected.get(0).display);
+        assertEquals(999, selected.get(0).user);
+        assertEquals(cloneToken, selected.get(0).token);
+
+        // Mismatched token, non-isolated, or task already on display 0 / its own display must be ignored.
+        assertTrue(CrossAppLaunchPolicy.findDisplacedCrossUserOwnedTasks(
+                windows, List.of(
+                        mainOn10,
+                        new RootSnapshot(202, 10, 999, false, "com.tencent.mm", "com.tencent.mm", new Object(), true)),
+                true).isEmpty());
+        assertTrue(CrossAppLaunchPolicy.findDisplacedCrossUserOwnedTasks(
+                windows, List.of(
+                        mainOn10,
+                        new RootSnapshot(202, 10, 999, false, "com.tencent.mm", "com.tencent.mm", cloneToken, false)),
+                true).isEmpty());
+        assertTrue(CrossAppLaunchPolicy.findDisplacedCrossUserOwnedTasks(
+                windows, List.of(
+                        mainOn10,
+                        new RootSnapshot(202, 12, 999, false, "com.tencent.mm", "com.tencent.mm", cloneToken, true)),
+                true).isEmpty());
+        assertTrue(CrossAppLaunchPolicy.findDisplacedCrossUserOwnedTasks(
+                windows, List.of(
+                        mainOn10,
+                        new RootSnapshot(202, 0, 999, false, "com.tencent.mm", "com.tencent.mm", cloneToken, true)),
+                true).isEmpty());
+    }
 }

@@ -16,6 +16,29 @@ final class EmptyDisplayRecovery {
         return active && usableSurface && !restorePending;
     }
 
+    /**
+     * Authorizes in-place recovery of a paused rail window for either the owner user or a
+     * verified clone profile, keeping cross-user boundaries strictly enforced.
+     */
+    static boolean canAttemptPausedRecovery(int displayId, boolean canPresentInput, boolean windowActive,
+                                            boolean userAuthorized, boolean matchingWindowId,
+                                            boolean validSurface) {
+        return displayId > 0 && canPresentInput && !windowActive && userAuthorized
+                && matchingWindowId && validSurface;
+    }
+
+    /**
+     * When in-place paused recovery declines or fails (for example, after a cross-app share
+     * failure displaced or replaced the target task), report the display as empty only if the
+     * host is visible, the same paused window is still bound, and the display holds zero roots.
+     * This allows the host to fall back to non-destructive empty-display release and clean reopen
+     * instead of permanently stranding the window.
+     */
+    static boolean shouldReportEmptyPausedFallback(boolean stagePresented, boolean hostVisible,
+                                                   boolean samePausedWindow, boolean displayEmpty) {
+        return stagePresented && hostVisible && samePausedWindow && displayEmpty;
+    }
+
     /** An empty display alone is not proof of task loss. It may be parked or displaced. */
     static boolean missingPausedTask(CrossAppLaunchPolicy.WindowSnapshot window,
                                      java.util.List<CrossAppLaunchPolicy.RootSnapshot> roots) {
