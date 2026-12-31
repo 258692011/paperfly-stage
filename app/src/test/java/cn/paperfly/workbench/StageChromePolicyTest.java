@@ -751,6 +751,50 @@ public final class StageChromePolicyTest {
     }
 
     @Test
+    public void hyperWindowMenuExposesBackgroundActivityStateAndBadge() {
+        WindowActionSpec active = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
+                true, false, false, true, false, false, true, true, false, false, false, true, false, PairSync.OFF,
+                true, true);
+        assertTrue(active.showBackgroundActivity);
+        assertTrue(active.backgroundActive);
+        assertEquals("后台活跃", active.statusBadge);
+        assertTrue(active.statusHighlighted);
+        assertTrue(active.showsBackgroundStatusBadge());
+
+        WindowActionSpec paused = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
+                true, false, false, true, false, false, true, true, false, false, false, true, false, PairSync.OFF,
+                true, false);
+        assertTrue(paused.showBackgroundActivity);
+        assertFalse(paused.backgroundActive);
+        assertEquals("离屏暂停", paused.statusBadge);
+        assertFalse(paused.statusHighlighted);
+        assertTrue(paused.showsBackgroundStatusBadge());
+
+        WindowActionSpec enlarged = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
+                true, false, true, true, false, false, true, true, false, false, false, true, false, PairSync.OFF,
+                true, true);
+        assertTrue(enlarged.showBackgroundActivity);
+        assertTrue(enlarged.backgroundActive);
+        assertEquals("临时放大", enlarged.statusBadge);
+        assertTrue(enlarged.statusHighlighted);
+        assertFalse(enlarged.showsBackgroundStatusBadge());
+
+        WindowActionSpec unsupported = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
+                true, false, false, true, false, false, true, true, false, false, false, true, false, PairSync.OFF,
+                false, true);
+        assertFalse(unsupported.showBackgroundActivity);
+        assertFalse(unsupported.backgroundActive);
+        assertNull(unsupported.statusBadge);
+
+        WindowActionSpec parallel = WindowActionSpec.build(WorkspaceMode.PARALLEL,
+                true, false, false, true, false, false, true, true, true, false, false, false, false, PairSync.OFF,
+                true, true);
+        assertFalse(parallel.showBackgroundActivity);
+        assertFalse(parallel.backgroundActive);
+        assertEquals("聚焦中", parallel.statusBadge);
+    }
+
+    @Test
     public void sidebarDetentKeepsMinorRetreatsButAllowsReversing() {
         assertFalse(StageChromePolicy.sidebarReady(19f, false));
         assertTrue(StageChromePolicy.sidebarReady(20f, false));

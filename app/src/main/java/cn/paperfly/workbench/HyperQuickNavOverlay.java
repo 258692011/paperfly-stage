@@ -38,7 +38,8 @@ final class HyperQuickNavOverlay extends View {
     enum Mode { NONE, SCRUB, OVERVIEW }
 
     record WindowSource(String name, Drawable icon, RailFramePreview cached, SurfaceTexture surface,
-                        int width, int height, boolean protectedContent, BooleanSupplier current) {}
+                        int width, int height, boolean protectedContent, boolean backgroundActive,
+                        BooleanSupplier current) {}
 
     private static final class Tile {
         final int index;
@@ -477,6 +478,18 @@ final class HyperQuickNavOverlay extends View {
                 textPaint.setColor(tile.focused ? WorkbenchUi.ON_ACCENT : 0xfff1f5f9);
                 textPaint.setTextAlign(Paint.Align.CENTER);
                 canvas.drawText(tile.number, rect.centerX(), rect.centerY() + pillSize * 0.21f, textPaint);
+            }
+
+            // Subtle emerald status dot in the top-right corner when kept active in the background.
+            if (tile.source != null && tile.source.backgroundActive && tile.previewBounds.width() >= 28f * dp) {
+                float dotR = 3.2f * dp;
+                float cx = tile.previewBounds.right - 7f * dp;
+                float cy = tile.previewBounds.top + 7f * dp;
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0xd910161e);
+                canvas.drawCircle(cx, cy, dotR + 1.4f * dp, paint);
+                paint.setColor(WorkbenchUi.SUCCESS);
+                canvas.drawCircle(cx, cy, dotR, paint);
             }
 
             // Footer: app icon + cached ellipsized app name.

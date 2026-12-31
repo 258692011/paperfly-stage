@@ -39,6 +39,8 @@ final class WindowActionSpec {
     final boolean statusHighlighted;
     final List<QuickItem> quickItems;
     final boolean showHyperWidthTiers;
+    final boolean showBackgroundActivity;
+    final boolean backgroundActive;
     final boolean showOpenCanvasOverview;
     final boolean showSwapWithNeighbor;
     final boolean showReplaceTile;
@@ -49,6 +51,7 @@ final class WindowActionSpec {
 
     private WindowActionSpec(WorkspaceMode mode, String statusBadge, boolean statusHighlighted,
                              List<QuickItem> quickItems, boolean showHyperWidthTiers,
+                             boolean showBackgroundActivity, boolean backgroundActive,
                              boolean showOpenCanvasOverview, boolean showSwapWithNeighbor,
                              boolean showReplaceTile, boolean showSwitchLayout,
                              boolean showSyncScroll, PairSync sync,
@@ -58,6 +61,8 @@ final class WindowActionSpec {
         this.statusHighlighted = statusHighlighted;
         this.quickItems = Collections.unmodifiableList(quickItems);
         this.showHyperWidthTiers = showHyperWidthTiers;
+        this.showBackgroundActivity = showBackgroundActivity;
+        this.backgroundActive = backgroundActive;
         this.showOpenCanvasOverview = showOpenCanvasOverview;
         this.showSwapWithNeighbor = showSwapWithNeighbor;
         this.showReplaceTile = showReplaceTile;
@@ -65,6 +70,21 @@ final class WindowActionSpec {
         this.showSyncScroll = showSyncScroll;
         this.sync = sync;
         this.showReturnToStage = showReturnToStage;
+    }
+
+    static String backgroundActivityBadge(boolean active) {
+        return active ? "后台活跃" : "离屏暂停";
+    }
+
+    static String backgroundActivityDetail(boolean active) {
+        return active ? "滑出屏幕后继续运行" : "滑出屏幕后自动省电暂停";
+    }
+
+    boolean showsBackgroundStatusBadge() {
+        return showBackgroundActivity
+                && statusBadge != null
+                && (statusBadge.equals(backgroundActivityBadge(true))
+                || statusBadge.equals(backgroundActivityBadge(false)));
     }
 
     boolean showWindowAdaptation(boolean nativeCanvas) {
@@ -80,7 +100,7 @@ final class WindowActionSpec {
             quick.add(new QuickItem(QuickCommand.ENLARGE, "临时放大", false));
         }
         return new WindowActionSpec(WorkspaceMode.STAGE, directed ? "定向切换中" : null, directed,
-                quick, false, false, false, false, false, false, PairSync.OFF, false);
+                quick, false, false, false, false, false, false, false, false, PairSync.OFF, false);
     }
 
     static WindowActionSpec build(WorkspaceMode mode, boolean focused, boolean pinned,
@@ -90,6 +110,19 @@ final class WindowActionSpec {
                                   boolean canOverview, boolean canSwapNeighbor,
                                   boolean showHyperWidths, boolean canSyncScroll,
                                   PairSync sync) {
+        return build(mode, focused, pinned, enlarged, canEnlarge, cropped, canSlice,
+                canOpenPhysical, canReplace, canSwitchLayout, canOverview, canSwapNeighbor,
+                showHyperWidths, canSyncScroll, sync, false, false);
+    }
+
+    static WindowActionSpec build(WorkspaceMode mode, boolean focused, boolean pinned,
+                                  boolean enlarged, boolean canEnlarge, boolean cropped,
+                                  boolean canSlice, boolean canOpenPhysical,
+                                  boolean canReplace, boolean canSwitchLayout,
+                                  boolean canOverview, boolean canSwapNeighbor,
+                                  boolean showHyperWidths, boolean canSyncScroll,
+                                  PairSync sync, boolean canToggleBackgroundActivity,
+                                  boolean backgroundActive) {
         WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
         List<QuickItem> quick = new ArrayList<>(4);
         if (enlarged) {
@@ -120,16 +153,22 @@ final class WindowActionSpec {
             quick.add(new QuickItem(QuickCommand.ADD_APP, "添加", false));
         }
 
+        boolean showBgActivity = ribbon && canToggleBackgroundActivity;
         String badge = enlarged ? "临时放大"
                 : pinned ? "已固定"
-                : (focused && resolved != WorkspaceMode.WORKBENCH_WINDOWS) ? "聚焦中" : null;
-        boolean highlight = enlarged || pinned || (focused && resolved != WorkspaceMode.WORKBENCH_WINDOWS);
+                : showBgActivity ? backgroundActivityBadge(backgroundActive)
+                : (focused && !ribbon) ? "聚焦中" : null;
+        boolean highlight = enlarged || pinned
+                || (showBgActivity && backgroundActive)
+                || (focused && !ribbon);
         return new WindowActionSpec(
                 resolved,
                 badge,
                 highlight,
                 quick,
                 ribbon && showHyperWidths && !enlarged,
+                showBgActivity,
+                showBgActivity && backgroundActive,
                 resolved == WorkspaceMode.OPEN_CANVAS && canOverview,
                 resolved == WorkspaceMode.OPEN_CANVAS && canSwapNeighbor,
                 !ribbon && !quickReplace && replace,
