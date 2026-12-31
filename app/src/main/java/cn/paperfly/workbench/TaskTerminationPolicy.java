@@ -44,6 +44,31 @@ final class TaskTerminationPolicy {
         }
     }
 
+    static final class SystemTask {
+        final int taskId;
+        final int displayId;
+        final int userId;
+        final String basePackage;
+        final String topPackage;
+        final boolean visible;
+        final boolean focused;
+        final boolean tokenMatchesTarget;
+        final int[] childTaskIds;
+
+        SystemTask(int taskId, int displayId, int userId, String basePackage, String topPackage,
+                   boolean visible, boolean focused, boolean tokenMatchesTarget, int[] childTaskIds) {
+            this.taskId = taskId;
+            this.displayId = displayId;
+            this.userId = userId;
+            this.basePackage = basePackage;
+            this.topPackage = topPackage;
+            this.visible = visible;
+            this.focused = focused;
+            this.tokenMatchesTarget = tokenMatchesTarget;
+            this.childTaskIds = childTaskIds == null ? null : childTaskIds.clone();
+        }
+    }
+
     static final class Plan {
         final List<Integer> taskIdsToRemove;
         final boolean forceStop;
@@ -152,5 +177,94 @@ final class TaskTerminationPolicy {
         }
         if (!hasLingeringTargetTask) return false;
         return removedTasks <= 0 && !forceStopped;
+    }
+
+    private static boolean matchesSystemTaskPackage(SystemTask task, String targetPackage) {
+        if (task == null || targetPackage == null || targetPackage.isEmpty()) return false;
+        if (task.basePackage != null && !task.basePackage.isEmpty()) {
+            return targetPackage.equals(task.basePackage);
+        }
+        if (task.topPackage != null && !task.topPackage.isEmpty()) {
+            return targetPackage.equals(task.topPackage);
+        }
+        return false;
+    }
+
+    private static boolean containsChildTask(int[] childTaskIds, int targetTaskId) {
+        if (childTaskIds == null) return false;
+        for (int childId : childTaskIds) {
+            if (childId == targetTaskId) return true;
+        }
+        return false;
+    }
+
+    private static boolean isOpaqueContainer(SystemTask task) {
+        if (task == null || task.childTaskIds == null || task.childTaskIds.length == 0) return false;
+        if (task.childTaskIds.length > 1) return true;
+        return task.childTaskIds[0] != task.taskId;
+    }
+
+    /**
+     * Plan destructive cleanup for a hibernated window whose VirtualDisplay was already released.
+     * Verifies against a live system root-task snapshot that the cached task is still an
+     * independent background task on display 0 owned by this window, and skips package-wide
+     * force-stop whenever another live system task (or an opaque container whose children do not
+     * exclusively identify the root task itself) could belong to the same package and user. When
+     * the live snapshot is unavailable or empty, skips destructive operations conservatively.
+     */
+    static Plan planHibernated(String targetPackage, int targetUser, int knownTaskId,
+                               boolean hasExpectedToken, List<SystemTask> systemTasks,
+                               Collection<PeerWindow> remainingWindows,
+                               Collection<Integer> remainingTaskIds, boolean allowForceStop) {
+        if (targetPackage == null || targetPackage.isEmpty()
+                || isProtectedWorkbenchPackage(targetPackage)
+                || targetUser < 0
+                || knownTaskId < 0
+                || !hasExpectedToken
+                || systemTasks == null
+                || systemTasks.isEmpty()
+                || (remainingTaskIds != null && remainingTaskIds.contains(knownTaskId))) {
+            return new Plan(Collections.emptyList(), false, false);
+        }
+        boolean ownedTaskRemovable = false;
+        boolean knownTaskInUse = false;
+        boolean hasOtherSamePackageTask = false;
+        for (SystemTask task : systemTasks) {
+            if (task == null || task.taskId < 0) continue;
+            boolean sameUser = task.userId == targetUser;
+            boolean matchesPkg = sameUser && matchesSystemTaskPackage(task, targetPackage);
+            boolean touchesPkg = sameUser && (targetPackage.equals(task.basePackage)
+                    || targetPackage.equals(task.topPackage));
+            boolean opaqueContainer = isOpaqueContainer(task);
+            if (task.taskId == knownTaskId) {
+                if (matchesPkg && task.tokenMatchesTarget && !opaqueContainer) {
+                    if (task.displayId == 0 && !task.visible && !task.focused) {
+                        ownedTaskRemovable = true;
+                    } else {
+                        knownTaskInUse = true;
+                    }
+                } else if (touchesPkg || opaqueContainer) {
+                    hasOtherSamePackageTask = true;
+                }
+            } else {
+                if (containsChildTask(task.childTaskIds, knownTaskId)) {
+                    knownTaskInUse = true;
+                }
+                if (touchesPkg || opaqueContainer) {
+                    hasOtherSamePackageTask = true;
+                }
+            }
+        }
+        if (knownTaskInUse) {
+            return new Plan(Collections.emptyList(), false, true);
+        }
+        List<Integer> removeIds = ownedTaskRemovable
+                ? Collections.singletonList(knownTaskId)
+                : Collections.emptyList();
+        boolean forceStop = ownedTaskRemovable
+                && !hasOtherSamePackageTask
+                && allowForceStop
+                && canForceStop(targetPackage, targetUser, remainingWindows);
+        return new Plan(removeIds, forceStop, hasOtherSamePackageTask);
     }
 }

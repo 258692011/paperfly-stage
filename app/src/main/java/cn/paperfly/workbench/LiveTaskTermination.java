@@ -93,6 +93,50 @@ final class LiveTaskTermination {
         return new Result(removed, forceStopped, needsFallbackHandoff);
     }
 
+    static Result terminateHibernated(String targetPackage, int targetUser, int knownTaskId,
+                                      Object expectedToken,
+                                      Collection<TaskTerminationPolicy.PeerWindow> remainingWindows,
+                                      Collection<Integer> remainingTaskIds, boolean allowForceStop) {
+        List<TaskTerminationPolicy.SystemTask> systemTasks = snapshotSystemTasksOrNull(expectedToken);
+        TaskTerminationPolicy.Plan plan = TaskTerminationPolicy.planHibernated(
+                targetPackage, targetUser, knownTaskId, expectedToken != null,
+                systemTasks, remainingWindows, remainingTaskIds, allowForceStop);
+        int removed = 0;
+        for (int taskId : plan.taskIdsToRemove) {
+            if (removeTask(taskId)) removed++;
+        }
+        boolean forceStopped = false;
+        if (plan.forceStop) {
+            forceStopped = forceStopPackage(targetPackage, targetUser);
+        }
+        return new Result(removed, forceStopped, false);
+    }
+
+    private static List<TaskTerminationPolicy.SystemTask> snapshotSystemTasksOrNull(Object expectedToken) {
+        if (PlatformCapabilities.usesLegacyStackApi(android.os.Build.VERSION.SDK_INT)) {
+            return null;
+        }
+        try {
+            LiveTaskCompat tasks = LiveTaskCompat.connect();
+            List<LiveTaskCompat.Root> roots = tasks.roots(true);
+            if (roots == null || roots.isEmpty()) return null;
+            List<TaskTerminationPolicy.SystemTask> result = new ArrayList<>(roots.size());
+            for (LiveTaskCompat.Root root : roots) {
+                if (root == null) continue;
+                String basePkg = root.baseActivity == null ? null : root.baseActivity.getPackageName();
+                String topPkg = root.topActivity == null ? null : root.topActivity.getPackageName();
+                boolean tokenMatches = expectedToken != null && expectedToken.equals(root.token);
+                result.add(new TaskTerminationPolicy.SystemTask(
+                        root.id, root.displayId, root.userId, basePkg, topPkg,
+                        root.visible, root.focused, tokenMatches, root.children()));
+            }
+            return result;
+        } catch (Exception | LinkageError error) {
+            Log.w("WorkbenchLive", "Unable to inspect system tasks before closing hibernated window", error);
+            return null;
+        }
+    }
+
     private static void hidePlannedTasks(List<Integer> taskIds, Map<Integer, Object> tokensByTaskId) {
         if (taskIds.isEmpty() || tokensByTaskId.isEmpty()) return;
         List<Object> tokens = new ArrayList<>();

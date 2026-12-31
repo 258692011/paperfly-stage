@@ -3723,25 +3723,16 @@ final class LiveWindowEngine {
                 Window hibernated = hibernatedEntry.window;
                 if (keepHost) {
                     String targetPackage = windowTaskPackage(hibernated);
-                    boolean sharedTask = false;
-                    if (hibernated.taskId >= 0) {
-                        for (Window other : windowState.allWindows()) {
-                            if (other != hibernated && other.taskId == hibernated.taskId) {
-                                sharedTask = true;
-                                break;
-                            }
-                        }
-                    }
-                    if (!sharedTask && hibernated.taskId >= 0 && targetPackage != null
-                            && !TaskTerminationPolicy.isProtectedWorkbenchPackage(targetPackage)) {
-                        LiveTaskTermination.removeTask(hibernated.taskId);
-                    }
+                    LiveTaskTermination.Result terminated = terminateHibernatedWindowTasks(hibernated);
                     windowState.removeHibernated(hibernated.windowId);
                     orientationWatcher.forget(hibernated.taskId);
                     if (hibernated.surface != null) {
                         try { hibernated.surface.release(); } catch (Exception ignored) {}
                     }
-                    Log.i("WorkbenchLive", "CLOSE_HIBERNATED oldDisplay=" + id + " window=" + hibernated.windowId);
+                    Log.i("WorkbenchLive", "CLOSE_HIBERNATED oldDisplay=" + id + " window=" + hibernated.windowId
+                            + " pkg=" + targetPackage + " user=" + hibernated.user
+                            + " removedTasks=" + terminated.removedTasks
+                            + " forceStopped=" + terminated.forceStopped);
                     return LiveStageCleanup.WINDOW_CLOSED;
                 }
                 dropHibernatedWindow(hibernated, false);
@@ -3771,23 +3762,8 @@ final class LiveWindowEngine {
             Log.i("WorkbenchLive","CLOSE display="+id);
             return LiveStageCleanup.WINDOW_RETURNED;
         }
-        String launchPackage=windowPackageName(window);
         String targetPackage=windowTaskPackage(window);
-        boolean delegated=targetPackage!=null&&!targetPackage.equals(launchPackage);
-        List<TaskTerminationPolicy.PeerWindow> peers=new ArrayList<>();
-        java.util.Set<Integer> remainingTaskIds=new java.util.HashSet<>();
-        for(Window other:windowState.allWindows()){
-            if(other==window)continue;
-            String otherLaunchPkg=windowPackageName(other);
-            String otherTaskPkg=windowTaskPackage(other);
-            if(otherLaunchPkg!=null)peers.add(new TaskTerminationPolicy.PeerWindow(otherLaunchPkg,other.user));
-            if(otherTaskPkg!=null&&!otherTaskPkg.equals(otherLaunchPkg)){
-                peers.add(new TaskTerminationPolicy.PeerWindow(otherTaskPkg,other.user));
-            }
-            if(other.taskId>=0)remainingTaskIds.add(other.taskId);
-        }
-        LiveTaskTermination.Result terminated=LiveTaskTermination.terminate(
-                id,targetPackage,window.user,window.taskId,peers,remainingTaskIds,!delegated);
+        LiveTaskTermination.Result terminated=terminateWindowTasks(id,window);
         if(!insetCleared&&terminated.needsFallbackHandoff){
             insetCleared=clearWindowStatusBarInset(window,id);
         }
@@ -3836,6 +3812,44 @@ final class LiveWindowEngine {
                 +" removedTasks="+terminated.removedTasks+" forceStopped="+terminated.forceStopped
                 +" fallbackHandoff="+terminated.needsFallbackHandoff);
         return "应用已关闭";
+    }
+
+    private LiveTaskTermination.Result terminateWindowTasks(int ownedDisplayId, Window window) {
+        String launchPackage = windowPackageName(window);
+        String targetPackage = windowTaskPackage(window);
+        boolean delegated = targetPackage != null && !targetPackage.equals(launchPackage);
+        List<TaskTerminationPolicy.PeerWindow> peers = new ArrayList<>();
+        java.util.Set<Integer> remainingTaskIds = new java.util.HashSet<>();
+        collectPeerTerminationGuards(window, peers, remainingTaskIds);
+        return LiveTaskTermination.terminate(
+                ownedDisplayId, targetPackage, window.user, window.taskId, peers, remainingTaskIds, !delegated);
+    }
+
+    private LiveTaskTermination.Result terminateHibernatedWindowTasks(Window hibernated) {
+        String launchPackage = windowPackageName(hibernated);
+        String targetPackage = windowTaskPackage(hibernated);
+        boolean delegated = targetPackage != null && !targetPackage.equals(launchPackage);
+        List<TaskTerminationPolicy.PeerWindow> peers = new ArrayList<>();
+        java.util.Set<Integer> remainingTaskIds = new java.util.HashSet<>();
+        collectPeerTerminationGuards(hibernated, peers, remainingTaskIds);
+        return LiveTaskTermination.terminateHibernated(
+                targetPackage, hibernated.user, hibernated.taskId, hibernated.taskToken,
+                peers, remainingTaskIds, !delegated);
+    }
+
+    private void collectPeerTerminationGuards(Window closing,
+                                              List<TaskTerminationPolicy.PeerWindow> peers,
+                                              java.util.Set<Integer> remainingTaskIds) {
+        for (Window other : windowState.allWindows()) {
+            if (other == closing) continue;
+            String otherLaunchPkg = windowPackageName(other);
+            String otherTaskPkg = windowTaskPackage(other);
+            if (otherLaunchPkg != null) peers.add(new TaskTerminationPolicy.PeerWindow(otherLaunchPkg, other.user));
+            if (otherTaskPkg != null && !otherTaskPkg.equals(otherLaunchPkg)) {
+                peers.add(new TaskTerminationPolicy.PeerWindow(otherTaskPkg, other.user));
+            }
+            if (other.taskId >= 0) remainingTaskIds.add(other.taskId);
+        }
     }
 
     private String forceRemove(int id) {
