@@ -422,6 +422,9 @@ public final class CompanionDeckView extends FrameLayout {
         if (action == MotionEvent.ACTION_UP) pressedMouse = NO_MOUSE;
         float x = trackpad.cursorX(), y = trackpad.cursorY();
         if (activeWorkspaceMode == WorkspaceMode.PC_DESKTOP) {
+            // The phone receives this stream. Requesting unbuffered delivery on
+            // the Presentation alone cannot release the phone's pending MOVEs.
+            if (action == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(event);
             actions.onDesktopMouse(event, x, y);
         } else if (action == MotionEvent.ACTION_DOWN) {
             // Other modes use the existing drag stream and a complete secondary click on DOWN.

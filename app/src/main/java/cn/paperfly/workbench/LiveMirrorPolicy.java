@@ -95,10 +95,10 @@ final class LiveMirrorPolicy {
     }
 
     // A mirror may only replace the texture's pixels after the handoff is complete.
-    static boolean canSkipTextureDraw(boolean covered, boolean ribbon, boolean requiresPixels,
+    static boolean canSkipTextureDraw(boolean covered, boolean eligibleMode, boolean requiresPixels,
             boolean protectedContent, boolean readySurface, boolean reclaiming, boolean waking,
             boolean requestedCanvas, boolean resizingInput, boolean pendingCommit) {
-        return covered && ribbon && !requiresPixels && !protectedContent && readySurface
+        return covered && eligibleMode && !requiresPixels && !protectedContent && readySurface
                 && !reclaiming && !waking && !requestedCanvas && !resizingInput && !pendingCommit;
     }
 
@@ -170,13 +170,29 @@ final class LiveMirrorPolicy {
     }
 
     // The host already clips the hole to the AppWindow outline. Only an opaque
-    // backdrop can hide the rectangular mirror behind the four outer corners.
+    // backdrop can hide the rectangular mirror behind the outer corners.
+    // ExternalStagePresentation always uses an opaque window and gradient backdrop.
     // Image decodes can be delayed or contain alpha. Never infer opacity from
     // the temporary gradient displayed during decoding.
     static boolean hostClipsCorners(boolean localRibbon, boolean clipToOutline, WorkspaceStyle style) {
-        return localRibbon && clipToOutline && style != null
+        return hostClipsCorners(localRibbon, false, false, clipToOutline, style);
+    }
+
+    static boolean hostClipsCorners(boolean localRibbon, boolean desktop, boolean externalPresentation,
+            boolean clipToOutline, WorkspaceStyle style) {
+        if (!clipToOutline) return false;
+        if (desktop && externalPresentation) return true;
+        if (!localRibbon && !desktop) return false;
+        return style != null
                 && !style.wallpaperBackground && style.backgroundUri.isEmpty()
                 && (style.backgroundStart & style.backgroundMiddle & style.backgroundEnd) >>> 24 == 255;
+    }
+
+    // SurfaceControl.Transaction.setCornerRadius rounds all four corners of the mirror crop.
+    // Bottom-only desktop outlines (square top flush with title bar, rounded bottom) must only
+    // use a mirror when the host clips corners or the effective corner radius is zero.
+    static boolean supportsCornerClipping(boolean bottomOnlyCorners, float mirrorCornerRadiusPx) {
+        return !bottomOnlyCorners || mirrorCornerRadiusPx <= 0.01f;
     }
 
     static float localCornerRadiusPx(float screenCornerRadiusPx, float scaleX, float scaleY) {

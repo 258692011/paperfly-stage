@@ -9,13 +9,19 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import cn.paperfly.workbench.external.ExternalPointerTarget.Shape;
+import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
 
 /**
  * Lightweight hardware-accelerated desktop pointer rendered over the external Presentation.
  * Zero per-frame allocations; auto-fades when idle and wakes instantly on pointer input.
  */
 public final class ExternalCursorOverlay extends View {
+    // Glyphs use stage pixels. Even the offset hand and its outline fit inside
+    // 24 * 2.6 px of the hotspot, with extra room for antialiasing.
+    private static final int HOTSPOT = 72;
+    private static final int SIZE = HOTSPOT * 2;
     private static final long AUTO_HIDE_MS = 6000L;
     private static final long PULSE_DURATION_MS = 180L;
 
@@ -62,6 +68,12 @@ public final class ExternalCursorOverlay extends View {
         this(context, new ExternalPointerHit());
     }
 
+    // Stage X is measured from the physical left edge, including in RTL locales.
+    @android.annotation.SuppressLint("RtlHardcoded")
+    static FrameLayout.LayoutParams stageLayoutParams() {
+        return new FrameLayout.LayoutParams(SIZE, SIZE, Gravity.TOP | Gravity.LEFT);
+    }
+
     ExternalCursorOverlay(Context context, ExternalPointerHit hit) {
         super(context);
         this.hit = hit;
@@ -98,14 +110,19 @@ public final class ExternalCursorOverlay extends View {
     }
 
     void updatePosition(float x, float y, boolean dragging, boolean mousePress) {
+        // During a drag the shape is locked at DOWN. Move the existing display
+        // list without re-recording its paths. Hover still hit-tests on draw.
+        boolean sameDrag = visible && dragging && this.dragging && this.mousePress == mousePress;
         this.mousePress = mousePress;
         if (dragging && !this.dragging) hover = hit.at(x, y);
         this.cursorX = x;
         this.cursorY = y;
         this.dragging = dragging;
         this.visible = true;
+        setTranslationX(x - HOTSPOT);
+        setTranslationY(y - HOTSPOT);
         scheduleAutoHide();
-        invalidate();
+        if (!sameDrag) invalidate();
     }
 
     void hideForNativeMouse() {
@@ -195,7 +212,7 @@ public final class ExternalCursorOverlay extends View {
     @Override protected void onDraw(Canvas canvas) {
         if (!visible) return;
         int save = canvas.save();
-        canvas.translate(cursorX, cursorY);
+        canvas.translate(HOTSPOT, HOTSPOT);
         canvas.scale(scale, scale);
         if (!dragging) hover = hit.at(cursorX, cursorY);
         if (!dragging && pulseActive) {

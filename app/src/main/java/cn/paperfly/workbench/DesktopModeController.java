@@ -89,6 +89,7 @@ final class DesktopModeController implements StageModeController {
         default void onTrayCustomize() {}
         default void onTrayCollapseChanged(boolean collapsed) {}
         default void onTrayVisibilityChanged(boolean visible) {}
+        default void onVeilSettled() {}
     }
 
     private final FrameLayout scene;
@@ -922,6 +923,7 @@ final class DesktopModeController implements StageModeController {
         long now = SystemClock.uptimeMillis();
         float dt = Math.max(1f, Math.min(48f, now - veilLastTickMs));
         veilLastTickMs = now;
+        boolean wasActive = hasActiveVeil;
         boolean more = false;
         boolean anyActive = false;
         for (int i = 0, n = frameList.size(); i < n; i++) {
@@ -931,6 +933,7 @@ final class DesktopModeController implements StageModeController {
         }
         hasActiveVeil = anyActive;
         if (more) ensureVeilAnim();
+        else if (wasActive && !hasActiveVeil) host.onVeilSettled();
     }
 
     void update(Window window, String label, Drawable icon, boolean focused, float z, float bottomRadiusPx) {
@@ -1019,6 +1022,14 @@ final class DesktopModeController implements StageModeController {
 
     enum Hit {
         NONE, MARGIN, MOVE, MENU, RESIZE, MINIMIZE, MAXIMIZE, CLOSE;
+
+        int dragSlop(int touchSlop, float density, boolean mouse, int deviceId, int buttons) {
+            // Frame's Context may still use the phone density. Keep a small
+            // double-click tolerance in desktop pixels for primary mouse drags.
+            if ((this != MOVE && this != RESIZE) || !mouse || deviceId == 0
+                    || buttons != MotionEvent.BUTTON_PRIMARY) return touchSlop;
+            return Math.min(touchSlop, Math.max(1, Math.round(2 * density)));
+        }
 
         Shape pointer(int resizeMask) {
             return switch (this) {
@@ -1217,7 +1228,8 @@ final class DesktopModeController implements StageModeController {
                 startHeight = window.height;
                 startX = x;
                 startY = y;
-                slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                slop = target.dragSlop(ViewConfiguration.get(getContext()).getScaledTouchSlop(), dp,
+                        ExternalPointerTarget.isMouse(event), event.getDeviceId(), event.getButtonState());
                 if (!focused && (hit == Hit.MOVE || hit == Hit.MENU || hit == Hit.RESIZE || hit == Hit.MARGIN)) host.select(window.id);
                 invalidate();
                 return true;

@@ -5,6 +5,12 @@ final class DesktopTaskbarLayout {
     static final int COMPACT_BUTTON_DP = 31;
     static final int COMPACT_TASK_DP = 34;
 
+    // Up to 2 MiB of RGBA pixels before driver alignment. Avoid very wide textures.
+    static boolean fitsLayerBudget(int width, int height) {
+        return width > 0 && height > 0 && width <= 4096 && height <= 4096
+                && (long) width * height <= 512 * 1024;
+    }
+
     /** Fit up to three complete targets before scrolling, without shrinking below compact size. */
     static int taskSlot(int available, int tasks, int regular, int compact) {
         int target = Math.min(3, tasks);

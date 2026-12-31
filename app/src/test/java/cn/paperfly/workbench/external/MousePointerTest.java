@@ -165,6 +165,112 @@ public class MousePointerTest {
         assertEquals(0, pointer.y, 0);
     }
 
+    private void coordinates(float x, float y, int action) {
+        pointer.start(7, pointer.x, pointer.y);
+        pointer.sample(7, x, y, 0, 0, 1001, 801, action);
+    }
+
+    @Test public void coordinateOnlyRetracesBothAxesAcrossBatchesAndButtonChanges() {
+        for (int speed : new int[]{1, 23, 50, 100}) {
+            pointer.reset();
+            pointer.configure(3840, 2160, speed);
+            pointer.start(7, 1043, 1370);
+            coordinates(410, 520, MotionEvent.ACTION_HOVER_ENTER);
+            coordinates(470, 480, MotionEvent.ACTION_HOVER_MOVE);
+            assertEquals(1043 + 60 * MouseSpeed.gain(speed), pointer.x, .001f);
+            assertEquals(1370 - 40 * MouseSpeed.gain(speed), pointer.y, .001f);
+            coordinates(812, 120, MotionEvent.ACTION_HOVER_MOVE);
+            float x = pointer.x, y = pointer.y;
+            coordinates(812, 120, MotionEvent.ACTION_DOWN);
+            // Coalesced drag samples, including an excursion beyond the host bounds.
+            pointer.sample(7, 940, 60, 0, 0, 1001, 801, MotionEvent.ACTION_MOVE);
+            assertTrue(pointer.x > x && pointer.y < y);
+            pointer.sample(7, 1005, -10, 0, 0, 1001, 801, MotionEvent.ACTION_MOVE);
+            assertEquals(3839, pointer.x, 0);
+            assertEquals(0, pointer.y, 0);
+            coordinates(812, 120, MotionEvent.ACTION_MOVE);
+            assertEquals(x, pointer.x, .001f);
+            assertEquals(y, pointer.y, .001f);
+            coordinates(812, 120, MotionEvent.ACTION_UP);
+            coordinates(410, 520, MotionEvent.ACTION_HOVER_MOVE);
+            assertEquals(1043, pointer.x, .001f);
+            assertEquals(1370, pointer.y, .001f);
+        }
+    }
+
+    @Test public void buttonAndWheelJitterDoNotResetTheReturnPath() {
+        pointer.configure(3840, 2160, 50);
+        pointer.start(7, 1920, 1080);
+        coordinates(500, 400, MotionEvent.ACTION_HOVER_MOVE);
+        coordinates(850, 140, MotionEvent.ACTION_HOVER_MOVE);
+        float x = pointer.x, y = pointer.y;
+        coordinates(851, 139, MotionEvent.ACTION_SCROLL);
+        coordinates(849, 141, MotionEvent.ACTION_DOWN);
+        assertEquals(x, pointer.x, 0);
+        assertEquals(y, pointer.y, 0);
+        coordinates(500, 400, MotionEvent.ACTION_MOVE);
+        coordinates(501, 399, MotionEvent.ACTION_UP);
+        assertEquals(1920, pointer.x, .001f);
+        assertEquals(1080, pointer.y, .001f);
+        coordinates(850, 140, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(x, pointer.x, .001f);
+        assertEquals(y, pointer.y, .001f);
+    }
+
+    @Test public void edgesAllowFineReversalEvenAfterOvershootingAndDoNotResetTheOtherAxis() {
+        pointer.configure(3840, 2160, 50);
+        pointer.start(7, 1919, 2154);
+        coordinates(500, 400, MotionEvent.ACTION_HOVER_MOVE);
+        coordinates(1000, 720, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(3839, pointer.x, 0);
+        assertEquals(2159, pointer.y, 0);
+        coordinates(999, 719, MotionEvent.ACTION_HOVER_MOVE);
+        assertTrue(pointer.x < 3839 && pointer.x > 3838);
+        assertEquals(2158.75f, pointer.y, .001f);
+        coordinates(500, 718, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(1919, pointer.x, .001f);
+    }
+
+    @Test public void firstSamplePinnedOnPhoneCanStillReachThatEdgeAfterMovingAway() {
+        pointer.configure(1920, 1080, 50);
+        pointer.start(7, 814, 327);
+        coordinates(0, 800, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(814, pointer.x, 0);
+        assertEquals(327, pointer.y, 0);
+        coordinates(1, 799, MotionEvent.ACTION_HOVER_MOVE);
+        coordinates(80, 720, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(834, pointer.x, .001f);
+        assertEquals(307, pointer.y, .001f);
+        coordinates(40, 760, MotionEvent.ACTION_HOVER_MOVE);
+        // Use the whole return stroke instead of teleporting on the last pixel.
+        assertTrue(pointer.x > 0 && pointer.x < 800);
+        assertTrue(pointer.y > 350 && pointer.y < 1079);
+        coordinates(0, 800, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(0, pointer.x, 0);
+        assertEquals(1079, pointer.y, 0);
+    }
+
+    @Test public void speedAndBoundsChangesDoNotMoveAStationaryMouseOrReplayTheOldCurve() {
+        pointer.configure(3840, 2160, 50);
+        pointer.start(7, 1900, 1000);
+        coordinates(500, 400, MotionEvent.ACTION_HOVER_MOVE);
+        coordinates(840, 180, MotionEvent.ACTION_HOVER_MOVE);
+        float x = pointer.x, y = pointer.y;
+        pointer.configure(3840, 2160, 100);
+        coordinates(840, 180, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(x, pointer.x, 0);
+        assertEquals(y, pointer.y, 0);
+        coordinates(830, 190, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(x - 5, pointer.x, .001f);
+        assertEquals(y + 5, pointer.y, .001f);
+        pointer.sample(7, 500, 100, 0, 0, 601, 401, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(x - 5, pointer.x, .001f);
+        assertEquals(y + 5, pointer.y, .001f);
+        pointer.sample(7, 502, 104, 2, 4, 601, 401, MotionEvent.ACTION_HOVER_MOVE);
+        assertEquals(x - 4, pointer.x, .001f);
+        assertEquals(y + 7, pointer.y, .001f);
+    }
+
     @Test public void buttonlessBridgeDownDoesNotInventASecondClickOrReplaceOtherButtons() {
         int mouse = MotionEvent.TOOL_TYPE_MOUSE;
         assertTrue(ExternalPointerTarget.missingPrimary(MotionEvent.ACTION_DOWN, 0, 0, mouse, 1f));

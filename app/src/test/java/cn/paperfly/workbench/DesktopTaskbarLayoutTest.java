@@ -7,6 +7,16 @@ import static cn.paperfly.workbench.DesktopTaskbarLayout.*;
 import static org.junit.Assert.*;
 
 public final class DesktopTaskbarLayoutTest {
+    @Test public void externalLayerFitsOnlyBoundedNonEmptyTaskbars() {
+        assertTrue(fitsLayerBudget(1600, 80));
+        assertTrue(fitsLayerBudget(4096, 128));
+        assertFalse(fitsLayerBudget(4096, 129));
+        assertFalse(fitsLayerBudget(5120, 80));
+        assertFalse(fitsLayerBudget(0, 80));
+        assertFalse(fitsLayerBudget(1600, -1));
+        assertFalse(fitsLayerBudget(Integer.MAX_VALUE, Integer.MAX_VALUE));
+    }
+
     @Test public void overflowFitsWholeTargetsAtTheEndsOfTheStrip() {
         assertEquals(104, taskSlot(313, 6, 122, 101));
         assertEquals(312, taskViewport(313, 6, 104));

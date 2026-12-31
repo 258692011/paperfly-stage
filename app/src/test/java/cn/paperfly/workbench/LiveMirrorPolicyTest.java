@@ -25,6 +25,28 @@ public class LiveMirrorPolicyTest {
         assertTrue(LiveMirrorPolicy.needsMirrorFetch(8, 8, 0f, 12f, true));
     }
 
+    @Test public void desktopHostClippingAndBottomOnlyCornerGate() {
+        WorkspaceStyle gradient = new WorkspaceStyle(0xff001122, 0xff243649, 0xff2a4157, 80, 80, .25f);
+        WorkspaceStyle wallpaper = gradient.withBackground(-1, -1, -1, "", true);
+        WorkspaceStyle image = gradient.withBackground(-1, -1, -1, "content://test/bg", false);
+
+        // ExternalStagePresentation is always opaque even if local style uses wallpaper or image.
+        assertTrue(LiveMirrorPolicy.hostClipsCorners(false, true, true, true, wallpaper));
+        assertTrue(LiveMirrorPolicy.hostClipsCorners(false, true, true, true, image));
+        assertTrue(LiveMirrorPolicy.hostClipsCorners(false, true, true, true, null));
+        assertFalse(LiveMirrorPolicy.hostClipsCorners(false, true, true, false, gradient));
+
+        // Local desktop follows the same opaque-gradient requirement as local ribbon.
+        assertTrue(LiveMirrorPolicy.hostClipsCorners(false, true, false, true, gradient));
+        assertFalse(LiveMirrorPolicy.hostClipsCorners(false, true, false, true, wallpaper));
+        assertFalse(LiveMirrorPolicy.hostClipsCorners(false, true, false, true, image));
+
+        // Bottom-only desktop outlines require zero mirror corner radius (host-clipped or maximized).
+        assertTrue(LiveMirrorPolicy.supportsCornerClipping(false, 12f));
+        assertTrue(LiveMirrorPolicy.supportsCornerClipping(true, 0f));
+        assertFalse(LiveMirrorPolicy.supportsCornerClipping(true, 12f));
+    }
+
     private static LiveMirrorPolicy.Inputs settled(
             int sdkInt, boolean supported, int displayId,
             boolean ready, boolean interactive,
