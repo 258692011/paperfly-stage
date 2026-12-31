@@ -741,4 +741,36 @@ public final class DesktopSessionTest {
         assertFalse(desk.showsTaskbar());
         assertSame(a, desk.topMaximized());
     }
+
+    @Test public void autoHideTaskbarReclaimsWorkAreaWithoutResizingFittingFreeWindows() {
+        DesktopSession desk = new DesktopSession();
+        desk.viewport(1280, 844, 1, false, false, false, WindowPreferences.TaskbarHeight.STANDARD);
+        Window snapped = desk.add("left");
+        desk.snap(snapped, DesktopSession.Snap.LEFT);
+        Window free = desk.add("free");
+        float freeW = free.width, freeH = free.height;
+        assertTrue(desk.showsTaskbar());
+        assertFalse(desk.allowsAutoHideTaskbar());
+        assertEquals(844 - WindowPreferences.TaskbarHeight.STANDARD.dp - 6, snapped.top + snapped.height, 1f);
+
+        // Enabling auto-hide reclaims taskbar height for snapped windows while keeping free window size.
+        desk.viewport(1280, 844, 1, false, true, false, WindowPreferences.TaskbarHeight.STANDARD);
+        assertFalse(desk.showsTaskbar());
+        assertTrue(desk.allowsAutoHideTaskbar());
+        assertTrue(desk.autoHideTaskbar());
+        assertEquals(844f - 6, snapped.top + snapped.height, 1f);
+        assertEquals(freeW, free.width, 0.01f);
+        assertEquals(freeH, free.height, 0.01f);
+
+        // External manual fullscreen suppresses the auto-hide overlay altogether.
+        desk.viewport(1280, 844, 1, true, true, false, WindowPreferences.TaskbarHeight.STANDARD);
+        assertFalse(desk.showsTaskbar());
+        assertFalse(desk.allowsAutoHideTaskbar());
+
+        // Restoring persistent taskbar moves snapped window back above the bar.
+        desk.viewport(1280, 844, 1, false, false, false, WindowPreferences.TaskbarHeight.STANDARD);
+        assertTrue(desk.showsTaskbar());
+        assertFalse(desk.allowsAutoHideTaskbar());
+        assertEquals(844 - WindowPreferences.TaskbarHeight.STANDARD.dp - 6, snapped.top + snapped.height, 1f);
+    }
 }

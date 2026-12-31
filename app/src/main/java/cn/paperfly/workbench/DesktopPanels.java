@@ -115,6 +115,9 @@ final class DesktopPanels {
                 current.desktopTray.placement(Item.SCREENSHOT)));
 
         LinearLayout appearance = panel.settingsGroup("外观", null);
+        android.widget.Switch autoHide = panel.switchRow(appearance, WorkbenchIcon.Kind.COLLAPSE,
+                "自动隐藏任务栏", "窗口可铺满底部，鼠标贴底或底边上滑浮出",
+                current.enabled(Option.AUTO_HIDE_TASKBAR), null);
         android.widget.Switch add = panel.switchRow(appearance, WorkbenchIcon.Kind.PLUS,
                 "显示桌面加号", "隐藏后仍可从开始菜单添加", !current.enabled(Option.HIDE_DESKTOP_ADD), null);
         android.widget.Switch compact = panel.switchRow(appearance, WorkbenchIcon.Kind.PC_DESKTOP,
@@ -129,7 +132,8 @@ final class DesktopPanels {
             }
             panel.runAfterDismiss(applyAppearance(preferences,
                     WindowPreferences.IconSize.values()[icons.selected()], TaskbarHeight.values()[height.selected()],
-                    !add.isChecked(), compact.isChecked(), new DesktopTrayPreferences(trayMap), apply));
+                    !add.isChecked(), compact.isChecked(), autoHide.isChecked(),
+                    new DesktopTrayPreferences(trayMap), apply));
         });
         return panel;
     }
@@ -170,10 +174,17 @@ final class DesktopPanels {
     static Runnable applyAppearance(Supplier<WindowPreferences> preferences, WindowPreferences.IconSize size,
                                     TaskbarHeight height, boolean hideAdd, boolean compact,
                                     DesktopTrayPreferences tray, Consumer<WindowPreferences> apply) {
+        return applyAppearance(preferences, size, height, hideAdd, compact, null, tray, apply);
+    }
+
+    static Runnable applyAppearance(Supplier<WindowPreferences> preferences, WindowPreferences.IconSize size,
+                                    TaskbarHeight height, boolean hideAdd, boolean compact, Boolean autoHideTaskbar,
+                                    DesktopTrayPreferences tray, Consumer<WindowPreferences> apply) {
         return () -> {
             WindowPreferences next = preferences.get().withIconSize(size).withTaskbarHeight(height)
                     .with(Option.HIDE_DESKTOP_ADD, hideAdd)
                     .with(Option.COMPACT_DESKTOP_TITLE, compact);
+            if (autoHideTaskbar != null) next = next.with(Option.AUTO_HIDE_TASKBAR, autoHideTaskbar);
             if (tray != null) next = next.withDesktopTray(tray);
             apply.accept(next);
         };

@@ -115,8 +115,10 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
 
     void configure(WindowPreferences preferences) {
         boolean add = !preferences.enabled(WindowPreferences.Option.HIDE_DESKTOP_ADD);
-        if (iconSize == preferences.iconSize && showAdd == add && taskbarDp == preferences.taskbarHeight.dp) return;
-        taskbarDp = preferences.taskbarHeight.dp;
+        int nextTaskbarDp = preferences.enabled(WindowPreferences.Option.AUTO_HIDE_TASKBAR)
+                ? 0 : preferences.taskbarHeight.dp;
+        if (iconSize == preferences.iconSize && showAdd == add && taskbarDp == nextTaskbarDp) return;
+        taskbarDp = nextTaskbarDp;
         iconSize = preferences.iconSize;
         showAdd = add;
         invalidateGrid();

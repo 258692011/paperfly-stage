@@ -185,15 +185,22 @@ final class DesktopSession {
     }
 
     boolean showsTaskbar() {
-        if (externalFullscreen) return false;
+        if (externalFullscreen || autoHideTaskbar) return false;
         return topMaximized() == null;
     }
+
+    boolean allowsAutoHideTaskbar() {
+        return !externalFullscreen && !showsTaskbar();
+    }
+
+    boolean autoHideTaskbar() { return autoHideTaskbar; }
 
     void viewport(int width, int height, float density) {
         viewport(width, height, density, false);
     }
 
     private boolean compactTitle;
+    private boolean autoHideTaskbar;
     private WindowPreferences.TaskbarHeight taskbarHeight;
     boolean compactTitle() { return compactTitle; }
 
@@ -207,21 +214,30 @@ final class DesktopSession {
 
     void viewport(int width, int height, float density, boolean hideTaskbar, boolean compact,
                   WindowPreferences.TaskbarHeight taskbarHeight) {
+        viewport(width, height, density, hideTaskbar, false, compact, taskbarHeight);
+    }
+
+    void viewport(int width, int height, float density, boolean externalFullscreen, boolean autoHideTaskbar,
+                  boolean compact, WindowPreferences.TaskbarHeight taskbarHeight) {
         if (width <= 0 || height <= 0 || density <= 0) return;
+        boolean hideBarSpace = externalFullscreen || autoHideTaskbar;
         boolean sameScreen = width == sceneW && height == sceneH && dp == density;
-        if (sameScreen && externalFullscreen == hideTaskbar && compactTitle == compact
-                && (hideTaskbar || this.taskbarHeight == taskbarHeight)) return;
+        if (sameScreen && this.externalFullscreen == externalFullscreen
+                && this.autoHideTaskbar == autoHideTaskbar
+                && compactTitle == compact
+                && (hideBarSpace || this.taskbarHeight == taskbarHeight)) return;
         this.taskbarHeight = taskbarHeight;
+        this.autoHideTaskbar = autoHideTaskbar;
         compactTitle = compact;
         float previousTitle = title;
         cancel();
         float previousWorkH = workH;
-        externalFullscreen = hideTaskbar;
+        this.externalFullscreen = externalFullscreen;
         sceneW = width;
         sceneH = height;
         dp = density;
         margin = Math.min(Math.round(6 * dp), Math.min(width, height) * .04f);
-        workH = Math.max(2, height - (hideTaskbar ? 0 : Math.round(taskbarHeight.dp * dp)));
+        workH = Math.max(2, height - (hideBarSpace ? 0 : Math.round(taskbarHeight.dp * dp)));
         areaW = Math.max(1, width - margin * 2);
         areaH = Math.max(2, workH - margin * 2);
         title = Math.min(Math.round((compact ? 28 : TITLE_DP) * dp), areaH * .4f);
@@ -236,7 +252,7 @@ final class DesktopSession {
                 if (window.aspect > 0)
                     fitAspect(window, window.left, window.top - previousTitle, window.width, window.height);
                 else position(window, window.left, window.top - previousTitle, window.width, window.height + title);
-                if (!hideTaskbar && fitBefore)
+                if (!hideBarSpace && fitBefore)
                     window.top = Math.min(window.top, margin + areaH - window.height);
                 remember(window);
             } else project(window);

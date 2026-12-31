@@ -4,6 +4,17 @@ import org.json.*;
 public final class LegacyWorkspaceFixture {
  public static JSONObject downgrade(JSONObject root,int version)throws Exception{
   root.put("schemaVersion",version);
+  if(version<54&&root.has("menuPreferences")&&root.getJSONObject("menuPreferences").has("windows")){
+   JSONObject windows=root.getJSONObject("menuPreferences").getJSONObject("windows");
+   if(windows.has("options")){
+    JSONArray raw=windows.getJSONArray("options"),filtered=new JSONArray();
+    for(int i=0;i<raw.length();i++){
+     String opt=raw.getString(i);
+     if(!"AUTO_HIDE_TASKBAR".equals(opt))filtered.put(opt);
+    }
+    windows.put("options",filtered);
+   }
+  }
   if(version<53&&root.has("menuPreferences")&&root.getJSONObject("menuPreferences").has("windows")){
    JSONObject windows=root.getJSONObject("menuPreferences").getJSONObject("windows");
    windows.remove("desktopTray");

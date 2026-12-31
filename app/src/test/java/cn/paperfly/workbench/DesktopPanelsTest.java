@@ -20,7 +20,7 @@ public final class DesktopPanelsTest {
                 .with(Item.POWER, Placement.BAR)
                 .with(Item.SCREENSHOT, Placement.HIDDEN);
         Runnable apply = DesktopPanels.applyAppearance(current::get, IconSize.LARGE,
-                WindowPreferences.TaskbarHeight.TALL, false, true, customTray, current::set);
+                WindowPreferences.TaskbarHeight.TALL, false, true, true, customTray, current::set);
         WindowPreferences.AppKey app = new WindowPreferences.AppKey("example.app", 10);
         WindowPreferences latest = current.get().with(Option.LIGHTEN_WALLPAPER, true)
                 .withPreservedLongPress(app, true)
@@ -30,6 +30,7 @@ public final class DesktopPanelsTest {
         assertEquals(latest.withIconSize(IconSize.LARGE).withTaskbarHeight(WindowPreferences.TaskbarHeight.TALL)
                 .with(Option.HIDE_DESKTOP_ADD, false)
                 .with(Option.COMPACT_DESKTOP_TITLE, true)
+                .with(Option.AUTO_HIDE_TASKBAR, true)
                 .withDesktopTray(customTray), current.get());
     }
 }
