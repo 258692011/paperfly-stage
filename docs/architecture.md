@@ -6,9 +6,9 @@
 
 `CrossAppLaunchPolicy` 在自有虚拟显示器之间执行跨应用分享与跳转归位时，始终严格按目标窗口自身的 `userId`、`packageName`、`taskId` 与 `taskToken` 核验任务身份，不混用不同用户的任务。主用户与已核实分身（如主微信与分身微信）互享时，被拉至焦点来源屏的目标任务与已完成分享后的唯一替换根（要求来源屏仍保有已核实的调用方根任务 `hasCallerRoot` 且目标屏为空）均允许归回各自所属用户的目标虚拟屏；`RecentTaskAccess.moveTaskToOwnedDisplay` 在跨屏移动后统一等待 `awaitTaskArrival` 核实任务到达，避免异步 reparent 导致归位回执与恢复可见性丢失。
 
-`LiveWindowActivity.setActive` 保持跨用户写边界：暂停（`active=false`）遇到异用户根任务继续 fail-closed；恢复（`active=true`）在目标屏仍保有自身有效根任务时仅恢复本用户任务，不触碰同屏暂驻的异用户分享覆盖任务，避免主/分身窗口互相锁死，纯异用户屏继续拒绝。暂离交还（`handoffTasksForBackground`）在复用已有任务快照时，对暂驻在异用户自有屏上的本会话精确核实任务（`CrossAppLaunchPolicy.findDisplacedCrossUserOwnedTasks`）经 `LiveTaskHandoff.returnTasksBehind` 同步归还物理屏后台并恢复焦点能力；回台 `reconcileStage` 先归位工作台内跨屏滞留任务再接回物理屏任务。
+`LiveWindowActivity.setActive` 保持跨用户写边界：暂停（`active=false`）遇到异用户根任务继续 fail-closed；恢复（`active=true`）在目标屏仍保有自身有效根任务时仅恢复本用户任务，不触碰同屏暂驻的异用户分享覆盖任务，避免主/分身窗口互相锁死，纯异用户屏继续拒绝。暂离交还（`handoffTasksForBackground`）在普通交还移走调用方根任务之前，依据完整快照核验并经 `LiveTaskHandoff.returnTasksBehind` 先交还暂驻在异用户自有屏上的本会话任务（含精确任务与已核实的跨用户替换根，替换根确认落地 display 0 后再同步更新目标窗口任务身份），避免暂离丢失 `hasCallerRoot` 依据；回台 `reconcileStage` 先归位工作台内跨屏滞留任务（暂停目标保持隐藏 `remainHidden` 避免闪现），再接回物理屏任务。
 
-暂停侧卡空屏恢复（`LiveWindowEngine.recoverPausedTask` 与 `EmptyDisplayRecovery`）同时支持主用户与经 `CloneApplications` 核实的克隆用户；当分享失败等原因导致原位恢复拒绝或失败、且在宿主可见状态下复核该显示器仍为空时，返回结构化 `emptyDisplays` / `missingDisplays`，让宿主回退到无损释放空屏并重新打开，而不是吞掉空屏标记陷入永久恢复失败。冷启动或空屏恢复若复用到仍带 `setHidden(true)` 的历史暂停任务，服务层显式解除隐藏并恢复焦点能力。
+暂停侧卡空屏恢复（`LiveWindowEngine.recoverPausedTask` 与 `EmptyDisplayRecovery`）先完成主用户或经 `CloneApplications` 核实的克隆用户授权判定再进入恢复准入；若目标屏任务已重现，仅接受严格 `taskId`/`taskToken` 匹配且非其他窗口持有的自有任务，不退回同包宽松认领；当分享失败等原因导致原位恢复拒绝或失败、且在宿主可见状态下复核该显示器仍为空时，返回结构化 `emptyDisplays` / `missingDisplays`，让宿主回退到无损释放空屏并重新打开。冷启动或异步空屏恢复若复用到仍带 `setHidden(true)` 的历史暂停任务，须在引擎锁内重新核验窗口活跃、前台呈现、交还代次与任务当前所在屏后再解除隐藏并恢复焦点能力。
 
 ## PC 多窗口标题栏与窗口比例
 

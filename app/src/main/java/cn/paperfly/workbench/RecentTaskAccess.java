@@ -250,8 +250,13 @@ final class RecentTaskAccess {
 
     boolean returnToEmptyDisplay(ComponentName component, CrossAppLaunchPolicy.HandoffPlan plan,
                                  LiveCanvasArea area, int targetUser) throws Exception {
+        return returnToEmptyDisplay(component, plan, area, targetUser, false);
+    }
+
+    boolean returnToEmptyDisplay(ComponentName component, CrossAppLaunchPolicy.HandoffPlan plan,
+                                 LiveCanvasArea area, int targetUser, boolean remainHidden) throws Exception {
         return moveTaskToOwnedDisplay(component, plan.taskId, plan.taskToken, plan.sourceDisplayId,
-                plan.targetDisplayId, area, false, targetUser, false, true, plan.requireSoleEntry);
+                plan.targetDisplayId, area, remainHidden, targetUser, false, true, plan.requireSoleEntry);
     }
 
     // Keep an already visible single-task launch visible. Hiding and showing it again

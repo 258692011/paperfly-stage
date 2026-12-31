@@ -263,53 +263,60 @@ final class CrossAppLaunchPolicy {
                 : (focusedDisplay < 0 || focusedDisplay == sourceDisplayId);
     }
 
+    static final class CrossUserBackgroundHandoff {
+        final String targetWindowId;
+        final int targetDisplayId;
+        final TaskHandoff.Task task;
+        final boolean replacement;
+
+        CrossUserBackgroundHandoff(String targetWindowId, int targetDisplayId,
+                                   TaskHandoff.Task task, boolean replacement) {
+            this.targetWindowId = targetWindowId;
+            this.targetDisplayId = targetDisplayId;
+            this.task = task;
+            this.replacement = replacement;
+        }
+    }
+
     /**
-     * Selects exact verified own-session tasks temporarily displaced onto another owned display
-     * belonging to a different Android user (for example, clone WeChat pulled onto primary WeChat's
-     * display before Stage goes to background). Standard per-display {@code returnBehind} skips
-     * foreign-user tasks on a display, so returning these verified session tasks explicitly prevents
-     * them from stranding both windows during background handoff and foreground reconcile.
+     * Selects verified own-session tasks (both exact tracked roots and verified completed-share
+     * replacement roots whose caller root is still present in the pre-handoff snapshot) temporarily
+     * displaced onto another owned display belonging to a different Android user. Standard
+     * per-display {@code returnBehind} skips foreign-user tasks on a display, so returning these
+     * verified session tasks before ordinary background handoff prevents replacement roots from
+     * losing their {@code hasCallerRoot} evidence and stranding both windows on foreground return.
      */
-    static List<TaskHandoff.Task> findDisplacedCrossUserOwnedTasks(List<WindowSnapshot> windows,
-                                                                   List<RootSnapshot> roots,
-                                                                   boolean requireToken) {
+    static List<CrossUserBackgroundHandoff> findDisplacedCrossUserOwnedTasks(List<WindowSnapshot> windows,
+                                                                             List<RootSnapshot> roots,
+                                                                             boolean requireToken) {
         if (windows == null || windows.size() < 2 || roots == null || roots.isEmpty()) {
             return java.util.Collections.emptyList();
         }
-        List<TaskHandoff.Task> result = null;
+        List<CrossUserBackgroundHandoff> result = null;
         for (WindowSnapshot target : windows) {
             if (target == null || target.displayId <= 0 || target.userId < 0
-                    || target.taskId < 0 || target.packageName == null
-                    || (requireToken && target.taskToken == null)) {
+                    || target.windowId == null || target.packageName == null) {
                 continue;
             }
-            RootSnapshot matched = null;
-            boolean ambiguous = false;
-            for (RootSnapshot root : roots) {
-                if (root == null) continue;
-                boolean sameId = root.taskId == target.taskId;
-                boolean sameToken = target.taskToken != null && target.taskToken.equals(root.token);
-                if (!sameId && !sameToken) continue;
-                if (matched != null || !sameId || (requireToken && !sameToken)
-                        || !root.isolated || root.userId != target.userId
-                        || !target.packageName.equals(root.basePackageName)) {
-                    ambiguous = true;
-                    break;
-                }
-                matched = root;
-            }
-            if (ambiguous || matched == null || matched.displayId <= 0
-                    || matched.displayId == target.displayId || matched.token == null) {
+            RootSnapshot displaced = findDisplacedTask(target, windows, roots, requireToken);
+            if (displaced == null || displaced.displayId <= 0
+                    || displaced.displayId == target.displayId || displaced.token == null) {
                 continue;
             }
-            WindowSnapshot host = findWindowByDisplay(windows, matched.displayId);
+            WindowSnapshot host = findWindowByDisplay(windows, displaced.displayId);
             if (host == null || host.userId == target.userId
-                    || host.taskId == matched.taskId
-                    || matched.token.equals(host.taskToken)) {
+                    || host.taskId == displaced.taskId
+                    || displaced.token.equals(host.taskToken)) {
                 continue;
             }
+            boolean replacement = displaced.taskId != target.taskId
+                    || (target.taskToken != null && !target.taskToken.equals(displaced.token));
             if (result == null) result = new java.util.ArrayList<>();
-            result.add(new TaskHandoff.Task(matched.taskId, matched.displayId, matched.userId, matched.token));
+            result.add(new CrossUserBackgroundHandoff(
+                    target.windowId,
+                    target.displayId,
+                    new TaskHandoff.Task(displaced.taskId, displaced.displayId, displaced.userId, displaced.token),
+                    replacement));
         }
         return result == null ? java.util.Collections.emptyList() : result;
     }
