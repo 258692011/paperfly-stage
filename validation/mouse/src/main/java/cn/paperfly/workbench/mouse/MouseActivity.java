@@ -33,6 +33,10 @@ public final class MouseActivity extends Activity {
     private final ArrayDeque<JSONArray> events = new ArrayDeque<>();
     private int serial, clicks, contexts, starts, stops, edits, moves;
     private int testKeys, changes, minDragX;
+    // Record only bounded test-app input timings. No JSON work on MOVE.
+    private final long[] moveTimes = new long[128];
+    private final long[] arrivals = new long[moveTimes.length];
+    private final int[] moveX = new int[moveTimes.length];
     private long firstChange;
     private final ArrayDeque<JSONArray> editorEvents = new ArrayDeque<>();
     private String hover = "";
@@ -166,6 +170,11 @@ public final class MouseActivity extends Activity {
                 || action == MotionEvent.ACTION_HOVER_EXIT) return;
         if (action == MotionEvent.ACTION_DOWN) minDragX = Math.round(e.getX());
         if (action == MotionEvent.ACTION_MOVE) {
+            if (moves < moveTimes.length) {
+                moveTimes[moves] = e.getEventTime();
+                arrivals[moves] = SystemClock.uptimeMillis();
+                moveX[moves] = Math.round(e.getX());
+            }
             minDragX = Math.min(minDragX, Math.round(e.getX()));
             moves++;
             return;
@@ -184,12 +193,17 @@ public final class MouseActivity extends Activity {
         try {
             // Only expose the expected test token, never arbitrary editor contents.
             String value = editor.getText().toString();
+            JSONArray samples = new JSONArray();
+            for (int i = 0; i < Math.min(moves, moveTimes.length); i++) {
+                samples.put(new JSONArray().put(moveTimes[i]).put(arrivals[i]).put(moveX[i]));
+            }
             out.println("MOUSE_STATE " + new JSONObject().put("pkg", getPackageName())
                     .put("session", session).put("display", getDisplay().getDisplayId())
                     .put("time", SystemClock.uptimeMillis()).put("hover", hover)
                     .put("clicks", clicks).put("contexts", contexts).put("edits", edits)
                     .put("starts", starts).put("stops", stops).put("progress", slider.getProgress())
                     .put("scroll", list.getScrollY()).put("moves", moves).put("minDragX", minDragX)
+                    .put("moveSamples", samples)
                     .put("keys", testKeys).put("changes", changes).put("firstChange", firstChange)
                     .put("focus", hasWindowFocus() && editor.hasFocus())
                     .put("text", value.isEmpty() || value.equals("xy") ? value : "unexpected")

@@ -8,6 +8,7 @@ import json
 import math
 from pathlib import Path
 import re
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,42 @@ from mouse_verdict import FIELDS, PACKAGES, TARGETS, Unverified, roundtrip_verdi
 
 HOST = "cn.paperfly.workbench"
 NAME = "Workbench QA Mouse"
+
+
+def move_timing(output, target):
+    """Separate waits for the driver UI thread from delivery to the test app."""
+    lines = re.findall(r"^INSTRUMENTATION_RESULT: moveDispatch=(.+)$", output, re.M)
+    if len(lines) != 1:
+        raise Unverified("missing or ambiguous MOVE dispatch trace")
+    pairs = json.loads(lines[0])
+    samples = target["moveSamples"]
+    if (not isinstance(pairs, list) or len(pairs) != 2 * 86 or any(type(v) is not int for v in pairs)
+            or not samples or len(samples) != target["moves"] or len(target["events"]) != 2):
+        raise Unverified("incomplete MOVE trace")
+    down, up = (e[1] for e in target["events"])
+    sent = {}
+    last = down
+    for event, dispatch in zip(pairs[::2], pairs[1::2]):
+        if not last < event <= dispatch <= up:
+            raise Unverified("invalid MOVE dispatch order")
+        sent[event] = dispatch
+        last = dispatch
+    # Android can batch or resample a MOVE. Never pair by index or nearest time.
+    delays = []
+    last_event = last_arrival = down
+    for event, arrival, x in samples:
+        if (any(type(v) is not int for v in (event, arrival, x))
+                or not last_event < event <= arrival <= target["time"] or arrival < last_arrival
+                or (event in sent and sent[event] > arrival)):
+            raise Unverified("invalid MOVE receipt order")
+        if event in sent:
+            delays.append(arrival - sent[event])
+        last_event, last_arrival = event, arrival
+    if not delays or min(s[2] for s in samples) != target["minDragX"]:
+        raise Unverified("missing MOVE timestamp matches or leftward excursion")
+    return dict(sent=len(sent), received=len(samples), matched=len(delays),
+                driverWaitMedianMs=statistics.median(d - t for t, d in sent.items()),
+                dispatchToAppMedianMs=statistics.median(delays))
 
 
 def route(dump):
@@ -297,7 +334,10 @@ class CoordinateSession(Session):
                 or "INSTRUMENTATION_RESULT: trace=sent, check probe events" not in result.splitlines()):
             raise Unverified("coordinate trace did not complete")
         after = record["after"] = self.snapshot()
-        return roundtrip_verdict(self.last, after)
+        errors = roundtrip_verdict(self.last, after)
+        if not errors:
+            record["moveTiming"] = move_timing(result, after["a"])
+        return errors
 
 
 def run(session, plan, gestures, frames=False):

@@ -118,8 +118,7 @@ public final class ExternalStagePresentation extends Presentation {
         cursorOverlay = new ExternalCursorOverlay(getContext(), pointerHit);
         cursorOverlay.setDensityScale(uiDensity);
         cursorOverlay.setTranslationZ(200f * uiDensity);
-        stageSlot.addView(cursorOverlay, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        stageSlot.addView(cursorOverlay, ExternalCursorOverlay.stageLayoutParams());
 
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             int w = r - l, h = b - t;

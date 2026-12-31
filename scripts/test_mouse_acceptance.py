@@ -10,7 +10,8 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
-from mouse_acceptance import GESTURES, Session, position, route, run
+from mouse_acceptance import GESTURES, Session, move_timing, position, route, run
+from mouse_drag_frames import positions, summarize
 from mouse_trace import read_drag
 from mouse_verdict import FIELDS, PACKAGES, Unverified, roundtrip_verdict, verdict
 
@@ -152,6 +153,58 @@ class VerdictTest(unittest.TestCase):
         self.assertFalse(self.check("wheel"))
         self.end["b"]["focus"] = True
         self.assertTrue(self.check("wheel"))
+
+
+class DragEvidenceTest(unittest.TestCase):
+    def setUp(self):
+        dispatch = [v for i in range(1, 87) for v in (i * 20, i * 20 + 4)]
+        self.trace = "INSTRUMENTATION_RESULT: moveDispatch=" + json.dumps(dispatch)
+        self.target = dict(time=1900, moves=3, minDragX=260, events=[[1, 5], [2, 1800]],
+                           moveSamples=[[20, 32, 732], [857, 875, 260], [1720, 1740, 737]])
+
+    def test_timing_pairs_exact_timestamps_and_excludes_driver_queue(self):
+        timing = move_timing(self.trace, self.target)
+        self.assertEqual(timing, dict(sent=86, received=3, matched=2, driverWaitMedianMs=4,
+                                      dispatchToAppMedianMs=12))
+
+    def test_truncated_reversed_and_stale_timing_are_unverified(self):
+        for trace in ("", self.trace + "\n" + self.trace, self.trace.replace("20, 24,", "20, 19,")):
+            with self.assertRaises(Unverified):
+                move_timing(trace, self.target)
+        for key, value in (("moves", 4), ("time", 1200), ("minDragX", 220)):
+            with self.assertRaises(Unverified):
+                move_timing(self.trace, dict(self.target, **{key: value}))
+        for invalid in ([20, 22, 732], [20, 33, 732], [880, 31, 260]):
+            with self.assertRaises(Unverified):
+                move_timing(self.trace, dict(self.target, moveSamples=[self.target["moveSamples"][0],
+                                                                      invalid, [1720, 1740, 737]]))
+
+    def test_frame_gaps_do_not_cancel_or_include_stationary_samples(self):
+        samples = [[4, 800, 785], [5, 710, 720], [6, 500, 540], [7, 323, 323],
+                   [8, 323, 323], [9, 530, 500], [10, 700, 690], [11, 800, 796]]
+        result = summarize(samples, 323)
+        self.assertEqual(result["movingFrames"], 4)
+        self.assertEqual(result["medianGapPx"], 20)
+        self.assertEqual(result["maxGapPx"], 40)
+        for partial in (samples[:5], samples[:3] + samples[5:], samples[3:]):
+            with self.assertRaises(Unverified):
+                summarize(partial, 323)
+
+    def test_frame_requires_a_unique_arrow_and_pressed_thumb(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow required for optional frame analysis")
+        frame = Image.new("RGB", (1600, 900), "white")
+        self.assertIsNone(positions(frame))
+        frame.paste((0, 140, 120), (480, 428, 496, 429))
+        with self.assertRaises(Unverified):
+            positions(frame)
+        frame.paste((20, 24, 32), (501, 454, 514, 462))
+        self.assertEqual(positions(frame), (500, 487.5))
+        frame.paste((20, 24, 32), (621, 454, 634, 462))
+        with self.assertRaises(Unverified):
+            positions(frame)
 
 
 class CaptureTest(unittest.TestCase):
