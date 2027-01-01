@@ -57,9 +57,17 @@ final class ExternalPointerHit {
             }
             if (best != Float.NEGATIVE_INFINITY) return true;
         }
-        if (!view.isClickable() && !view.isLongClickable() && view.getPointerIcon() == null) return false;
-        shape = view.isEnabled() ? Shape.HAND : Shape.ARROW;
+        Shape fallback = fallbackShape(view.isClickable(), view.isLongClickable(),
+                view.getPointerIcon() != null, view.isEnabled());
+        if (fallback == null) return false;
+        shape = fallback;
         app = null;
         return true;
+    }
+
+    static Shape fallbackShape(boolean clickable, boolean longClickable,
+                               boolean hasPointerIcon, boolean enabled) {
+        if (!clickable && !longClickable && !hasPointerIcon) return null;
+        return enabled ? Shape.HAND : Shape.ARROW;
     }
 }

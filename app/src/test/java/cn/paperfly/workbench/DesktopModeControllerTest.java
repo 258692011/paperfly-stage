@@ -13,6 +13,26 @@ import cn.paperfly.workbench.DesktopModeController.Hit;
 import static org.junit.Assert.*;
 
 public final class DesktopModeControllerTest {
+    @Test public void mouseStartsMovingAndSizingAtDesktopDensity() {
+        for (Hit hit : new Hit[]{Hit.MOVE, Hit.RESIZE}) {
+            assertEquals(2, hit.dragSlop(16, 1f, true, 42, 1));
+            assertEquals(3, hit.dragSlop(16, 1.5f, true, -1, 1));
+            assertEquals(4, hit.dragSlop(4, 3f, true, 42, 1));
+            assertEquals(1, hit.dragSlop(8, .3f, true, 42, 1));
+        }
+    }
+
+    @Test public void touchTrackpadAndCaptionActionsKeepTheirExistingTolerance() {
+        for (Hit hit : Hit.values()) {
+            assertEquals(16, hit.dragSlop(16, 1f, false, 42, 1));
+            assertEquals(16, hit.dragSlop(16, 1f, true, 0, 1));
+            for (int buttons : new int[]{0, 2, 3, 4})
+                assertEquals(16, hit.dragSlop(16, 1f, true, 42, buttons));
+            if (hit != Hit.MOVE && hit != Hit.RESIZE)
+                assertEquals(16, hit.dragSlop(16, 1f, true, 42, 1));
+        }
+    }
+
     @Test public void blankDesktopDragCannotTurnIntoSettingsLongPress() {
         assertFalse(DesktopShortcutLayer.movedBeyondSlop(0, 0, 12));
         assertFalse(DesktopShortcutLayer.movedBeyondSlop(12, 0, 12));
@@ -202,5 +222,34 @@ public final class DesktopModeControllerTest {
                 DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, false, 300, 300));
         assertEquals(DesktopSession.EDGE_NONE,
                 DesktopModeController.resizeMaskFor(left, contentTop, width, height, titleH, btnW, dp, true, 596, 530));
+    }
+
+    @Test public void syntheticCancelFromTopEdgePullDoesNotResetClaimedTitleBar() {
+        DesktopSession desk = new DesktopSession();
+        desk.viewport(1280, 844, 1);
+        DesktopSession.Window win = desk.add("a");
+        desk.toggleMax(win);
+        // Simulate letterboxed top margin (insetY > 0) so initial DOWN hits Frame MARGIN.
+        win.fitCanvas(2560, 1000);
+        assertTrue(win.insetY > 0f);
+        assertTrue(win.inMargin(400f, 10f));
+
+        DesktopModeController controller = new DesktopModeController(null, desk, new TestHost());
+        DesktopMaxTitleBar bar = controller.maxTitleBarForTest();
+        bar.syncTarget(win.id);
+        bar.onTouchDown(400f, 10f, false, 1280f, 844f, desk.titleHeight(), 1f, 8f, 1000L);
+        assertEquals(DesktopMaxTitleBar.TouchDecision.CLAIM_NOW, bar.onTouchMove(400f, 32f));
+        assertTrue(bar.isTouchClaimed());
+        float claimedProgress = bar.progressFor(win.id);
+        assertTrue(claimedProgress > 0.5f);
+
+        controller.cancelWindowGesture();
+        assertTrue(bar.isTouchClaimed());
+        assertEquals(claimedProgress, bar.progressFor(win.id), 0.0001f);
+
+        // Full controller.cancel() (pause/rotation) still clears the overlay state.
+        controller.cancel();
+        assertFalse(bar.isTouchClaimed());
+        assertEquals(0f, bar.progressFor(win.id), 0f);
     }
 }

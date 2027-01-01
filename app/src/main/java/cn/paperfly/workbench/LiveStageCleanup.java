@@ -153,6 +153,41 @@ final class LiveStageCleanup {
                 || SESSION_ENDED.equals(result);
     }
 
+    enum DesktopCloseAction {
+        CLOSE_DISPLAY,
+        DEFER_AFTER_OPEN,
+        DETACH_IMMEDIATELY
+    }
+
+    static DesktopCloseAction planDesktopWindowClose(int displayId, int pendingCloseDisplayId,
+                                                     boolean openInFlight) {
+        if (displayId > 0 || pendingCloseDisplayId > 0) {
+            return DesktopCloseAction.CLOSE_DISPLAY;
+        }
+        if (openInFlight) {
+            return DesktopCloseAction.DEFER_AFTER_OPEN;
+        }
+        return DesktopCloseAction.DETACH_IMMEDIATELY;
+    }
+
+    static final class SingleWindowCloseOutcome {
+        final boolean closed;
+        final String failureMessage;
+
+        private SingleWindowCloseOutcome(boolean closed, String failureMessage) {
+            this.closed = closed;
+            this.failureMessage = failureMessage;
+        }
+    }
+
+    static SingleWindowCloseOutcome evaluateSingleWindowClose(String result) {
+        if (isSingleWindowClosedForRetry(result)) {
+            return new SingleWindowCloseOutcome(true, null);
+        }
+        String message = (result != null && !result.isEmpty()) ? result : RELEASE_FAILED;
+        return new SingleWindowCloseOutcome(false, message);
+    }
+
     static boolean shouldAutoLoadUnopened(SessionOwnership ownership) {
         return ownership != null && ownership.status == OwnershipStatus.VERIFIED_ACTIVE;
     }

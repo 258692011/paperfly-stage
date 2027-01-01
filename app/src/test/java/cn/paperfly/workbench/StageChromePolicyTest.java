@@ -109,30 +109,21 @@ public final class StageChromePolicyTest {
     }
 
     @Test
-    public void floatingHubVisibilityAndRestorePillRules() {
+    public void floatingHubVisibilityRules() {
         assertTrue(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.FLOATING_HUB, true, false, false, false));
+                StageChromePolicy.GlobalControl.FLOATING_HUB, true, false, false));
         // Floating hub remains visible alongside the floating Dock so edge capsule and Dock expand together.
         assertTrue(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.FLOATING_HUB, true, true, false, false));
+                StageChromePolicy.GlobalControl.FLOATING_HUB, true, true, false));
         assertFalse(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.FLOATING_HUB, true, false, true, false));
-        // Stage normal mode shows hub only in restore-pill mode when split pane is temporarily enlarged.
+                StageChromePolicy.GlobalControl.FLOATING_HUB, true, false, true));
+        // Stage normal mode never spawns a floating restore pill over the app.
         assertFalse(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.STAGE_BAR, false, false, false, false));
+                StageChromePolicy.GlobalControl.STAGE_BAR, false, false, false));
         assertTrue(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.STAGE_BAR, false, false, false, true));
-        assertTrue(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB, false, false, false, false));
-        assertTrue(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB, false, false, false, true));
-
-        assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.STAGE, true, false, false, false, false));
-        assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.PARALLEL, false, true, false, false, false));
-        assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.WORKBENCH_WINDOWS, false, false, true, false, false));
-        assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.OPEN_CANVAS, false, false, false, true, false));
-        assertTrue(StageChromePolicy.showsRestorePill(WorkspaceMode.SPATIAL_CANVAS, false, false, false, false, true));
-        assertFalse(StageChromePolicy.showsRestorePill(WorkspaceMode.ONE_STEP, true, true, true, true, true));
+                StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB, false, false, false));
+        assertFalse(StageChromePolicy.showsFloatingHub(
+                StageChromePolicy.GlobalControl.NONE, false, false, false));
     }
 
     @Test
@@ -157,7 +148,7 @@ public final class StageChromePolicyTest {
         assertFalse(StageChromePolicy.animateRailChange(top, hub, cfg));
         assertFalse(StageChromePolicy.animateRailChange(side, hub, cfg));
         assertFalse(StageChromePolicy.animateRailChange(top, side, cfg.withPlacement(FloatingHubConfig.Placement.TOP_LEFT)));
-        assertFalse(StageChromePolicy.showsFloatingHub(top, false, false, true, true));
+        assertFalse(StageChromePolicy.showsFloatingHub(top, false, false, true));
         assertTrue(StageChromePolicy.linksCapsuleToFloatingDock(WorkspaceMode.STAGE, top, cfg,
                 WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
         assertTrue(StageChromePolicy.linksCapsuleToFloatingDock(WorkspaceMode.STAGE, top, cfg,
@@ -748,6 +739,50 @@ public final class StageChromePolicyTest {
                 true, false, false, true, false, true, true, true, true, false, false, false, false, PairSync.OFF);
         assertTrue(parallel.showReplaceTile);
         assertTrue(parallel.showReturnToStage);
+    }
+
+    @Test
+    public void hyperWindowMenuExposesBackgroundActivityStateAndBadge() {
+        WindowActionSpec active = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
+                true, false, false, true, false, false, true, true, false, false, false, true, false, PairSync.OFF,
+                true, true);
+        assertTrue(active.showBackgroundActivity);
+        assertTrue(active.backgroundActive);
+        assertEquals("后台活跃", active.statusBadge);
+        assertTrue(active.statusHighlighted);
+        assertTrue(active.showsBackgroundStatusBadge());
+
+        WindowActionSpec paused = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
+                true, false, false, true, false, false, true, true, false, false, false, true, false, PairSync.OFF,
+                true, false);
+        assertTrue(paused.showBackgroundActivity);
+        assertFalse(paused.backgroundActive);
+        assertEquals("离屏暂停", paused.statusBadge);
+        assertFalse(paused.statusHighlighted);
+        assertTrue(paused.showsBackgroundStatusBadge());
+
+        WindowActionSpec enlarged = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
+                true, false, true, true, false, false, true, true, false, false, false, true, false, PairSync.OFF,
+                true, true);
+        assertTrue(enlarged.showBackgroundActivity);
+        assertTrue(enlarged.backgroundActive);
+        assertEquals("临时放大", enlarged.statusBadge);
+        assertTrue(enlarged.statusHighlighted);
+        assertFalse(enlarged.showsBackgroundStatusBadge());
+
+        WindowActionSpec unsupported = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
+                true, false, false, true, false, false, true, true, false, false, false, true, false, PairSync.OFF,
+                false, true);
+        assertFalse(unsupported.showBackgroundActivity);
+        assertFalse(unsupported.backgroundActive);
+        assertNull(unsupported.statusBadge);
+
+        WindowActionSpec parallel = WindowActionSpec.build(WorkspaceMode.PARALLEL,
+                true, false, false, true, false, false, true, true, true, false, false, false, false, PairSync.OFF,
+                true, true);
+        assertFalse(parallel.showBackgroundActivity);
+        assertFalse(parallel.backgroundActive);
+        assertEquals("聚焦中", parallel.statusBadge);
     }
 
     @Test

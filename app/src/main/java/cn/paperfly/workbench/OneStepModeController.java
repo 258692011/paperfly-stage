@@ -16,12 +16,11 @@ import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
 import cn.paperfly.workbench.model.WorkspaceMode;
+import cn.paperfly.workbench.model.WorkspaceOptions;
 import cn.paperfly.workbench.model.MenuPreferences.OneStepTheme;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,13 +28,12 @@ import java.util.function.Predicate;
 
 /**
  * Orchestrates nostalgic Smartisan-craft OneStep mode (WorkspaceMode.ONE_STEP):
- * - Machined charcoal aluminum top rail with recessed AppCatalog-backed app strip & transfer shelf keycap.
+ * - Machined charcoal aluminum top rail with recessed running + Dock-pinned clean app strip & transfer shelf keycap.
  * - 0dp pure-square live Main Window + 3..5 (3..4 on phone) aspect-locked live side mini-windows.
  * - Zero bottom Dock clutter, zero bright white overlay frames, pooled micro identity badges (no close X).
  * - Classic corner diagonal pull + high-contrast collapsed side-edge grab handle + tactile settings panel.
  */
 final class OneStepModeController implements StageModeController {
-    private static final int MAX_STRIP_APPS = 32;
 
     static final class RunningApp {
         final int instance;
@@ -77,7 +75,9 @@ final class OneStepModeController implements StageModeController {
         void onVideoPreviewCancelled();
         int transferShelfCount();
         List<RunningApp> runningApps();
-        List<String> priorityComponents();
+        WorkspaceOptions workspaceOptions();
+        void onUpdateWorkspaceOptions(WorkspaceOptions next);
+        void onManagePinnedApps();
         void onLaunchApp(String component, int userId, int maxSideSlots);
         void onAddApp();
         void onToggleSide();
@@ -126,6 +126,7 @@ final class OneStepModeController implements StageModeController {
     };
 
     private final Map<String, AppCatalog.Entry> entryByKey = new HashMap<>();
+    private Set<String> visibleIdlePackages = Collections.emptySet();
 
     private boolean active;
     private boolean observingCatalog;
@@ -162,6 +163,12 @@ final class OneStepModeController implements StageModeController {
             @Override public void onAppClick(OneStepHeaderView.LaunchApp app) {
                 if (app == null || app.component == null) return;
                 host.onLaunchApp(app.component, app.userId, sideSlotCount());
+                host.onChromeInteraction();
+            }
+
+            @Override public void onAppLongClick(OneStepHeaderView.LaunchApp app, View anchor) {
+                if (!active || !chromeInteractive || app == null || app.component == null) return;
+                showAppActionMenu(app, anchor);
                 host.onChromeInteraction();
             }
 
@@ -266,6 +273,7 @@ final class OneStepModeController implements StageModeController {
         sideBadgesView.setVisibility(View.GONE);
         edgeHandleOverlay.setVisibility(View.GONE);
         headerView.setVisibility(View.GONE);
+        visibleIdlePackages = Collections.emptySet();
         cachedLayout = null;
         host.syncGestureExclusions();
     }
@@ -640,74 +648,187 @@ final class OneStepModeController implements StageModeController {
     }
 
     private void rebuildHeaderApps() {
-        List<OneStepHeaderView.LaunchApp> items = new ArrayList<>();
-        Set<String> seenIdentity = new HashSet<>();
         entryByKey.clear();
 
-        // 1. Running windows first (Primary, then Side live/paused).
         List<RunningApp> running = host.runningApps();
+        List<OneStepHeaderApps.RunningSlot> runningSlots = new ArrayList<>();
+        Map<String, Drawable> runningIcons = new HashMap<>();
         if (running != null) {
             for (RunningApp r : running) {
                 if (r == null || r.component == null || r.packageName == null) continue;
-                String identity = r.userId + ":" + r.packageName;
-                if (!seenIdentity.add(identity)) continue;
                 String key = r.userId + ":" + r.component;
-                OneStepHeaderView.RunState state = r.primary
-                        ? OneStepHeaderView.RunState.PRIMARY
-                        : (r.live ? OneStepHeaderView.RunState.SIDE_LIVE : OneStepHeaderView.RunState.SIDE_PAUSED);
-                Drawable icon = r.icon;
-                if (icon == null) {
-                    AppCatalog.IconLookup lookup = catalog.lookupIcon(key, r.component,
-                            activity.getResources(), true);
-                    if (lookup.state == AppCatalog.IconState.READY) icon = lookup.drawable;
-                }
-                items.add(new OneStepHeaderView.LaunchApp(r.instance, key, r.component, r.packageName, r.label,
-                        r.userId, state, icon));
+                runningSlots.add(new OneStepHeaderApps.RunningSlot(
+                        r.instance, r.component, r.packageName, r.label, r.userId, r.primary, r.live));
+                if (r.icon != null) runningIcons.put(key, r.icon);
             }
         }
 
-        // Index AppCatalog entries by component & key for fast lookup.
         AppCatalog.Snapshot snap = catalog.current();
-        Map<String, AppCatalog.Entry> byComponent = new HashMap<>();
         List<AppCatalog.Entry> allEntries = snap == null ? Collections.emptyList() : snap.entries;
+        List<OneStepHeaderApps.CatalogApp> catalogApps = new ArrayList<>(allEntries.size());
         for (AppCatalog.Entry e : allEntries) {
             entryByKey.put(e.key, e);
-            if (e.userId == 0 && !byComponent.containsKey(e.component)) {
-                byComponent.put(e.component, e);
-            }
+            catalogApps.add(new OneStepHeaderApps.CatalogApp(e.key, e.component, e.packageName, e.name, e.userId));
         }
 
-        // 2. Pinned Dock & Recent apps in priority order.
-        List<String> priority = host.priorityComponents();
-        if (priority != null) {
-            Set<String> ordered = new LinkedHashSet<>(priority);
-            for (String comp : ordered) {
-                if (items.size() >= MAX_STRIP_APPS) break;
-                AppCatalog.Entry entry = byComponent.get(comp);
-                if (entry == null) continue;
-                String identity = entry.userId + ":" + entry.packageName;
-                if (!seenIdentity.add(identity)) continue;
-                items.add(toLaunchApp(entry));
-            }
-        }
+        List<OneStepHeaderApps.Item> planned = OneStepHeaderApps.build(
+                runningSlots, host.workspaceOptions(), catalogApps);
+        visibleIdlePackages = OneStepHeaderApps.visibleIdlePackages(planned);
 
-        // 3. Remaining catalog apps up to MAX_STRIP_APPS.
-        for (AppCatalog.Entry entry : allEntries) {
-            if (items.size() >= MAX_STRIP_APPS) break;
-            String identity = entry.userId + ":" + entry.packageName;
-            if (!seenIdentity.add(identity)) continue;
-            items.add(toLaunchApp(entry));
+        List<OneStepHeaderView.LaunchApp> items = new ArrayList<>(planned.size());
+        for (OneStepHeaderApps.Item item : planned) {
+            Drawable icon = runningIcons.get(item.key);
+            if (icon == null) {
+                AppCatalog.IconLookup lookup = catalog.lookupIcon(item.key, item.component,
+                        activity.getResources(), true);
+                if (lookup.state == AppCatalog.IconState.READY) icon = lookup.drawable;
+            }
+            items.add(new OneStepHeaderView.LaunchApp(
+                    item.instance, item.key, item.component, item.packageName, item.label,
+                    item.userId, toViewRunState(item.runState), icon));
         }
 
         headerView.bindApps(items);
     }
 
-    private OneStepHeaderView.LaunchApp toLaunchApp(AppCatalog.Entry entry) {
-        AppCatalog.IconLookup lookup = catalog.lookupIcon(entry.key, entry.component,
-                activity.getResources(), true);
-        Drawable icon = lookup.state == AppCatalog.IconState.READY ? lookup.drawable : null;
-        return new OneStepHeaderView.LaunchApp(-1, entry.key, entry.component, entry.packageName,
-                entry.name, entry.userId, OneStepHeaderView.RunState.IDLE, icon);
+    private static OneStepHeaderView.RunState toViewRunState(OneStepHeaderApps.RunState state) {
+        if (state == null) return OneStepHeaderView.RunState.IDLE;
+        switch (state) {
+            case PRIMARY: return OneStepHeaderView.RunState.PRIMARY;
+            case SIDE_LIVE: return OneStepHeaderView.RunState.SIDE_LIVE;
+            case SIDE_PAUSED: return OneStepHeaderView.RunState.SIDE_PAUSED;
+            case IDLE:
+            default: return OneStepHeaderView.RunState.IDLE;
+        }
+    }
+
+    private void showAppActionMenu(OneStepHeaderView.LaunchApp app, View anchor) {
+        WorkspaceOptions currentOptions = host.workspaceOptions();
+        boolean running = app.runState != OneStepHeaderView.RunState.IDLE;
+        OneStepHeaderApps.PinMenuState state = OneStepHeaderApps.inspectPinMenu(
+                currentOptions, app.component, app.userId, running, visibleIdlePackages);
+        String subtitle;
+        if (state.cloneOnly) {
+            subtitle = "分身应用 · 仅在运行时显示";
+        } else if (state.inFolder) {
+            subtitle = state.folderName != null && !state.folderName.isEmpty()
+                    ? "位于 Dock 文件夹「" + state.folderName + "」"
+                    : "位于 Dock 文件夹中";
+        } else if (state.pinned) {
+            subtitle = "已固定到顶栏 · 与 Dock 共用";
+        } else {
+            subtitle = "仅本次运行 · 未固定到顶栏";
+        }
+
+        WorkbenchDialog d = new WorkbenchDialog(activity, app.label, subtitle, 256).menuSurface();
+        Context c = d.getContext();
+        d.customSurface(OneStepCraftUi.panelSurface(c, theme));
+        if (anchor != null && anchor.isAttachedToWindow()) d.anchoredBelowCentered(anchor);
+
+        LinearLayout header = new LinearLayout(c);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(4), 0, dp(2), dp(8));
+        LinearLayout titles = WorkbenchUi.column(c);
+        TextView title = WorkbenchUi.text(c, app.label, 14.5f, OneStepCraftUi.ink(theme));
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titles.addView(title);
+        TextView sub = WorkbenchUi.text(c, subtitle, 11.5f, OneStepCraftUi.muted(theme));
+        sub.setPadding(0, dp(2), 0, 0);
+        sub.setSingleLine(true);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titles.addView(sub);
+        header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
+        d.body.addView(header);
+
+        if (!state.cloneOnly) {
+            if (state.canMoveEarlier) {
+                d.body.addView(craftMenuActionRow(c, WorkbenchIcon.Kind.BACK, state.moveEarlierLabel, false, () -> {
+                    d.dismiss();
+                    if (!active) return;
+                    WorkspaceOptions next = OneStepHeaderApps.moveVisiblePin(
+                            host.workspaceOptions(), app.component, visibleIdlePackages, -1);
+                    host.onUpdateWorkspaceOptions(next);
+                }), menuRowParams());
+            }
+            if (state.canMoveLater) {
+                d.body.addView(craftMenuActionRow(c, WorkbenchIcon.Kind.NEXT, state.moveLaterLabel, false, () -> {
+                    d.dismiss();
+                    if (!active) return;
+                    WorkspaceOptions next = OneStepHeaderApps.moveVisiblePin(
+                            host.workspaceOptions(), app.component, visibleIdlePackages, 1);
+                    host.onUpdateWorkspaceOptions(next);
+                }), menuRowParams());
+            }
+            if (state.inFolder) {
+                d.body.addView(craftMenuActionRow(c, WorkbenchIcon.Kind.PIN, "移出文件夹并单独固定", false, () -> {
+                    d.dismiss();
+                    if (!active) return;
+                    applyPinUpdate(app.component, true);
+                }), menuRowParams());
+                d.body.addView(craftMenuActionRow(c, WorkbenchIcon.Kind.CLOSE, "取消固定", true, () -> {
+                    d.dismiss();
+                    if (!active) return;
+                    applyPinUpdate(app.component, false);
+                }), menuRowParams());
+            } else if (state.pinned) {
+                d.body.addView(craftMenuActionRow(c, WorkbenchIcon.Kind.CLOSE, "取消固定", true, () -> {
+                    d.dismiss();
+                    if (!active) return;
+                    applyPinUpdate(app.component, false);
+                }), menuRowParams());
+            } else {
+                d.body.addView(craftMenuActionRow(c, WorkbenchIcon.Kind.PIN, "固定到顶栏", false, () -> {
+                    d.dismiss();
+                    if (!active) return;
+                    applyPinUpdate(app.component, true);
+                }), menuRowParams());
+            }
+        }
+
+        d.body.addView(craftMenuActionRow(c, WorkbenchIcon.Kind.APPS, "管理顶栏应用", false,
+                () -> d.runAfterDismiss(host::onManagePinnedApps)), menuRowParams());
+
+        host.onShowDialog(d);
+    }
+
+    private void applyPinUpdate(String component, boolean pin) {
+        try {
+            WorkspaceOptions current = host.workspaceOptions();
+            WorkspaceOptions next = pin
+                    ? OneStepHeaderApps.pinStandalone(current, component)
+                    : OneStepHeaderApps.unpin(current, component);
+            host.onUpdateWorkspaceOptions(next);
+        } catch (IllegalArgumentException limitReached) {
+            host.onNotice("最多固定 " + WorkspaceOptions.MAX_DOCK_APPS + " 个应用");
+        }
+    }
+
+    private LinearLayout.LayoutParams menuRowParams() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(6);
+        return lp;
+    }
+
+    private LinearLayout craftMenuActionRow(Context c, WorkbenchIcon.Kind icon, String label,
+                                            boolean emphasisDanger, Runnable onClick) {
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(11), dp(10), dp(11), dp(10));
+        row.setBackground(OneStepCraftUi.settingsCard(c, 9, theme));
+        row.setFocusable(true);
+        int tint = emphasisDanger ? 0xFFFFB4AB : OneStepCraftUi.ink(theme);
+        ImageView iv = WorkbenchUi.icon(c, icon, tint);
+        row.addView(iv, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        TextView tv = WorkbenchUi.text(c, label, 13f, tint);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.setMarginStart(dp(10));
+        row.addView(tv, tlp);
+        row.setOnClickListener(v -> onClick.run());
+        return row;
     }
 
     /** Tactile Smartisan-craft settings popover (replaces the old 8-row list & arrow bug). */
@@ -813,7 +934,36 @@ final class OneStepModeController implements StageModeController {
         sideGroove.addView(rightCap, rightLp);
         d.body.addView(sideGroove);
 
-        // 3. Multi-live window toggle (defaults to global power-saving preference; user opts in explicitly)
+        // 3. Top bar pinned apps management (shared with Dock fixed items, clean mode)
+        LinearLayout pinCard = new LinearLayout(c);
+        pinCard.setGravity(Gravity.CENTER_VERTICAL);
+        pinCard.setPadding(dp(10), dp(9), dp(10), dp(9));
+        pinCard.setBackground(OneStepCraftUi.settingsCard(c, 10, theme));
+        pinCard.setFocusable(true);
+        LinearLayout pinTexts = WorkbenchUi.column(c);
+        TextView pinTitle = WorkbenchUi.text(c, "顶栏应用", 13, OneStepCraftUi.ink(theme));
+        pinTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        pinTexts.addView(pinTitle);
+        TextView pinDetail = WorkbenchUi.text(c,
+                OneStepHeaderApps.pinnedSummary(host.workspaceOptions()),
+                10.5f, OneStepCraftUi.muted(theme));
+        pinDetail.setPadding(0, dp(2), 0, 0);
+        pinTexts.addView(pinDetail);
+        pinCard.addView(pinTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView pinAction = WorkbenchUi.text(c, "管理", 11.5f, OneStepCraftUi.ink(theme));
+        pinAction.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        pinAction.setGravity(Gravity.CENTER);
+        pinAction.setPadding(dp(10), dp(5), dp(10), dp(5));
+        pinAction.setBackground(OneStepCraftUi.subtleKeycap(c, 7, theme));
+        LinearLayout.LayoutParams pinActionLp = new LinearLayout.LayoutParams(-2, -2);
+        pinActionLp.setMarginStart(dp(8));
+        pinCard.addView(pinAction, pinActionLp);
+        pinCard.setOnClickListener(v -> d.runAfterDismiss(host::onManagePinnedApps));
+        LinearLayout.LayoutParams pinLp = new LinearLayout.LayoutParams(-1, -2);
+        pinLp.topMargin = dp(10);
+        d.body.addView(pinCard, pinLp);
+
+        // 4. Multi-live window toggle (defaults to global power-saving preference; user opts in explicitly)
         LinearLayout liveCard = new LinearLayout(c);
         liveCard.setGravity(Gravity.CENTER_VERTICAL);
         liveCard.setPadding(dp(10), dp(9), dp(10), dp(9));
@@ -887,6 +1037,11 @@ final class OneStepModeController implements StageModeController {
             }
             styleIconSegmentCap(c, leftCap, WorkbenchIcon.Kind.RAIL_LEFT, host.sideLeft());
             styleIconSegmentCap(c, rightCap, WorkbenchIcon.Kind.RAIL_RIGHT, !host.sideLeft());
+            pinCard.setBackground(OneStepCraftUi.settingsCard(c, 10, theme));
+            pinTitle.setTextColor(ink);
+            pinDetail.setTextColor(muted);
+            pinAction.setTextColor(ink);
+            pinAction.setBackground(OneStepCraftUi.subtleKeycap(c, 7, theme));
             liveCard.setBackground(OneStepCraftUi.settingsCard(c, 10, theme));
             liveTitle.setTextColor(ink);
             liveDetail.setTextColor(muted);

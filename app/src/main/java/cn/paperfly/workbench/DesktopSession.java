@@ -162,6 +162,32 @@ final class DesktopSession {
     boolean moving() { return held != null; }
     boolean resizing(String id) { return held != null && held.id.equals(id) && (resizeEdges != EDGE_NONE || unsnapping); }
     boolean unsnapping(String id) { return held != null && held.id.equals(id) && unsnapping; }
+
+    /**
+     * A settled, fully onscreen PC window with no higher visible window overlapping its content
+     * can safely use a SurfaceControl mirror behind the host buffer. Because any two unoccluded
+     * windows have a strict Z ordering, the eligible set is guaranteed pairwise non-overlapping.
+     */
+    boolean isMirrorEligible(Window window) {
+        if (window == null || window.minimized || held != null || sceneW <= 0 || sceneH <= 0) return false;
+        float left = window.left + window.insetX;
+        float top = window.top + window.insetY;
+        float right = window.left + window.width - window.insetX;
+        float bottom = window.top + window.height - window.insetY;
+        if (right <= left || bottom <= top) return false;
+        if (left < 0f || top < 0f || right > sceneW || bottom > sceneH) return false;
+        float pad = (float) Math.ceil(2f * dp);
+        for (int i = 0, n = stack.size(); i < n; i++) {
+            Window other = stack.get(i);
+            if (other == window || other.minimized || other.z <= window.z) continue;
+            float oLeft = other.left - pad;
+            float oTop = (other.maximized() ? other.top : other.top - title) - pad;
+            float oRight = other.left + other.width + pad;
+            float oBottom = other.top + other.height + pad;
+            if (oLeft < right && oRight > left && oTop < bottom && oBottom > top) return false;
+        }
+        return true;
+    }
     Snap preview() { return preview; }
     // Keyboard focus follows activation order. Only the rendered Z order changes when pinned.
     boolean pinned(Window window) { return window != null && window == pinned; }
@@ -178,17 +204,29 @@ final class DesktopSession {
         return null;
     }
 
-    boolean showsTaskbar() {
-        if (externalFullscreen || (pinned != null && !pinned.minimized && pinned.maximized())) return false;
+    Window topMaximized() {
+        if (pinned != null && !pinned.minimized && pinned.maximized()) return pinned;
         Window active = front();
-        return active == null || !active.maximized();
+        return active != null && active.maximized() ? active : null;
     }
+
+    boolean showsTaskbar() {
+        if (externalFullscreen || autoHideTaskbar) return false;
+        return topMaximized() == null;
+    }
+
+    boolean allowsAutoHideTaskbar() {
+        return !externalFullscreen && !showsTaskbar();
+    }
+
+    boolean autoHideTaskbar() { return autoHideTaskbar; }
 
     void viewport(int width, int height, float density) {
         viewport(width, height, density, false);
     }
 
     private boolean compactTitle;
+    private boolean autoHideTaskbar;
     private WindowPreferences.TaskbarHeight taskbarHeight;
     boolean compactTitle() { return compactTitle; }
 
@@ -202,21 +240,30 @@ final class DesktopSession {
 
     void viewport(int width, int height, float density, boolean hideTaskbar, boolean compact,
                   WindowPreferences.TaskbarHeight taskbarHeight) {
+        viewport(width, height, density, hideTaskbar, false, compact, taskbarHeight);
+    }
+
+    void viewport(int width, int height, float density, boolean externalFullscreen, boolean autoHideTaskbar,
+                  boolean compact, WindowPreferences.TaskbarHeight taskbarHeight) {
         if (width <= 0 || height <= 0 || density <= 0) return;
+        boolean hideBarSpace = externalFullscreen || autoHideTaskbar;
         boolean sameScreen = width == sceneW && height == sceneH && dp == density;
-        if (sameScreen && externalFullscreen == hideTaskbar && compactTitle == compact
-                && (hideTaskbar || this.taskbarHeight == taskbarHeight)) return;
+        if (sameScreen && this.externalFullscreen == externalFullscreen
+                && this.autoHideTaskbar == autoHideTaskbar
+                && compactTitle == compact
+                && (hideBarSpace || this.taskbarHeight == taskbarHeight)) return;
         this.taskbarHeight = taskbarHeight;
+        this.autoHideTaskbar = autoHideTaskbar;
         compactTitle = compact;
         float previousTitle = title;
         cancel();
         float previousWorkH = workH;
-        externalFullscreen = hideTaskbar;
+        this.externalFullscreen = externalFullscreen;
         sceneW = width;
         sceneH = height;
         dp = density;
         margin = Math.min(Math.round(6 * dp), Math.min(width, height) * .04f);
-        workH = Math.max(2, height - (hideTaskbar ? 0 : Math.round(taskbarHeight.dp * dp)));
+        workH = Math.max(2, height - (hideBarSpace ? 0 : Math.round(taskbarHeight.dp * dp)));
         areaW = Math.max(1, width - margin * 2);
         areaH = Math.max(2, workH - margin * 2);
         title = Math.min(Math.round((compact ? 28 : TITLE_DP) * dp), areaH * .4f);
@@ -231,7 +278,7 @@ final class DesktopSession {
                 if (window.aspect > 0)
                     fitAspect(window, window.left, window.top - previousTitle, window.width, window.height);
                 else position(window, window.left, window.top - previousTitle, window.width, window.height + title);
-                if (!hideTaskbar && fitBefore)
+                if (!hideBarSpace && fitBefore)
                     window.top = Math.min(window.top, margin + areaH - window.height);
                 remember(window);
             } else project(window);
@@ -428,12 +475,12 @@ final class DesktopSession {
         if (window.snap == Snap.NONE) {
             projectFree(window);
         } else if (window.snap == Snap.FULL) {
-            // Keep this canvas full-height even behind a free window. Focus changes only
-            // toggle the bar overlay and never resize this window or its neighbours.
+            // Maximized windows fill the full viewport; the title bar overlays on demand
+            // without resizing the app canvas. Keep full height even behind a free window.
             window.left = 0;
-            window.top = title;
+            window.top = 0;
             window.width = Math.max(1, sceneW);
-            window.height = Math.max(1, sceneH - title);
+            window.height = Math.max(1, sceneH);
         } else {
             boolean half = halvesFit();
             if (!half) {
@@ -687,10 +734,11 @@ final class DesktopSession {
         unsnapping = edges == EDGE_NONE && window.snap != Snap.NONE;
         downX = x;
         downY = y;
+        boolean overlayTitle = window.maximized();
         initialX = window.left;
-        initialY = window.top - title;
+        initialY = overlayTitle ? window.top : window.top - title;
         initialW = window.width;
-        initialH = window.height + title;
+        initialH = overlayTitle ? window.height : window.height + title;
         if (edges == EDGE_NONE && window.snap != Snap.NONE) {
             projectFree(window);
             initialX = x - (x - initialX) * window.width / initialW;

@@ -47,6 +47,51 @@ public final class DesktopSessionTest {
         assertFalse(desk.commit(-30, -50));
     }
 
+    @Test public void mirrorEligibilityTracksOcclusionStackingOffscreenAndMotion() {
+        // Default cascade stacks a (front) over b over c with overlapping bounds.
+        assertTrue(desk.isMirrorEligible(a));
+        assertFalse(desk.isMirrorEligible(b));
+        assertFalse(desk.isMirrorEligible(c));
+
+        // Pinning b lifts it above a; now b is unoccluded and a is occluded.
+        desk.togglePin(b);
+        assertTrue(desk.isMirrorEligible(b));
+        assertFalse(desk.isMirrorEligible(a));
+        desk.togglePin(b);
+        assertTrue(desk.isMirrorEligible(a));
+
+        // Minimizing a exposes b (still overlapping c).
+        desk.minimize(a);
+        assertFalse(desk.isMirrorEligible(a));
+        assertTrue(desk.isMirrorEligible(b));
+        assertFalse(desk.isMirrorEligible(c));
+
+        // Non-overlapping snapped halves are both unoccluded and mirror-eligible.
+        desk.snap(a, DesktopSession.Snap.LEFT);
+        desk.snap(b, DesktopSession.Snap.RIGHT);
+        desk.minimize(c);
+        assertTrue(desk.isMirrorEligible(a));
+        assertTrue(desk.isMirrorEligible(b));
+
+        // Maximizing a covers b completely.
+        desk.toggleMax(a);
+        assertTrue(desk.isMirrorEligible(a));
+        assertFalse(desk.isMirrorEligible(b));
+        desk.toggleMax(a);
+
+        // Moving any window disables mirroring until the gesture finishes.
+        desk.begin(a, false, a.left + 20, a.top - 10);
+        assertFalse(desk.isMirrorEligible(a));
+        assertFalse(desk.isMirrorEligible(b));
+        desk.cancel();
+        assertTrue(desk.isMirrorEligible(a));
+
+        // A partially offscreen window falls back to TextureView.
+        desk.place(a, 10, 120);
+        assertTrue(a.left < 0f);
+        assertFalse(desk.isMirrorEligible(a));
+    }
+
     @Test public void compactTitleKeepsContentRatioAndTopEdge() {
         desk.setAspect(a, 4f / 3);
         float edge = a.top - desk.titleHeight();
@@ -336,13 +381,14 @@ public final class DesktopSessionTest {
         assertTrue(right.left > 640);
         desk.toggleMax(a);
         assertTrue(a.maximized());
+        assertSame(a, desk.topMaximized());
         assertEquals(0, a.left, .01f);
-        assertEquals(desk.titleHeight(), a.top, .01f);
+        assertEquals(0, a.top, .01f);
         assertEquals(1280, a.width, .01f);
-        assertEquals(844 - desk.titleHeight(), a.height, .01f);
+        assertEquals(844, a.height, .01f);
         desk.viewport(844, 1280, 1);
         assertEquals(844, a.width, .01f);
-        assertEquals(1280 - desk.titleHeight(), a.height, .01f);
+        assertEquals(1280, a.height, .01f);
         desk.minimize(a);
         desk.raise(a);
         desk.viewport(1280, 844, 1);
@@ -588,13 +634,15 @@ public final class DesktopSessionTest {
         assertFalse(desk.resizing("a"));
         assertFalse(desk.unsnapping("a"));
 
-        // Dragging a maximized window from its title bar unsnaps immediately and resizes.
+        // Dragging a maximized window from its overlaid title bar unsnaps immediately from y=0.
         desk.toggleMax(a);
         assertTrue(a.maximized());
-        desk.begin(a, false, 400, 20);
+        assertEquals(0f, a.top, .01f);
+        desk.begin(a, false, 400, 16);
         desk.drag(440, 120);
         assertTrue(desk.resizing("a"));
         assertTrue(desk.unsnapping("a"));
+        assertEquals(104f + desk.titleHeight(), a.top, 1f);
         assertFalse(desk.resizing("b"));
         desk.commit(440, 120);
         assertFalse(desk.resizing("a"));
@@ -719,5 +767,55 @@ public final class DesktopSessionTest {
         same(free, b);
         desk.raise(a);
         assertFalse(desk.showsTaskbar());
+        assertSame(a, desk.topMaximized());
+        desk.raise(b);
+        assertTrue(desk.showsTaskbar());
+        assertNull(desk.topMaximized());
+        desk.togglePin(a);
+        assertFalse(desk.showsTaskbar());
+        assertSame(a, desk.topMaximized());
+
+        // Pinning a free window must not block an active maximized window behind it
+        // from hiding the taskbar or owning the auto-hide maximized title bar.
+        desk.togglePin(b);
+        assertTrue(desk.pinned(b));
+        assertFalse(b.maximized());
+        desk.raise(a);
+        assertSame(a, desk.front());
+        assertTrue(a.maximized());
+        assertFalse(desk.showsTaskbar());
+        assertSame(a, desk.topMaximized());
+    }
+
+    @Test public void autoHideTaskbarReclaimsWorkAreaWithoutResizingFittingFreeWindows() {
+        DesktopSession desk = new DesktopSession();
+        desk.viewport(1280, 844, 1, false, false, false, WindowPreferences.TaskbarHeight.STANDARD);
+        Window snapped = desk.add("left");
+        desk.snap(snapped, DesktopSession.Snap.LEFT);
+        Window free = desk.add("free");
+        float freeW = free.width, freeH = free.height;
+        assertTrue(desk.showsTaskbar());
+        assertFalse(desk.allowsAutoHideTaskbar());
+        assertEquals(844 - WindowPreferences.TaskbarHeight.STANDARD.dp - 6, snapped.top + snapped.height, 1f);
+
+        // Enabling auto-hide reclaims taskbar height for snapped windows while keeping free window size.
+        desk.viewport(1280, 844, 1, false, true, false, WindowPreferences.TaskbarHeight.STANDARD);
+        assertFalse(desk.showsTaskbar());
+        assertTrue(desk.allowsAutoHideTaskbar());
+        assertTrue(desk.autoHideTaskbar());
+        assertEquals(844f - 6, snapped.top + snapped.height, 1f);
+        assertEquals(freeW, free.width, 0.01f);
+        assertEquals(freeH, free.height, 0.01f);
+
+        // External manual fullscreen suppresses the auto-hide overlay altogether.
+        desk.viewport(1280, 844, 1, true, true, false, WindowPreferences.TaskbarHeight.STANDARD);
+        assertFalse(desk.showsTaskbar());
+        assertFalse(desk.allowsAutoHideTaskbar());
+
+        // Restoring persistent taskbar moves snapped window back above the bar.
+        desk.viewport(1280, 844, 1, false, false, false, WindowPreferences.TaskbarHeight.STANDARD);
+        assertTrue(desk.showsTaskbar());
+        assertFalse(desk.allowsAutoHideTaskbar());
+        assertEquals(844 - WindowPreferences.TaskbarHeight.STANDARD.dp - 6, snapped.top + snapped.height, 1f);
     }
 }

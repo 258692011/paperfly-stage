@@ -250,8 +250,21 @@ final class RecentTaskAccess {
 
     boolean returnToEmptyDisplay(ComponentName component, CrossAppLaunchPolicy.HandoffPlan plan,
                                  LiveCanvasArea area, int targetUser) throws Exception {
+        return returnToEmptyDisplay(component, plan, area, targetUser, false);
+    }
+
+    boolean returnToEmptyDisplay(ComponentName component, CrossAppLaunchPolicy.HandoffPlan plan,
+                                 LiveCanvasArea area, int targetUser, boolean remainHidden) throws Exception {
+        return returnToEmptyDisplay(component, plan, area, targetUser, remainHidden,
+                LiveLaunchPolicy.MOVE_SETTLE_MAX_ATTEMPTS);
+    }
+
+    boolean returnToEmptyDisplay(ComponentName component, CrossAppLaunchPolicy.HandoffPlan plan,
+                                 LiveCanvasArea area, int targetUser, boolean remainHidden,
+                                 int maxArrivalAttempts) throws Exception {
         return moveTaskToOwnedDisplay(component, plan.taskId, plan.taskToken, plan.sourceDisplayId,
-                plan.targetDisplayId, area, false, targetUser, false, true, plan.requireSoleEntry);
+                plan.targetDisplayId, area, remainHidden, targetUser, false, true, plan.requireSoleEntry,
+                maxArrivalAttempts);
     }
 
     // Keep an already visible single-task launch visible. Hiding and showing it again
@@ -289,6 +302,16 @@ final class RecentTaskAccess {
                                            boolean remainHidden, int targetUser,
                                            boolean requireSourceHidden, boolean requireTargetEmpty,
                                            boolean requireSoleEntry) throws Exception {
+        return moveTaskToOwnedDisplay(component, taskId, token, sourceDisplay, targetDisplay, area,
+                remainHidden, targetUser, requireSourceHidden, requireTargetEmpty, requireSoleEntry,
+                LiveLaunchPolicy.MOVE_SETTLE_MAX_ATTEMPTS);
+    }
+
+    private boolean moveTaskToOwnedDisplay(ComponentName component, int taskId, Object token,
+                                           int sourceDisplay, int targetDisplay, LiveCanvasArea area,
+                                           boolean remainHidden, int targetUser,
+                                           boolean requireSourceHidden, boolean requireTargetEmpty,
+                                           boolean requireSoleEntry, int maxArrivalAttempts) throws Exception {
         boolean requireToken = PlatformCapabilities.requiresStackToken(Build.VERSION.SDK_INT);
         if (component == null || taskId < 0 || (requireToken && token == null)
                 || sourceDisplay == targetDisplay || targetDisplay <= 0) {
@@ -303,7 +326,8 @@ final class RecentTaskAccess {
         if (requireTargetEmpty && !tasks.rootsOnDisplay(targetDisplay).isEmpty()) return false;
         if (!PlatformCapabilities.supportsWindowTransactions(Build.VERSION.SDK_INT)) {
             tasks.moveRootToDisplay(source, targetDisplay);
-            if (!awaitTaskArrival(tasks, targetDisplay, taskId, targetUser, null, component, false)) {
+            if (!awaitTaskArrival(tasks, targetDisplay, taskId, targetUser, null, component, false,
+                    maxArrivalAttempts)) {
                 throw new IllegalStateException("归位后无法核实应用任务");
             }
             android.util.Log.i("WorkbenchLive", "HANDOFF_MOVE_LEGACY task=" + taskId
@@ -336,12 +360,11 @@ final class RecentTaskAccess {
                 }
                 if (moveThroughDisplay) {
                     tasks.moveRootToDisplay(fresh, targetDisplay);
-                    if (area != null || transitionReveal) {
-                        if (!awaitTaskArrival(tasks, targetDisplay, taskId, targetUser, token, component)) {
-                            throw new IllegalStateException("归位后无法核实应用任务");
-                        }
-                        if (area != null) area.attach(token);
+                    if (!awaitTaskArrival(tasks, targetDisplay, taskId, targetUser, token, component,
+                            true, maxArrivalAttempts)) {
+                        throw new IllegalStateException("归位后无法核实应用任务");
                     }
+                    if (area != null) area.attach(token);
                 } else {
                     area.attach(token);
                 }
@@ -580,6 +603,16 @@ final class RecentTaskAccess {
                                             int targetUser, Object token, ComponentName component,
                                             boolean requireToken)
             throws Exception {
+        return awaitTaskArrival(tasks, targetDisplay, taskId, targetUser, token, component,
+                requireToken, LiveLaunchPolicy.MOVE_SETTLE_MAX_ATTEMPTS);
+    }
+
+    private static boolean awaitTaskArrival(LiveTaskCompat tasks, int targetDisplay, int taskId,
+                                            int targetUser, Object token, ComponentName component,
+                                            boolean requireToken, int maxAttempts)
+            throws Exception {
+        int boundedAttempts = Math.max(1, maxAttempts);
+        long sleepMs = boundedAttempts <= 2 ? 25L : LiveLaunchPolicy.MOVE_SETTLE_INTERVAL_MS;
         LiveTaskCompat.Root arrived = LiveLaunchPolicy.awaitRoot(
                 new LiveLaunchPolicy.SettleBackend<LiveTaskCompat.Root>() {
                     @Override public LiveTaskCompat.Root pollOnce() throws Exception {
@@ -598,8 +631,8 @@ final class RecentTaskAccess {
                         android.os.SystemClock.sleep(millis);
                     }
                 },
-                LiveLaunchPolicy.MOVE_SETTLE_MAX_ATTEMPTS,
-                LiveLaunchPolicy.MOVE_SETTLE_INTERVAL_MS);
+                boundedAttempts,
+                sleepMs);
         return arrived != null;
     }
 }

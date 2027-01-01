@@ -1,6 +1,7 @@
 package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.model.WindowPreferences.ScreenOrientation;
+import cn.paperfly.workbench.model.WorkspaceMode;
 
 /**
  * Pure-Java classification and host rotation override policy for a foreground virtual-display
@@ -30,7 +31,7 @@ final class AppOrientationPolicy {
     }
 
     enum Direction {
-        AUTO("自动", "跟随系统旋转设置和主窗应用的方向请求"),
+        AUTO("自动", "跟随系统旋转，单主窗专注时响应横屏请求"),
         PORTRAIT("竖屏", "工作台保持竖向，横屏应用可能出现留边"),
         LANDSCAPE("横屏", "工作台保持横向，竖屏应用可能出现留边");
 
@@ -104,6 +105,63 @@ final class AppOrientationPolicy {
         return request == Request.LANDSCAPE
                 || request == Request.REVERSE_LANDSCAPE
                 || request == Request.SENSOR_LANDSCAPE;
+    }
+
+    /**
+     * A manifest-portrait Activity that dynamically calls {@code setRequestedOrientation} with a
+     * landscape mode (e.g., live-stream or fullscreen video player) is no longer fixed-portrait.
+     */
+    static boolean isEffectiveFixedPortrait(boolean manifestFixedPortrait, int requestedOrientation) {
+        return manifestFixedPortrait && !isLandscapeRequest(classify(requestedOrientation));
+    }
+
+    /**
+     * Whether the current workbench layout should track a foreground virtual-display window's
+     * runtime orientation requests (including {@code SCREEN_ORIENTATION_LOCKED} continuity).
+     *
+     * <p>External displays, invalid/unready primary windows, split/freeform multi-app cards,
+     * multi-window floating-control modes, and One Step with a pinned top video never drive host
+     * rotation. App-driven landscape overrides are further restricted to local Stage when no
+     * other mini-windows are exposed in a visible rail ({@code railHidden || openCardCount <= 1}).
+     */
+    static boolean tracksWorkbenchAppOrientation(WorkspaceMode mode, boolean externalStage,
+                                                 boolean primaryValid, int primaryCardApps,
+                                                 int openCardCount, boolean railHidden,
+                                                 boolean oneStepVideoActive,
+                                                 boolean miniProgramActive) {
+        if (externalStage || !primaryValid || primaryCardApps != 1 || mode == null) {
+            return false;
+        }
+        if (mode != WorkspaceMode.STAGE && mode != WorkspaceMode.ONE_STEP) {
+            return false;
+        }
+        if (mode == WorkspaceMode.ONE_STEP && oneStepVideoActive) {
+            return false;
+        }
+        if (miniProgramActive) {
+            return true;
+        }
+        return mode == WorkspaceMode.STAGE && (railHidden || openCardCount <= 1);
+    }
+
+    /**
+     * Resolves the effective foreground app orientation request that may drive host rotation on a
+     * compact phone in {@link ScreenOrientation#AUTO} mode.
+     */
+    static Request resolveWorkbenchAppRequest(WorkspaceMode mode, boolean externalStage,
+                                              boolean primaryValid, int primaryCardApps,
+                                              int openCardCount, boolean railHidden,
+                                              boolean oneStepVideoActive,
+                                              boolean miniProgramActive,
+                                              int primaryRequestedOrientation) {
+        if (!tracksWorkbenchAppOrientation(mode, externalStage, primaryValid, primaryCardApps,
+                openCardCount, railHidden, oneStepVideoActive, miniProgramActive)) {
+            return Request.NONE;
+        }
+        if (miniProgramActive) {
+            return Request.MINI_PROGRAM_PORTRAIT;
+        }
+        return classify(primaryRequestedOrientation);
     }
 
     static boolean changesAxis(int from, int to) {

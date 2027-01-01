@@ -20,15 +20,22 @@ final class TrackpadPanel {
     private final Consumer<TrackpadConfig> apply;
     private final TextView description;
     private final LinearLayout priorityRow;
+    private final TextView conflictWarning;
+    private final boolean conflict;
     private final TextView[] presets = new TextView[Preset.values().length];
     private final TextView[] directions = new TextView[SwipeDirection.values().length];
     private final TextView[] actions = new TextView[Action.values().length];
     private SwipeDirection selected = SwipeDirection.LEFT;
     private TrackpadConfig config;
+    private boolean doubleTapDragEnabled;
 
-    TrackpadPanel(Activity activity, TrackpadConfig initial, boolean conflict, boolean canPause,
-                  Consumer<TrackpadConfig> apply, Runnable tutorial, Runnable back) {
+    TrackpadPanel(Activity activity, TrackpadConfig initial, boolean doubleTapDragEnabled,
+                  boolean conflict, boolean canPause,
+                  Consumer<TrackpadConfig> apply, Consumer<Boolean> onDoubleTapDrag,
+                  Runnable tutorial, Runnable back) {
         config = initial;
+        this.doubleTapDragEnabled = doubleTapDragEnabled;
+        this.conflict = conflict;
         this.apply = apply;
         dialog = new WorkbenchDialog(activity, "触控板手势", null, 460).panelSurface();
         dialog.backAction("外接显示器", back);
@@ -46,11 +53,14 @@ final class TrackpadPanel {
             toggle(priorityRow, "三指拖移优先", "使用外屏触控板时暂停手机的全部三指快捷手势，离开后恢复",
                     Option.DRAG_PRIORITY, config.dragPriority, true);
         }
-        if (!canPause) {
-            TextView warning = note(priorityRow, conflict ? 0xffffce91 : WorkbenchUi.MUTED_READABLE);
-            warning.setText((conflict ? "检测到系统三指快捷手势，当前无法自动暂停。" : "若三指操作被系统拦截，")
-                    + "可用单指双击，第二下按住拖移。");
-        }
+        conflictWarning = canPause ? null : note(priorityRow, conflict ? 0xffffce91 : WorkbenchUi.MUTED_READABLE);
+        dialog.switchRowLive(mode, null, "双击长按拖移",
+                "单指快速双击并按住可拖移窗口或选字；关闭后可避免快速连点误触",
+                doubleTapDragEnabled, true, value -> {
+                    this.doubleTapDragEnabled = value;
+                    onDoubleTapDrag.accept(value);
+                    refresh();
+                });
         toggle(mode, "纯触控板", "收起控制台，留出更大的操作区域", Option.PURE, config.pure, false);
 
         LinearLayout shortcuts = dialog.settingsGroup("轻扫快捷操作", "先选方向，再选动作");
@@ -91,8 +101,16 @@ final class TrackpadPanel {
         priorityRow.setVisibility(config.preset == Preset.MAC ? android.view.View.VISIBLE : android.view.View.GONE);
         String fingers = config.preset == Preset.CLASSIC ? "三指" : "四指";
         String drag = config.preset == Preset.MAC
-                ? "对准标题栏、侧栏卡片或文字三指拖移，350 毫秒内可续拖。" : "单指双击，第二下按住并拖移。";
+                ? "对准标题栏、侧栏卡片或文字三指拖移，350 毫秒内可续拖。"
+                : (doubleTapDragEnabled ? "单指双击，第二下按住并拖移。"
+                        : "已关闭双击长按拖移，可使用「拖动锁定」或开启下方开关拖移。");
         description.setText(drag + "\n" + fingers + "轻扫执行下方快捷操作。");
+        if (conflictWarning != null) {
+            String prefix = conflict ? "检测到系统三指快捷手势，当前无法自动暂停。" : "若三指操作被系统拦截，";
+            conflictWarning.setText(prefix + (doubleTapDragEnabled
+                    ? "可用单指双击，第二下按住拖移。"
+                    : "可使用「拖动锁定」或开启下方「双击长按拖移」。"));
+        }
 
         String[] labels = {"向左", "向右", "向上", "向下"};
         for (SwipeDirection direction : SwipeDirection.values()) {

@@ -162,9 +162,7 @@ final class HostTouchLayer implements AutoCloseable {
         } catch (RuntimeException ignored) {}
     }
 
-    private boolean forward(MotionEvent event, boolean generic) {
-        if (closed || !interactive) return false;
-        int action = event.getActionMasked();
+    private void ensureOrigin(int action) {
         if (!originValid || action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_HOVER_ENTER) {
             surface.getLocationOnScreen(layerOrigin);
             decor.getLocationOnScreen(decorOrigin);
@@ -172,6 +170,11 @@ final class HostTouchLayer implements AutoCloseable {
             cachedOffsetY = layerOrigin[1] - decorOrigin[1];
             originValid = true;
         }
+    }
+
+    private boolean forward(MotionEvent event, boolean generic) {
+        if (closed || !interactive) return false;
+        ensureOrigin(event.getActionMasked());
         float dx = cachedOffsetX;
         float dy = cachedOffsetY;
         if (dx != 0f || dy != 0f) event.offsetLocation(dx, dy);
@@ -181,6 +184,18 @@ final class HostTouchLayer implements AutoCloseable {
             return generic ? target.dispatchGenericMotion(event) : target.dispatchTouch(event);
         } finally {
             dispatching = previous;
+            if (dx != 0f || dy != 0f) event.offsetLocation(-dx, -dy);
+        }
+    }
+
+    private PointerIcon resolveDecorPointerIcon(MotionEvent event, int pointerIndex) {
+        ensureOrigin(event.getActionMasked());
+        float dx = cachedOffsetX;
+        float dy = cachedOffsetY;
+        if (dx != 0f || dy != 0f) event.offsetLocation(dx, dy);
+        try {
+            return decor.onResolvePointerIcon(event, pointerIndex);
+        } finally {
             if (dx != 0f || dy != 0f) event.offsetLocation(-dx, -dy);
         }
     }
@@ -236,9 +251,12 @@ final class HostTouchLayer implements AutoCloseable {
 
         @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
             // Android asks the window receiving hover, even when its input is
-            // forwarded to the touchpad in the underlying activity.
-            PointerIcon icon = interactive && !closed ? target.companionPointerIcon(event) : null;
-            return icon != null ? icon : super.onResolvePointerIcon(event, pointerIndex);
+            // forwarded to the touchpad or host views in the underlying activity.
+            if (!interactive || closed) return super.onResolvePointerIcon(event, pointerIndex);
+            PointerIcon companion = target.companionPointerIcon(event);
+            if (companion != null) return companion;
+            PointerIcon host = resolveDecorPointerIcon(event, pointerIndex);
+            return host != null ? host : super.onResolvePointerIcon(event, pointerIndex);
         }
     }
 }

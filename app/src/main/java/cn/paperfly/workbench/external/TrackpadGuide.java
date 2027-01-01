@@ -71,16 +71,27 @@ final class TrackpadGuide extends FrameLayout {
     }
 
     static String hint(TrackpadConfig config) {
-        String drag = config.preset == TrackpadConfig.Preset.MAC ? "三指拖移" : "双击拖移";
+        return hint(config, true);
+    }
+
+    static String hint(TrackpadConfig config, boolean doubleTapDragEnabled) {
+        String drag = config.preset == TrackpadConfig.Preset.MAC ? "三指拖移"
+                : (doubleTapDragEnabled ? "双击拖移" : "拖动锁定");
         String swipe = config.preset == TrackpadConfig.Preset.CLASSIC ? "三指轻扫" : "四指轻扫";
         return drag + "  ·  双指滚动  ·  " + swipe;
     }
 
     void bind(TrackpadConfig config, boolean conflict, boolean canPause) {
+        bind(config, true, conflict, canPause);
+    }
+
+    void bind(TrackpadConfig config, boolean doubleTapDragEnabled, boolean conflict, boolean canPause) {
         preset.setText(config.preset.label);
         drag.setText(config.preset == TrackpadConfig.Preset.MAC
                 ? "光标对准标题栏、侧栏卡片或文字，三指滑动拖移或选字。抬手后 350 毫秒内可续拖，轻点放下。"
-                : "对准目标，单指双击，第二下按住并移动，松手放下。");
+                : (doubleTapDragEnabled
+                        ? "对准目标，单指双击，第二下按住并移动，松手放下。"
+                        : "已关闭双击长按拖移，可使用「拖动锁定」拖移窗口，或在手势设置中重新开启。"));
         two.setText("轻点触发右键，滑动浏览" + (config.pinch ? "，捏合缩放" : "")
                 + (config.smartZoom ? "，双击智能缩放" : "") + "。");
         String count = config.preset == TrackpadConfig.Preset.CLASSIC ? "三指" : "四指";
@@ -94,7 +105,9 @@ final class TrackpadGuide extends FrameLayout {
                     ? "已开启「三指拖移优先」。使用触控板时暂停手机三指快捷手势，离开后恢复。"
                     : "手机三指快捷手势可能打断拖移。可在下方「手势设置」开启「三指拖移优先」。");
         } else {
-            warning.setText("检测到系统三指快捷手势。若被拦截，可选「系统兼容」，用单指双击拖移。");
+            warning.setText(doubleTapDragEnabled
+                    ? "检测到系统三指快捷手势。若被拦截，可选「系统兼容」，用单指双击拖移。"
+                    : "检测到系统三指快捷手势。若被拦截，可使用「拖动锁定」或在手势设置开启「双击长按拖移」。");
         }
     }
 

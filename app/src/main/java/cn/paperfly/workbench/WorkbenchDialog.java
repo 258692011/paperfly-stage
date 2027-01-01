@@ -236,6 +236,7 @@ final class WorkbenchDialog extends Dialog {
             row.addView(WorkbenchUi.icon(c,WorkbenchIcon.Kind.NEXT,WorkbenchUi.MUTED_READABLE),arrowLp);
         }
         if(action!=null){
+            HostPointerIcons.setHand(row);
             row.setOnClickListener(v->{
                 if(dismissOnClick)runAfterDismiss(action);
                 else action.run();
@@ -265,6 +266,7 @@ final class WorkbenchDialog extends Dialog {
         row.setFocusable(enabled);
         row.setEnabled(enabled);
         row.setAlpha(enabled?1f:.48f);
+        HostPointerIcons.setHand(row,enabled);
         FrameLayout badge=null;
         ImageView iconView=null;
         if(icon!=null){
@@ -501,7 +503,8 @@ final class WorkbenchDialog extends Dialog {
                 PointerIcon icon=stage.dialogMouseIcon(event);
                 if(icon!=null)return icon;
             }
-            return super.onResolvePointerIcon(event,index);
+            PointerIcon child=super.onResolvePointerIcon(event,index);
+            return child!=null?child:HostPointerIcons.arrow(getContext());
         }
         Panel(Context c){super(c);}
         @Override protected void onMeasure(int width,int height){int limit=Math.min(maxHeight,View.MeasureSpec.getSize(height));super.onMeasure(width,View.MeasureSpec.makeMeasureSpec(limit,View.MeasureSpec.AT_MOST));}

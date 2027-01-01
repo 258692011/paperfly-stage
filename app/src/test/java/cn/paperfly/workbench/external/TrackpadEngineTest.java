@@ -95,12 +95,78 @@ public final class TrackpadEngineTest {
         assertTrue(listener.events.contains("CLICK"));
     }
 
+    @Test public void switchingFromPcToParallelModeKeepsMouseAnchoredWithoutTeleport() {
+        RecordingListener listener = new RecordingListener();
+        TrackpadEngine pad = new TrackpadEngine(8, 1, listener);
+        pad.setDisplaySize(1920, 1080);
+        pad.setMouseSpeed(50);
+
+        // Move in PC mode so external cursor sits near center while hidden phone pointer is pinned at edge.
+        MousePointer pointer = pad.beginMouse(7);
+        pointer.sample(7, 1079, 2399, 40, -20, 1080, 2400, MotionEvent.ACTION_HOVER_MOVE);
+        pad.finishMouse();
+        assertEquals(970f, pad.cursorX(), 0f);
+        assertEquals(535f, pad.cursorY(), 0f);
+
+        // Click switches to PARALLEL mode; post-click HOVER_ENTER arrives at the pinned phone edge.
+        pad.onMouseHoverExit();
+        pointer = pad.beginMouse(7);
+        pointer.sample(7, 1079, 2399, 0, 0, 1080, 2400, MotionEvent.ACTION_HOVER_ENTER);
+        pad.finishMouse();
+        assertEquals(970f, pad.cursorX(), 0f);
+        assertEquals(535f, pad.cursorY(), 0f);
+
+        // Subsequent travel and drag in PARALLEL stay isotropic at configured MouseSpeed.
+        pointer = pad.beginMouse(7);
+        pointer.sample(7, 1079, 2399, -20, 12, 1080, 2400, MotionEvent.ACTION_HOVER_MOVE);
+        pad.finishMouse();
+        assertEquals(965f, pad.cursorX(), 0f);
+        assertEquals(538f, pad.cursorY(), 0f);
+    }
+
+    @Test public void touchpadMoveFollowedByMouseContinuesFromTouchpadCursorWithoutJump() {
+        RecordingListener listener = new RecordingListener();
+        TrackpadEngine pad = new TrackpadEngine(8, 1, listener);
+        pad.setDisplaySize(1920, 1080);
+        pad.setPadSize(1080, 800);
+        pad.setMouseSpeed(50);
+
+        // Move cursor with touchpad finger (resets mouse anchor on finger down).
+        pad.resetMouse();
+        pad.onDown(200, 200, 1, 100);
+        pad.onMove(260, 240, 1, 120);
+        pad.onUp(140);
+        float afterPadX = pad.cursorX();
+        float afterPadY = pad.cursorY();
+        assertTrue(afterPadX > 960f);
+        assertTrue(afterPadY > 540f);
+
+        // Mouse re-engages at an unrelated phone coordinate: no teleport back to phone origin.
+        MousePointer pointer = pad.beginMouse(7);
+        pointer.sample(7, 10, 10, 0, 0, 1080, 2400, MotionEvent.ACTION_HOVER_ENTER);
+        pad.finishMouse();
+        assertEquals(afterPadX, pad.cursorX(), 0f);
+        assertEquals(afterPadY, pad.cursorY(), 0f);
+
+        pointer = pad.beginMouse(7);
+        pointer.sample(7, 18, 14, 8, 4, 1080, 2400, MotionEvent.ACTION_HOVER_MOVE);
+        pad.finishMouse();
+        assertEquals(afterPadX + 2f, pad.cursorX(), 0.001f);
+        assertEquals(afterPadY + 1f, pad.cursorY(), 0.001f);
+    }
+
     private static final class RecordingListener implements TrackpadEngine.Listener {
         final List<String> events = new ArrayList<>();
         float lastX, lastY, secondaryX;
         float scrollX, scrollY;
         int scrollEnds;
-        @Override public void onScrollEnd() { scrollEnds++; }
+        boolean nativeMomentum;
+        final List<Boolean> scrollEndCancels = new ArrayList<>();
+        @Override public boolean handlesScrollMomentum() { return nativeMomentum; }
+        @Override public void onScrollEnd(boolean cancel) {
+            scrollEnds++;
+            scrollEndCancels.add(cancel);
+        }
         SwipeDirection swipe;
         int frames;
         long wakeup;
@@ -979,5 +1045,188 @@ public final class TrackpadEngineTest {
         assertEquals(960f, rec.secondaryX, 0f);
         assertEquals(position, rec.lastX, 0f);
         assertEquals(position, e.cursorX(), 0f);
+    }
+
+    @Test public void nativeMomentumReceiverSkipsSyntheticWheelInertiaAndSignalsLiftVsCancel() {
+        RecordingListener rec = new RecordingListener();
+        rec.nativeMomentum = true;
+        TrackpadEngine e = phone(rec, 3, 1920);
+
+        // Staggered fast flick: first finger lift finishes with cancel=false and zero inertia frames.
+        e.onDown(200, 500, 1, 100);
+        e.onPointerCountChanged(260, 500, 2, 110);
+        e.onMove(260, 410, 2, 130);
+        e.onMove(260, 320, 2, 150);
+        float atLift = rec.scrollY;
+        e.onPointerCountChanged(200, 320, 1, 158);
+        assertEquals(0, rec.frames);
+        assertEquals(List.of(false), rec.scrollEndCancels);
+        e.onMove(200, 300, 1, 166);
+        e.onUp(175);
+        e.onFrame(200);
+        assertEquals(atLift, rec.scrollY, 0f);
+        assertEquals(0, rec.frames);
+        assertEquals(List.of(false), rec.scrollEndCancels);
+
+        // Simultaneous lift also finishes cleanly without wheel inertia.
+        e.onDown(200, 500, 2, 300);
+        e.onMove(200, 350, 2, 340);
+        e.onUp(350);
+        assertEquals(0, rec.frames);
+        assertEquals(List.of(false, false), rec.scrollEndCancels);
+
+        // Joining a third finger or cancelling signals cancel=true.
+        e.onDown(200, 500, 2, 500);
+        e.onMove(200, 380, 2, 540);
+        e.onPointerCountChanged(240, 380, 3, 550);
+        e.onUp(590);
+        e.onDown(200, 500, 2, 700);
+        e.onMove(200, 380, 2, 740);
+        e.onCancel();
+        assertEquals(0, rec.frames);
+        assertEquals(List.of(false, false, true, true), rec.scrollEndCancels);
+    }
+
+    @Test public void disabledDoubleTapDragSuppressesMoveAndHoldDragWhilePreservingDoubleClickAndPointer() {
+        RecordingListener rec = new RecordingListener();
+        TrackpadEngine engine = new TrackpadEngine(10f, 2f, rec);
+        engine.setDisplaySize(1920f, 1080f);
+        assertTrue(engine.doubleTapDragEnabled());
+
+        // Disable double-tap-and-hold drag: second press + move moves cursor instead of dragging.
+        engine.setDoubleTapDragEnabled(false);
+        assertFalse(engine.doubleTapDragEnabled());
+        float startX = engine.cursorX();
+        engine.onDown(200f, 200f, 1, 100L);
+        engine.onUp(140L);
+        rec.wakeup = 0L;
+        engine.onDown(200f, 200f, 1, 220L);
+        assertEquals(0L, rec.wakeup);
+        engine.onMove(260f, 220f, 1, 260L);
+        assertFalse(engine.isDragging());
+        assertTrue(engine.cursorX() > startX);
+        engine.onUp(300L);
+        assertEquals("[CLICK]", rec.events.toString());
+
+        // Second press held past TAP_MS does not arm drag.
+        rec.events.clear();
+        engine.onDown(200f, 200f, 1, 500L);
+        engine.onUp(540L);
+        engine.onDown(200f, 200f, 1, 620L);
+        assertEquals(0L, rec.wakeup);
+        engine.onFrame(900L);
+        assertFalse(engine.isDragging());
+        engine.onUp(920L);
+        assertEquals("[CLICK]", rec.events.toString());
+
+        // Rapid double-tap and triple-tap still emit normal primary clicks.
+        rec.events.clear();
+        engine.onDown(200f, 200f, 1, 1100L);
+        engine.onUp(1140L);
+        engine.onDown(200f, 200f, 1, 1200L);
+        engine.onUp(1240L);
+        engine.onDown(200f, 200f, 1, 1300L);
+        engine.onUp(1340L);
+        engine.onFrame(1700L);
+        assertFalse(engine.isDragging());
+        assertEquals("[CLICK, CLICK, CLICK]", rec.events.toString());
+
+        // Re-enabling restores double-tap-and-hold drag; disabling mid-drag cancels cleanly.
+        rec.events.clear();
+        engine.setDoubleTapDragEnabled(true);
+        engine.onDown(200f, 200f, 1, 2000L);
+        engine.onUp(2040L);
+        engine.onDown(200f, 200f, 1, 2120L);
+        engine.onMove(250f, 220f, 1, 2160L);
+        assertTrue(engine.isDragging());
+        engine.setDoubleTapDragEnabled(false);
+        assertFalse(engine.isDragging());
+        assertEquals("[CLICK, DRAG_START, DRAG_MOVE, DRAG_CANCEL]", rec.events.toString());
+    }
+
+    @Test public void disabledDoubleTapDragKeepsThreeFingerDragAndTwoFingerGesturesIntact() {
+        RecordingListener rec = new RecordingListener();
+        TrackpadEngine engine = new TrackpadEngine(12f, 2f, rec);
+        engine.setDisplaySize(1920f, 1080f);
+        engine.setDoubleTapDragEnabled(false);
+
+        // Three-finger drag with regrip still works in Mac preset.
+        threeDown(engine, 100L);
+        engine.onMove(250f, 250f, 3, 160L);
+        assertTrue(engine.isDragging());
+        engine.onUp(220L);
+        engine.onFrame(570L);
+        assertFalse(engine.isDragging());
+        assertEquals("[DRAG_START, DRAG_MOVE, DRAG_END]", rec.events.toString());
+
+        // Two-finger right click and two-finger scroll still work.
+        rec.events.clear();
+        engine.onDown(300f, 300f, 2, 700L);
+        engine.onUp(760L);
+        engine.onFrame(1050L);
+        assertEquals("[RIGHT_CLICK]", rec.events.toString());
+
+        rec.events.clear();
+        engine.onDown(300f, 300f, 2, 1200L);
+        engine.onMove(300f, 240f, 2, 1240L);
+        engine.onUp(1280L);
+        assertTrue(rec.events.contains("SCROLL"));
+        assertTrue(rec.scrollY < 0f);
+
+        // Explicit drag lock remains unaffected.
+        rec.events.clear();
+        engine.setDragLocked(true);
+        assertTrue(engine.isDragLocked());
+        engine.onDown(200f, 200f, 1, 1500L);
+        engine.onMove(250f, 200f, 1, 1550L);
+        engine.onUp(1600L);
+        engine.setDragLocked(false);
+        assertEquals("[DRAG_START, DRAG_MOVE, DRAG_END]", rec.events.toString());
+    }
+
+    @Test public void disabledDoubleTapDragPreservesSecondTapJitterTolerance() {
+        for (boolean enabled : new boolean[]{true, false}) {
+            RecordingListener rec = new RecordingListener();
+            TrackpadEngine engine = new TrackpadEngine(10f, 2f, rec);
+            engine.setDisplaySize(1920f, 1080f);
+            engine.setDoubleTapDragEnabled(enabled);
+            float startX = engine.cursorX();
+
+            // Single 9px jitter on second tap (< slop=10) still clicks twice without moving cursor.
+            engine.onDown(200f, 200f, 1, 100L);
+            engine.onUp(130L);
+            engine.onDown(200f, 200f, 1, 190L);
+            engine.onMove(209f, 200f, 1, 210L);
+            engine.onUp(230L);
+            assertEquals("[CLICK, CLICK]", rec.events.toString());
+            assertEquals(startX, engine.cursorX(), 0f);
+
+            // Multiple tiny consecutive jitters staying within slop (total 9px < 10) still click twice.
+            rec.events.clear();
+            engine.onDown(200f, 200f, 1, 600L);
+            engine.onUp(630L);
+            engine.onDown(200f, 200f, 1, 690L);
+            engine.onMove(203f, 200f, 1, 702L);
+            engine.onMove(206f, 200f, 1, 714L);
+            engine.onMove(209f, 200f, 1, 726L);
+            engine.onUp(740L);
+            assertEquals("[CLICK, CLICK]", rec.events.toString());
+            assertEquals(startX, engine.cursorX(), 0f);
+        }
+
+        // Deliberate movement past slop on second tap moves pointer (no drag) when disabled.
+        RecordingListener rec = new RecordingListener();
+        TrackpadEngine engine = new TrackpadEngine(10f, 2f, rec);
+        engine.setDisplaySize(1920f, 1080f);
+        engine.setDoubleTapDragEnabled(false);
+        float startX = engine.cursorX();
+        engine.onDown(200f, 200f, 1, 100L);
+        engine.onUp(130L);
+        engine.onDown(200f, 200f, 1, 190L);
+        engine.onMove(215f, 200f, 1, 220L);
+        engine.onUp(260L);
+        assertFalse(engine.isDragging());
+        assertTrue(engine.cursorX() > startX);
+        assertEquals("[CLICK]", rec.events.toString());
     }
 }

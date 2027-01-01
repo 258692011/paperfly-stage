@@ -9,6 +9,7 @@ import android.graphics.drawable.InsetDrawable;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewParent;
@@ -36,7 +37,7 @@ final class StageDock extends LinearLayout {
         final int id,section,slot,slotMembers;
         final String key,component,name,folderId;
         final Drawable icon;
-        final boolean selected,available,running;
+        final boolean selected,available,running,backgroundActive;
         final List<Item> children;
         Item(int id,String component,String name,Drawable icon,boolean selected,int section){
             this(id,component,name,icon,selected,section,true,0,0);
@@ -48,15 +49,18 @@ final class StageDock extends LinearLayout {
             this(id,component,name,icon,selected,section,available,0,0);
         }
         Item(int id,String component,String name,Drawable icon,boolean selected,int section,boolean available,int slot,int slotMembers){
-            this(id>=0?"window:"+id:"app:"+component,id,component,name,icon,selected,section,available,slot,slotMembers);
+            this(id>=0?"window:"+id:"app:"+component,id,component,name,icon,selected,section,available,slot,slotMembers,false);
         }
         Item(String key,int id,String component,String name,Drawable icon,boolean selected,int section,boolean available){
-            this(key,id,component,name,icon,selected,section,available,0,0);
+            this(key,id,component,name,icon,selected,section,available,0,0,false);
         }
         Item(String key,int id,String component,String name,Drawable icon,boolean selected,int section,boolean available,int slot,int slotMembers){
+            this(key,id,component,name,icon,selected,section,available,slot,slotMembers,false);
+        }
+        Item(String key,int id,String component,String name,Drawable icon,boolean selected,int section,boolean available,int slot,int slotMembers,boolean backgroundActive){
             this.key=key;this.id=id;this.component=component;this.name=name;this.icon=icon;
             this.selected=selected;this.section=section;this.available=available;
-            this.slot=slot;this.slotMembers=slotMembers;
+            this.slot=slot;this.slotMembers=slotMembers;this.backgroundActive=backgroundActive;
             running=id>=0;folderId=null;children=Collections.emptyList();
         }
         Item(String folderId,String name,List<Item> children){
@@ -64,6 +68,7 @@ final class StageDock extends LinearLayout {
             key="folder:"+folderId;id=-1;component=null;icon=null;section=DockModel.PINNED;available=true;slot=0;slotMembers=0;
             selected=this.children.stream().anyMatch(child->child.selected);
             running=this.children.stream().anyMatch(child->child.running);
+            backgroundActive=this.children.stream().anyMatch(child->child.backgroundActive);
         }
         boolean isFolder(){return folderId!=null;}
         boolean expanded(){return false;}
@@ -213,6 +218,11 @@ final class StageDock extends LinearLayout {
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event){return chromeInteractive&&super.dispatchTouchEvent(event);}
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event){return chromeInteractive&&super.dispatchGenericMotionEvent(event);}
+    @Override public PointerIcon onResolvePointerIcon(MotionEvent event,int pointerIndex){
+        if(!chromeInteractive)return null;
+        PointerIcon child=super.onResolvePointerIcon(event,pointerIndex);
+        return child!=null?child:HostPointerIcons.arrow(getContext());
+    }
     boolean pressing(){return pressedTile!=null;}
     void cancelPress(){if(pressedTile!=null)pressedTile.abortPress();}
     View tile(String key){return tiles.get(key);}
@@ -266,6 +276,7 @@ final class StageDock extends LinearLayout {
         private boolean swallowRelease,dragging;
         Tile(){
             super(StageDock.this.getContext());setFocusable(true);
+            HostPointerIcons.setHand(this);
             touchSlop=ViewConfiguration.get(getContext()).getScaledTouchSlop();
             icon=new ImageView(getContext());icon.setScaleType(ImageView.ScaleType.FIT_CENTER);icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);addView(icon);
             preview=new FrameLayout(getContext());preview.setBackground(WorkbenchUi.field(getContext(),10));
@@ -280,12 +291,13 @@ final class StageDock extends LinearLayout {
             indicator=new View(getContext()){@Override protected void onDraw(Canvas canvas){
                 if(item==null||!item.running)return;
                 boolean onScreen=item.slot>0;
-                paint.setColor(item.selected||onScreen?WorkbenchUi.ACCENT:WorkbenchUi.MUTED);
-                paint.setAlpha(item.selected?255:onScreen?210:190);
+                boolean bgActive=!item.selected&&!onScreen&&item.backgroundActive;
+                paint.setColor(item.selected||onScreen?WorkbenchUi.ACCENT:bgActive?WorkbenchUi.SUCCESS:WorkbenchUi.MUTED);
+                paint.setAlpha(item.selected?255:onScreen?210:bgActive?235:190);
                 float x=getWidth()/2f,y=getHeight()/2f;
                 if(item.selected){float half=dp(6f);canvas.drawRoundRect(x-half,y-dp(1.2f),x+half,y+dp(1.2f),dp(1.2f),dp(1.2f),paint);}
                 else if(onScreen){float half=dp(3.2f);canvas.drawRoundRect(x-half,y-dp(1f),x+half,y+dp(1f),dp(1f),dp(1f),paint);}
-                else canvas.drawCircle(x,y,dp(1.5f),paint);
+                else canvas.drawCircle(x,y,dp(bgActive?1.8f:1.5f),paint);
             }};
             indicator.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);addView(indicator);
             setOnClickListener(v->select.accept(item,this));
@@ -421,10 +433,12 @@ final class StageDock extends LinearLayout {
             if(previous==null||!Objects.equals(previous.name,value.name))label.setText(value.name);
             String section=item.section==DockModel.PINNED?"固定应用 · ":item.section==DockModel.RECENT?"最近使用 · ":"";
             String description=value.isFolder()?value.name+" · 文件夹 · "+value.children.size()+" 个应用":
-                    section+(value.id<0?"打开 ":"切换 ")+value.name+(value.available?"":" · 暂不可用");
+                    section+(value.id<0?"打开 ":"切换 ")+value.name+(value.available?"":" · 暂不可用")
+                            +(value.running&&value.backgroundActive&&value.slot<=0?" · 后台活跃":"");
             if(!description.contentEquals(getContentDescription()==null?"":getContentDescription()))setContentDescription(description);
             if(previous==null||!Objects.equals(previous.name,value.name)||previous.section!=value.section)setTooltipText(value.isFolder()?value.name:section+value.name);
-            if(previous==null||previous.running!=value.running||previous.selected!=value.selected||(previous.slot>0)!=(value.slot>0))indicator.invalidate();
+            if(previous==null||previous.running!=value.running||previous.selected!=value.selected
+                    ||(previous.slot>0)!=(value.slot>0)||previous.backgroundActive!=value.backgroundActive)indicator.invalidate();
         }
 
         private void layoutContents(Item value){

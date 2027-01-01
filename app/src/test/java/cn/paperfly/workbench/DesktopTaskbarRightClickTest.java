@@ -75,6 +75,7 @@ public final class DesktopTaskbarRightClickTest {
     @Test public void barMenuAdaptsToEmptyMinimizedAndVisibleWindows() {
         assertEquals(List.of(
                 BarAction.TASKBAR_HEIGHT,
+                BarAction.AUTO_HIDE_TASKBAR,
                 BarAction.PIN_APPS,
                 BarAction.DESKTOP_SETTINGS,
                 BarAction.WORKSPACE_MENU),
@@ -83,6 +84,7 @@ public final class DesktopTaskbarRightClickTest {
         assertEquals(List.of(
                 BarAction.RESTORE_WINDOWS,
                 BarAction.TASKBAR_HEIGHT,
+                BarAction.AUTO_HIDE_TASKBAR,
                 BarAction.PIN_APPS,
                 BarAction.DESKTOP_SETTINGS,
                 BarAction.WORKSPACE_MENU),
@@ -94,10 +96,14 @@ public final class DesktopTaskbarRightClickTest {
                 BarAction.RELOAD,
                 BarAction.SHOW_DESKTOP,
                 BarAction.TASKBAR_HEIGHT,
+                BarAction.AUTO_HIDE_TASKBAR,
                 BarAction.PIN_APPS,
                 BarAction.DESKTOP_SETTINGS,
                 BarAction.WORKSPACE_MENU),
                 DesktopTaskbarRightClick.barActions(true, true));
+
+        assertEquals("自动隐藏任务栏", DesktopTaskbarRightClick.autoHideLabel(false));
+        assertEquals("取消自动隐藏任务栏", DesktopTaskbarRightClick.autoHideLabel(true));
     }
 
     @Test public void taskMenuReflectsWindowStateAndUserBoundary() {

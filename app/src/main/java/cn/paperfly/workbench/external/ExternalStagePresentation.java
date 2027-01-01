@@ -57,6 +57,7 @@ public final class ExternalStagePresentation extends Presentation {
 
     private long activeDragDownTime;
     private boolean dragging;
+    private boolean syntheticTrackpadDrag;
     private int dragSource, dragDeviceId;
     private boolean privacyEnabled;
     private boolean closingExplicitly;
@@ -118,8 +119,7 @@ public final class ExternalStagePresentation extends Presentation {
         cursorOverlay = new ExternalCursorOverlay(getContext(), pointerHit);
         cursorOverlay.setDensityScale(uiDensity);
         cursorOverlay.setTranslationZ(200f * uiDensity);
-        stageSlot.addView(cursorOverlay, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        stageSlot.addView(cursorOverlay, ExternalCursorOverlay.stageLayoutParams());
 
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             int w = r - l, h = b - t;
@@ -343,6 +343,10 @@ public final class ExternalStagePresentation extends Presentation {
         dispatchTouchEventToStage(now, now + 16L, MotionEvent.ACTION_UP, x, y, InputDevice.SOURCE_TOUCHSCREEN, 0);
     }
 
+    public boolean isSyntheticTrackpadDragging() {
+        return dragging && syntheticTrackpadDrag;
+    }
+
     // Keep the real button transitions. Chromium consumes BUTTON_PRESS / BUTTON_RELEASE,
     // whereas ordinary Android views also need DOWN / UP. Never replay a second click.
     public void dispatchCompanionMouse(MotionEvent event, float x, float y) {
@@ -367,11 +371,15 @@ public final class ExternalStagePresentation extends Presentation {
         if (action == MotionEvent.ACTION_DOWN) {
             cancelSyntheticInput();
             dragging = true;
+            syntheticTrackpadDrag = false;
             dragDeviceId = event.getDeviceId();
             dragSource = InputDevice.SOURCE_MOUSE;
             activeDragDownTime = event.getDownTime();
         } else if (!dragging) return;
-        if (action == MotionEvent.ACTION_UP) dragging = false;
+        if (action == MotionEvent.ACTION_UP) {
+            dragging = false;
+            syntheticTrackpadDrag = false;
+        }
         // Keep the mouse tip stable over text. Only actual grab handles close into a fist.
         if (cursorOverlay != null) cursorOverlay.updatePosition(x, y, dragging, true);
         int buttons = missingPrimary(event) ? MotionEvent.BUTTON_PRIMARY : event.getButtonState();
@@ -383,6 +391,7 @@ public final class ExternalStagePresentation extends Presentation {
         if (attachedStage == null || privacyEnabled) return;
         cancelSyntheticInput();
         dragging = true;
+        syntheticTrackpadDrag = mouse && deviceId == 0;
         // Pin the source until UP/CANCEL, even if the cursor crosses a window edge.
         dragDeviceId = deviceId;
         dragSource = mouse ? InputDevice.SOURCE_MOUSE : InputDevice.SOURCE_TOUCHSCREEN;
@@ -403,6 +412,7 @@ public final class ExternalStagePresentation extends Presentation {
     public void dispatchSyntheticDragEnd(float x, float y, boolean cancel) {
         if (attachedStage == null || !dragging) return;
         dragging = false;
+        syntheticTrackpadDrag = false;
         if (cursorOverlay != null) cursorOverlay.updatePosition(x, y, false);
         dispatchTouchEventToStage(activeDragDownTime, SystemClock.uptimeMillis(),
                 cancel ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP, x, y, dragSource, 0, dragDeviceId, 0);
@@ -526,6 +536,7 @@ public final class ExternalStagePresentation extends Presentation {
         pinch.cancel();
         if (!dragging) return;
         dragging = false;
+        syntheticTrackpadDrag = false;
         if (cursorOverlay != null) cursorOverlay.cancelDrag();
         if (attachedStage != null) {
             dispatchTouchEventToStage(activeDragDownTime, SystemClock.uptimeMillis(),

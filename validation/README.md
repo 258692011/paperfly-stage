@@ -5,3 +5,5 @@
 构建：`./gradlew :probe:assembleDebug`。安装、操作与卸载都要显式指定经用户授权的设备序列号。使用后从工作台移除并卸载 `cn.paperfly.workbench.probe`。
 
 主应用 Debug 的 `ParityValidation` 只有私有文件触发，没有导出测试入口；Release 为空实现。默认有限步骤结束后还原测试前草稿；`hold` 仅用于最多五分钟的人工触控验证。详情与本轮证据见 `docs/stage-manager-test-development.md`。
+
+外屏 PC 模式的独立双窗口、鼠标轨迹和文本输入验收见[鼠标回放说明](mouse/README.md)。测试应用与主应用分开构建。

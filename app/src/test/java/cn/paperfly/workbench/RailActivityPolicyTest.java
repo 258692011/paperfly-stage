@@ -890,4 +890,64 @@ public class RailActivityPolicyTest {
         complete(policy,freshPause);
         assertTrue(policy.isPaused(66));
     }
+
+    @Test public void ribbonPerWindowOverridesIsolateSiblingsAndClearOnForget(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        policy.setWorkspaceMode(WorkspaceMode.WORKBENCH_WINDOWS);
+        policy.setKeepActive(false);
+
+        // Two independent windows (even from the same split card) have distinct windowIds.
+        assertTrue(policy.toggleCardActive("win-a"));
+        assertTrue(policy.isCardKeptActive("win-a"));
+        assertFalse(policy.isCardKeptActive("win-b"));
+
+        List<RailActivityPolicy.Card> state=cards(
+                card("win-main",true,true,10),
+                card("win-a",false,true,20),
+                card("win-b",false,true,30));
+        RailActivityPolicy.Request pause=policy.sync(state,true);
+        assertNotNull(pause);
+        assertFalse(pause.active());
+        assertArrayEquals(new int[]{30},pause.displays());
+        complete(policy,pause);
+        assertFalse(policy.isPaused(20));
+        assertTrue(policy.isPaused(30));
+
+        // Removing win-a clears only win-a's override without disturbing another pinned window.
+        assertTrue(policy.toggleCardActive("win-c"));
+        policy.forgetCard("win-a");
+        assertFalse(policy.isCardKeptActive("win-a"));
+        assertTrue(policy.isCardKeptActive("win-c"));
+    }
+
+    @Test public void ribbonGlobalKeepActiveAllowsPerWindowPauseAndIgnoresUnopenedOffscreen(){
+        RailActivityPolicy policy=new RailActivityPolicy();
+        policy.setWorkspaceMode(WorkspaceMode.WORKBENCH_WINDOWS);
+        policy.setKeepActive(true);
+
+        // Toggle one window off while global keep-active is enabled.
+        assertFalse(policy.toggleCardActive("win-off"));
+        assertFalse(policy.isCardKeptActive("win-off"));
+        assertTrue(policy.isCardKeptActive("win-keep"));
+
+        // Unopened off-screen window (ready=false, no display) is never paused or resumed.
+        RailActivityPolicy.Card unopened=new RailActivityPolicy.Card("win-lazy",false,false,false,new int[0],new int[0]);
+        List<RailActivityPolicy.Card> state=cards(
+                card("win-main",true,true,10),
+                card("win-keep",false,true,20),
+                card("win-off",false,true,30),
+                unopened);
+        RailActivityPolicy.Request pause=policy.sync(state,true);
+        assertNotNull(pause);
+        assertFalse(pause.active());
+        assertArrayEquals(new int[]{30},pause.displays());
+        complete(policy,pause);
+        assertTrue(policy.isPaused(30));
+        assertFalse(policy.isPaused(20));
+        assertNull(policy.sync(state,true));
+
+        // In ribbon mode, unopened off-screen windows stay lazy-deferred even when global keepActive is on.
+        assertFalse(RailLazyLoadPolicy.shouldAutoLoad(false,false,false,false,true,false,true));
+        assertTrue(RailLazyLoadPolicy.shouldAutoLoad(false,true,false,false,true,false,true));
+    }
 }

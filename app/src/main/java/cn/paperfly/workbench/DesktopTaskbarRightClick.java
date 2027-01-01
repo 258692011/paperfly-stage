@@ -145,6 +145,7 @@ final class DesktopTaskbarRightClick {
         SHOW_DESKTOP("显示桌面"),
         RESTORE_WINDOWS("还原窗口"),
         TASKBAR_HEIGHT("任务栏高度"),
+        AUTO_HIDE_TASKBAR("自动隐藏任务栏"),
         PIN_APPS("固定到任务栏"),
         DESKTOP_SETTINGS("桌面设置"),
         WORKSPACE_MENU("工作台菜单");
@@ -167,6 +168,7 @@ final class DesktopTaskbarRightClick {
             actions.add(BarAction.RESTORE_WINDOWS);
         }
         actions.add(BarAction.TASKBAR_HEIGHT);
+        actions.add(BarAction.AUTO_HIDE_TASKBAR);
         actions.add(BarAction.PIN_APPS);
         actions.add(BarAction.DESKTOP_SETTINGS);
         actions.add(BarAction.WORKSPACE_MENU);
@@ -183,6 +185,10 @@ final class DesktopTaskbarRightClick {
 
     static String heightEntryLabel(TaskbarHeight height) {
         return "任务栏高度 · " + heightLabel(height);
+    }
+
+    static String autoHideLabel(boolean autoHide) {
+        return autoHide ? "取消自动隐藏任务栏" : "自动隐藏任务栏";
     }
 
     enum TaskAction {

@@ -6,7 +6,7 @@ import cn.paperfly.workbench.model.WorkspaceOptions;
 
 /**
  * Pure-Java single source of truth for exposed Stage chrome visibility, global anchor ownership,
- * restore-pill visibility, overlay collision avoidance, and edge exclusion bounds.
+ * overlay collision avoidance, and edge exclusion bounds.
  */
 final class StageChromePolicy {
     enum GlobalControl {
@@ -240,15 +240,14 @@ final class StageChromePolicy {
     }
 
     /**
-     * Floating hub is shown whenever it owns global controls (or when Stage split is temporarily
-     * enlarged and needs the restore pill), unless suppressed by an active drag/picker.
-     * It stays visible alongside a revealed floating Dock so the edge capsule and Dock can expand together.
+     * Floating hub is shown whenever it owns global controls, unless suppressed by an active
+     * drag/picker. It stays visible alongside a revealed floating Dock so the edge capsule and
+     * Dock can expand together.
      */
     static boolean showsFloatingHub(GlobalControl control, boolean floatingControlsMode,
-                                    boolean floatingDockOpen, boolean interactionBusy,
-                                    boolean restorePillActive) {
+                                    boolean floatingDockOpen, boolean interactionBusy) {
         if (control == GlobalControl.NONE || interactionBusy) return false;
-        return control.hasFloatingHub() || (control == GlobalControl.STAGE_BAR && restorePillActive);
+        return control.hasFloatingHub();
     }
 
     /**
@@ -272,21 +271,6 @@ final class StageChromePolicy {
         if (persistentDockActive) return false;
         return dockMode == WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE
                 || dockMode == WorkspaceOptions.DockDisplayMode.ALWAYS;
-    }
-
-    static boolean showsRestorePill(WorkspaceMode mode, boolean stageSplitEnlarged,
-                                    boolean parallelEnlarged, boolean hyperEnlarged,
-                                    boolean openCanvasEnlarged, boolean spatialCanRestore) {
-        WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
-        switch (resolved) {
-            case STAGE: return stageSplitEnlarged;
-            case PARALLEL: return parallelEnlarged;
-            case WORKBENCH_WINDOWS: return hyperEnlarged;
-            case OPEN_CANVAS: return openCanvasEnlarged;
-            case SPATIAL_CANVAS: return spatialCanRestore;
-            case ONE_STEP:
-            default: return false;
-        }
     }
 
     /** Right margin (dp) reserved from scene right edge for PowerOverlayView to avoid Spatial minimap or right Stage bar. */
