@@ -86,7 +86,7 @@ Everything in 2.0 also runs on phones. In portrait orientation, these three mode
 - **Stage** ([04:28](https://www.bilibili.com/video/BV1kn2GzgECa/?t=268)): Defaults to a horizontal top rail on portrait screens. Tap a card to swap, drag it down to split vertically, or move the rail to the side if you prefer one-handed reach.
 - **Classic** ([03:57](https://www.bilibili.com/video/BV1kn2GzgECa/?t=237)): A nod to classic one-handed multitasking, with quick top-bar switching and **钉视频** to keep a video playing at the top while you switch freely between apps below.
 
-**Screen orientation (development build)** — In the main workbench menu, choose **Lock landscape** or **Lock portrait** to keep the workbench in one orientation when switching apps. Your choice persists across restarts. Choose **Auto** to restore the usual rotation behavior.
+**Screen orientation** — In the main workbench menu, choose **Lock landscape** or **Lock portrait** to keep the workbench in one orientation when switching apps. Your choice persists across restarts. Choose **Auto** to restore the usual rotation behavior.
 
 ## Floating Capsule & Cross-Window Drag
 
