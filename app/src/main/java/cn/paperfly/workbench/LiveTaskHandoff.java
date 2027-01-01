@@ -62,8 +62,12 @@ final class LiveTaskHandoff implements TaskHandoff.Backend {
         TaskHandoff.returnBehind(ownedDisplays,backend);
     }
     static void returnTasksBehind(List<TaskHandoff.Task> verifiedTasks)throws Exception{
+        returnTasksBehind(verifiedTasks,Collections.emptySet());
+    }
+    static void returnTasksBehind(List<TaskHandoff.Task> verifiedTasks,java.util.Set<Object> inputTokens)throws Exception{
         if(verifiedTasks==null||verifiedTasks.isEmpty())return;
         LiveTaskHandoff backend=new LiveTaskHandoff();
+        if(inputTokens!=null)backend.focusedTokens.addAll(inputTokens);
         TaskHandoff.returnVerifiedTasksBehind(verifiedTasks,backend);
     }
     static TaskHandoff.ForegroundResult openOnPhysicalDisplay(int displayId,int expectedUserId,String expectedPackage,

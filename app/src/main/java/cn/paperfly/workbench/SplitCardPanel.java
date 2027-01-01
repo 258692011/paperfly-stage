@@ -21,7 +21,8 @@ final class SplitCardPanel {
         box.addView(WorkbenchUi.text(c,"拖动分隔条，实时调整相邻窗口；轻点分隔条，可单独关闭其中一个应用",12,WorkbenchUi.MUTED));
         Button equal=WorkbenchUi.button(c,"均分所有应用",false);equal.setOnClickListener(v->{for(int i=0;i<weights.size();i++)weights.set(i,1f/weights.size());update.run();});box.addView(equal);
         LinearLayout detach=WorkbenchUi.row(c,WorkbenchIcon.Kind.SPLIT,"拆分为独立应用",card.apps.size()>1?"保留所有应用，分别放回侧栏":"当前卡片只有一个应用",false,false);
-        detach.setEnabled(card.apps.size()>1);detach.setAlpha(card.apps.size()>1?1:.45f);detach.setOnClickListener(v->dialog.runAfterDismiss(split));box.addView(detach);
+        boolean canDetach=card.apps.size()>1;
+        detach.setEnabled(canDetach);detach.setAlpha(canDetach?1:.45f);HostPointerIcons.setHand(detach,canDetach);detach.setOnClickListener(v->dialog.runAfterDismiss(split));box.addView(detach);
         WorkbenchUi.section(box,"加入当前分屏卡片");
         if(choices.isEmpty())box.addView(WorkbenchUi.text(c,"先在工作台加入其他应用",13,WorkbenchUi.MUTED));
         for(Item item:choices)dialog.row(WorkbenchIcon.Kind.PLUS,item.name,"合并到当前卡片",false,false,()->merge.accept(item.id));

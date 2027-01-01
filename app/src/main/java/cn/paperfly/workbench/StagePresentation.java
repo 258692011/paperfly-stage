@@ -46,7 +46,6 @@ final class StagePresentation {
     static final int PRIMARY_CORNER_DP = 18;
     private boolean workspaceFullscreen;
     private boolean stageEnlarged;
-    private boolean restorePillDismissed;
     private boolean primaryCanvasRequested;
     private int primaryCanvasVersion;
     private WorkspaceMode workspaceMode=WorkspaceMode.DEFAULT;
@@ -77,17 +76,10 @@ final class StagePresentation {
         return Math.abs(a-b)>Math.max(a,b)*.01f;
     }
     boolean stageEnlarged() { return workspaceMode == WorkspaceMode.STAGE && stageEnlarged; }
-    boolean restorePillDismissed() { return restorePillDismissed && stageEnlarged(); }
-    boolean dismissStageRestorePill() {
-        if (!stageEnlarged() || restorePillDismissed) return false;
-        restorePillDismissed = true;
-        return true;
-    }
     boolean setStageEnlarged(boolean value) {
         boolean resolved = workspaceMode == WorkspaceMode.STAGE && value;
         if (stageEnlarged == resolved) return false;
         stageEnlarged = resolved;
-        restorePillDismissed = false;
         if (resolved) parallelControlsVisible = false;
         clearPrimaryCanvasRequest();
         return true;
@@ -312,7 +304,6 @@ final class StagePresentation {
         workspaceMode=resolved;
         parallelControlsVisible=false;
         stageEnlarged=false;
-        restorePillDismissed=false;
         clearPrimaryCanvasRequest();
         return true;
     }

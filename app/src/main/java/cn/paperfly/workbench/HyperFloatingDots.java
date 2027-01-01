@@ -24,10 +24,14 @@ final class HyperFloatingDots extends View {
         void onLiftEnd(boolean commit);
     }
 
+    private static final int COLOR_BG_ACTIVE_FOCUSED = 0xdc5ce0a0;
+    private static final int COLOR_BG_ACTIVE_UNFOCUSED = 0x995ce0a0;
+
     private final Actions actions;
     private final int touchSlop;
     private final WindowHandleRenderer handleRenderer = new WindowHandleRenderer();
     private boolean focusedStyle = true;
+    private boolean backgroundActive;
     private boolean verticalDrag;
     private String appName = "";
     private boolean pressed;
@@ -44,8 +48,19 @@ final class HyperFloatingDots extends View {
 
     void name(String appName) {
         this.appName = appName == null ? "" : appName;
-        setContentDescription("窗口操作：" + this.appName);
+        updateDescription();
         updateTooltip();
+    }
+
+    void setBackgroundActive(boolean active) {
+        if (backgroundActive == active) return;
+        backgroundActive = active;
+        updateDescription();
+        invalidate();
+    }
+
+    private void updateDescription() {
+        setContentDescription("窗口操作：" + this.appName + (backgroundActive ? "，已保持后台活跃" : ""));
     }
 
     void setVerticalDrag(boolean vertical) {
@@ -80,7 +95,8 @@ final class HyperFloatingDots extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         float d = getResources().getDisplayMetrics().density;
-        handleRenderer.draw(canvas, getWidth() * 0.5f, 8.5f * d, d, focusedStyle, pressed || lifting, false);
+        int tint = backgroundActive ? (focusedStyle ? COLOR_BG_ACTIVE_FOCUSED : COLOR_BG_ACTIVE_UNFOCUSED) : 0;
+        handleRenderer.draw(canvas, getWidth() * 0.5f, 8.5f * d, d, focusedStyle, pressed || lifting, false, tint);
     }
 
     boolean cancelGesture() {

@@ -13,7 +13,7 @@ public final class WindowPreferences {
     public enum Option {
         ONE_STEP_LEFT, HIDE_RAIL_ADD, HIDE_RAIL_BADGES, HORIZONTAL_HUB,
         HIDE_DESKTOP_ADD, COMPACT_DESKTOP_TITLE, LIGHTEN_WALLPAPER,
-        PC_FOUR_FINGER_BACK
+        PC_FOUR_FINGER_BACK, AUTO_HIDE_TASKBAR
     }
 
     public enum ScreenOrientation { AUTO, LANDSCAPE, PORTRAIT }

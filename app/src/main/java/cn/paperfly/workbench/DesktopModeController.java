@@ -21,6 +21,7 @@ import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -30,6 +31,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
 
 import cn.paperfly.workbench.DesktopSession.Window;
 import cn.paperfly.workbench.DesktopTrayPolicy.BluetoothState;
@@ -88,13 +90,17 @@ final class DesktopModeController implements StageModeController {
         default void onTrayCustomize() {}
         default void onTrayCollapseChanged(boolean collapsed) {}
         default void onTrayVisibilityChanged(boolean visible) {}
+        default void onVeilSettled() {}
     }
 
     private final FrameLayout scene;
     private final Host host;
     private final DesktopSession desktop;
+    private final DesktopMaxTitleBar maxTitleBar = new DesktopMaxTitleBar();
+    private final DesktopAutoHideTaskbar autoHideTaskbar = new DesktopAutoHideTaskbar();
     private final Map<String, Frame> frames = new HashMap<>();
     private final ArrayList<Frame> frameList = new ArrayList<>();
+    private final int[] sceneOrigin = new int[2];
     private DesktopTaskbar bar;
     private WindowPreferences.TaskbarHeight taskbarHeight = WindowPreferences.DEFAULT.taskbarHeight;
     private DesktopTrayPreferences trayPreferences = WindowPreferences.DEFAULT.desktopTray;
@@ -109,6 +115,29 @@ final class DesktopModeController implements StageModeController {
         veilAnimScheduled = false;
         stepVeils();
     };
+    private boolean maxTitleAnimScheduled;
+    private long maxTitleLastTickMs;
+    private long scheduledTimerDeadlineMs = -1L;
+    private int maxTitleCutoutTop;
+    private int maxTitleStatusTop;
+    private int taskbarBottomInset;
+    private boolean taskbarExternalLock;
+    private final Choreographer.FrameCallback maxTitleAnimCallback = frameTimeNanos -> {
+        maxTitleAnimScheduled = false;
+        stepMaxTitleAnim();
+    };
+    private final Runnable maxTitleTimerCallback = this::onMaxTitleTimer;
+    private boolean taskbarAnimScheduled;
+    private long taskbarLastTickMs;
+    private long scheduledTaskbarTimerDeadlineMs = -1L;
+    private boolean lastNotifiedTrayVisible;
+    private boolean pendingTrayVisibilityDispatch;
+    private final Choreographer.FrameCallback taskbarAnimCallback = frameTimeNanos -> {
+        taskbarAnimScheduled = false;
+        stepAutoHideTaskbarAnim();
+    };
+    private final Runnable taskbarTimerCallback = this::onAutoHideTaskbarTimer;
+    private final Runnable trayVisibilityDispatch = this::dispatchPendingTrayVisibility;
     private float densityOverride;
 
     DesktopModeController(FrameLayout scene, DesktopSession desktop, Host host) {
@@ -132,8 +161,9 @@ final class DesktopModeController implements StageModeController {
         if (bar != null) {
             bar.setTaskbarHeight(taskbarHeight);
             FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) bar.getLayoutParams();
-            params.height = Math.round(dp * taskbarHeight.dp);
+            params.height = taskbarHeightPx();
             bar.setLayoutParams(params);
+            applyTaskbarPresentation();
         }
     }
 
@@ -194,6 +224,7 @@ final class DesktopModeController implements StageModeController {
         }
         bar.setTranslationZ(23 * dp);
         scene.addView(bar, params);
+        applyTaskbarPresentation();
     }
 
     @Override public void onEnter() {
@@ -206,10 +237,13 @@ final class DesktopModeController implements StageModeController {
     @Override public void onExit() {
         releasePanelFocus();
         cancel();
+        clearMaxTitleState();
+        clearAutoHideTaskbarState();
         if (shortcuts != null) shortcuts.activate(false);
         clearVeilsImmediate();
         if (bar != null) {
             bar.setTrayActive(false);
+            bar.setTranslationY(0f);
             bar.setVisibility(View.GONE);
         }
         for (int i = 0, n = frameList.size(); i < n; i++) frameList.get(i).setVisibility(View.GONE);
@@ -220,10 +254,11 @@ final class DesktopModeController implements StageModeController {
     }
 
     void setBottomInset(int bottom) {
+        taskbarBottomInset = Math.max(0, bottom);
         if (bar == null) return;
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) bar.getLayoutParams();
-        if (params.bottomMargin != bottom) {
-            params.bottomMargin = bottom;
+        if (params.bottomMargin != taskbarBottomInset) {
+            params.bottomMargin = taskbarBottomInset;
             bar.setLayoutParams(params);
         }
     }
@@ -231,16 +266,24 @@ final class DesktopModeController implements StageModeController {
         if (bar != null) bar.shortcuts(items, windowId);
     }
 
+    private int taskbarHeightPx() {
+        return Math.max(1, Math.round(dp * taskbarHeight.dp));
+    }
+
+    private float taskbarSceneBottom() {
+        return scene == null ? 0f : Math.max(0f, scene.getHeight() - taskbarBottomInset);
+    }
+
+    boolean isTaskbarVisible() {
+        if (desktop.showsTaskbar()) return true;
+        return desktop.allowsAutoHideTaskbar() && autoHideTaskbar.isInteractive(taskbarHeightPx());
+    }
+
     boolean syncTaskbar() {
-        boolean show = desktop.showsTaskbar();
-        if (bar != null) {
-            int target = show ? View.VISIBLE : View.INVISIBLE;
-            if (bar.getVisibility() != target) {
-                bar.setVisibility(target);
-                host.onTrayVisibilityChanged(show);
-            }
-        }
-        return show;
+        syncMaxTitleTarget();
+        syncAutoHideTaskbarTarget();
+        applyTaskbarPresentation();
+        return isTaskbarVisible();
     }
     void setTrayActive(boolean active) {
         if (!active) releasePanelFocus();
@@ -259,6 +302,8 @@ final class DesktopModeController implements StageModeController {
     void updateTrayPower(PowerBrief brief) { if (bar != null) bar.updatePowerBrief(brief); }
     void updateTrayMemory(MemoryBrief brief) { if (bar != null) bar.updateMemoryBrief(brief); }
 
+    DesktopMaxTitleBar maxTitleBarForTest() { return maxTitleBar; }
+    DesktopAutoHideTaskbar autoHideTaskbarForTest() { return autoHideTaskbar; }
     boolean gripPressed() { return pressed != null && pressed.hit == Hit.RESIZE; }
     boolean taskbarFocused() { return (bar != null && bar.hasFocus()) || (shortcuts != null && shortcuts.hasFocus()); }
     boolean handleTaskbarMenuKey(KeyEvent event) { return bar != null && bar.handleMenuKey(event); }
@@ -276,10 +321,15 @@ final class DesktopModeController implements StageModeController {
             if (!anyVeilAnimating()) stopVeilAnim();
         }
         desktop.remove(id);
+        syncMaxTitleTarget();
+        syncAutoHideTaskbarTarget();
+        applyTaskbarPresentation();
     }
     void reset() {
         releasePanelFocus();
         cancel();
+        clearMaxTitleState();
+        clearAutoHideTaskbarState();
         clearVeilsImmediate();
         desktop.reset();
         if (bar != null) bar.reset();
@@ -290,6 +340,7 @@ final class DesktopModeController implements StageModeController {
     void requestSystemPanel(SystemPanel panel) {
         releasePanelFocus();
         panelRequest = new PanelRequest(panel);
+        syncTaskbarOverlayLock();
         host.openSystemPanel(panelRequest);
     }
 
@@ -308,6 +359,7 @@ final class DesktopModeController implements StageModeController {
         if (panelRequest == null) return;
         panelRequest.queued.set(false);
         panelRequest = null;
+        syncTaskbarOverlayLock();
     }
 
     boolean onPanelFailure(PanelRequest request) {
@@ -317,8 +369,24 @@ final class DesktopModeController implements StageModeController {
     }
 
     void cancel() {
+        cancelWindowGesture();
+        maxTitleBar.cancelAll();
+        autoHideTaskbar.cancelAll();
+        if (scene != null) {
+            long now = SystemClock.uptimeMillis();
+            syncMaxTitleSchedule(now);
+            invalidateMaxTitleFrame();
+            syncAutoHideTaskbarSchedule(now);
+            applyTaskbarPresentation();
+        }
+    }
+
+    void cancelWindowGesture() {
         // Rotation invalidates queued work, but cannot dismiss a panel already sent to SystemUI.
-        if (panelRequest != null && panelRequest.claim()) panelRequest = null;
+        if (panelRequest != null && panelRequest.claim()) {
+            panelRequest = null;
+            syncTaskbarOverlayLock();
+        }
         if (shortcuts != null) shortcuts.cancelDrag();
         if (bar != null) bar.cancelRightClick();
         Window restored = desktop.cancel();
@@ -328,6 +396,462 @@ final class DesktopModeController implements StageModeController {
         }
         // onPause can precede ACTION_CANCEL. Restore the live view together with its frame.
         if (restored != null) host.preview(restored.id);
+    }
+
+    void setMaxTitleTopInsets(int cutoutTop, int statusBarTop) {
+        int nextCutout = Math.max(0, cutoutTop);
+        int nextStatus = Math.max(0, statusBarTop);
+        if (maxTitleCutoutTop == nextCutout && maxTitleStatusTop == nextStatus) return;
+        maxTitleCutoutTop = nextCutout;
+        maxTitleStatusTop = nextStatus;
+        invalidateMaxTitleFrame();
+    }
+
+    private float maxTitleTopInset() {
+        return maxTitleBar.openedByTouch()
+                ? Math.max(maxTitleCutoutTop, maxTitleStatusTop)
+                : maxTitleCutoutTop;
+    }
+
+    void onPointerHover(float sceneX, float sceneY, boolean active, boolean dragging) {
+        onPointerHover(sceneX, sceneY, active, dragging, false);
+    }
+
+    void onPointerHover(float sceneX, float sceneY, boolean active, boolean dragging, boolean suppressReveal) {
+        if (scene == null) return;
+        syncMaxTitleTarget();
+        syncAutoHideTaskbarTarget();
+        long now = SystemClock.uptimeMillis();
+        if (maxTitleBar.windowId() != null) {
+            float prevProgress = maxTitleBar.progress();
+            float prevTarget = maxTitleBar.target();
+            maxTitleBar.onPointerHover(sceneX, sceneY, active, dragging, suppressReveal,
+                    scene.getWidth(), desktop.titleHeight(), maxTitleTopInset(), dp, now);
+            syncMaxTitleSchedule(now);
+            if (prevProgress != maxTitleBar.progress() || prevTarget != maxTitleBar.target()) {
+                invalidateMaxTitleFrame();
+            }
+        }
+        if (autoHideTaskbar.isActive()) {
+            float prevProgress = autoHideTaskbar.progress();
+            float prevTarget = autoHideTaskbar.target();
+            autoHideTaskbar.onPointerHover(sceneX, sceneY, active, dragging, suppressReveal,
+                    scene.getWidth(), taskbarSceneBottom(), taskbarHeightPx(), dp, now);
+            syncAutoHideTaskbarSchedule(now);
+            if (prevProgress != autoHideTaskbar.progress() || prevTarget != autoHideTaskbar.target()) {
+                applyTaskbarPresentation();
+            }
+        }
+    }
+
+    void setTaskbarOverlayLocked(boolean locked) {
+        if (taskbarExternalLock == locked && !autoHideTaskbar.isActive()) return;
+        taskbarExternalLock = locked;
+        syncTaskbarOverlayLock();
+    }
+
+    private void syncTaskbarOverlayLock() {
+        if (scene == null) return;
+        syncAutoHideTaskbarTarget();
+        if (!autoHideTaskbar.isActive()) return;
+        long now = SystemClock.uptimeMillis();
+        boolean locked = taskbarExternalLock || panelRequest != null || (bar != null && bar.hasFocus());
+        autoHideTaskbar.setMenuLocked(locked, now);
+        syncAutoHideTaskbarSchedule(now);
+        applyTaskbarPresentation();
+    }
+
+    void setWindowMenuOpen(boolean open) {
+        if (scene == null) return;
+        syncMaxTitleTarget();
+        long now = SystemClock.uptimeMillis();
+        maxTitleBar.setMenuLocked(open, now);
+        syncMaxTitleSchedule(now);
+        invalidateMaxTitleFrame();
+    }
+
+    void hideMaximizedTitleBar() {
+        maxTitleBar.hideNow();
+        if (scene != null) {
+            syncMaxTitleSchedule(SystemClock.uptimeMillis());
+            invalidateMaxTitleFrame();
+        }
+    }
+
+    boolean dispatchEdgeTouch(MotionEvent event, boolean external, boolean allowReveal,
+                              Predicate<MotionEvent> downstream) {
+        if (scene == null) return downstream.test(event);
+        syncMaxTitleTarget();
+        syncAutoHideTaskbarTarget();
+        boolean hasTop = maxTitleBar.windowId() != null;
+        boolean hasBottom = autoHideTaskbar.isActive();
+        if (!hasTop && !hasBottom) return downstream.test(event);
+        float sx, sy;
+        if (external) {
+            sx = event.getX() - scene.getLeft();
+            sy = event.getY() - scene.getTop();
+        } else {
+            scene.getLocationOnScreen(sceneOrigin);
+            sx = event.getRawX() - sceneOrigin[0];
+            sy = event.getRawY() - sceneOrigin[1];
+        }
+        int action = event.getActionMasked();
+        long now = SystemClock.uptimeMillis();
+        if (action == MotionEvent.ACTION_DOWN) {
+            if (!allowReveal) {
+                if (ExternalPointerTarget.isMouse(event)) {
+                    onPointerHover(sx, sy, true, false, true);
+                }
+                if (maxTitleBar.isTrackingOrConsuming()) {
+                    maxTitleBar.onTouchEnd(sx, sy, true, now);
+                    syncMaxTitleSchedule(now);
+                    invalidateMaxTitleFrame();
+                }
+                if (autoHideTaskbar.isTrackingOrConsuming()) {
+                    autoHideTaskbar.onTouchEnd(sx, sy, true, now);
+                    syncAutoHideTaskbarSchedule(now);
+                    applyTaskbarPresentation();
+                }
+                return downstream.test(event);
+            }
+            boolean bypassSwipe = ExternalPointerTarget.isMouse(event)
+                    || (event.getPointerCount() > 0
+                    && StylusInputPolicy.shouldBypassEdgeGesture(event.getToolType(0), event.getSource(), false));
+            float slop = ViewConfiguration.get(scene.getContext()).getScaledTouchSlop();
+            if (hasTop) {
+                float prevTarget = maxTitleBar.target();
+                maxTitleBar.onTouchDown(sx, sy, bypassSwipe, scene.getWidth(), scene.getHeight(),
+                        desktop.titleHeight(), maxTitleTopInset(), maxTitleStatusTop, dp, slop, now);
+                syncMaxTitleSchedule(now);
+                if (prevTarget != maxTitleBar.target()) invalidateMaxTitleFrame();
+            }
+            if (hasBottom) {
+                float prevTarget = autoHideTaskbar.target();
+                autoHideTaskbar.onTouchDown(sx, sy, bypassSwipe, scene.getWidth(), taskbarSceneBottom(),
+                        taskbarHeightPx(), dp, slop, now);
+                syncAutoHideTaskbarSchedule(now);
+                if (prevTarget != autoHideTaskbar.target()) applyTaskbarPresentation();
+            }
+            boolean handled = downstream.test(event);
+            if (hasBottom && gripPressed()) {
+                autoHideTaskbar.cancelTouchTracking();
+            }
+            return handled;
+        }
+        if (maxTitleBar.isTrackingOrConsuming()) {
+            if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                boolean owned = maxTitleBar.onPointerDown();
+                syncMaxTitleSchedule(now);
+                invalidateMaxTitleFrame();
+                return owned || downstream.test(event);
+            }
+            if (action == MotionEvent.ACTION_MOVE) {
+                DesktopMaxTitleBar.TouchDecision decision = maxTitleBar.onTouchMove(sx, sy);
+                if (decision == DesktopMaxTitleBar.TouchDecision.CLAIM_NOW) {
+                    MotionEvent cancel = MotionEvent.obtain(event);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    try {
+                        downstream.test(cancel);
+                    } finally {
+                        cancel.recycle();
+                    }
+                    syncMaxTitleSchedule(now);
+                    invalidateMaxTitleFrame();
+                    return true;
+                }
+                if (decision == DesktopMaxTitleBar.TouchDecision.CONSUME) {
+                    invalidateMaxTitleFrame();
+                    return true;
+                }
+                return downstream.test(event);
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                boolean consumed = maxTitleBar.onTouchEnd(sx, sy, action == MotionEvent.ACTION_CANCEL, now);
+                syncMaxTitleSchedule(now);
+                invalidateMaxTitleFrame();
+                if (hasBottom) {
+                    autoHideTaskbar.onTouchEnd(sx, sy, action == MotionEvent.ACTION_CANCEL, now);
+                    syncAutoHideTaskbarSchedule(now);
+                    applyTaskbarPresentation();
+                }
+                return consumed || downstream.test(event);
+            }
+            if (maxTitleBar.isTouchConsuming()) return true;
+            return downstream.test(event);
+        }
+        if (autoHideTaskbar.isTrackingOrConsuming()) {
+            if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                boolean owned = autoHideTaskbar.onPointerDown();
+                syncAutoHideTaskbarSchedule(now);
+                applyTaskbarPresentation();
+                return owned || downstream.test(event);
+            }
+            if (action == MotionEvent.ACTION_MOVE) {
+                DesktopAutoHideTaskbar.TouchDecision decision = autoHideTaskbar.onTouchMove(sx, sy);
+                if (decision == DesktopAutoHideTaskbar.TouchDecision.CLAIM_NOW) {
+                    MotionEvent cancel = MotionEvent.obtain(event);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    try {
+                        downstream.test(cancel);
+                    } finally {
+                        cancel.recycle();
+                    }
+                    syncAutoHideTaskbarSchedule(now);
+                    applyTaskbarPresentation();
+                    return true;
+                }
+                if (decision == DesktopAutoHideTaskbar.TouchDecision.CONSUME) {
+                    applyTaskbarPresentation();
+                    return true;
+                }
+                return downstream.test(event);
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                boolean consumed = autoHideTaskbar.onTouchEnd(sx, sy, action == MotionEvent.ACTION_CANCEL, now);
+                syncAutoHideTaskbarSchedule(now);
+                applyTaskbarPresentation();
+                if (hasTop) {
+                    maxTitleBar.onTouchEnd(sx, sy, action == MotionEvent.ACTION_CANCEL, now);
+                    syncMaxTitleSchedule(now);
+                }
+                return consumed || downstream.test(event);
+            }
+            if (autoHideTaskbar.isTouchConsuming()) return true;
+            return downstream.test(event);
+        }
+        boolean handled = downstream.test(event);
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            if (hasTop) {
+                maxTitleBar.onTouchEnd(sx, sy, action == MotionEvent.ACTION_CANCEL, now);
+                syncMaxTitleSchedule(now);
+            }
+            if (hasBottom) {
+                autoHideTaskbar.onTouchEnd(sx, sy, action == MotionEvent.ACTION_CANCEL, now);
+                syncAutoHideTaskbarSchedule(now);
+                applyTaskbarPresentation();
+            }
+        }
+        return handled;
+    }
+
+    private void syncAutoHideTaskbarTarget() {
+        boolean shouldAutoHide = desktop.allowsAutoHideTaskbar();
+        if (autoHideTaskbar.syncActive(shouldAutoHide)) {
+            if (scene != null) {
+                cancelAutoHideTaskbarTimer();
+                stopAutoHideTaskbarAnim();
+            }
+            if (shouldAutoHide && (taskbarExternalLock || panelRequest != null)) {
+                autoHideTaskbar.setMenuLocked(true, SystemClock.uptimeMillis());
+            }
+        }
+    }
+
+    private void clearAutoHideTaskbarState() {
+        taskbarExternalLock = false;
+        autoHideTaskbar.syncActive(false);
+        if (scene != null) {
+            cancelAutoHideTaskbarTimer();
+            stopAutoHideTaskbarAnim();
+            if (pendingTrayVisibilityDispatch) {
+                scene.removeCallbacks(trayVisibilityDispatch);
+                pendingTrayVisibilityDispatch = false;
+            }
+        }
+        lastNotifiedTrayVisible = false;
+    }
+
+    private void cancelAutoHideTaskbarTimer() {
+        if (scheduledTaskbarTimerDeadlineMs >= 0L && scene != null) {
+            scene.removeCallbacks(taskbarTimerCallback);
+        }
+        scheduledTaskbarTimerDeadlineMs = -1L;
+    }
+
+    private void syncAutoHideTaskbarSchedule(long nowMs) {
+        if (scene == null) return;
+        long deadline = autoHideTaskbar.pendingDeadlineMs();
+        if (deadline != scheduledTaskbarTimerDeadlineMs) {
+            if (scheduledTaskbarTimerDeadlineMs >= 0L) scene.removeCallbacks(taskbarTimerCallback);
+            scheduledTaskbarTimerDeadlineMs = deadline;
+            if (deadline >= 0L) {
+                scene.postDelayed(taskbarTimerCallback, Math.max(0L, deadline - nowMs));
+            }
+        }
+        if (autoHideTaskbar.needsAnimation()) ensureAutoHideTaskbarAnim();
+        else stopAutoHideTaskbarAnim();
+    }
+
+    private void onAutoHideTaskbarTimer() {
+        scheduledTaskbarTimerDeadlineMs = -1L;
+        if (scene == null) return;
+        long now = SystemClock.uptimeMillis();
+        float prevTarget = autoHideTaskbar.target();
+        autoHideTaskbar.onTimerFired(now);
+        syncAutoHideTaskbarSchedule(now);
+        if (prevTarget != autoHideTaskbar.target() || autoHideTaskbar.needsAnimation()) {
+            applyTaskbarPresentation();
+        }
+    }
+
+    private void ensureAutoHideTaskbarAnim() {
+        if (taskbarAnimScheduled || scene == null) return;
+        taskbarAnimScheduled = true;
+        taskbarLastTickMs = SystemClock.uptimeMillis();
+        Choreographer.getInstance().postFrameCallback(taskbarAnimCallback);
+    }
+
+    private void stopAutoHideTaskbarAnim() {
+        if (!taskbarAnimScheduled) return;
+        Choreographer.getInstance().removeFrameCallback(taskbarAnimCallback);
+        taskbarAnimScheduled = false;
+    }
+
+    private void stepAutoHideTaskbarAnim() {
+        long now = SystemClock.uptimeMillis();
+        float dt = Math.max(1f, Math.min(48f, now - taskbarLastTickMs));
+        taskbarLastTickMs = now;
+        boolean more = autoHideTaskbar.stepAnimation(dt);
+        applyTaskbarPresentation();
+        if (more) ensureAutoHideTaskbarAnim();
+    }
+
+    private void applyTaskbarPresentation() {
+        if (bar == null) return;
+        if (desktop.showsTaskbar()) {
+            bar.setTranslationY(0f);
+            if (bar.getVisibility() != View.VISIBLE) {
+                bar.setVisibility(View.VISIBLE);
+                scheduleTrayVisibilityDispatch();
+            }
+            return;
+        }
+        if (desktop.allowsAutoHideTaskbar()) {
+            float barH = taskbarHeightPx();
+            float visibleH = autoHideTaskbar.visibleHeight(barH);
+            boolean show = visibleH > DesktopAutoHideTaskbar.VISIBLE_EPSILON_PX;
+            bar.setTranslationY(show ? barH - visibleH : barH);
+            int target = show ? View.VISIBLE : View.INVISIBLE;
+            if (bar.getVisibility() != target) {
+                bar.setVisibility(target);
+                scheduleTrayVisibilityDispatch();
+            }
+            return;
+        }
+        bar.setTranslationY(0f);
+        if (bar.getVisibility() != View.INVISIBLE) {
+            bar.setVisibility(View.INVISIBLE);
+            scheduleTrayVisibilityDispatch();
+        }
+    }
+
+    private void scheduleTrayVisibilityDispatch() {
+        if (scene == null || pendingTrayVisibilityDispatch) return;
+        pendingTrayVisibilityDispatch = true;
+        scene.post(trayVisibilityDispatch);
+    }
+
+    private void dispatchPendingTrayVisibility() {
+        pendingTrayVisibilityDispatch = false;
+        boolean visible = bar != null && bar.getVisibility() == View.VISIBLE;
+        if (visible == lastNotifiedTrayVisible) return;
+        lastNotifiedTrayVisible = visible;
+        host.onTrayVisibilityChanged(visible);
+    }
+
+    private void syncMaxTitleTarget() {
+        Window topMax = desktop.topMaximized();
+        String targetId = topMax == null || desktop.unsnapping(topMax.id) ? null : topMax.id;
+        String previousId = maxTitleBar.windowId();
+        if (maxTitleBar.syncTarget(targetId)) {
+            if (scene != null) {
+                cancelMaxTitleTimer();
+                stopMaxTitleAnim();
+            }
+            if (previousId != null) {
+                Frame prev = frames.get(previousId);
+                if (prev != null) prev.invalidate();
+            }
+            if (targetId != null) {
+                Frame next = frames.get(targetId);
+                if (next != null) next.invalidate();
+            }
+        }
+    }
+
+    private void clearMaxTitleState() {
+        String previousId = maxTitleBar.windowId();
+        maxTitleBar.syncTarget(null);
+        if (scene != null) {
+            cancelMaxTitleTimer();
+            stopMaxTitleAnim();
+        }
+        if (previousId != null) {
+            Frame prev = frames.get(previousId);
+            if (prev != null) prev.invalidate();
+        }
+    }
+
+    private void cancelMaxTitleTimer() {
+        if (scheduledTimerDeadlineMs >= 0L && scene != null) {
+            scene.removeCallbacks(maxTitleTimerCallback);
+        }
+        scheduledTimerDeadlineMs = -1L;
+    }
+
+    private void syncMaxTitleSchedule(long nowMs) {
+        if (scene == null) return;
+        long deadline = maxTitleBar.pendingDeadlineMs();
+        if (deadline != scheduledTimerDeadlineMs) {
+            if (scheduledTimerDeadlineMs >= 0L) scene.removeCallbacks(maxTitleTimerCallback);
+            scheduledTimerDeadlineMs = deadline;
+            if (deadline >= 0L) {
+                scene.postDelayed(maxTitleTimerCallback, Math.max(0L, deadline - nowMs));
+            }
+        }
+        if (maxTitleBar.needsAnimation()) ensureMaxTitleAnim();
+        else stopMaxTitleAnim();
+    }
+
+    private void onMaxTitleTimer() {
+        scheduledTimerDeadlineMs = -1L;
+        if (scene == null) return;
+        long now = SystemClock.uptimeMillis();
+        float prevTarget = maxTitleBar.target();
+        maxTitleBar.onTimerFired(now);
+        syncMaxTitleSchedule(now);
+        if (prevTarget != maxTitleBar.target() || maxTitleBar.needsAnimation()) {
+            invalidateMaxTitleFrame();
+        }
+    }
+
+    private void ensureMaxTitleAnim() {
+        if (maxTitleAnimScheduled || scene == null) return;
+        maxTitleAnimScheduled = true;
+        maxTitleLastTickMs = SystemClock.uptimeMillis();
+        Choreographer.getInstance().postFrameCallback(maxTitleAnimCallback);
+    }
+
+    private void stopMaxTitleAnim() {
+        if (!maxTitleAnimScheduled) return;
+        Choreographer.getInstance().removeFrameCallback(maxTitleAnimCallback);
+        maxTitleAnimScheduled = false;
+    }
+
+    private void stepMaxTitleAnim() {
+        long now = SystemClock.uptimeMillis();
+        float dt = Math.max(1f, Math.min(48f, now - maxTitleLastTickMs));
+        maxTitleLastTickMs = now;
+        boolean more = maxTitleBar.stepAnimation(dt);
+        invalidateMaxTitleFrame();
+        if (more) ensureMaxTitleAnim();
+    }
+
+    private void invalidateMaxTitleFrame() {
+        String id = maxTitleBar.windowId();
+        if (id == null) return;
+        Frame frame = frames.get(id);
+        if (frame != null) frame.invalidate();
     }
 
     void beginVeilSync() {
@@ -400,6 +924,7 @@ final class DesktopModeController implements StageModeController {
         long now = SystemClock.uptimeMillis();
         float dt = Math.max(1f, Math.min(48f, now - veilLastTickMs));
         veilLastTickMs = now;
+        boolean wasActive = hasActiveVeil;
         boolean more = false;
         boolean anyActive = false;
         for (int i = 0, n = frameList.size(); i < n; i++) {
@@ -409,6 +934,7 @@ final class DesktopModeController implements StageModeController {
         }
         hasActiveVeil = anyActive;
         if (more) ensureVeilAnim();
+        else if (wasActive && !hasActiveVeil) host.onVeilSettled();
     }
 
     void update(Window window, String label, Drawable icon, boolean focused, float z, float bottomRadiusPx) {
@@ -427,6 +953,7 @@ final class DesktopModeController implements StageModeController {
         frame.setTranslationZ(z);
         frame.bind(label, icon, focused, bottomRadiusPx);
         bar.update(window.id, label, icon, focused, window.minimized);
+        syncMaxTitleTarget();
     }
 
     static int resizeMaskFor(float left, float contentTop, float width, float height,
@@ -497,6 +1024,14 @@ final class DesktopModeController implements StageModeController {
     enum Hit {
         NONE, MARGIN, MOVE, MENU, RESIZE, MINIMIZE, MAXIMIZE, CLOSE;
 
+        int dragSlop(int touchSlop, float density, boolean mouse, int deviceId, int buttons) {
+            // Frame's Context may still use the phone density. Keep a small
+            // double-click tolerance in desktop pixels for primary mouse drags.
+            if ((this != MOVE && this != RESIZE) || !mouse || deviceId == 0
+                    || buttons != MotionEvent.BUTTON_PRIMARY) return touchSlop;
+            return Math.min(touchSlop, Math.max(1, Math.round(2 * density)));
+        }
+
         Shape pointer(int resizeMask) {
             return switch (this) {
                 case NONE -> null;
@@ -517,6 +1052,8 @@ final class DesktopModeController implements StageModeController {
         private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final LinearGradient focusedSheen = new LinearGradient(
                 0f, 0f, 0f, 1f, 0xff262c36, 0xff1e222b, Shader.TileMode.CLAMP);
+        private final LinearGradient overlayShadow = new LinearGradient(
+                0f, 0f, 0f, 1f, 0x66000000, 0x00000000, Shader.TileMode.CLAMP);
         private final Matrix sheenMatrix = new Matrix();
         private final Path framePath = new Path();
         private final RectF frameRect = new RectF();
@@ -568,8 +1105,31 @@ final class DesktopModeController implements StageModeController {
             return target.pointer(target == Hit.RESIZE ? resizeMaskAt(x, y) : DesktopSession.EDGE_NONE);
         }
 
+        @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+            return HostPointerIcons.forShape(getContext(),
+                    pointerShape(event.getX(pointerIndex), event.getY(pointerIndex)));
+        }
+
+        private boolean isOverlayMaximized() {
+            return window.maximized() && !desktop.unsnapping(window.id);
+        }
+
         private Hit hit(float x, float y) {
             float right = window.left + window.width, bottom = window.top + window.height;
+            if (isOverlayMaximized()) {
+                if (window.minimized || x < window.left || x >= right || y < 0 || y >= bottom) return Hit.NONE;
+                float titleH = desktop.titleHeight();
+                float visibleBottom = maxTitleBar.visibleBottom(window.id, titleH, maxTitleTopInset());
+                if (visibleBottom > DesktopMaxTitleBar.VISIBLE_EPSILON_PX && y < visibleBottom) {
+                    if (y < visibleBottom - titleH) return Hit.MOVE;
+                    float unit = buttonWidth();
+                    if (x >= right - unit) return Hit.CLOSE;
+                    if (x >= right - unit * 2) return Hit.MAXIMIZE;
+                    if (x >= right - unit * 3) return Hit.MINIMIZE;
+                    return Math.abs(x - handleX()) <= HANDLE_HALF_DP * dp ? Hit.MENU : Hit.MOVE;
+                }
+                return window.inMargin(x, y) ? Hit.MARGIN : Hit.NONE;
+            }
             float titleTop = window.top - desktop.titleHeight();
             if (window.minimized || x < window.left || x >= right || y >= bottom || y < titleTop) return Hit.NONE;
             int mask = resizeMaskAt(x, y);
@@ -595,7 +1155,9 @@ final class DesktopModeController implements StageModeController {
 
         @Override public void menuBounds(Rect local) {
             int cx = Math.round(handleX());
-            local.set(cx - 1, Math.round(window.top - desktop.titleHeight()), cx + 1, Math.round(window.top));
+            float titleH = desktop.titleHeight();
+            float barTop = isOverlayMaximized() ? maxTitleTopInset() : window.top - titleH;
+            local.set(cx - 1, Math.round(barTop), cx + 1, Math.round(barTop + titleH));
         }
 
         void clear() {
@@ -653,6 +1215,7 @@ final class DesktopModeController implements StageModeController {
             veilTouched = false;
             refreshActiveVeilFlag();
             if (!anyVeilAnimating()) stopVeilAnim();
+            if (maxTitleBar.isOverlayFor(window.id)) clearMaxTitleState();
         }
 
         @Override public boolean onTouchEvent(MotionEvent event) {
@@ -671,23 +1234,34 @@ final class DesktopModeController implements StageModeController {
                 startHeight = window.height;
                 startX = x;
                 startY = y;
-                slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                slop = target.dragSlop(ViewConfiguration.get(getContext()).getScaledTouchSlop(), dp,
+                        ExternalPointerTarget.isMouse(event), event.getDeviceId(), event.getButtonState());
                 if (!focused && (hit == Hit.MOVE || hit == Hit.MENU || hit == Hit.RESIZE || hit == Hit.MARGIN)) host.select(window.id);
                 invalidate();
                 return true;
             }
             if (pressed != this) return false;
             if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
-                cancel();
+                cancelWindowGesture();
                 return true;
             }
             float dx = x - startX, dy = y - startY;
             boolean dragged = dx * dx + dy * dy > slop * slop;
             if (dragged && !desktop.moving()) {
                 lastTap = 0;
+                if (isOverlayMaximized() && hit != Hit.NONE && hit != Hit.MARGIN && hit != Hit.RESIZE
+                        && dy < 0f && -dy > Math.abs(dx)) {
+                    // Swiping up from anywhere on the revealed maximized title bar dismisses it without unsnapping.
+                    hit = Hit.NONE;
+                    pressed = null;
+                    hideMaximizedTitleBar();
+                    invalidate();
+                    return true;
+                }
                 if (hit == Hit.MOVE || hit == Hit.MENU) {
                     hit = Hit.MOVE;
                     desktop.begin(window, DesktopSession.EDGE_NONE, startX, startY);
+                    if (desktop.unsnapping(window.id)) syncMaxTitleTarget();
                 } else if (hit == Hit.RESIZE)
                     desktop.begin(window, resizeEdges, startX, startY);
                 else hit = Hit.NONE;
@@ -781,9 +1355,9 @@ final class DesktopModeController implements StageModeController {
 
         @Override protected void onDraw(Canvas c) {
             float titleH = desktop.titleHeight();
-            float l = window.left, t = window.top - titleH;
+            float l = window.left;
             float r = l + window.width, b = window.top + window.height;
-            float mid = (t + window.top) * .5f;
+            boolean overlayMax = isOverlayMaximized();
             boolean flushEdge = desktop.fillsWorkArea(window);
             float topR = flushEdge ? 0f : Math.min(DesktopSession.CORNER_DP * dp, Math.min(window.width * .5f, titleH * .5f));
             float botR = flushEdge ? 0f
@@ -792,27 +1366,9 @@ final class DesktopModeController implements StageModeController {
                     : Math.min(DesktopSession.CORNER_DP * dp, Math.min(window.width * .5f, window.height));
             int ink = focused ? 0xfff2f5f9 : 0x99d8dee8;
 
-            // Title bar surface: opaque subtle top sheen on focused window, sealed 0.5px into the app edge.
-            paint.setStyle(Paint.Style.FILL);
-            if (focused) {
-                paint.setColor(0xffffffff);
-                sheenMatrix.setScale(1f, Math.max(1f, titleH + .5f));
-                sheenMatrix.postTranslate(0f, t);
-                focusedSheen.setLocalMatrix(sheenMatrix);
-                paint.setShader(focusedSheen);
-            } else {
-                paint.setShader(null);
-                paint.setColor(0xff171a21);
-            }
-            frameRadii[0] = frameRadii[1] = frameRadii[2] = frameRadii[3] = topR;
-            frameRadii[4] = frameRadii[5] = frameRadii[6] = frameRadii[7] = 0f;
-            frameRect.set(l, t, r, window.top + .5f);
-            framePath.rewind();
-            framePath.addRoundRect(frameRect, frameRadii, Path.Direction.CW);
-            c.drawPath(framePath, paint);
-            paint.setShader(null);
-
             if (window.insetX > 0 || window.insetY > 0) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setShader(null);
                 paint.setColor(0xff14171e);
                 if (botR > 0f) {
                     // Opposite contours leave the fitted app exposed, including its own rounded base.
@@ -834,83 +1390,132 @@ final class DesktopModeController implements StageModeController {
                 drawVeil(c, l, window.top, r, b, botR);
             }
 
-            // Crisp micro-bevel seam between title bar and app content (works on both light and dark apps).
-            float hair = Math.max(1f, .5f * dp);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(hair);
-            paint.setColor(focused ? 0x1affffff : 0x10ffffff);
-            c.drawLine(l + dp, window.top - hair * .5f, r - dp, window.top - hair * .5f, paint);
-            paint.setColor(focused ? 0x45000000 : 0x33000000);
-            c.drawLine(l + dp, window.top + hair * .5f, r - dp, window.top + hair * .5f, paint);
+            float overlayTopInset = overlayMax ? maxTitleTopInset() : 0f;
+            float visibleBottom = overlayMax ? maxTitleBar.visibleBottom(window.id, titleH, overlayTopInset) : 0f;
+            boolean drawTitle = !overlayMax || visibleBottom > DesktopMaxTitleBar.VISIBLE_EPSILON_PX;
+            float barBottom = overlayMax ? visibleBottom : window.top;
+            float t = barBottom - titleH;
 
-            float unit = buttonWidth();
-            float centerX = handleX();
-            float textEnd = centerX - HANDLE_HALF_DP * dp;
-            float textStart = l + 12 * dp;
-            if (icon != null && textEnd - textStart >= 18 * dp) {
-                int side = Math.round(Math.min(18 * dp, titleH * .54f));
-                int save = c.save();
-                c.translate(textStart, mid - side * .5f);
-                icon.setAlpha(focused ? 255 : 175);
-                icon.setBounds(0, 0, side, side);
-                icon.draw(c);
-                c.restoreToCount(save);
-                textStart += side + 8 * dp;
-            }
-            float textSize = Math.min(13 * dp, titleH * .5f);
-            textPaint.setTextSize(textSize);
-            textPaint.setColor(ink);
-            float availTextW = Math.max(0f, textEnd - textStart);
-            if (!desktop.compactTitle() && availTextW > 4 * dp && !label.isEmpty()) {
-                boolean sizeChanged = Math.abs(textSize - ellipsizedTextSize) > .25f;
-                if (sizeChanged || fullTitleWidth < 0f) {
-                    fullTitleWidth = textPaint.measureText(label);
-                    ellipsizedTextSize = textSize;
-                    ellipsizedWidth = -1f;
+            if (drawTitle) {
+                float mid = (t + barBottom) * .5f;
+                if (overlayMax) {
+                    if (t > 0f) {
+                        // Seamless dark backdrop behind transient status bar / display cutout.
+                        paint.setStyle(Paint.Style.FILL);
+                        paint.setShader(null);
+                        paint.setColor(focused ? 0xff222731 : 0xff171a21);
+                        c.drawRect(l, 0f, r, t + 1f, paint);
+                    }
+                    float shadowH = 8f * dp;
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(0xffffffff);
+                    sheenMatrix.setScale(1f, Math.max(1f, shadowH));
+                    sheenMatrix.postTranslate(0f, barBottom);
+                    overlayShadow.setLocalMatrix(sheenMatrix);
+                    paint.setShader(overlayShadow);
+                    c.drawRect(l, barBottom, r, barBottom + shadowH, paint);
+                    paint.setShader(null);
                 }
-                if (fullTitleWidth <= availTextW) {
-                    ellipsizedLabel = label;
-                    ellipsizedWidth = availTextW;
-                } else if (Math.abs(availTextW - ellipsizedWidth) > .5f) {
-                    ellipsizedLabel = TextUtils.ellipsize(label, textPaint, availTextW, TextUtils.TruncateAt.END);
-                    ellipsizedWidth = availTextW;
-                }
-                c.drawText(ellipsizedLabel, 0, ellipsizedLabel.length(),
-                        textStart, mid - (textPaint.ascent() + textPaint.descent()) * .5f, textPaint);
-            }
 
-            handle.draw(c, centerX, mid, dp, focused, hit == Hit.MENU, desktop.pinned(window), 0);
-
-            float close = r - .5f * unit, max = close - unit, min = max - unit;
-            float s = Math.min(4.6f * dp, unit * .16f);
-            if (hit == Hit.CLOSE || hit == Hit.MAXIMIZE || hit == Hit.MINIMIZE) {
-                float cx = hit == Hit.CLOSE ? close : hit == Hit.MAXIMIZE ? max : min;
-                float pw = Math.min(15 * dp, unit * .40f), ph = Math.min(12 * dp, titleH * .36f);
+                // Title bar surface: opaque subtle top sheen on focused window, sealed 0.5px into the app edge.
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(hit == Hit.CLOSE ? 0xd9e04f5f : 0x28ffffff);
-                c.drawRoundRect(cx - pw, mid - ph, cx + pw, mid + ph, 7 * dp, 7 * dp, paint);
-            }
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1.5f * dp);
-            paint.setColor(ink);
-            c.drawLine(min - s, mid, min + s, mid, paint);
-            if (window.maximized()) {
-                c.drawRoundRect(max - s, mid - .55f * s, max + .55f * s, mid + s, 1.4f * dp, 1.4f * dp, paint);
+                if (focused) {
+                    paint.setColor(0xffffffff);
+                    sheenMatrix.setScale(1f, Math.max(1f, titleH + .5f));
+                    sheenMatrix.postTranslate(0f, t);
+                    focusedSheen.setLocalMatrix(sheenMatrix);
+                    paint.setShader(focusedSheen);
+                } else {
+                    paint.setShader(null);
+                    paint.setColor(0xff171a21);
+                }
+                frameRadii[0] = frameRadii[1] = frameRadii[2] = frameRadii[3] = topR;
+                frameRadii[4] = frameRadii[5] = frameRadii[6] = frameRadii[7] = 0f;
+                frameRect.set(l, t, r, barBottom + .5f);
                 framePath.rewind();
-                framePath.moveTo(max - .45f * s, mid - s);
-                framePath.lineTo(max + s, mid - s);
-                framePath.lineTo(max + s, mid + .45f * s);
+                framePath.addRoundRect(frameRect, frameRadii, Path.Direction.CW);
                 c.drawPath(framePath, paint);
-            } else {
-                c.drawRoundRect(max - s, mid - s, max + s, mid + s, 1.8f * dp, 1.8f * dp, paint);
+                paint.setShader(null);
+
+                // Crisp micro-bevel seam between title bar and app content (works on both light and dark apps).
+                float hair = Math.max(1f, .5f * dp);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(hair);
+                paint.setColor(focused ? 0x1affffff : 0x10ffffff);
+                c.drawLine(l + dp, barBottom - hair * .5f, r - dp, barBottom - hair * .5f, paint);
+                paint.setColor(focused ? 0x45000000 : 0x33000000);
+                c.drawLine(l + dp, barBottom + hair * .5f, r - dp, barBottom + hair * .5f, paint);
+
+                float unit = buttonWidth();
+                float centerX = handleX();
+                float textEnd = centerX - HANDLE_HALF_DP * dp;
+                float textStart = l + 12 * dp;
+                if (icon != null && textEnd - textStart >= 18 * dp) {
+                    int side = Math.round(Math.min(18 * dp, titleH * .54f));
+                    int save = c.save();
+                    c.translate(textStart, mid - side * .5f);
+                    icon.setAlpha(focused ? 255 : 175);
+                    icon.setBounds(0, 0, side, side);
+                    icon.draw(c);
+                    c.restoreToCount(save);
+                    textStart += side + 8 * dp;
+                }
+                float textSize = Math.min(13 * dp, titleH * .5f);
+                textPaint.setTextSize(textSize);
+                textPaint.setColor(ink);
+                float availTextW = Math.max(0f, textEnd - textStart);
+                if (!desktop.compactTitle() && availTextW > 4 * dp && !label.isEmpty()) {
+                    boolean sizeChanged = Math.abs(textSize - ellipsizedTextSize) > .25f;
+                    if (sizeChanged || fullTitleWidth < 0f) {
+                        fullTitleWidth = textPaint.measureText(label);
+                        ellipsizedTextSize = textSize;
+                        ellipsizedWidth = -1f;
+                    }
+                    if (fullTitleWidth <= availTextW) {
+                        ellipsizedLabel = label;
+                        ellipsizedWidth = availTextW;
+                    } else if (Math.abs(availTextW - ellipsizedWidth) > .5f) {
+                        ellipsizedLabel = TextUtils.ellipsize(label, textPaint, availTextW, TextUtils.TruncateAt.END);
+                        ellipsizedWidth = availTextW;
+                    }
+                    c.drawText(ellipsizedLabel, 0, ellipsizedLabel.length(),
+                            textStart, mid - (textPaint.ascent() + textPaint.descent()) * .5f, textPaint);
+                }
+
+                handle.draw(c, centerX, mid, dp, focused, hit == Hit.MENU, desktop.pinned(window), 0);
+
+                float close = r - .5f * unit, max = close - unit, min = max - unit;
+                float s = Math.min(4.6f * dp, unit * .16f);
+                if (hit == Hit.CLOSE || hit == Hit.MAXIMIZE || hit == Hit.MINIMIZE) {
+                    float cx = hit == Hit.CLOSE ? close : hit == Hit.MAXIMIZE ? max : min;
+                    float pw = Math.min(15 * dp, unit * .40f), ph = Math.min(12 * dp, titleH * .36f);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(hit == Hit.CLOSE ? 0xd9e04f5f : 0x28ffffff);
+                    c.drawRoundRect(cx - pw, mid - ph, cx + pw, mid + ph, 7 * dp, 7 * dp, paint);
+                }
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(1.5f * dp);
+                paint.setColor(ink);
+                c.drawLine(min - s, mid, min + s, mid, paint);
+                if (window.maximized()) {
+                    c.drawRoundRect(max - s, mid - .55f * s, max + .55f * s, mid + s, 1.4f * dp, 1.4f * dp, paint);
+                    framePath.rewind();
+                    framePath.moveTo(max - .45f * s, mid - s);
+                    framePath.lineTo(max + s, mid - s);
+                    framePath.lineTo(max + s, mid + .45f * s);
+                    c.drawPath(framePath, paint);
+                } else {
+                    c.drawRoundRect(max - s, mid - s, max + s, mid + s, 1.8f * dp, 1.8f * dp, paint);
+                }
+                paint.setColor(hit == Hit.CLOSE ? 0xffffffff : ink);
+                c.drawLine(close - s, mid - s, close + s, mid + s, paint);
+                c.drawLine(close - s, mid + s, close + s, mid - s, paint);
             }
-            paint.setColor(hit == Hit.CLOSE ? 0xffffffff : ink);
-            c.drawLine(close - s, mid - s, close + s, mid + s, paint);
-            c.drawLine(close - s, mid + s, close + s, mid - s, paint);
 
             // Unified silhouette border on floating/snapped windows; edge-filling windows stay flush.
             if (!flushEdge) {
                 float edge = .5f * dp;
+                paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(dp);
                 paint.setColor(focused ? 0x72000000 : 0x4d000000);
                 strokeFrame(c, l - edge, t - edge, r + edge, b + edge, topR + edge, botR + edge);
@@ -921,6 +1526,7 @@ final class DesktopModeController implements StageModeController {
             }
 
             if (desktop.canResize(window)) {
+                paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(2.6f * dp);
                 paint.setColor(0x44000000);
                 boolean compactGrip = window.width < DesktopSession.MIN_WIDTH_DP * dp;

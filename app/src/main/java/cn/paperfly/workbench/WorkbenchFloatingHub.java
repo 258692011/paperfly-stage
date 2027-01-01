@@ -9,6 +9,7 @@ import android.graphics.Typeface;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -30,14 +31,11 @@ import java.util.List;
  * - Expanded outward push or tap: smoothly slides capsule back into the edge bar.
  * - Vertical/cross-screen drag repositions height and snaps to left/right edge with spring ease.
  * - Hold the bar or a button to move freely. Release without moving to edit the buttons.
- * - Temporary enlargement displays a clear silver "回到原布局" pill.
  */
 @SuppressLint("ViewConstructor")
 final class WorkbenchFloatingHub extends FrameLayout {
     interface Listener {
         void onAction(FloatingHubConfig.Action action, View anchor);
-        void onRestoreLayout();
-        boolean onDismissStageRestore();
         void onOpenEditor(View anchor);
         void onPositionChanged(boolean dockedRight, float verticalFraction);
         void onExpandedChanged(boolean expanded);
@@ -84,8 +82,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
     private final LinearLayout row;
     private final EdgeBarView edgeBar;
     private final LinearLayout capsule;
-    private final LinearLayout restorePill;
-    private final TextView restoreLabel;
     private final LinearLayout imeExpandPill;
 
     private FloatingHubConfig config = FloatingHubConfig.DEFAULT;
@@ -97,8 +93,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
     private boolean expanded;
     private boolean peeking;
     private boolean collapsing;
-    private boolean restoreVisible;
-    private boolean restoreOnly;
     private boolean imeExpandVisible;
     private int insetTopPx, insetBottomPx, insetLeftPx, insetRightPx;
 
@@ -156,33 +150,18 @@ final class WorkbenchFloatingHub extends FrameLayout {
         edgeBar.setContentDescription("工作台侧边栏把手，轻点或向内拉展开，长按拖动换边或调高度，长按松手编辑");
         edgeBar.setTooltipText("轻点或内拉展开 · 长按拖动换位");
 
-        capsule = new LinearLayout(context);
+        capsule = new LinearLayout(context) {
+            @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+                PointerIcon child = super.onResolvePointerIcon(event, pointerIndex);
+                return child != null ? child : HostPointerIcons.arrow(getContext());
+            }
+        };
         capsule.setOrientation(LinearLayout.VERTICAL);
         capsule.setGravity(Gravity.CENTER);
         capsule.setBackground(WorkbenchUi.glass(context, 22));
         capsule.setElevation(dp(10));
         capsule.setPadding(dp(4), dp(5), dp(4), dp(5));
         capsule.setClickable(true);
-
-        restorePill = new LinearLayout(context);
-        restorePill.setOrientation(LinearLayout.HORIZONTAL);
-        restorePill.setGravity(Gravity.CENTER_VERTICAL);
-        restorePill.setBackground(WorkbenchUi.touch(context, WorkbenchUi.ACCENT, 18));
-        restorePill.setElevation(dp(10));
-        restorePill.setPadding(dp(10), dp(7), dp(12), dp(7));
-        restorePill.setFocusable(true);
-        restorePill.setContentDescription("回到原布局");
-        ImageView restoreIcon = WorkbenchUi.icon(context, WorkbenchIcon.Kind.COLLAPSE, WorkbenchUi.ON_ACCENT);
-        restorePill.addView(restoreIcon, new LinearLayout.LayoutParams(dp(15), dp(15)));
-        restoreLabel = WorkbenchUi.text(context, "回到原布局", 12, WorkbenchUi.ON_ACCENT);
-        restoreLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        restoreLabel.setSingleLine(true);
-        LinearLayout.LayoutParams lblLp = new LinearLayout.LayoutParams(-2, -2);
-        lblLp.leftMargin = dp(5);
-        restorePill.addView(restoreLabel, lblLp);
-        restorePill.setOnClickListener(v -> listener.onRestoreLayout());
-        restorePill.setOnLongClickListener(v -> listener.onDismissStageRestore());
-        restorePill.setLongClickable(false);
 
         imeExpandPill = new LinearLayout(context);
         imeExpandPill.setOrientation(LinearLayout.HORIZONTAL);
@@ -192,6 +171,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
         imeExpandPill.setPadding(dp(10), dp(7), dp(12), dp(7));
         imeExpandPill.setFocusable(true);
         imeExpandPill.setContentDescription("临时展开当前输入窗口");
+        HostPointerIcons.setHand(imeExpandPill);
         ImageView expandIcon = WorkbenchUi.icon(context, WorkbenchIcon.Kind.RESIZE, WorkbenchUi.ON_ACCENT);
         imeExpandPill.addView(expandIcon, new LinearLayout.LayoutParams(dp(15), dp(15)));
         TextView expandLabel = WorkbenchUi.text(context, "展开输入", 12, WorkbenchUi.ON_ACCENT);
@@ -222,7 +202,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
         next.expanded = expanded;
         next.applyConfig(config);
         next.setRailActiveState(railActiveOn, railActiveEditable, railActiveDescription);
-        next.setRestoreState(restoreVisible, restoreOnly, restorePill.isLongClickable());
         next.setImeExpandVisible(imeExpandVisible);
         next.resetCapsuleTransforms();
         next.syncVisibility();
@@ -238,7 +217,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
     }
 
     private void onEdgeHold() {
-        if (!edgeBar.pressed || dragMoved || peeking || pullingClose || restoreOnly) return;
+        if (!edgeBar.pressed || dragMoved || peeking || pullingClose) return;
         settleInterruptedTransition();
         // A single hold always belongs to positioning, including on a scrollable ribbon.
         if (secondTap && !expanded && quickNavHost != null && quickNavHost.canScrub()
@@ -338,7 +317,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
     }
 
     int cornerDockReserveWidthPx() {
-        if (restoreOnly) return pillWidthPx;
         int capsuleW = capsuleWidthPx + 2 * dp(SIDE_MARGIN_DP);
         return StageChromePolicy.hubRowWidth(capsuleW, handleWidthPx(), pillWidthPx);
     }
@@ -367,7 +345,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
 
     View anchorView() {
         if (capsule.getVisibility() == VISIBLE) return capsule;
-        if (restorePill.getVisibility() == VISIBLE) return restorePill;
         return edgeBar;
     }
 
@@ -412,29 +389,8 @@ final class WorkbenchFloatingHub extends FrameLayout {
         if (snapImmediately && !dragging && !snapDeferred) snapToConfig(false);
     }
 
-    void setRestoreState(boolean showRestore, boolean onlyRestore, boolean canDismiss) {
-        if (restorePill.isLongClickable() != canDismiss) {
-            restorePill.setLongClickable(canDismiss);
-            restorePill.setContentDescription(canDismiss ? "回到原布局，长按收起本次按钮" : "回到原布局");
-        }
-        if (restoreVisible == showRestore && restoreOnly == onlyRestore) return;
-        if (onlyRestore) cancelActiveTouch();
-        restoreVisible = showRestore;
-        restoreOnly = onlyRestore;
-        if (onlyRestore) {
-            capsule.animate().cancel();
-            expanded = false;
-            endSlideTracking();
-            collapsing = false;
-            resetCapsuleTransforms();
-        }
-        syncVisibility();
-        if (!dragging) snapToConfig(false);
-    }
-
     // The previous capsule was already visible. Do not replay the edge reveal on the first tiled frame.
     void showExpandedFromStageBar() {
-        if (restoreOnly) return;
         capsule.animate().cancel();
         endSlideTracking();
         collapsing = false;
@@ -445,7 +401,6 @@ final class WorkbenchFloatingHub extends FrameLayout {
     }
 
     void setExpanded(boolean value) {
-        if (restoreOnly) value = false;
         if (expanded == value && !peeking && !pullingClose) return;
         settleCapsule(value, 0f);
     }
@@ -525,7 +480,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
 
     /** Reserve only the edge beside visible controls, including the full stack of draggable buttons. */
     boolean exclusionRect(Rect out, int sceneWidth, int sceneHeight) {
-        if (getVisibility() != VISIBLE || sceneWidth <= 0 || sceneHeight <= 0 || restoreOnly) return false;
+        if (getVisibility() != VISIBLE || sceneWidth <= 0 || sceneHeight <= 0) return false;
         int w = dp(StageChromePolicy.EDGE_EXCLUSION_WIDTH_DP);
         int h = dp(StageChromePolicy.EDGE_EXCLUSION_HEIGHT_DP);
         if (isCapsuleInteractive()) {
@@ -623,7 +578,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
     }
 
     @Override public boolean onInterceptTouchEvent(MotionEvent event) {
-        if (restoreOnly || edgeBar.getVisibility() == VISIBLE && !expanded && !peeking
+        if (edgeBar.getVisibility() == VISIBLE && !expanded && !peeking
                 && config.idleStyle == FloatingHubConfig.IdleStyle.EDGE_BAR) {
             return false;
         }
@@ -823,16 +778,12 @@ final class WorkbenchFloatingHub extends FrameLayout {
         LinearLayout.LayoutParams capLp = new LinearLayout.LayoutParams(-2, -2);
         capLp.leftMargin = dp(SIDE_MARGIN_DP);
         capLp.rightMargin = dp(SIDE_MARGIN_DP);
-        LinearLayout.LayoutParams resLp = new LinearLayout.LayoutParams(-2, dp(36));
-        resLp.leftMargin = dp(6);
-        resLp.rightMargin = dp(6);
         LinearLayout.LayoutParams imeLp = new LinearLayout.LayoutParams(-2, dp(36));
         imeLp.leftMargin = dp(6);
         imeLp.rightMargin = dp(6);
         row.addView(edgeBar, barLp);
         row.addView(capsule, capLp);
         row.addView(imeExpandPill, imeLp);
-        row.addView(restorePill, resLp);
         for (int i = 0; i < row.getChildCount(); i++) {
             row.getChildAt(i).setLayoutDirection(LAYOUT_DIRECTION_LOCALE);
         }
@@ -963,7 +914,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
     }
 
     private boolean isCapsuleInteractive() {
-        if (restoreOnly || peeking || collapsing || pullingClose) return false;
+        if (peeking || collapsing || pullingClose) return false;
         return expanded || config.idleStyle == FloatingHubConfig.IdleStyle.TRANSLUCENT_CAPSULE;
     }
 
@@ -978,17 +929,17 @@ final class WorkbenchFloatingHub extends FrameLayout {
                 child.setEnabled(interactive);
                 child.setClickable(interactive);
                 child.setLongClickable(interactive);
+                HostPointerIcons.setHand(child, interactive);
             }
         }
     }
 
     private void syncVisibility() {
         row.setLayoutDirection(effectiveDockedRight() ? LAYOUT_DIRECTION_RTL : LAYOUT_DIRECTION_LTR);
-        boolean showCapsule = !restoreOnly
-                && (expanded || peeking || collapsing || config.idleStyle == FloatingHubConfig.IdleStyle.TRANSLUCENT_CAPSULE);
-        boolean showEdgeBar = !restoreOnly && (config.idleStyle == FloatingHubConfig.IdleStyle.EDGE_BAR || !showCapsule);
-        boolean showRestorePill = restoreVisible && !expanded && !peeking && !collapsing;
-        boolean showImeExpandPill = imeExpandVisible && !restoreVisible && !restoreOnly && !expanded && !peeking && !collapsing;
+        boolean showCapsule = expanded || peeking || collapsing
+                || config.idleStyle == FloatingHubConfig.IdleStyle.TRANSLUCENT_CAPSULE;
+        boolean showEdgeBar = config.idleStyle == FloatingHubConfig.IdleStyle.EDGE_BAR || !showCapsule;
+        boolean showImeExpandPill = imeExpandVisible && !expanded && !peeking && !collapsing;
 
         if (showCapsule) {
             if (!expanded && !peeking && !collapsing && !pullingClose) {
@@ -1003,11 +954,9 @@ final class WorkbenchFloatingHub extends FrameLayout {
 
         int barVis = showEdgeBar ? VISIBLE : GONE;
         if (edgeBar.getVisibility() != barVis) edgeBar.setVisibility(barVis);
-        int resVis = showRestorePill ? VISIBLE : GONE;
-        if (restorePill.getVisibility() != resVis) restorePill.setVisibility(resVis);
         int imeVis = showImeExpandPill ? VISIBLE : GONE;
         if (imeExpandPill.getVisibility() != imeVis) imeExpandPill.setVisibility(imeVis);
-        updatePillWidth(showRestorePill ? restorePill : showImeExpandPill ? imeExpandPill : null);
+        updatePillWidth(showImeExpandPill ? imeExpandPill : null);
         edgeBar.invalidate();
     }
 
@@ -1067,7 +1016,7 @@ final class WorkbenchFloatingHub extends FrameLayout {
 
     // Normalize the center of the handle, not the top of a row whose height changes mid-pull.
     private float dockInset(int marginDp, int safeInsetPx, int height) {
-        if (restoreOnly || config.idleStyle != FloatingHubConfig.IdleStyle.EDGE_BAR) {
+        if (config.idleStyle != FloatingHubConfig.IdleStyle.EDGE_BAR) {
             return Math.max(dp(marginDp), safeInsetPx) + height * 0.5f;
         }
         int handleHeight = dp(EDGE_HIT_H_DP);
@@ -1170,8 +1119,15 @@ final class WorkbenchFloatingHub extends FrameLayout {
         EdgeBarView(Context context) {
             super(context);
             setFocusable(true);
+            HostPointerIcons.setHand(this);
             haloPaint.setStyle(Paint.Style.FILL);
             barPaint.setStyle(Paint.Style.FILL);
+        }
+
+        @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+            return HostPointerIcons.forShape(getContext(), dragging
+                    ? cn.paperfly.workbench.external.ExternalPointerTarget.Shape.GRAB
+                    : cn.paperfly.workbench.external.ExternalPointerTarget.Shape.HAND);
         }
 
         @Override protected void onDraw(Canvas canvas) {

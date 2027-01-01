@@ -72,8 +72,8 @@ final class WorkbenchUi {
     static void space(LinearLayout box,int height){box.addView(new View(box.getContext()),new LinearLayout.LayoutParams(1,dp(box.getContext(),height)));}
     static void section(LinearLayout box,String label){Context c=box.getContext();TextView t=text(c,label,12,MUTED);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));t.setPadding(dp(c,4),dp(c,18),0,dp(c,8));box.addView(t);}
     static ImageView icon(Context c,WorkbenchIcon.Kind kind,int color){ImageView v=new ImageView(c);v.setImageDrawable(new WorkbenchIcon(kind,color));v.setScaleType(ImageView.ScaleType.FIT_CENTER);v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);return v;}
-    static ImageButton iconButton(Context c,WorkbenchIcon.Kind kind,String label){ImageButton b=new ImageButton(c);b.setImageDrawable(new WorkbenchIcon(kind,INK));b.setScaleType(ImageView.ScaleType.FIT_CENTER);b.setPadding(dp(c,12),dp(c,12),dp(c,12),dp(c,12));b.setBackground(touch(c,0,24));b.setContentDescription(label);b.setTooltipText(label);return b;}
-    static Button button(Context c,String label,boolean primary){Button b=new Button(c);b.setText(label);b.setTextSize(14);b.setAllCaps(false);b.setIncludeFontPadding(false);b.setGravity(Gravity.CENTER);b.setTextColor(primary?ON_ACCENT:INK);b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));b.setPadding(dp(c,14),dp(c,10),dp(c,14),dp(c,10));b.setMinHeight(dp(c,48));b.setMinimumHeight(dp(c,48));b.setMinWidth(0);b.setMinimumWidth(0);b.setStateListAnimator(null);b.setBackground(primary?touch(c,ACCENT,14):touchBorder(c,TILE,LINE,14));return b;}
+    static ImageButton iconButton(Context c,WorkbenchIcon.Kind kind,String label){ImageButton b=new ImageButton(c);b.setImageDrawable(new WorkbenchIcon(kind,INK));b.setScaleType(ImageView.ScaleType.FIT_CENTER);b.setPadding(dp(c,12),dp(c,12),dp(c,12),dp(c,12));b.setBackground(touch(c,0,24));b.setContentDescription(label);b.setTooltipText(label);HostPointerIcons.setHand(b);return b;}
+    static Button button(Context c,String label,boolean primary){Button b=new Button(c);b.setText(label);b.setTextSize(14);b.setAllCaps(false);b.setIncludeFontPadding(false);b.setGravity(Gravity.CENTER);b.setTextColor(primary?ON_ACCENT:INK);b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));b.setPadding(dp(c,14),dp(c,10),dp(c,14),dp(c,10));b.setMinHeight(dp(c,48));b.setMinimumHeight(dp(c,48));b.setMinWidth(0);b.setMinimumWidth(0);b.setStateListAnimator(null);b.setBackground(primary?touch(c,ACCENT,14):touchBorder(c,TILE,LINE,14));HostPointerIcons.setHand(b);return b;}
     static LinearLayout row(Context c,WorkbenchIcon.Kind glyph,String label,String detail,boolean arrow,boolean danger){
         LinearLayout row=new LinearLayout(c);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(c,14),dp(c,12),dp(c,14),dp(c,12));row.setMinimumHeight(dp(c,56));row.setBackground(touch(c,0,14));
         if(glyph!=null)row.addView(icon(c,glyph,danger?DANGER:ACCENT),new LinearLayout.LayoutParams(dp(c,22),dp(c,22)));
@@ -81,7 +81,7 @@ final class WorkbenchUi {
         if(detail!=null&&!detail.isEmpty()){TextView subtitle=text(c,detail,12,MUTED);subtitle.setPadding(0,dp(c,4),0,0);subtitle.setMaxLines(2);subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);words.addView(subtitle);}
         LinearLayout.LayoutParams wl=new LinearLayout.LayoutParams(0,-2,1);wl.leftMargin=dp(c,glyph==null?0:14);row.addView(words,wl);
         if(arrow){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(c,16),dp(c,16));lp.leftMargin=dp(c,8);row.addView(icon(c,WorkbenchIcon.Kind.NEXT,MUTED),lp);}
-        row.setFocusable(true);return row;
+        row.setFocusable(true);HostPointerIcons.setHand(row);return row;
     }
     static LinearLayout menuRow(Context c,WorkbenchIcon.Kind glyph,String label,boolean danger){
         LinearLayout row=new LinearLayout(c);
@@ -91,6 +91,7 @@ final class WorkbenchUi {
         row.setBackground(touch(c,0,11));
         row.setFocusable(true);
         row.setContentDescription(label);
+        HostPointerIcons.setHand(row);
         if(glyph!=null){
             row.addView(icon(c,glyph,danger?DANGER:MUTED),new LinearLayout.LayoutParams(dp(c,18),dp(c,18)));
         }
@@ -145,6 +146,7 @@ final class WorkbenchUi {
         toggle.setTrackDrawable(track);
         toggle.setThumbDrawable(thumb);
         toggle.setSwitchMinWidth(trackW);
+        HostPointerIcons.setHand(toggle, toggle.isEnabled());
     }
     static void slider(Context c, LinearLayout box, String label, int initial, int min, int max,
                        int defaultValue, String suffix, IntConsumer onSelect) {
@@ -158,6 +160,7 @@ final class WorkbenchUi {
         reset.setMinimumWidth(dp(c, 80));
         reset.setMinimumHeight(dp(c, 40));
         reset.setPadding(dp(c, 8), dp(c, 4), dp(c, 8), dp(c, 4));
+        HostPointerIcons.setHand(reset);
         row.addView(reset, new LinearLayout.LayoutParams(-2, -2));
         TextView value = text(c, "", 13, INK);
         value.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -179,6 +182,7 @@ final class WorkbenchUi {
         bar.setThumbTintList(ColorStateList.valueOf(0xffffffff));
         bar.setProgressBackgroundTintList(ColorStateList.valueOf(0x30ffffff));
         bar.setContentDescription(label);
+        HostPointerIcons.setHand(bar);
         box.addView(bar, new LinearLayout.LayoutParams(-1, dp(c, 46)));
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             private boolean tracking;

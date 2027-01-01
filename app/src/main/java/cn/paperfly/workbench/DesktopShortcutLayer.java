@@ -9,6 +9,7 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
@@ -115,8 +116,10 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
 
     void configure(WindowPreferences preferences) {
         boolean add = !preferences.enabled(WindowPreferences.Option.HIDE_DESKTOP_ADD);
-        if (iconSize == preferences.iconSize && showAdd == add && taskbarDp == preferences.taskbarHeight.dp) return;
-        taskbarDp = preferences.taskbarHeight.dp;
+        int nextTaskbarDp = preferences.enabled(WindowPreferences.Option.AUTO_HIDE_TASKBAR)
+                ? 0 : preferences.taskbarHeight.dp;
+        if (iconSize == preferences.iconSize && showAdd == add && taskbarDp == nextTaskbarDp) return;
+        taskbarDp = nextTaskbarDp;
         iconSize = preferences.iconSize;
         showAdd = add;
         invalidateGrid();
@@ -328,6 +331,7 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
             setGravity(Gravity.CENTER);
             setFocusable(true);
             setBackground(WorkbenchUi.touch(activity, Color.TRANSPARENT, 12));
+            HostPointerIcons.setHand(this);
             icon = new ImageView(activity);
             AppPanel.applyIconClip(icon);
             int side = Math.max(1, Math.min(px(iconDp()), Math.min(size.cellWidth, size.cellHeight - px(26))));
@@ -404,6 +408,12 @@ final class DesktopShortcutLayer extends FrameLayout implements AppCatalog.Obser
             cancelDrag();
             showActions(this, label.getText().toString(), pin.app);
             return true;
+        }
+
+        @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+            return HostPointerIcons.forShape(getContext(), dragging && pressed == this
+                    ? cn.paperfly.workbench.external.ExternalPointerTarget.Shape.GRAB
+                    : cn.paperfly.workbench.external.ExternalPointerTarget.Shape.HAND);
         }
 
         @SuppressLint("ClickableViewAccessibility") // View dispatches click/hold until movement takes over.

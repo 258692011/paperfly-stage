@@ -33,12 +33,16 @@ final class LiveTaskTermination {
         }
     }
 
-    private static final class DisplaySnapshot {
-        final List<TaskTerminationPolicy.OwnedTask> tasks;
+    private static final class TerminationSnapshot {
+        final List<TaskTerminationPolicy.OwnedTask> displayTasks;
+        final List<TaskTerminationPolicy.SystemTask> systemTasks;
         final Map<Integer, Object> tokensByTaskId;
 
-        DisplaySnapshot(List<TaskTerminationPolicy.OwnedTask> tasks, Map<Integer, Object> tokensByTaskId) {
-            this.tasks = tasks;
+        TerminationSnapshot(List<TaskTerminationPolicy.OwnedTask> displayTasks,
+                            List<TaskTerminationPolicy.SystemTask> systemTasks,
+                            Map<Integer, Object> tokensByTaskId) {
+            this.displayTasks = displayTasks;
+            this.systemTasks = systemTasks;
             this.tokensByTaskId = tokensByTaskId;
         }
     }
@@ -53,29 +57,30 @@ final class LiveTaskTermination {
     static Result terminate(int ownedDisplayId, String targetPackage, int targetUser, int knownTaskId,
                             Collection<TaskTerminationPolicy.PeerWindow> remainingWindows,
                             Collection<Integer> remainingTaskIds, boolean allowForceStop) {
-        DisplaySnapshot snapshot = snapshotDisplayTasks(ownedDisplayId);
+        TerminationSnapshot snapshot = snapshotForTerminate(ownedDisplayId);
         TaskTerminationPolicy.Plan plan = TaskTerminationPolicy.plan(
                 ownedDisplayId, targetPackage, targetUser, knownTaskId,
-                snapshot.tasks, remainingWindows, remainingTaskIds, allowForceStop);
+                snapshot.displayTasks, snapshot.systemTasks, remainingWindows, remainingTaskIds, allowForceStop);
         // Hide the closing task(s) before removal/force-stop so OEM transitions or display
         // teardown cannot flash their surface behind a wallpaper-backed host on display 0.
         hidePlannedTasks(plan.taskIdsToRemove, snapshot.tokensByTaskId);
-        int removed = 0;
+        java.util.Set<Integer> removedTaskIds = new java.util.LinkedHashSet<>();
         for (int taskId : plan.taskIdsToRemove) {
-            if (removeTask(taskId)) removed++;
+            if (removeTask(taskId)) removedTaskIds.add(taskId);
         }
         boolean forceStopped = false;
         if (plan.forceStop) {
             forceStopped = forceStopPackage(targetPackage, targetUser);
         }
         List<TaskTerminationPolicy.OwnedTask> remaining = inspectDisplayTasksOrNull(ownedDisplayId);
-        if (remaining != null && (removed > 0 || forceStopped)) {
-            for (int attempt = 0; attempt < DRAIN_MAX_POLLS
-                    && TaskTerminationPolicy.hasPlannedTasksRemaining(ownedDisplayId, plan, remaining);
-                    attempt++) {
+        if (remaining != null && (!removedTaskIds.isEmpty() || forceStopped)) {
+            for (int attempt = 0; attempt < DRAIN_MAX_POLLS; attempt++) {
+                List<Integer> lingeringPlanned = TaskTerminationPolicy.remainingPlannedTaskIds(
+                        ownedDisplayId, plan, remaining);
+                if (lingeringPlanned.isEmpty()) break;
                 if (attempt == DRAIN_RETRY_REMOVE_ATTEMPT) {
-                    for (int taskId : plan.taskIdsToRemove) {
-                        if (removeTask(taskId)) removed++;
+                    for (int taskId : lingeringPlanned) {
+                        if (removeTask(taskId)) removedTaskIds.add(taskId);
                     }
                 }
                 try {
@@ -89,8 +94,52 @@ final class LiveTaskTermination {
             }
         }
         boolean needsFallbackHandoff = TaskTerminationPolicy.needsFallbackHandoff(
-                ownedDisplayId, plan, removed, forceStopped, remaining);
-        return new Result(removed, forceStopped, needsFallbackHandoff);
+                ownedDisplayId, plan, removedTaskIds, forceStopped, remaining);
+        return new Result(removedTaskIds.size(), forceStopped, needsFallbackHandoff);
+    }
+
+    static Result terminateHibernated(String targetPackage, int targetUser, int knownTaskId,
+                                      Object expectedToken,
+                                      Collection<TaskTerminationPolicy.PeerWindow> remainingWindows,
+                                      Collection<Integer> remainingTaskIds, boolean allowForceStop) {
+        List<TaskTerminationPolicy.SystemTask> systemTasks = snapshotSystemTasksOrNull(expectedToken);
+        TaskTerminationPolicy.Plan plan = TaskTerminationPolicy.planHibernated(
+                targetPackage, targetUser, knownTaskId, expectedToken != null,
+                systemTasks, remainingWindows, remainingTaskIds, allowForceStop);
+        int removed = 0;
+        for (int taskId : plan.taskIdsToRemove) {
+            if (removeTask(taskId)) removed++;
+        }
+        boolean forceStopped = false;
+        if (plan.forceStop) {
+            forceStopped = forceStopPackage(targetPackage, targetUser);
+        }
+        return new Result(removed, forceStopped, false);
+    }
+
+    private static List<TaskTerminationPolicy.SystemTask> snapshotSystemTasksOrNull(Object expectedToken) {
+        if (PlatformCapabilities.usesLegacyStackApi(android.os.Build.VERSION.SDK_INT)) {
+            return null;
+        }
+        try {
+            LiveTaskCompat tasks = LiveTaskCompat.connect();
+            List<LiveTaskCompat.Root> roots = tasks.roots(true);
+            if (roots == null || roots.isEmpty()) return null;
+            List<TaskTerminationPolicy.SystemTask> result = new ArrayList<>(roots.size());
+            for (LiveTaskCompat.Root root : roots) {
+                if (root == null) continue;
+                String basePkg = root.baseActivity == null ? null : root.baseActivity.getPackageName();
+                String topPkg = root.topActivity == null ? null : root.topActivity.getPackageName();
+                boolean tokenMatches = expectedToken != null && expectedToken.equals(root.token);
+                result.add(new TaskTerminationPolicy.SystemTask(
+                        root.id, root.displayId, root.userId, basePkg, topPkg,
+                        root.visible, root.focused, tokenMatches, root.children()));
+            }
+            return result;
+        } catch (Exception | LinkageError error) {
+            Log.w("WorkbenchLive", "Unable to inspect system tasks before closing hibernated window", error);
+            return null;
+        }
     }
 
     private static void hidePlannedTasks(List<Integer> taskIds, Map<Integer, Object> tokensByTaskId) {
@@ -114,25 +163,57 @@ final class LiveTaskTermination {
         }
     }
 
-    private static DisplaySnapshot snapshotDisplayTasks(int displayId) {
-        List<TaskTerminationPolicy.OwnedTask> result = new ArrayList<>();
+    private static TerminationSnapshot snapshotForTerminate(int displayId) {
         Map<Integer, Object> tokens = new HashMap<>();
-        if (displayId <= 0) return new DisplaySnapshot(result, tokens);
+        if (displayId <= 0) return new TerminationSnapshot(null, null, tokens);
+        if (PlatformCapabilities.usesLegacyStackApi(android.os.Build.VERSION.SDK_INT)) {
+            List<TaskTerminationPolicy.OwnedTask> displayTasks = new ArrayList<>();
+            try {
+                LiveTaskCompat tasks = LiveTaskCompat.connect();
+                for (LiveTaskCompat.Root root : tasks.rootsOnDisplay(displayId)) {
+                    if (root == null) continue;
+                    String basePkg = root.baseActivity == null ? null : root.baseActivity.getPackageName();
+                    String topPkg = root.topActivity == null ? null : root.topActivity.getPackageName();
+                    displayTasks.add(new TaskTerminationPolicy.OwnedTask(
+                            root.id, root.displayId, root.userId, basePkg, topPkg));
+                    if (root.token != null && root.id >= 0) {
+                        tokens.put(root.id, root.token);
+                    }
+                }
+                return new TerminationSnapshot(displayTasks, null, tokens);
+            } catch (Exception | LinkageError error) {
+                Log.w("WorkbenchLive", "Unable to inspect display tasks before close display=" + displayId, error);
+                return new TerminationSnapshot(null, null, tokens);
+            }
+        }
         try {
             LiveTaskCompat tasks = LiveTaskCompat.connect();
-            for (LiveTaskCompat.Root root : tasks.rootsOnDisplay(displayId)) {
+            List<LiveTaskCompat.Root> roots = tasks.roots(false);
+            if (roots == null || roots.isEmpty()) {
+                return new TerminationSnapshot(null, null, tokens);
+            }
+            List<TaskTerminationPolicy.OwnedTask> displayTasks = new ArrayList<>();
+            List<TaskTerminationPolicy.SystemTask> systemTasks = new ArrayList<>(roots.size());
+            for (LiveTaskCompat.Root root : roots) {
+                if (root == null) continue;
                 String basePkg = root.baseActivity == null ? null : root.baseActivity.getPackageName();
                 String topPkg = root.topActivity == null ? null : root.topActivity.getPackageName();
-                result.add(new TaskTerminationPolicy.OwnedTask(
-                        root.id, root.displayId, root.userId, basePkg, topPkg));
-                if (root.token != null && root.id >= 0) {
-                    tokens.put(root.id, root.token);
+                systemTasks.add(new TaskTerminationPolicy.SystemTask(
+                        root.id, root.displayId, root.userId, basePkg, topPkg,
+                        root.visible, root.focused, false, root.children()));
+                if (root.displayId == displayId) {
+                    displayTasks.add(new TaskTerminationPolicy.OwnedTask(
+                            root.id, root.displayId, root.userId, basePkg, topPkg));
+                    if (root.token != null && root.id >= 0) {
+                        tokens.put(root.id, root.token);
+                    }
                 }
             }
+            return new TerminationSnapshot(displayTasks, systemTasks, tokens);
         } catch (Exception | LinkageError error) {
-            Log.w("WorkbenchLive", "Unable to inspect display tasks before close display=" + displayId, error);
+            Log.w("WorkbenchLive", "Unable to inspect system tasks before close display=" + displayId, error);
+            return new TerminationSnapshot(null, null, tokens);
         }
-        return new DisplaySnapshot(result, tokens);
     }
 
     private static List<TaskTerminationPolicy.OwnedTask> inspectDisplayTasksOrNull(int displayId) {

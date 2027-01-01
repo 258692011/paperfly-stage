@@ -48,8 +48,8 @@ android {
         applicationId 'cn.paperfly.workbench'
         minSdk 29
         targetSdk 34
-        versionCode 148
-        versionName '2.3.0'
+        versionCode 149
+        versionName '2.4.0'
         buildConfigField 'String', 'FEEDBACK_ORIGIN', groovy.json.JsonOutput.toJson(feedbackOrigin)
         buildConfigField 'String', 'REMINDER_ORIGIN', groovy.json.JsonOutput.toJson(updateOrigin ? '' : reminderOrigin)
         buildConfigField 'String', 'UPDATE_ORIGIN', groovy.json.JsonOutput.toJson(updateOrigin)

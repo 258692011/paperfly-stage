@@ -71,7 +71,8 @@ public final class WorkspaceCodec {
     private static final int TASKBAR_HEIGHT = 52;
     private static final int DESKTOP_TRAY = 53;
     private static final int PC_FOUR_FINGER_BACK = 53;
-    public static final int SCHEMA_VERSION = DESKTOP_TRAY;
+    private static final int AUTO_HIDE_TASKBAR = 54;
+    public static final int SCHEMA_VERSION = AUTO_HIDE_TASKBAR;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         return decode(json, (Supplier<Map<Integer, String>>) Collections::emptyMap);
@@ -764,6 +765,8 @@ public final class WorkspaceCodec {
                 throw new IllegalArgumentException("Invalid window option");
             WindowPreferences.Option option = WindowPreferences.Option.valueOf(name);
             if (option == WindowPreferences.Option.PC_FOUR_FINGER_BACK && version < PC_FOUR_FINGER_BACK)
+                throw new IllegalArgumentException("Unexpected window option for schema version");
+            if (option == WindowPreferences.Option.AUTO_HIDE_TASKBAR && version < AUTO_HIDE_TASKBAR)
                 throw new IllegalArgumentException("Unexpected window option for schema version");
             if (!options.add(option))
                 throw new IllegalArgumentException("Invalid window option");

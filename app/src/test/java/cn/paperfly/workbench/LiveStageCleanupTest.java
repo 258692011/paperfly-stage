@@ -1358,4 +1358,69 @@ public class LiveStageCleanupTest {
         assertFalse(watcher.watch("session-3", 44));
         assertEquals(7, registerCalls[0]);
     }
+
+    @Test
+    public void evaluateSingleWindowCloseDetachesOnSuccessAndPreservesRetryableFailureMessage() {
+        for (String success : List.of(
+                LiveStageCleanup.WINDOW_CLOSED,
+                LiveStageCleanup.WINDOW_REMOVED,
+                LiveStageCleanup.WINDOW_RETURNED,
+                LiveStageCleanup.SESSION_ENDED)) {
+            LiveStageCleanup.SingleWindowCloseOutcome outcome =
+                    LiveStageCleanup.evaluateSingleWindowClose(success);
+            assertTrue("Expected close success for " + success, outcome.closed);
+            assertNull(outcome.failureMessage);
+        }
+
+        LiveStageCleanup.SingleWindowCloseOutcome pipBlocked =
+                LiveStageCleanup.evaluateSingleWindowClose(LiveStageCleanup.PINNED_TASK_BLOCKED);
+        assertFalse(pipBlocked.closed);
+        assertEquals(LiveStageCleanup.PINNED_TASK_BLOCKED, pipBlocked.failureMessage);
+
+        LiveStageCleanup.SingleWindowCloseOutcome insetFailed =
+                LiveStageCleanup.evaluateSingleWindowClose(LiveStageCleanup.INSET_CLEAR_FAILED);
+        assertFalse(insetFailed.closed);
+        assertEquals(LiveStageCleanup.INSET_CLEAR_FAILED, insetFailed.failureMessage);
+
+        LiveStageCleanup.SingleWindowCloseOutcome nullResult =
+                LiveStageCleanup.evaluateSingleWindowClose(null);
+        assertFalse(nullResult.closed);
+        assertEquals(LiveStageCleanup.RELEASE_FAILED, nullResult.failureMessage);
+
+        LiveStageCleanup.SingleWindowCloseOutcome emptyResult =
+                LiveStageCleanup.evaluateSingleWindowClose("");
+        assertFalse(emptyResult.closed);
+        assertEquals(LiveStageCleanup.RELEASE_FAILED, emptyResult.failureMessage);
+    }
+
+    @Test
+    public void desktopColdLaunchCloseDefersUntilOpenThenSupportsRetryAfterRejection() {
+        // 1. Cold-launching window (no display yet, open in flight) defers close instead of detaching blindly.
+        assertEquals(LiveStageCleanup.DesktopCloseAction.DEFER_AFTER_OPEN,
+                LiveStageCleanup.planDesktopWindowClose(-1, -1, true));
+
+        // 2. Unopened / failed window with no display and no in-flight open detaches immediately.
+        assertEquals(LiveStageCleanup.DesktopCloseAction.DETACH_IMMEDIATELY,
+                LiveStageCleanup.planDesktopWindowClose(-1, -1, false));
+
+        // 3. Once open succeeds with display 15, close targets the display; if service rejects (e.g. PiP),
+        //    window stays attached so the user can retry and succeed on the next close attempt.
+        assertEquals(LiveStageCleanup.DesktopCloseAction.CLOSE_DISPLAY,
+                LiveStageCleanup.planDesktopWindowClose(15, -1, true));
+        LiveStageCleanup.SingleWindowCloseOutcome rejected =
+                LiveStageCleanup.evaluateSingleWindowClose(LiveStageCleanup.PINNED_TASK_BLOCKED);
+        assertFalse(rejected.closed);
+        assertEquals(LiveStageCleanup.PINNED_TASK_BLOCKED, rejected.failureMessage);
+
+        assertEquals(LiveStageCleanup.DesktopCloseAction.CLOSE_DISPLAY,
+                LiveStageCleanup.planDesktopWindowClose(15, -1, false));
+        LiveStageCleanup.SingleWindowCloseOutcome retrySucceeded =
+                LiveStageCleanup.evaluateSingleWindowClose(LiveStageCleanup.WINDOW_CLOSED);
+        assertTrue(retrySucceeded.closed);
+        assertNull(retrySucceeded.failureMessage);
+
+        // 4. Pending close display without live display still closes via service before detaching.
+        assertEquals(LiveStageCleanup.DesktopCloseAction.CLOSE_DISPLAY,
+                LiveStageCleanup.planDesktopWindowClose(-1, 15, false));
+    }
 }

@@ -19,6 +19,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import cn.paperfly.workbench.external.BlackoutWakeGesture;
 import cn.paperfly.workbench.external.CompanionDeckView;
 import cn.paperfly.workbench.external.ExternalDisplayMonitor;
 import cn.paperfly.workbench.external.ExternalDisplayPolicy;
@@ -67,6 +68,7 @@ final class StageExternalPresenter {
         void onLocalImeFocused();
         void beforeLocalSceneDetach(Runnable move);
         void endMouseHover();
+        default void onExternalCursorMove(float x, float y, boolean dragging) {}
         void onBackApp();
         void onCycleWindow(boolean reverse);
         void onToggleFullscreen();
@@ -80,6 +82,7 @@ final class StageExternalPresenter {
         void showDialog(WorkbenchDialog dialog, boolean preferLocalPhone);
         void syncTouchLayer();
         void syncRefreshRate();
+        default void onLocalBlackoutChanged(boolean blackout) {}
         void onDefaultDisplayChanged();
         void notice(String message);
     }
@@ -131,7 +134,7 @@ final class StageExternalPresenter {
     private boolean resumeOnStart;
     private boolean privacyCurtainEnabled;
     private WorkspaceMode phoneModeBeforeExternal;
-    private float savedWindowBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+    private final BlackoutWakeGesture.BrightnessState blackoutBrightness = new BlackoutWakeGesture.BrightnessState();
 
     StageExternalPresenter(Activity activity, FrameLayout localRoot, InsetBackdropHost backdropHost, Executor worker, Host host) {
         this.worker = worker;
@@ -164,6 +167,7 @@ final class StageExternalPresenter {
 
     boolean connected() { return connectedDisplay != null && reconnect == null; }
     boolean reconnecting() { return reconnect != null; }
+    boolean isSyntheticTrackpadDragging() { return presentation != null && presentation.isSyntheticTrackpadDragging(); }
 
     void cancelInput() {
         if (companionDeck != null) companionDeck.cancelInput();
@@ -247,12 +251,13 @@ final class StageExternalPresenter {
         int display = isActive() && connected() ? connectedDisplay.displayId : 0;
         // Shared input focus normally belongs to the external app while the phone pad is in use.
         priority.update(display, prefs.trackpad(), resumed && host.isForeground(),
-                touchpadVisible(),
+                touchpadVisible() && !isLocalBlackout(),
                 privacyCurtainEnabled || host.modalOpen());
     }
 
     void onPause() {
         resumed = false;
+        exitBlackoutIfNeeded(true);
         syncDragPriority();
         cancelInput();
     }
@@ -309,6 +314,7 @@ final class StageExternalPresenter {
     void onStop(boolean preserveForResume) {
         outputStopped = true;
         cancelScreenshot();
+        exitBlackoutIfNeeded(true);
         if (reconnect != null) {
             exitExtendedMode(true, false);
         } else if (preserveForResume && isActive()) {
@@ -525,6 +531,10 @@ final class StageExternalPresenter {
         return companionDeck != null && companionDeck.touchpadVisible();
     }
 
+    boolean isLocalBlackout() {
+        return companionDeck != null && companionDeck.isBlackout();
+    }
+
     // The physical mouse belongs to the output, even over the phone's tools or
     // manual keyboard. Native Presentation samples bypass this entry point.
     boolean forwardPhoneMouse(MotionEvent event, boolean generic) {
@@ -554,9 +564,21 @@ final class StageExternalPresenter {
     }
 
     boolean canRecoverPhoneIme() {
-        return !privacyCurtainEnabled && reconnect == null && companionDeck != null
-                && companionDeck.isAttachedToWindow() && !companionDeck.isGuideVisible()
-                && !editingCompanionText() && usesPhoneKeyboard();
+        return BlackoutWakeGesture.allowPhoneImeRecovery(
+                privacyCurtainEnabled,
+                reconnect != null,
+                companionDeck != null && companionDeck.isAttachedToWindow(),
+                companionDeck != null && companionDeck.isGuideVisible(),
+                isLocalBlackout(),
+                editingCompanionText(),
+                usesPhoneKeyboard());
+    }
+
+    private void exitBlackoutIfNeeded(boolean hostInterrupt) {
+        if (companionDeck != null && BlackoutWakeGesture.shouldExitOnHostInterrupt(
+                companionDeck.isBlackout(), hostInterrupt)) {
+            companionDeck.setBlackout(false);
+        }
     }
 
     boolean editingCompanionText() {
@@ -684,8 +706,18 @@ final class StageExternalPresenter {
         if (companionDeck != null) companionDeck.configureTrackpad(config, gestureConflict, canPauseGestures);
     }
 
+    private void saveDoubleTapDrag(boolean enabled) {
+        if (!prefs.doubleTapDrag().select(enabled)) {
+            host.notice("双击长按拖移仅在本次使用时生效，已保留原设置");
+        }
+        if (companionDeck != null) {
+            companionDeck.setDoubleTapDragEnabled(prefs.doubleTapDrag().enabled());
+        }
+    }
+
     private void showTrackpad(boolean local, Runnable back) {
         if (!host.isForeground() || host.modalOpen() || (trackpadDialog != null && trackpadDialog.isShowing())) return;
+        exitBlackoutIfNeeded(local);
         cancelInput();
         Runnable tutorial = companionDeck == null ? null : () -> {
             if (companionDeck != null) {
@@ -693,8 +725,9 @@ final class StageExternalPresenter {
                         gestureConflict, canPauseGestures);
             }
         };
-        trackpadDialog = new TrackpadPanel(activity, prefs.trackpad(), gestureConflict, canPauseGestures,
-                this::saveTrackpad, tutorial, back).dialog();
+        trackpadDialog = new TrackpadPanel(activity, prefs.trackpad(), prefs.doubleTapDrag().enabled(),
+                gestureConflict, canPauseGestures,
+                this::saveTrackpad, this::saveDoubleTapDrag, tutorial, back).dialog();
         host.showDialog(trackpadDialog, local);
     }
 
@@ -705,6 +738,7 @@ final class StageExternalPresenter {
     void showPanel(boolean preferLocalPhone, View anchor, Runnable onBack) {
         if (monitor != null) monitor.refresh();
         if (reconnect != null) return;
+        exitBlackoutIfNeeded(preferLocalPhone);
         cancelInput();
         settingsPreferLocalPhone = preferLocalPhone;
         settingsAnchor = anchor;
@@ -838,6 +872,10 @@ final class StageExternalPresenter {
                             companionDeck.updateDisplayInfo(stageDisplayInfo(connectedDisplay, stageWidth, stageHeight),
                                     prefs.touchpadSensitivity(), enabled);
                         }
+                    }
+
+                    @Override public void onToggleDoubleTapDrag(boolean enabled) {
+                        saveDoubleTapDrag(enabled);
                     }
 
                     @Override public void onTogglePromptOnConnect(boolean enabled) {
@@ -1227,6 +1265,7 @@ final class StageExternalPresenter {
         deck.updateDisplayInfo(stageDisplayInfo(info, stageWidth, stageHeight),
                 prefs.touchpadSensitivity(), prefs.naturalScroll());
         deck.setMouseSpeed(prefs.mouseSpeed().percent());
+        deck.setDoubleTapDragEnabled(prefs.doubleTapDrag().enabled());
         deck.updateDisplayScale(prefs.displayScale(), densityDpi, prefs.customDensityDpi());
         deck.updateActiveApp(host.activeAppName(), prefs.appScalePreset(host.activeAppPackage(), host.activeAppUserId()),
                 prefs.appCustomDpi(host.activeAppPackage(), host.activeAppUserId()));
@@ -1392,7 +1431,6 @@ final class StageExternalPresenter {
             prefs.setPreferredMode(ExternalDisplayPolicy.Mode.MIRROR);
         }
         applyLocalImeEditing(false);
-        applyBlackoutBrightness(false);
         if (companionDeck != null) {
             CompanionDeckView deck = companionDeck;
             companionDeck = null;
@@ -1400,6 +1438,7 @@ final class StageExternalPresenter {
             deck.releaseSession();
             if (localRoot != null) localRoot.removeView(deck);
         }
+        applyBlackoutBrightness(false);
         ExternalStagePresentation pres = presentation;
         presentation = null;
         nativeMouse = false;
@@ -1453,6 +1492,9 @@ final class StageExternalPresenter {
         return new CompanionDeckView(activity, new CompanionDeckView.Actions() {
             @Override public void onCursorMove(float x, float y, boolean dragging) {
                 if (presentation != null) presentation.updateCursor(x, y, dragging);
+                if (isActive() && !privacyCurtainEnabled && host.isForeground()) {
+                    host.onExternalCursorMove(x, y, dragging);
+                }
             }
             @Override public void onPrimaryClick(float x, float y) {
                 if (presentation != null) presentation.dispatchSyntheticClick(x, y);
@@ -1474,9 +1516,12 @@ final class StageExternalPresenter {
                     touchScroll.dispatch(presentation, x, y, hScroll, vScroll);
                 }
             }
-            @Override public void onScrollEnd() {
+            @Override public boolean handlesScrollMomentum() {
+                return touchScroll != null && touchScroll.handlesNativeMomentum();
+            }
+            @Override public void onScrollEnd(boolean cancel) {
                 if (touchScroll == null) return;
-                int display = touchScroll.end();
+                int display = touchScroll.end(cancel);
                 // A synthetic DOWN may implicitly focus a background PC window. Keep the
                 // original keyboard and Back target, just like scrolling with a real wheel.
                 if (display > 0 && isActive() && host.isForeground() && display != host.activeTargetDisplayId()) {
@@ -1496,13 +1541,7 @@ final class StageExternalPresenter {
                             : "三指操作被中断，可检查系统三指快捷手势，或用单指双击后拖移");
                 }
             }
-            @Override public void onMouseWheel(float x, float y, float horizontal, float vertical) {
-                if (isActive() && !privacyCurtainEnabled && host.isForeground()) {
-                    // The touchpad API negates horizontal gesture travel into wheel axes.
-                    presentation.dispatchSyntheticScroll(x, y, -horizontal, vertical);
-                }
-            }
-            @Override public void onDesktopMouse(MotionEvent event, float x, float y) {
+            @Override public void onCompanionMouse(MotionEvent event, float x, float y) {
                 if (isActive() && !privacyCurtainEnabled && reconnect == null && host.isForeground()) {
                     presentation.dispatchCompanionMouse(event, x, y);
                 }
@@ -1633,14 +1672,18 @@ final class StageExternalPresenter {
     }
 
     private void applyBlackoutBrightness(boolean blackout) {
-        if (activity.getWindow() == null) return;
-        WindowManager.LayoutParams attrs = activity.getWindow().getAttributes();
-        if (blackout) {
-            savedWindowBrightness = attrs.screenBrightness;
-            attrs.screenBrightness = 0.01f;
-        } else {
-            attrs.screenBrightness = savedWindowBrightness;
+        if (activity.getWindow() != null) {
+            WindowManager.LayoutParams attrs = activity.getWindow().getAttributes();
+            float target = blackout
+                    ? blackoutBrightness.enter(attrs.screenBrightness)
+                    : blackoutBrightness.exit();
+            if (!Float.isNaN(target)) {
+                attrs.screenBrightness = target;
+                activity.getWindow().setAttributes(attrs);
+            }
+        } else if (!blackout) {
+            blackoutBrightness.exit();
         }
-        activity.getWindow().setAttributes(attrs);
+        host.onLocalBlackoutChanged(blackout);
     }
 }

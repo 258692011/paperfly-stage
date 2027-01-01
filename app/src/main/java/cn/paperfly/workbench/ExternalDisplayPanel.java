@@ -42,6 +42,7 @@ final class ExternalDisplayPanel {
         void onTogglePrivacyCurtain();
         default void onSetPrivacyCurtain(boolean enabled) { onTogglePrivacyCurtain(); }
         void onToggleNaturalScroll(boolean enabled);
+        void onToggleDoubleTapDrag(boolean enabled);
         boolean activeAppTouchScroll();
         void onToggleAppTouchScroll(boolean enabled);
         void onTogglePromptOnConnect(boolean enabled);
@@ -328,8 +329,8 @@ final class ExternalDisplayPanel {
             WorkbenchUi.slider(c, mouse, "鼠标速度", prefs.mouseSpeed().percent(), MouseSpeed.MIN,
                     MouseSpeed.MAX, MouseSpeed.DEFAULT, "%", actions::onMouseSpeed);
             mouse.addView(WorkbenchUi.text(c, extended
-                    ? "仅调节 PC 模式下由本机转发的鼠标。若系统不支持外屏独占，鼠标仍可能进入手机键盘和系统栏"
-                    : "仅调节 PC 模式下由本机转发的鼠标。系统直连时跟随系统速度", 12, WorkbenchUi.MUTED));
+                    ? "调节外屏各模式下由本机转发的鼠标速度。若系统不支持外屏独占，鼠标仍可能进入手机键盘和系统栏"
+                    : "调节外屏各模式下由本机转发的鼠标速度。系统直连时跟随系统速度", 12, WorkbenchUi.MUTED));
         }
         controls.addView(mouse, new LinearLayout.LayoutParams(-1, -2));
         dialog.groupDivider(controls);
@@ -592,7 +593,7 @@ final class ExternalDisplayPanel {
         }
         if (extended && activeAppName != null && !activeAppName.isEmpty()) {
             dialog.switchRowLive(togglesGroup, WorkbenchIcon.Kind.SWITCH_MODE, "双指滑动兼容",
-                    activeAppName + " · 列表滑不动时开启，双指上下滑模拟手指拖动",
+                    activeAppName + " · 列表滑不动或刷短视频连跳时开启，双指上下滑模拟手指跟手拖动",
                     actions.activeAppTouchScroll(), true, true,
                     on -> on ? "触摸滑动" : "鼠标滚轮", null, actions::onToggleAppTouchScroll);
         }
@@ -602,6 +603,12 @@ final class ExternalDisplayPanel {
                 on -> on ? "自然滚动" : "传统滚轮",
                 null,
                 actions::onToggleNaturalScroll);
+        dialog.switchRowLive(togglesGroup, WorkbenchIcon.Kind.SHORTCUT, "双击长按拖移",
+                "单指快速双击并按住可拖移窗口或选字；关闭后可避免快速连点误触",
+                prefs.doubleTapDrag().enabled(), true, true,
+                on -> on ? "已开启" : "已关闭",
+                null,
+                actions::onToggleDoubleTapDrag);
         dialog.switchRowLive(togglesGroup, WorkbenchIcon.Kind.DISPLAY, "接入外屏自动提示",
                 "检测到外接显示器接入时弹出快速切换提示",
                 prefs.promptOnConnect(), true, false,

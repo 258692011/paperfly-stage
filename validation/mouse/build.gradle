@@ -1,0 +1,19 @@
+plugins { id 'com.android.application' }
+
+// Two distinct tasks and processes. No product dependency or permissions.
+android {
+    namespace 'cn.paperfly.workbench.mouse'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'cn.paperfly.workbench.mouse'
+        minSdk 30
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    flavorDimensions += 'window'
+    productFlavors {
+        left { dimension 'window'; applicationIdSuffix '.a'; resValue 'string', 'app_name', 'Mouse A' }
+        right { dimension 'window'; applicationIdSuffix '.b'; resValue 'string', 'app_name', 'Mouse B' }
+    }
+}

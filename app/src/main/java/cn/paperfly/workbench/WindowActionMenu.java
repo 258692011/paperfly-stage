@@ -16,6 +16,7 @@ import android.widget.TextView;
 import cn.paperfly.workbench.model.AppDisplayProfile;
 import cn.paperfly.workbench.model.WorkspaceMode;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /**
  * Unified anchored single-window action menu shared across Stage split, Parallel, Hyper Ribbon,
@@ -39,6 +40,7 @@ final class WindowActionMenu {
         default void openOnPhysical() {}
         default void setHyperWidth(float fraction) {}
         default void moveHyper(int delta) {}
+        default boolean toggleBackgroundActivity() { return false; }
         default void addAppRight() {}
         default void openCanvasOverview() {}
         default void swapWithNeighbor() {}
@@ -79,6 +81,12 @@ final class WindowActionMenu {
 
     static WorkbenchDialog create(Activity activity, View anchor, String appName, Drawable appIcon,
                                   WindowActionSpec spec, HyperOptions hyper, Callbacks callbacks) {
+        return create(activity, anchor, appName, appIcon, spec, hyper, callbacks, null, null);
+    }
+
+    static WorkbenchDialog create(Activity activity, View anchor, String appName, Drawable appIcon,
+                                  WindowActionSpec spec, HyperOptions hyper, Callbacks callbacks,
+                                  BooleanSupplier valid, WindowDpiSection.DpiControl dpiControl) {
         WorkbenchDialog dialog = new WorkbenchDialog(activity, appName, null, MENU_WIDTH_DP).menuSurface();
         if (anchor != null) dialog.anchoredBelowCentered(anchor);
         Context c = dialog.getContext();
@@ -103,14 +111,13 @@ final class WindowActionMenu {
         titleLp.rightMargin = dp(c, 6);
         header.addView(title, titleLp);
 
+        TextView statusBadgeView = null;
         if (spec.statusBadge != null) {
-            TextView badge = WorkbenchUi.text(c, spec.statusBadge, 10.5f,
-                    spec.statusHighlighted ? WorkbenchUi.SUCCESS : WorkbenchUi.MUTED_READABLE);
-            badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            badge.setPadding(dp(c, 8), dp(c, 3), dp(c, 8), dp(c, 3));
-            badge.setBackground(WorkbenchUi.shape(c,
-                    spec.statusHighlighted ? WorkbenchUi.STATUS_ON_BG : WorkbenchUi.STATUS_OFF_BG, 99));
-            header.addView(badge);
+            statusBadgeView = WorkbenchUi.text(c, spec.statusBadge, 10.5f, WorkbenchUi.MUTED_READABLE);
+            statusBadgeView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            statusBadgeView.setPadding(dp(c, 8), dp(c, 3), dp(c, 8), dp(c, 3));
+            applyHeaderBadge(c, statusBadgeView, spec.statusBadge, spec.statusHighlighted);
+            header.addView(statusBadgeView);
         }
         dialog.body.addView(header);
 
@@ -162,6 +169,15 @@ final class WindowActionMenu {
             addHyperLayoutCard(dialog, hyper, callbacks);
         }
 
+        // 3.5. Per-app independent DPI control card (local & external)
+        if (dpiControl != null) {
+            LinearLayout dpiCard = createGroupCard(c);
+            WindowDpiSection.addToGroupCard(dialog, dpiCard, c, valid == null ? () -> true : valid, dpiControl);
+            LinearLayout.LayoutParams dpiLp = new LinearLayout.LayoutParams(-1, -2);
+            dpiLp.bottomMargin = dp(c, 8);
+            dialog.body.addView(dpiCard, dpiLp);
+        }
+
         // 4. Compact grouped action card
         LinearLayout actionCard = createGroupCard(c);
         for (WindowActionSpec.QuickItem item : spec.quickItems) {
@@ -186,6 +202,10 @@ final class WindowActionMenu {
             addCompactRow(dialog, actionCard, WorkbenchIcon.Kind.LAYOUT_GRID,
                     spec.showOpenCanvasOverview ? "全景排布" : "切换多窗布局",
                     spec.showOpenCanvasOverview ? "三窗同屏" : null, true, callbacks::switchLayout);
+        }
+        if (spec.showBackgroundActivity) {
+            addBackgroundActivityRow(dialog, actionCard, spec.backgroundActive,
+                    spec.showsBackgroundStatusBadge() ? statusBadgeView : null, callbacks);
         }
         if (spec.showSyncScroll) {
             addCompactSwitchRow(dialog, actionCard, WorkbenchIcon.Kind.SPLIT, "同步滑动",
@@ -467,6 +487,79 @@ final class WindowActionMenu {
             row.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.NEXT, WorkbenchUi.MUTED), arrowLp);
         }
         row.setOnClickListener(v -> dialog.runAfterDismiss(action));
+        card.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private static void applyHeaderBadge(Context c, TextView badge, String text, boolean highlighted) {
+        badge.setText(text);
+        badge.setTextColor(highlighted ? WorkbenchUi.SUCCESS : WorkbenchUi.MUTED_READABLE);
+        badge.setBackground(WorkbenchUi.shape(c,
+                highlighted ? WorkbenchUi.STATUS_ON_BG : WorkbenchUi.STATUS_OFF_BG, 99));
+    }
+
+    private static void addBackgroundActivityRow(WorkbenchDialog dialog, LinearLayout card,
+                                                 boolean initialActive, TextView headerBadge,
+                                                 Callbacks callbacks) {
+        Context c = dialog.getContext();
+        addCardDividerIfNeeded(c, card);
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(c, 52));
+        row.setPadding(dp(c, 12), dp(c, 9), dp(c, 12), dp(c, 9));
+        row.setBackground(WorkbenchUi.touch(c, 0, 10));
+        row.setFocusable(true);
+
+        ImageView iconView = WorkbenchUi.icon(c, WorkbenchIcon.Kind.LIVE,
+                initialActive ? WorkbenchUi.SUCCESS : WorkbenchUi.MUTED_READABLE);
+        row.addView(iconView, new LinearLayout.LayoutParams(dp(c, 18), dp(c, 18)));
+
+        LinearLayout words = WorkbenchUi.column(c);
+        TextView title = WorkbenchUi.text(c, "后台保持活跃", 13.5f, WorkbenchUi.INK);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        title.setMaxLines(1);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        words.addView(title);
+
+        TextView detail = WorkbenchUi.text(c, WindowActionSpec.backgroundActivityDetail(initialActive),
+                11.5f, WorkbenchUi.MUTED);
+        detail.setMaxLines(1);
+        detail.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(-1, -2);
+        detailLp.topMargin = dp(c, 2);
+        words.addView(detail, detailLp);
+
+        LinearLayout.LayoutParams wordsLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        wordsLp.leftMargin = dp(c, 11);
+        row.addView(words, wordsLp);
+
+        Switch toggle = new Switch(c);
+        toggle.setShowText(false);
+        toggle.setContentDescription("后台保持活跃");
+        toggle.setChecked(initialActive);
+        WorkbenchUi.styleSwitch(toggle);
+        LinearLayout.LayoutParams switchLp = new LinearLayout.LayoutParams(-2, -2);
+        switchLp.leftMargin = dp(c, 10);
+        row.addView(toggle, switchLp);
+
+        boolean[] syncing = {false};
+        row.setOnClickListener(v -> {
+            if (toggle.isEnabled()) toggle.performClick();
+        });
+        toggle.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (syncing[0]) return;
+            boolean next = callbacks.toggleBackgroundActivity();
+            if (toggle.isChecked() != next) {
+                syncing[0] = true;
+                toggle.setChecked(next);
+                syncing[0] = false;
+            }
+            iconView.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.LIVE,
+                    next ? WorkbenchUi.SUCCESS : WorkbenchUi.MUTED_READABLE));
+            detail.setText(WindowActionSpec.backgroundActivityDetail(next));
+            if (headerBadge != null) {
+                applyHeaderBadge(c, headerBadge, WindowActionSpec.backgroundActivityBadge(next), next);
+            }
+        });
         card.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 

@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation android:name="cn.paperfly.workbench.test.MouseRoundTrip"
+        android:targetPackage="cn.paperfly.workbench"/>
+</manifest>

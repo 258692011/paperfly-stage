@@ -101,7 +101,7 @@ On devices that support video out, connect a monitor and select **外接显示�
 
 Even if your monitor isn't a touchscreen, your phone or tablet automatically turns into a tuned trackpad supporting Mac-style **one-finger pointer movement, two-finger scrolling, and three-finger window dragging**. Clicking an input field on the monitor lets you type right from your device's keyboard, and resolution, refresh rate, and gesture behavior can be tuned in settings.
 
-When your phone or tablet forwards mouse input to **PC Windows** on the monitor, use **外接显示器 → 鼠标与触控板灵敏度** to set the speed. Start with **标准** (Standard) or try **精细** (Fine) for small targets. The mouse and trackpad share a preset. Workbench no longer scales relative mouse movement by monitor resolution.
+When your phone or tablet forwards mouse input to **PC Windows**, adjust the speed under **外接显示器 → 鼠标速度** (External display → Mouse speed). The default is 50%. For mice that report only coordinates, the pointer gradually covers more distance near the phone’s edges so you can reach all four sides of the monitor. Hovering and dragging follow the same path in both directions. The trackpad has its own sensitivity setting.
 
 ![External display running PC Windows while the phone acts as a trackpad with three-finger window dragging](docs/showcase/external-display.gif)
 

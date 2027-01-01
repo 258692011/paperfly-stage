@@ -8,6 +8,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -56,6 +57,7 @@ final class OneStepHeaderView extends FrameLayout {
 
     interface Listener {
         void onAppClick(LaunchApp app);
+        void onAppLongClick(LaunchApp app, View anchor);
         void onAddApp();
         void onSwitchMode(View anchor);
         void onToggleSide();
@@ -141,6 +143,7 @@ final class OneStepHeaderView extends FrameLayout {
         modeKey.setOnClickListener(v -> {
             if (listener != null) listener.onSwitchMode(v);
         });
+        HostPointerIcons.setHand(modeKey);
 
         // Transfer shelf keycap: [• 暂存 N]
         shelfKey = new LinearLayout(context);
@@ -163,6 +166,7 @@ final class OneStepHeaderView extends FrameLayout {
         shelfKey.setOnClickListener(v -> {
             if (listener != null) listener.onOpenShelf(v);
         });
+        HostPointerIcons.setHand(shelfKey);
 
         videoBtn = WorkbenchUi.text(context, "钉视频", 11, OneStepCraftUi.ink(theme));
         videoBtn.setGravity(Gravity.CENTER);
@@ -172,6 +176,7 @@ final class OneStepHeaderView extends FrameLayout {
         videoBtn.setTooltipText("将主窗视频固定到顶部，也可把侧窗拖到顶栏");
         videoBtn.setBackground(OneStepCraftUi.keycap(context, 7, theme));
         videoBtn.setOnClickListener(v -> listener.onVideoPin());
+        HostPointerIcons.setHand(videoBtn);
         videoDrop = WorkbenchUi.text(context, "松手将视频固定到顶部", 15, 0xffffffff);
         videoDrop.setGravity(Gravity.CENTER);
         videoDrop.setBackgroundColor(0xf0188055);
@@ -207,6 +212,7 @@ final class OneStepHeaderView extends FrameLayout {
         cornerKey.setOnClickListener(v -> {
             if (listener != null) listener.onToggleExpand();
         });
+        HostPointerIcons.setHand(cornerKey);
 
         // Iconic Smartisan subtle micro-shadow on white copy over warm walnut / sage surfaces
         applyLabelShadow(modeLabel, theme);
@@ -412,6 +418,12 @@ final class OneStepHeaderView extends FrameLayout {
         return chromeInteractive && openProgress > 0.2f && super.dispatchGenericMotionEvent(event);
     }
 
+    @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+        if (!chromeInteractive || openProgress <= 0.2f) return null;
+        PointerIcon child = super.onResolvePointerIcon(event, pointerIndex);
+        return child != null ? child : HostPointerIcons.arrow(getContext());
+    }
+
     boolean hitsChrome(float x, float y) {
         return getVisibility() == VISIBLE && openProgress > 0.2f
                 && x >= getLeft() && x <= getRight() && y >= getTop() && y <= getBottom();
@@ -582,6 +594,13 @@ final class OneStepHeaderView extends FrameLayout {
             box.setOnClickListener(v -> {
                 if (listener != null) listener.onAppClick(app);
             });
+            box.setOnLongClickListener(v -> {
+                if (listener == null) return false;
+                listener.onAppLongClick(app, v);
+                return true;
+            });
+            attachSecondaryClick(box, app);
+            HostPointerIcons.setHand(box);
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(slotW, -1);
             if (i > 0 && !justAddedDivider) lp.setMarginStart(margin);
@@ -598,19 +617,53 @@ final class OneStepHeaderView extends FrameLayout {
         addBtn.setOnClickListener(v -> {
             if (listener != null) listener.onAddApp();
         });
+        HostPointerIcons.setHand(addBtn);
         int addSize = iconSizePx - dp(2);
         LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(addSize, addSize);
         if (!apps.isEmpty()) addLp.setMarginStart(dp(6));
         appStrip.addView(addBtn, addLp);
     }
 
+    @SuppressLint("ClickableViewAccessibility")
+    private void attachSecondaryClick(View box, LaunchApp app) {
+        DesktopTaskbarRightClick.SecondaryClick secondary = new DesktopTaskbarRightClick.SecondaryClick();
+        box.setOnTouchListener((v, event) -> {
+            DesktopTaskbarRightClick.Outcome outcome = switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN -> secondary.onDown(
+                        event.isButtonPressed(MotionEvent.BUTTON_SECONDARY),
+                        event.isButtonPressed(MotionEvent.BUTTON_PRIMARY));
+                case MotionEvent.ACTION_MOVE -> secondary.onMove();
+                case MotionEvent.ACTION_UP -> secondary.onUp(
+                        event.getX(), event.getY(), v.getWidth(), v.getHeight(),
+                        (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0);
+                case MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> secondary.onCancel();
+                default -> DesktopTaskbarRightClick.Outcome.PASS;
+            };
+            if (outcome == DesktopTaskbarRightClick.Outcome.TRIGGER) {
+                if (listener != null) listener.onAppLongClick(app, v);
+                return true;
+            }
+            return outcome == DesktopTaskbarRightClick.Outcome.CONSUME;
+        });
+        box.setOnContextClickListener(v -> {
+            if (secondary.onContextClick() == DesktopTaskbarRightClick.Outcome.TRIGGER && listener != null) {
+                listener.onAppLongClick(app, v);
+            }
+            return true;
+        });
+        box.addOnAttachStateChangeListener(new OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) {}
+            @Override public void onViewDetachedFromWindow(View v) { secondary.reset(); }
+        });
+    }
+
     private static String describeApp(LaunchApp app) {
         switch (app.runState) {
-            case PRIMARY: return app.label + "，当前主窗口";
-            case SIDE_LIVE: return app.label + "，侧边运行中，点按切为主窗";
-            case SIDE_PAUSED: return app.label + "，侧边已暂停，点按唤醒";
+            case PRIMARY: return app.label + "，当前主窗口，长按管理顶栏固定";
+            case SIDE_LIVE: return app.label + "，侧边运行中，点按切为主窗，长按管理顶栏固定";
+            case SIDE_PAUSED: return app.label + "，侧边已暂停，点按唤醒，长按管理顶栏固定";
             case IDLE:
-            default: return app.label + "，点按打开";
+            default: return app.label + "，已固定在顶栏，点按打开，长按调整顺序或取消固定";
         }
     }
 
