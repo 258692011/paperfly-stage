@@ -187,11 +187,6 @@ final class OneStepModeController implements StageModeController {
                 host.onChromeInteraction();
             }
 
-            @Override public void onOpenSettings(View anchor) {
-                showOneStepSettings(anchor);
-                host.onChromeInteraction();
-            }
-
             @Override public void onOpenMenu(View anchor) {
                 host.onOpenMenu(anchor);
                 host.onChromeInteraction();
@@ -326,6 +321,8 @@ final class OneStepModeController implements StageModeController {
     OneStepHeaderView.LaunchApp transferAppAt(float x, float y, android.graphics.RectF bounds) {
         return active ? headerView.transferAppAt(x, y, bounds) : null;
     }
+
+    void toggleExpanded() { animateOpenProgress(openProgress >= .5f ? 0f : 1f); }
 
     boolean isOpen() {
         return active && openProgress > 0.25f;
@@ -854,7 +851,7 @@ final class OneStepModeController implements StageModeController {
     }
 
     /** Tactile Smartisan-craft settings popover (replaces the old 8-row list & arrow bug). */
-    private void showOneStepSettings(View anchor) {
+    void showOneStepSettings(View anchor) {
         OneStepLayout currentLayout = layout();
         int activeCount = currentLayout.sideSlotCount();
         int maxSlots = currentLayout.maxSideSlots();

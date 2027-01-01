@@ -124,26 +124,8 @@ final class StageSettingsSpec {
         };
     }
 
-    static String floatingHubWhereTag(FloatingHubConfig config) {
-        FloatingHubConfig c = config == null ? FloatingHubConfig.DEFAULT : config;
-        switch (c.placement) {
-            case TOP_LEFT: return "屏幕左上角";
-            case BOTTOM_LEFT: return "屏幕左下角";
-            case TOP_RIGHT: return "屏幕右上角";
-            case BOTTOM_RIGHT: return "屏幕右下角";
-            case FREE_EDGE: return c.dockedRight ? "右侧自由贴边" : "左侧自由贴边";
-            case AUTO:
-            default: return c.dockedRight ? "侧栏 / 右侧边缘" : "侧栏 / 左侧边缘";
-        }
-    }
-
     static String floatingHubSummary(FloatingHubConfig config) {
-        FloatingHubConfig c = config == null ? FloatingHubConfig.DEFAULT : config;
-        if (c.placement != FloatingHubConfig.Placement.AUTO) {
-            return c.actions.size() + " 键 · " + c.placement.label;
-        }
-        String style = c.idleStyle == FloatingHubConfig.IdleStyle.TRANSLUCENT_CAPSULE ? "半透明胶囊" : "贴边细条";
-        return c.actions.size() + " 键 · " + style;
+        return "3 键 · " + (config != null && config.effectiveDockedRight() ? "右侧" : "左侧");
     }
 
     static String dockSummary(WorkspaceOptions options, boolean floatingControlsMode) {

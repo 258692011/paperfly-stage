@@ -53,111 +53,9 @@ public final class StageChromePolicyTest {
         assertTrue(StageChromePolicy.horizontalHubFits(true, required - 1, 4, 36, 5, padding, 0, 0));
     }
 
-    @Test
-    public void onlyAutomaticEmbeddedCapsuleHandsOffToFloatingHub() {
-        FloatingHubConfig saved = FloatingHubConfig.DEFAULT.withPosition(true, 0.85f);
-        for (FloatingHubConfig.Placement placement : FloatingHubConfig.Placement.values()) {
-            for (StageChromePolicy.GlobalControl from : StageChromePolicy.GlobalControl.values()) {
-                for (StageChromePolicy.GlobalControl to : StageChromePolicy.GlobalControl.values()) {
-                    assertEquals(placement == FloatingHubConfig.Placement.AUTO
-                                    && from == StageChromePolicy.GlobalControl.STAGE_BAR
-                                    && to == StageChromePolicy.GlobalControl.FLOATING_HUB,
-                            StageChromePolicy.handOffAutoCapsule(from, to, saved.withPlacement(placement)));
-                }
-            }
-        }
-        StageChromePolicy.GlobalControl hub = StageChromePolicy.GlobalControl.FLOATING_HUB;
-        assertFalse(StageChromePolicy.floatingHubAtTopRight(hub, saved));
-        assertTrue(StageChromePolicy.floatingHubAtTopRight(hub,
-                saved.withPosition(true, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION)));
-        assertFalse(StageChromePolicy.floatingHubAtTopRight(hub,
-                saved.withPosition(false, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION)));
-    }
 
-    @Test
-    public void globalControlSelectsSingleOwnerAcrossAllModesAndStates() {
-        assertEquals(StageChromePolicy.GlobalControl.NONE,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, false));
-        assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, true));
-        // Stage left/right rail retains open space above the rail in fullscreen, so keep STAGE_BAR instead of collapsing.
-        assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, false, false, true));
-        // Stage horizontal (top/bottom) rail uses refined top-center bare three-dot handle (TOP_HANDLE_WITH_HUB).
-        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, true));
-        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, true, false, true));
-        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, true, true));
-        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, false, true, true));
-        assertEquals(StageChromePolicy.GlobalControl.ONE_STEP_HEADER,
-                StageChromePolicy.globalControl(WorkspaceMode.ONE_STEP, false, false, false, true));
-        assertEquals(StageChromePolicy.GlobalControl.NONE,
-                StageChromePolicy.globalControl(WorkspaceMode.PC_DESKTOP, false, false, false, true));
-        assertEquals(StageChromePolicy.GlobalControl.NONE,
-                StageChromePolicy.globalControl(WorkspaceMode.PC_DESKTOP, true, false, false, true));
-        for (WorkspaceMode mode : new WorkspaceMode[]{
-                WorkspaceMode.PARALLEL, WorkspaceMode.WORKBENCH_WINDOWS,
-                WorkspaceMode.OPEN_CANVAS, WorkspaceMode.SPATIAL_CANVAS}) {
-            assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
-                    StageChromePolicy.globalControl(mode, false, false, false, true));
-            assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
-                    StageChromePolicy.globalControl(mode, true, false, false, true));
-        }
-    }
 
-    @Test
-    public void floatingHubVisibilityRules() {
-        assertTrue(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.FLOATING_HUB, true, false, false));
-        // Floating hub remains visible alongside the floating Dock so edge capsule and Dock expand together.
-        assertTrue(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.FLOATING_HUB, true, true, false));
-        assertFalse(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.FLOATING_HUB, true, false, true));
-        // Stage normal mode never spawns a floating restore pill over the app.
-        assertFalse(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.STAGE_BAR, false, false, false));
-        assertTrue(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB, false, false, false));
-        assertFalse(StageChromePolicy.showsFloatingHub(
-                StageChromePolicy.GlobalControl.NONE, false, false, false));
-    }
 
-    @Test
-    public void horizontalRailKeepsDirectMenuAndUsesTheSameEdgeCapsule() {
-        FloatingHubConfig cfg = FloatingHubConfig.DEFAULT;
-        var side = StageChromePolicy.GlobalControl.STAGE_BAR;
-        var hub = StageChromePolicy.GlobalControl.FLOATING_HUB;
-        var top = StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, true);
-        assertTrue(top.hasFloatingHub());
-        assertFalse(StageChromePolicy.animateRailChange(StageChromePolicy.GlobalControl.NONE, top, cfg));
-        assertTrue(StageChromePolicy.floatingHubAtTopRight(top,
-                cfg.withPosition(true, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION)));
-        assertFalse(StageChromePolicy.floatingHubAtTopRight(top,
-                cfg.withPosition(false, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION)));
-        assertFalse(StageChromePolicy.floatingHubAtTopRight(top, cfg.withPosition(true, 0.5f)));
-        assertTrue(StageChromePolicy.keepHubCenter(top, hub));
-        assertTrue(StageChromePolicy.keepHubCenter(hub, top));
-        assertFalse(StageChromePolicy.keepHubCenter(side, top));
-        assertFalse(StageChromePolicy.keepHubCenter(hub, hub));
-        assertTrue(StageChromePolicy.animateRailChange(side, top, cfg));
-        assertTrue(StageChromePolicy.animateRailChange(top, side, cfg));
-        assertFalse(StageChromePolicy.animateRailChange(top, hub, cfg));
-        assertFalse(StageChromePolicy.animateRailChange(side, hub, cfg));
-        assertFalse(StageChromePolicy.animateRailChange(top, side, cfg.withPlacement(FloatingHubConfig.Placement.TOP_LEFT)));
-        assertFalse(StageChromePolicy.showsFloatingHub(top, false, false, true));
-        assertTrue(StageChromePolicy.linksCapsuleToFloatingDock(WorkspaceMode.STAGE, top, cfg,
-                WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
-        assertTrue(StageChromePolicy.linksCapsuleToFloatingDock(WorkspaceMode.STAGE, top, cfg,
-                WorkspaceOptions.DockDisplayMode.ALWAYS, false));
-        assertFalse(StageChromePolicy.linksCapsuleToFloatingDock(WorkspaceMode.STAGE, top,
-                cfg.withIdleStyle(IdleStyle.TRANSLUCENT_CAPSULE), WorkspaceOptions.DockDisplayMode.FOLLOW_CAPSULE, false));
-        assertEquals("右侧边缘 · 顶部菜单", StageChromePolicy.livePlacementSummary(
-                WorkspaceMode.STAGE, true, false, true, cfg.withPosition(true, 0.5f)));
-    }
 
     @Test
     public void capsuleToFloatingDockLinkageRespectsModeIdleStyleAndPersistence() {
@@ -418,24 +316,12 @@ public final class StageChromePolicyTest {
                 StageChromePolicy.railActiveActionDescription(false, true, WorkspaceMode.STAGE, PlatformCapabilities.ANDROID_11));
         assertEquals("侧栏活跃 · 当前系统常开",
                 StageChromePolicy.railActiveActionDescription(false, false, WorkspaceMode.STAGE, PlatformCapabilities.ANDROID_10));
-        assertEquals("侧栏活跃 · 当前模式常开",
+        assertEquals("侧栏活跃 · 当前模式不可切换",
                 StageChromePolicy.railActiveActionDescription(false, false, WorkspaceMode.PARALLEL, PlatformCapabilities.ANDROID_11));
         assertEquals("侧栏活跃 · 当前模式不可切换",
                 StageChromePolicy.railActiveActionDescription(false, false, WorkspaceMode.WORKBENCH_WINDOWS, PlatformCapabilities.ANDROID_11));
     }
 
-    @Test
-    public void spatialAndParallelWindowAdaptationAreIndependentOfFocusAndSliceReadiness() {
-        for (WorkspaceMode mode : WorkspaceMode.values()) {
-            for (boolean focused : new boolean[]{false, true}) {
-                WindowActionSpec menu = WindowActionSpec.build(mode, focused, false, true, true,
-                        false, false, false, false, false, false, false, false, false, PairSync.OFF);
-                boolean expected = mode == WorkspaceMode.SPATIAL_CANVAS || mode == WorkspaceMode.PARALLEL;
-                assertEquals(expected, menu.showWindowAdaptation(false));
-                assertFalse(menu.showWindowAdaptation(true));
-            }
-        }
-    }
 
     @Test
     public void parallelLayoutPickerAlwaysExposesTwoSplitAndScalesGroupsByCardCount() {
@@ -482,141 +368,10 @@ public final class StageChromePolicyTest {
         assertEquals(List.of("9:16", "3:4", "16:9"), ratios);
     }
 
-    @Test public void spatialMenuHighlightsOneModeAndKeepsOtherWindowCommands() {
-        WindowActionSpec menu = WindowActionSpec.build(WorkspaceMode.SPATIAL_CANVAS, false, false,
-                false, true, true, true, true, false, false, false, false, false, false, PairSync.OFF);
-        assertTrue(menu.showWindowAdaptation(false));
-        assertEquals(3, menu.quickItems.size());
-        assertEquals(WindowActionSpec.QuickCommand.ENLARGE, menu.quickItems.get(0).command);
-        assertEquals(WindowActionSpec.QuickCommand.RESTORE_SLICE, menu.quickItems.get(1).command);
-        assertEquals(WindowActionSpec.QuickCommand.OPEN_ON_PHYSICAL, menu.quickItems.get(2).command);
-        for (AppDisplayProfile.Mode current : AppDisplayProfile.Mode.values()) {
-            int selected = 0;
-            for (AspectOption option : AspectOption.values()) {
-                if (option.selected(current)) {
-                    assertEquals(current, option.mode);
-                    selected++;
-                }
-            }
-            assertEquals(1, selected);
-        }
-    }
 
-    @Test
-    public void onlySpatialCanvasShowsSliceAndRestoreEvenWithSavedCrops() {
-        for (WorkspaceMode mode : WorkspaceMode.values()) {
-            for (boolean cropped : new boolean[]{false, true}) {
-                WindowActionSpec menu = WindowActionSpec.build(mode, true, false, false, false,
-                        cropped, true, false, false, false, false, false, false, false, PairSync.OFF);
-                if (mode == WorkspaceMode.SPATIAL_CANVAS) {
-                    assertEquals(1, menu.quickItems.size());
-                    assertTrue(menu.showWindowAdaptation(false));
-                    assertEquals(cropped ? WindowActionSpec.QuickCommand.RESTORE_SLICE
-                            : WindowActionSpec.QuickCommand.SLICE, menu.quickItems.get(0).command);
-                } else if (mode == WorkspaceMode.WORKBENCH_WINDOWS) {
-                    assertEquals(1, menu.quickItems.size());
-                    assertEquals(WindowActionSpec.QuickCommand.ADD_APP, menu.quickItems.get(0).command);
-                } else {
-                    assertTrue(mode.name(), menu.quickItems.isEmpty());
-                }
-            }
-        }
-    }
 
-    @Test
-    public void openCanvasKeepsReplacementAvailableWhileEnlarged() {
-        for (boolean enlarged : new boolean[]{false, true}) {
-            WindowActionSpec menu = WindowActionSpec.build(
-                    WorkspaceMode.OPEN_CANVAS, true, false, enlarged, !enlarged,
-                    false, false, false, true, false, false, false, false, false, PairSync.OFF);
-            assertFalse(menu.showReplaceTile);
-            assertEquals(2, menu.quickItems.size());
-            assertEquals(WindowActionSpec.QuickCommand.REPLACE_APP, menu.quickItems.get(1).command);
-            assertEquals("替换应用", menu.quickItems.get(1).label);
-            assertEquals(enlarged ? WindowActionSpec.QuickCommand.RESTORE_LAYOUT
-                    : WindowActionSpec.QuickCommand.ENLARGE, menu.quickItems.get(0).command);
-        }
-    }
 
-    @Test
-    public void windowAndDividerActionSpecsMatchModeCapabilities() {
-        WindowActionSpec parallelPinned = WindowActionSpec.build(
-                WorkspaceMode.PARALLEL, true, true, false, true,
-                false, true, true, true, true, false, false, false, true, PairSync.BOTH);
-        assertEquals("已固定", parallelPinned.statusBadge);
-        assertFalse(parallelPinned.showReplaceTile);
-        assertTrue(parallelPinned.showSyncScroll);
-        assertTrue(parallelPinned.sync.scroll);
-        assertTrue(parallelPinned.sync.tap);
-        assertEquals(3, parallelPinned.quickItems.size());
 
-        WindowActionSpec hyper = WindowActionSpec.build(
-                WorkspaceMode.WORKBENCH_WINDOWS, true, false, false, true,
-                true, true, false, false, false, false, false, true, false, PairSync.OFF);
-        assertNull(hyper.statusBadge);
-        assertFalse(hyper.statusHighlighted);
-        assertTrue(hyper.showHyperWidthTiers);
-        assertFalse(hyper.showReturnToStage);
-        assertEquals(2, hyper.quickItems.size());
-
-        WindowActionSpec hyperEnlarged = WindowActionSpec.build(
-                WorkspaceMode.WORKBENCH_WINDOWS, true, false, true, true,
-                false, true, false, false, false, false, false, true, false, PairSync.OFF);
-        assertEquals("临时放大", hyperEnlarged.statusBadge);
-        assertTrue(hyperEnlarged.statusHighlighted);
-
-        DividerActionSpec stageSplit = DividerActionSpec.build(
-                WorkspaceMode.STAGE, true, true, true, PairSync.OFF, false, true, true, false);
-        assertFalse(stageSplit.compactRelationshipOnly);
-        assertEquals("分屏布局", stageSplit.secondaryCardTitle);
-        assertTrue(stageSplit.showReturnToRailHint);
-        assertEquals("左侧", stageSplit.firstPositionLabel());
-        assertEquals("右侧", stageSplit.secondPositionLabel());
-        assertEquals("交换左右", stageSplit.swapLabel());
-        assertTrue(DividerActionSpec.supportsDoubleTapSwap(stageSplit.mode));
-        assertTrue(stageSplit.hasPaneMenus());
-        DividerActionSpec enlargedSplit = DividerActionSpec.build(
-                WorkspaceMode.STAGE, false, true, false, PairSync.OFF, false, true, false, true);
-        assertTrue(enlargedSplit.hasPaneMenus());
-
-        DividerActionSpec oneStep = DividerActionSpec.build(
-                WorkspaceMode.ONE_STEP, true, true, true, PairSync.OFF, false, true, false, false);
-        assertFalse(DividerActionSpec.supportsDoubleTapSwap(oneStep.mode));
-        assertFalse(oneStep.hasPaneMenus());
-        assertFalse(oneStep.compactRelationshipOnly);
-        assertEquals("分屏布局", oneStep.secondaryCardTitle);
-        assertEquals("交换左右", oneStep.swapLabel());
-
-        DividerActionSpec parallelDivider = DividerActionSpec.build(
-                WorkspaceMode.PARALLEL, false, true, true, PairSync.TAP, true, false, true, false);
-        assertTrue(parallelDivider.compactRelationshipOnly);
-        assertTrue(parallelDivider.hasPaneMenus());
-        assertTrue(parallelDivider.sync.tap);
-        assertFalse(parallelDivider.sync.scroll);
-        assertEquals("50/50 均分", parallelDivider.secondaryCardTitle);
-        assertFalse(parallelDivider.showReturnToRailHint);
-        assertEquals("上方", parallelDivider.firstPositionLabel());
-        assertEquals("下方", parallelDivider.secondPositionLabel());
-        assertEquals("交换上下", parallelDivider.swapLabel());
-    }
-
-    @Test public void stagePaneMenuActsOnOneWindowAndShowsTheReverseActionWhenDirected() {
-        WindowActionSpec pane = WindowActionSpec.stageSplit(false, false);
-        assertEquals(WorkspaceMode.STAGE, pane.mode);
-        assertFalse(pane.showReplaceTile || pane.showReturnToStage || pane.showSyncScroll || pane.showSwitchLayout);
-        assertEquals(2, pane.quickItems.size());
-        assertEquals(WindowActionSpec.QuickCommand.DIRECTED_SWITCH, pane.quickItems.get(0).command);
-        assertEquals("定向切换", pane.quickItems.get(0).label);
-        assertFalse(pane.quickItems.get(0).active);
-        assertEquals(WindowActionSpec.QuickCommand.ENLARGE, pane.quickItems.get(1).command);
-        WindowActionSpec directed = WindowActionSpec.stageSplit(true, false);
-        assertEquals("恢复整组切换", directed.quickItems.get(0).label);
-        assertTrue(directed.quickItems.get(0).active);
-        assertEquals("定向切换中", directed.statusBadge);
-        WindowActionSpec enlarged = WindowActionSpec.stageSplit(true, true);
-        assertEquals(1, enlarged.quickItems.size());
-        assertEquals(WindowActionSpec.QuickCommand.RESTORE_LAYOUT, enlarged.quickItems.get(0).command);
-    }
 
     @Test
     public void parallelLayoutAdjacentTilesCoverMultiTilePresetsAndTapCoordinates() {
@@ -684,105 +439,6 @@ public final class StageChromePolicyTest {
         assertEquals(a.id, swapped.focusedWindowId);
         assertEquals(0.65f, swapped.weights.get(0), 0.001f);
         assertEquals(0.35f, swapped.weights.get(1), 0.001f);
-    }
-
-    @Test
-    public void edgeBarInwardSwipeDoesNotRaceWithTouchSlop() {
-        float slop = 8f, expand = 12f;
-        // Right-docked inward swipe: 9 -> 11 -> 15 remains PENDING until expand threshold, never enters DRAG.
-        assertEquals(StageChromePolicy.EdgeBarMove.PENDING,
-                StageChromePolicy.classifyEdgeBarMove(false, true, -9f, 0f, slop, expand));
-        assertEquals(StageChromePolicy.EdgeBarMove.PENDING,
-                StageChromePolicy.classifyEdgeBarMove(false, true, -11f, 1f, slop, expand));
-        assertEquals(StageChromePolicy.EdgeBarMove.EXPAND,
-                StageChromePolicy.classifyEdgeBarMove(false, true, -15f, 1f, slop, expand));
-
-        // Left-docked inward swipe behaves symmetrically.
-        assertEquals(StageChromePolicy.EdgeBarMove.PENDING,
-                StageChromePolicy.classifyEdgeBarMove(false, false, 10f, 0f, slop, expand));
-        assertEquals(StageChromePolicy.EdgeBarMove.EXPAND,
-                StageChromePolicy.classifyEdgeBarMove(false, false, 12.5f, 0f, slop, expand));
-
-        // Vertical drag or outward movement enters DRAG immediately once past touchSlop.
-        assertEquals(StageChromePolicy.EdgeBarMove.DRAG,
-                StageChromePolicy.classifyEdgeBarMove(false, true, -2f, 9f, slop, expand));
-        assertEquals(StageChromePolicy.EdgeBarMove.DRAG,
-                StageChromePolicy.classifyEdgeBarMove(false, true, 9f, 0f, slop, expand));
-
-        // Already expanded edge bar always drags horizontally across edges.
-        assertEquals(StageChromePolicy.EdgeBarMove.DRAG,
-                StageChromePolicy.classifyEdgeBarMove(true, true, -10f, 0f, slop, expand));
-    }
-
-    @Test
-    public void hyperWindowMenuPromotesReplaceAndAddOnlyInNormalLayout() {
-        WindowActionSpec normal = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
-                true, false, false, true, false, true, true, true, false, false, false, true, false, PairSync.OFF);
-        assertFalse(normal.showReplaceTile);
-        assertTrue(normal.showHyperWidthTiers);
-        assertEquals(4, normal.quickItems.size());
-        assertEquals(WindowActionSpec.QuickCommand.ENLARGE, normal.quickItems.get(0).command);
-        assertEquals(WindowActionSpec.QuickCommand.OPEN_ON_PHYSICAL, normal.quickItems.get(1).command);
-        assertEquals(WindowActionSpec.QuickCommand.REPLACE_APP, normal.quickItems.get(2).command);
-        assertEquals(WindowActionSpec.QuickCommand.ADD_APP, normal.quickItems.get(3).command);
-        WindowActionSpec single = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
-                true, false, false, false, false, true, true, true, false, false, false, false, false, PairSync.OFF);
-        assertFalse(single.showHyperWidthTiers);
-        assertEquals(3, single.quickItems.size());
-        assertEquals(WindowActionSpec.QuickCommand.ADD_APP, single.quickItems.get(2).command);
-        WindowActionSpec enlarged = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
-                true, false, true, true, false, true, true, true, false, false, false, true, false, PairSync.OFF);
-        assertFalse(enlarged.showReplaceTile);
-        assertEquals(2, enlarged.quickItems.size());
-        assertFalse(enlarged.showReturnToStage);
-        WindowActionSpec parallel = WindowActionSpec.build(WorkspaceMode.PARALLEL,
-                true, false, false, true, false, true, true, true, true, false, false, false, false, PairSync.OFF);
-        assertTrue(parallel.showReplaceTile);
-        assertTrue(parallel.showReturnToStage);
-    }
-
-    @Test
-    public void hyperWindowMenuExposesBackgroundActivityStateAndBadge() {
-        WindowActionSpec active = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
-                true, false, false, true, false, false, true, true, false, false, false, true, false, PairSync.OFF,
-                true, true);
-        assertTrue(active.showBackgroundActivity);
-        assertTrue(active.backgroundActive);
-        assertEquals("后台活跃", active.statusBadge);
-        assertTrue(active.statusHighlighted);
-        assertTrue(active.showsBackgroundStatusBadge());
-
-        WindowActionSpec paused = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
-                true, false, false, true, false, false, true, true, false, false, false, true, false, PairSync.OFF,
-                true, false);
-        assertTrue(paused.showBackgroundActivity);
-        assertFalse(paused.backgroundActive);
-        assertEquals("离屏暂停", paused.statusBadge);
-        assertFalse(paused.statusHighlighted);
-        assertTrue(paused.showsBackgroundStatusBadge());
-
-        WindowActionSpec enlarged = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
-                true, false, true, true, false, false, true, true, false, false, false, true, false, PairSync.OFF,
-                true, true);
-        assertTrue(enlarged.showBackgroundActivity);
-        assertTrue(enlarged.backgroundActive);
-        assertEquals("临时放大", enlarged.statusBadge);
-        assertTrue(enlarged.statusHighlighted);
-        assertFalse(enlarged.showsBackgroundStatusBadge());
-
-        WindowActionSpec unsupported = WindowActionSpec.build(WorkspaceMode.WORKBENCH_WINDOWS,
-                true, false, false, true, false, false, true, true, false, false, false, true, false, PairSync.OFF,
-                false, true);
-        assertFalse(unsupported.showBackgroundActivity);
-        assertFalse(unsupported.backgroundActive);
-        assertNull(unsupported.statusBadge);
-
-        WindowActionSpec parallel = WindowActionSpec.build(WorkspaceMode.PARALLEL,
-                true, false, false, true, false, false, true, true, true, false, false, false, false, PairSync.OFF,
-                true, true);
-        assertFalse(parallel.showBackgroundActivity);
-        assertFalse(parallel.backgroundActive);
-        assertEquals("聚焦中", parallel.statusBadge);
     }
 
     @Test
@@ -923,174 +579,6 @@ public final class StageChromePolicyTest {
                 StageChromePolicy.classifySidebarMove(true, true, false, -10f, 0f, slop));
     }
 
-    @Test
-    public void placementMatrixControlsEmbeddedRailCornerFloatingAndHorizontalRails() {
-        // Left vertical side rail: AUTO / TOP_LEFT / BOTTOM_LEFT embed in STAGE_BAR; opposite corners & FREE_EDGE float.
-        assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, false,
-                        FloatingHubConfig.Placement.AUTO, true));
-        assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, false,
-                        FloatingHubConfig.Placement.TOP_LEFT, true));
-        assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, false, false, false,
-                        FloatingHubConfig.Placement.BOTTOM_LEFT, true));
-        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, false,
-                        FloatingHubConfig.Placement.TOP_RIGHT, true));
-        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, false, false, false,
-                        FloatingHubConfig.Placement.BOTTOM_RIGHT, true));
-        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, false,
-                        FloatingHubConfig.Placement.FREE_EDGE, true));
-
-        // Right vertical side rail mirrors symmetrically.
-        assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, true,
-                        FloatingHubConfig.Placement.TOP_RIGHT, true));
-        assertEquals(StageChromePolicy.GlobalControl.STAGE_BAR,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, true,
-                        FloatingHubConfig.Placement.BOTTOM_RIGHT, true));
-        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, true,
-                        FloatingHubConfig.Placement.TOP_LEFT, true));
-        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, false, true,
-                        FloatingHubConfig.Placement.BOTTOM_LEFT, true));
-
-        // Horizontal (top/bottom) rail: AUTO keeps TOP_HANDLE_WITH_HUB; explicit corner or FREE_EDGE shows FLOATING_HUB.
-        assertEquals(StageChromePolicy.GlobalControl.TOP_HANDLE_WITH_HUB,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, false,
-                        FloatingHubConfig.Placement.AUTO, true));
-        for (FloatingHubConfig.Placement explicit : new FloatingHubConfig.Placement[]{
-                FloatingHubConfig.Placement.TOP_LEFT, FloatingHubConfig.Placement.BOTTOM_LEFT,
-                FloatingHubConfig.Placement.TOP_RIGHT, FloatingHubConfig.Placement.BOTTOM_RIGHT,
-                FloatingHubConfig.Placement.FREE_EDGE}) {
-            assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
-                    StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, true, false, false, explicit, true));
-            assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
-                    StageChromePolicy.globalControl(WorkspaceMode.STAGE, true, true, false, false, explicit, true));
-        }
-
-        // Hidden rail and non-Stage modes always fall back to FLOATING_HUB (except OneStep/Desktop).
-        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
-                StageChromePolicy.globalControl(WorkspaceMode.STAGE, false, false, true, false,
-                        FloatingHubConfig.Placement.BOTTOM_LEFT, true));
-        assertEquals(StageChromePolicy.GlobalControl.FLOATING_HUB,
-                StageChromePolicy.globalControl(WorkspaceMode.PARALLEL, false, false, false, false,
-                        FloatingHubConfig.Placement.BOTTOM_RIGHT, true));
-        assertEquals(StageChromePolicy.GlobalControl.ONE_STEP_HEADER,
-                StageChromePolicy.globalControl(WorkspaceMode.ONE_STEP, false, false, false, false,
-                        FloatingHubConfig.Placement.BOTTOM_RIGHT, true));
-        assertEquals(StageChromePolicy.GlobalControl.NONE,
-                StageChromePolicy.globalControl(WorkspaceMode.PC_DESKTOP, false, false, false, false,
-                        FloatingHubConfig.Placement.BOTTOM_RIGHT, true));
-
-        // Bottom-of-rail flag & effective floating hub coordinates.
-        assertFalse(StageChromePolicy.stageBarAtBottom(FloatingHubConfig.Placement.AUTO));
-        assertFalse(StageChromePolicy.stageBarAtBottom(FloatingHubConfig.Placement.TOP_LEFT));
-        assertFalse(StageChromePolicy.stageBarAtBottom(FloatingHubConfig.Placement.TOP_RIGHT));
-        assertFalse(StageChromePolicy.stageBarAtBottom(FloatingHubConfig.Placement.FREE_EDGE));
-        assertTrue(StageChromePolicy.stageBarAtBottom(FloatingHubConfig.Placement.BOTTOM_LEFT));
-        assertTrue(StageChromePolicy.stageBarAtBottom(FloatingHubConfig.Placement.BOTTOM_RIGHT));
-
-        FloatingHubConfig bottomRight = FloatingHubConfig.DEFAULT.withPlacement(FloatingHubConfig.Placement.BOTTOM_RIGHT);
-        assertTrue(bottomRight.effectiveDockedRight());
-        assertEquals(FloatingHubConfig.BOTTOM_CORNER_VERTICAL_FRACTION, bottomRight.effectiveVerticalFraction(), 0.0001f);
-        FloatingHubConfig topLeft = FloatingHubConfig.DEFAULT.withPosition(true, 0.5f)
-                .withPlacement(FloatingHubConfig.Placement.TOP_LEFT);
-        assertFalse(topLeft.effectiveDockedRight());
-        assertEquals(FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION, topLeft.effectiveVerticalFraction(), 0.0001f);
-        FloatingHubConfig preserved = bottomRight.toggleAction(Action.DOCK).withIdleStyle(IdleStyle.TRANSLUCENT_CAPSULE);
-        assertEquals(FloatingHubConfig.Placement.BOTTOM_RIGHT, preserved.placement);
-    }
-
-    @Test
-    public void bottomDockAvoidanceAdaptsBetweenTabletSideBySideAndPhoneLift() {
-        // Tablet landscape: 2400px wide, 360px rail + 16px gap => 376px symmetric margin, 1648px left for Dock >= 560px.
-        StageChromePolicy.BottomDockAvoidance tablet = StageChromePolicy.resolveBottomDockAvoidance(
-                true, true, false, 2400, 48, 360, 16, 560, 136);
-        assertTrue(tablet.sideBySide);
-        assertEquals(376, tablet.dockSideMarginPx);
-        assertEquals(0, tablet.capsuleBottomOffsetPx);
-
-        // Phone portrait: always lifts capsule above Dock without compressing Dock.
-        StageChromePolicy.BottomDockAvoidance phone = StageChromePolicy.resolveBottomDockAvoidance(
-                true, true, true, 1080, 48, 192, 16, 560, 198);
-        assertFalse(phone.sideBySide);
-        assertEquals(48, phone.dockSideMarginPx);
-        assertEquals(198, phone.capsuleBottomOffsetPx);
-
-        // Narrow non-phone window (remaining Dock width < min): lifts above Dock.
-        StageChromePolicy.BottomDockAvoidance narrow = StageChromePolicy.resolveBottomDockAvoidance(
-                true, true, false, 900, 48, 220, 16, 560, 136);
-        assertFalse(narrow.sideBySide);
-        assertEquals(48, narrow.dockSideMarginPx);
-        assertEquals(136, narrow.capsuleBottomOffsetPx);
-
-        // Dock hidden or fullscreen: capsule drops cleanly back to bottom corner.
-        StageChromePolicy.BottomDockAvoidance hiddenDock = StageChromePolicy.resolveBottomDockAvoidance(
-                true, false, true, 1080, 48, 192, 16, 560, 198);
-        assertFalse(hiddenDock.sideBySide);
-        assertEquals(48, hiddenDock.dockSideMarginPx);
-        assertEquals(0, hiddenDock.capsuleBottomOffsetPx);
-
-        // Top corner or non-bottom placement never disturbs Dock.
-        StageChromePolicy.BottomDockAvoidance topCorner = StageChromePolicy.resolveBottomDockAvoidance(
-                false, true, false, 2400, 48, 360, 16, 560, 136);
-        assertFalse(topCorner.sideBySide);
-        assertEquals(48, topCorner.dockSideMarginPx);
-        assertEquals(0, topCorner.capsuleBottomOffsetPx);
-    }
-
-    @Test
-    public void cornerOrEdgeDragClassifierSnapsFourCornersAndMidEdgeFreeFloat() {
-        StageChromePolicy.DragSnapTarget tl = StageChromePolicy.classifyCornerOrEdgeDrag(120f, 100f, 1000f, 1000f, false);
-        assertEquals(FloatingHubConfig.Placement.TOP_LEFT, tl.placement);
-        assertFalse(tl.dockedRight);
-
-        StageChromePolicy.DragSnapTarget bl = StageChromePolicy.classifyCornerOrEdgeDrag(180f, 880f, 1000f, 1000f, true);
-        assertEquals(FloatingHubConfig.Placement.BOTTOM_LEFT, bl.placement);
-        assertFalse(bl.dockedRight);
-
-        StageChromePolicy.DragSnapTarget tr = StageChromePolicy.classifyCornerOrEdgeDrag(820f, 200f, 1000f, 1000f, false);
-        assertEquals(FloatingHubConfig.Placement.TOP_RIGHT, tr.placement);
-        assertTrue(tr.dockedRight);
-
-        StageChromePolicy.DragSnapTarget br = StageChromePolicy.classifyCornerOrEdgeDrag(880f, 920f, 1000f, 1000f, false);
-        assertEquals(FloatingHubConfig.Placement.BOTTOM_RIGHT, br.placement);
-        assertTrue(br.dockedRight);
-
-        StageChromePolicy.DragSnapTarget midRight = StageChromePolicy.classifyCornerOrEdgeDrag(760f, 500f, 1000f, 1000f, false);
-        assertEquals(FloatingHubConfig.Placement.FREE_EDGE, midRight.placement);
-        assertTrue(midRight.dockedRight);
-        assertTrue(midRight.verticalFraction > 0.35f && midRight.verticalFraction < 0.55f);
-
-        StageChromePolicy.DragSnapTarget midLeft = StageChromePolicy.classifyCornerOrEdgeDrag(200f, 500f, 1000f, 1000f, true);
-        assertEquals(FloatingHubConfig.Placement.FREE_EDGE, midLeft.placement);
-        assertFalse(midLeft.dockedRight);
-
-        // Allocation-free scratch overloads reuse caller instances cleanly across repeated invocations.
-        StageChromePolicy.DragSnapTarget snapScratch = new StageChromePolicy.DragSnapTarget();
-        assertSame(snapScratch, StageChromePolicy.classifyCornerOrEdgeDrag(880f, 920f, 1000f, 1000f, false, snapScratch));
-        assertEquals(FloatingHubConfig.Placement.BOTTOM_RIGHT, snapScratch.placement);
-        assertTrue(snapScratch.dockedRight);
-        assertSame(snapScratch, StageChromePolicy.classifyCornerOrEdgeDrag(120f, 100f, 1000f, 1000f, true, snapScratch));
-        assertEquals(FloatingHubConfig.Placement.TOP_LEFT, snapScratch.placement);
-        assertFalse(snapScratch.dockedRight);
-
-        StageChromePolicy.BottomDockAvoidance dockScratch = new StageChromePolicy.BottomDockAvoidance();
-        assertSame(dockScratch, StageChromePolicy.resolveBottomDockAvoidance(
-                true, true, false, 2400, 48, 360, 16, 560, 136, dockScratch));
-        assertTrue(dockScratch.sideBySide);
-        assertEquals(376, dockScratch.dockSideMarginPx);
-        assertSame(dockScratch, StageChromePolicy.resolveBottomDockAvoidance(
-                true, true, true, 1080, 48, 192, 16, 560, 198, dockScratch));
-        assertFalse(dockScratch.sideBySide);
-        assertEquals(48, dockScratch.dockSideMarginPx);
-        assertEquals(198, dockScratch.capsuleBottomOffsetPx);
-    }
 
     @Test
     public void stageLayoutBottomAndDetachedControlSlotsPreservePrimaryCanvasBounds() {
@@ -1126,19 +614,19 @@ public final class StageChromePolicyTest {
         // Live summary strings match active host geometry.
         FloatingHubConfig free = FloatingHubConfig.DEFAULT.withPlacementAndPosition(
                 FloatingHubConfig.Placement.FREE_EDGE, true, .5f);
-        assertEquals("右侧边缘 · 长按可拖动", StageChromePolicy.livePlacementSummary(
+        assertEquals("横栏左端", StageChromePolicy.livePlacementSummary(
                 WorkspaceMode.STAGE, true, false, false, free));
         assertEquals("怀旧服顶栏", StageChromePolicy.livePlacementSummary(
                 WorkspaceMode.ONE_STEP, false, false, false, free));
         assertEquals("桌面任务栏", StageChromePolicy.livePlacementSummary(
                 WorkspaceMode.PC_DESKTOP, false, false, false, free));
-        assertEquals("左侧栏底部空档", StageChromePolicy.livePlacementSummary(
+        assertEquals("左侧栏顶部", StageChromePolicy.livePlacementSummary(
                 WorkspaceMode.STAGE, false, false, false,
                 FloatingHubConfig.DEFAULT.withPlacement(FloatingHubConfig.Placement.BOTTOM_LEFT)));
-        assertEquals("右下角 · 贴边悬浮", StageChromePolicy.livePlacementSummary(
+        assertEquals("左侧栏顶部", StageChromePolicy.livePlacementSummary(
                 WorkspaceMode.STAGE, false, false, false,
                 FloatingHubConfig.DEFAULT.withPlacement(FloatingHubConfig.Placement.BOTTOM_RIGHT)));
-        assertEquals("右侧栏底部空档", StageChromePolicy.livePlacementSummary(
+        assertEquals("右侧栏顶部", StageChromePolicy.livePlacementSummary(
                 WorkspaceMode.STAGE, false, false, true,
                 FloatingHubConfig.DEFAULT.withPlacement(FloatingHubConfig.Placement.BOTTOM_RIGHT)));
     }

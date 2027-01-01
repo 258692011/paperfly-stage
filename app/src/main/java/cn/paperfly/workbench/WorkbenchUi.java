@@ -248,6 +248,8 @@ final class WorkbenchUi {
 
     static final class Choices extends LinearLayout {
         private int selected;
+        private Runnable changed;
+        void onChange(Runnable listener) { changed = listener; }
 
         Choices(Context c, String[] labels, int initial) { this(c, labels, initial, null); }
 
@@ -266,6 +268,7 @@ final class WorkbenchUi {
                             styleOption((Button) getChildAt(selected), false);
                         selected = index;
                         styleOption(button, true);
+                        if (changed != null) changed.run();
                     }
                     if (onSelect != null) onSelect.accept(index);
                 });

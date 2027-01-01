@@ -122,11 +122,6 @@ public final class WorkspaceModeSpec {
         AVAILABLE = Collections.unmodifiableList(available);
     }
 
-    // A hidden rail preference does not imply that every display must stay awake.
-    boolean requiresAllDisplaysActive() {
-        return mode == WorkspaceMode.PARALLEL || mode == WorkspaceMode.PC_DESKTOP;
-    }
-
     static WorkspaceModeSpec of(WorkspaceMode mode) {
         return SPECS.get(Objects.requireNonNull(mode, "mode"));
     }

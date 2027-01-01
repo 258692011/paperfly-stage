@@ -9,8 +9,6 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.view.View;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -109,11 +107,7 @@ final class DesktopGestureSettings {
         return STATE.summary(mode, BridgeState.readyFrom(BridgeSource.SHELL));
     }
 
-    private record ScopeButtons(RadioButton off, RadioButton global) {
-        Scope selected() { return Scope.from(!off.isChecked(), global.isChecked()); }
-    }
-
-    private static ScopeButtons scope(WorkbenchDialog dialog, String label, String hint, Scope current,
+    private static WorkbenchUi.Choices scope(WorkbenchDialog dialog, String label, String hint, Scope current,
                                       boolean connected) {
         Context c = dialog.getContext();
         int pad = WorkbenchUi.dp(c, 4);
@@ -125,34 +119,15 @@ final class DesktopGestureSettings {
         description.setPadding(WorkbenchUi.dp(c, 12), 0, 0, 0);
         heading.addView(description, new LinearLayout.LayoutParams(0, -2, 1));
         dialog.body.addView(heading);
-        RadioGroup group = new RadioGroup(c);
+        WorkbenchUi.Choices group = new WorkbenchUi.Choices(c,
+                new String[]{"关闭", "仅桌面", "全局"}, current.ordinal());
         group.setContentDescription(label + "生效范围");
-        android.content.res.Configuration config = c.getResources().getConfiguration();
-        group.setOrientation(config.smallestScreenWidthDp >= 380 && config.fontScale <= 1.1f
-                ? RadioGroup.HORIZONTAL : RadioGroup.VERTICAL);
+        if (!connected) {
+            group.getChildAt(1).setEnabled(current != Scope.OFF);
+            group.getChildAt(2).setEnabled(current == Scope.GLOBAL);
+        }
         dialog.body.addView(group);
-        RadioButton off = option(group, "关闭", true, current == Scope.OFF);
-        option(group, "仅桌面", connected || current != Scope.OFF, current == Scope.DESKTOP);
-        RadioButton global = option(group, "全局生效（实验性）", connected || current == Scope.GLOBAL, current == Scope.GLOBAL);
-        return new ScopeButtons(off, global);
-    }
-
-    private static RadioButton option(RadioGroup group, String text, boolean enabled, boolean checked) {
-        Context c = group.getContext();
-        RadioButton button = new RadioButton(c);
-        button.setId(View.generateViewId());
-        button.setText(text);
-        button.setTextColor(WorkbenchUi.INK);
-        button.setButtonTintList(ColorStateList.valueOf(WorkbenchUi.INK));
-        button.setTextSize(14);
-        button.setMinHeight(WorkbenchUi.dp(c, 46));
-        button.setEnabled(enabled);
-        if (!enabled) button.setAlpha(.45f);
-        boolean horizontal = group.getOrientation() == RadioGroup.HORIZONTAL;
-        group.addView(button, horizontal ? new RadioGroup.LayoutParams(-2, -2, 1)
-                : new RadioGroup.LayoutParams(-1, -2));
-        if (checked) group.check(button.getId());
-        return button;
+        return group;
     }
 
     static WorkbenchDialog panel(android.app.Activity activity, DesktopGestures mode) {
@@ -163,8 +138,8 @@ final class DesktopGestureSettings {
         dialog.body.addView(WorkbenchUi.text(c, connected
                 ? "全局识别会读取应用内触摸，可能增加耗电或与其他手势冲突。"
                 : "需要 Android 13 以上系统及无线或 USB 调试激活。部分设备不支持。", 13, WorkbenchUi.MUTED));
-        ScopeButtons corner = scope(dialog, "右下角内滑", "向屏幕中心斜滑。在应用内，请从右下角往左、往上各约一指宽处起滑，避开屏幕边缘和导航条。", mode.cornerScope, connected);
-        ScopeButtons pinch = scope(dialog, "四指捏合", "张开四指，同时向内收拢约三分之一", mode.pinchScope, connected);
+        WorkbenchUi.Choices corner = scope(dialog, "右下角内滑", "向屏幕中心斜滑。在应用内，请从右下角往左、往上各约一指宽处起滑，避开屏幕边缘和导航条。", mode.cornerScope, connected);
+        WorkbenchUi.Choices pinch = scope(dialog, "四指捏合", "张开四指，同时向内收拢约三分之一", mode.pinchScope, connected);
         TextView warning = WorkbenchUi.text(c, "全局手势会将普通全屏应用带到工作台主位。锁屏、键盘弹出或窗口受保护时暂停，不保存触摸轨迹。\n"
                 + "工作台进程退出后手势会停止。重新打开工作台并确认无线或 USB 调试已连接，系统会尝试恢复已保存的手势。", 13, WorkbenchUi.MUTED);
         int pad = WorkbenchUi.dp(c, 8);
@@ -175,13 +150,15 @@ final class DesktopGestureSettings {
         Switch three = dialog.switchRow(WorkbenchIcon.Kind.SHORTCUT, "三指上滑",
                 "仅在桌面生效，三指同时向上滑动", mode.three, null);
         three.setEnabled(connected || mode.three);
-        dialog.action("保存", true, () -> {
-            DesktopGestures choice = DesktopGestures.of(three.isChecked(), corner.selected(), pinch.selected());
+        Runnable update = () -> {
+            DesktopGestures choice = DesktopGestures.of(three.isChecked(), Scope.values()[corner.selected()], Scope.values()[pinch.selected()]);
             WorkspacePersistence.get(app).setDesktopGestures(choice, saved -> {
                 apply(app, saved.desktopGestures, true, STATE.beginApply());
-                if (dialog.isShowing()) dialog.dismiss();
             }, message -> Toast.makeText(app, message, Toast.LENGTH_LONG).show());
-        });
+        };
+        corner.onChange(update);
+        pinch.onChange(update);
+        three.setOnCheckedChangeListener((button, checked) -> update.run());
         return dialog;
     }
 }

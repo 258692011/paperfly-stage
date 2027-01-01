@@ -563,6 +563,17 @@ final class HyperRibbonSession {
         return true;
     }
 
+    /** Explicit menu sizes may leave a narrow peer. Dragging still uses the standard magnetic stops. */
+    boolean setMenuWidth(String windowId, float fraction) {
+        if (!usesPairSplit() || fraction <= 2f / 3f) return setWindowWidth(windowId, fraction);
+        if (!widthFractions.containsKey(windowId) || !Float.isFinite(fraction) || fraction > PRESET_FULL
+                || widthFraction(windowId) == fraction) return false;
+        widthFractions.put(windowId, fraction);
+        widthFractions.put(order.get(1 - order.indexOf(windowId)), 1f - fraction);
+        cachedLayout = null;
+        return true;
+    }
+
     /** A two-pane split always commits complementary widths in one operation. */
     boolean setWindowWidth(String windowId, float fraction) {
         if (size() < 2 || !widthFractions.containsKey(windowId) || !Float.isFinite(fraction)) return false;
@@ -920,7 +931,8 @@ final class HyperRibbonSession {
         // round the narrow pane once and mirror it, or both panes can lose a pixel
         // into the seam. Keep exact halves and unconstrained drag previews above.
         if (width % 2f != 0f || width * MIN_WIDTH_FRAC < halfGap + 2f) return Math.round(width * fraction);
-        float narrow = Math.round((width / 3f - halfGap) * .5f) * 2f;
+        float narrowFraction = Math.min(fraction, 1f - fraction);
+        float narrow = Math.max(2f, Math.round((width * narrowFraction - halfGap) * .5f) * 2f);
         return fraction < .5f ? narrow + halfGap : width - narrow - halfGap;
     }
 

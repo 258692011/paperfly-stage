@@ -72,7 +72,7 @@ final class ParallelLayout {
     private final StageLayout.Bounds[] dividers = new StageLayout.Bounds[Axis.values().length];
     private final float left, columnGutter, rowGutter, usableWidth, usableHeight, usable3W, usable3H;
     private final float width, height, touchPadding, gripReach;
-    private final float triCol1, triRow1;
+    private final float triCol1, triCol2, triRow1, triRow2;
 
     ParallelLayout(int width, int height, float density, int tileCount, float columnFraction,
             float rowFraction, float trailingRowFraction, int pairAxis) {
@@ -123,7 +123,7 @@ final class ParallelLayout {
         float trailingBottomStart = trailingTopEnd + rowGutter;
 
         triCol1 = clampTriFirst(colF);
-        float triCol2 = clampTriSecond(secColF, triCol1);
+        triCol2 = clampTriSecond(secColF, triCol1);
         float c1End = left + usable3W * triCol1;
         float c2Start = c1End + columnGutter;
         float c2End = left + columnGutter + usable3W * triCol2;
@@ -131,7 +131,7 @@ final class ParallelLayout {
 
         float triRowRaw = resolved == Preset.FOUR_LEFT_MAIN ? trailF : rowF;
         triRow1 = clampTriFirst(triRowRaw);
-        float triRow2 = clampTriSecond(secRowF, triRow1);
+        triRow2 = clampTriSecond(secRowF, triRow1);
         float r1End = usable3H * triRow1;
         float r2Start = r1End + rowGutter;
         float r2End = rowGutter + usable3H * triRow2;
@@ -426,6 +426,19 @@ final class ParallelLayout {
         return axis.isColumn()
                 ? clampFraction((coordinate - left - columnGutter / 2) / usableWidth)
                 : clampFraction((coordinate - rowGutter / 2) / usableHeight);
+    }
+
+    /** Split only the span adjacent to this seam. The other seam stays fixed. */
+    float equalFraction(Axis axis) {
+        if (preset != null && preset.usesTriColumns()) {
+            if (axis == Axis.COLUMNS) return triCol2 * .5f;
+            if (axis == Axis.SECOND_COLUMNS) return (1f + triCol1) * .5f;
+        }
+        if (preset != null && preset.usesTriRows()) {
+            if (axis == Axis.ROWS || axis == Axis.TRAILING_ROWS) return triRow2 * .5f;
+            if (axis == Axis.SECOND_ROWS) return (1f + triRow1) * .5f;
+        }
+        return .5f;
     }
 
     /** Reduces drag travel near extreme pane shapes without changing a committed ratio. */

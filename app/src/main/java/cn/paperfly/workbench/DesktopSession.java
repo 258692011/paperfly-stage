@@ -25,7 +25,7 @@ final class DesktopSession {
     }
 
     static final class Window {
-        final String id;
+        String id;
         // Content bounds in scene pixels, shared by the app, its frame and input.
         float left, top, width, height;
         float insetX, insetY;
@@ -152,6 +152,21 @@ final class DesktopSession {
         Window window = get(id);
         return window != null && !window.minimized;
     }
+    /** Only pause an obscured window when one higher window covers its entire content. */
+    boolean needsLiveFrame(String id) {
+        Window window = get(id);
+        if (window == null || window.minimized) return false;
+        if (held != null) return true;
+        for (int i = stack.size() - 1; i >= 0; i--) {
+            Window other = stack.get(i);
+            if (other.minimized || other.z <= window.z) continue;
+            if (other.maximized() || (other.left <= window.left && other.top <= window.top
+                    && other.left + other.width >= window.left + window.width
+                    && other.top + other.height >= window.top + window.height)) return false;
+        }
+        return true;
+    }
+
     boolean hasMinimizedWindows() {
         for (Window window : stack) if (window.minimized) return true;
         return false;
@@ -334,6 +349,15 @@ final class DesktopSession {
             remember(window);
         }
         window.snap = savedSnap;
+    }
+
+    void replaceWindow(String previous, String next) {
+        if (windows.containsKey(next)) return;
+        Window slot = windows.remove(previous);
+        if (slot == null) return;
+        slot.id = next;
+        windows.put(next, slot);
+        desktopHidden.remove(previous);
     }
 
     void remove(String id) {

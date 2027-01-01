@@ -244,19 +244,19 @@ final class RailActivityPolicy {
     private final Set<Integer> rejectedPauses=new HashSet<>();
     private final Set<String> reportedPauses=new HashSet<>();
     private final Map<String,CardOverride> cardOverrides=new HashMap<>();
-    private boolean keepActive=false,interactive,supported=true,viewportOnly;
+    private boolean keepActive=false,supported=true;
+    private WorkspaceMode mode=WorkspaceMode.STAGE;
     private long generation;
     private String signature="";
     boolean keepActive(){return keepActive;}
-    boolean effectiveKeepActive(){return !supported||(!viewportOnly&&(keepActive||interactive));}
+    boolean effectiveKeepActive(){return !supported||keepActive;}
     void setWorkspaceMode(WorkspaceMode mode){
-        setViewportOnly(mode==WorkspaceMode.SPATIAL_CANVAS);
-        setInteractive(WorkspaceModeSpec.of(mode).requiresAllDisplaysActive());
+        if(this.mode!=mode){this.mode=mode;generation++;}
     }
-    // Spatial activity follows the current viewport. Leave the user's regular rail settings intact.
-    void setViewportOnly(boolean value){if(viewportOnly!=value){viewportOnly=value;generation++;}}
+    static boolean individual(WorkspaceMode mode){
+        return mode!=WorkspaceMode.STAGE&&mode!=WorkspaceMode.ONE_STEP;
+    }
     void setKeepActive(boolean value){if(keepActive!=value){keepActive=value;reportedPauses.clear();generation++;}}
-    void setInteractive(boolean value){if(interactive!=value){interactive=value;generation++;}}
     void setSupported(boolean value){if(supported!=value){supported=value;generation++;}}
     CardOverride cardOverride(String cardId){
         if(cardId==null)return CardOverride.DEFAULT;
@@ -275,8 +275,7 @@ final class RailActivityPolicy {
         return true;
     }
     boolean isCardKeptActive(String cardId){
-        if(viewportOnly)return !supported;
-        if(interactive||!supported)return true;
+        if(!supported)return true;
         CardOverride override=cardOverride(cardId);
         if(override==CardOverride.KEEP_ACTIVE)return true;
         if(override==CardOverride.PAUSE)return false;
@@ -284,11 +283,11 @@ final class RailActivityPolicy {
     }
     /** True when the global rail policy pauses side cards, yet this specific card is pinned active. */
     boolean hasCardPinnedActive(String cardId){
-        return !interactive&&supported&&!keepActive&&cardOverride(cardId)==CardOverride.KEEP_ACTIVE;
+        return supported&&!keepActive&&cardOverride(cardId)==CardOverride.KEEP_ACTIVE;
     }
     /** Toggles this card's effective side-rail activity relative to the global setting. Returns new active state. */
     boolean toggleCardActive(String cardId){
-        if(cardId==null||cardId.isEmpty()||interactive||!supported)return true;
+        if(cardId==null||cardId.isEmpty()||!supported)return true;
         boolean currentlyActive=isCardKeptActive(cardId);
         if(currentlyActive){
             setCardOverride(cardId,keepActive?CardOverride.PAUSE:CardOverride.DEFAULT);
@@ -321,7 +320,7 @@ final class RailActivityPolicy {
         if(!rejectedPauses.isEmpty())rejectedPauses.retainAll(known);
         String value=next.toString();if(!signature.equals(value)){signature=value;generation++;}
         for(Card card:cards)if(card.primary&&resumable(card)&&needsResume(card))return resumeRequest(card);
-        if(!settled&&!interactive)return null;
+        if(!settled)return null;
         for(Card card:cards)if(isCardKeptActive(card.id)&&resumable(card)&&needsResume(card))return resumeRequest(card);
         for(Card card:cards)if(!card.primary&&!isCardKeptActive(card.id)&&eligible(card)&&card.pauseReady&&needsPause(card))return request(card,false);
         return null;

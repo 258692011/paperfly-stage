@@ -74,16 +74,21 @@ final class DesktopPanels {
                 "紧凑标题栏", "降低高度并隐藏应用名称", current.enabled(Option.COMPACT_DESKTOP_TITLE), null);
         panel.settingsRow(appearance, WorkbenchIcon.Kind.IMAGE, "壁纸与亮度", "选择背景或减轻壁纸遮罩",
                 null, false, true, false, true, background);
-        panel.action("应用", true, () -> {
+        Runnable update = () -> {
             EnumMap<Item, Placement> trayMap = new EnumMap<>(Item.class);
             for (Item item : Item.values()) {
                 trayMap.put(item, Placement.values()[trayChoices.get(item).selected()]);
             }
-            panel.runAfterDismiss(applyAppearance(preferences,
+            applyAppearance(preferences,
                     WindowPreferences.IconSize.values()[icons.selected()], TaskbarHeight.values()[height.selected()],
                     !add.isChecked(), compact.isChecked(), autoHide.isChecked(),
-                    new DesktopTrayPreferences(trayMap), apply));
-        });
+                    new DesktopTrayPreferences(trayMap), apply).run();
+        };
+        icons.onChange(update);
+        height.onChange(update);
+        for (WorkbenchUi.Choices placement : trayChoices.values()) placement.onChange(update);
+        for (android.widget.Switch option : new android.widget.Switch[]{autoHide, add, compact})
+            option.setOnCheckedChangeListener((button, checked) -> update.run());
         return panel;
     }
 

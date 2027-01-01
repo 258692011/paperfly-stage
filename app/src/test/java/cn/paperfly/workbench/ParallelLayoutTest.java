@@ -337,4 +337,13 @@ public class ParallelLayoutTest {
         assertEquals(right, actual.right, EPSILON);
         assertEquals(bottom, actual.bottom, EPSILON);
     }
+
+    @Test public void doubleTapBisectsOnlyAdjacentSpan() {
+        ParallelLayout pair = new ParallelLayout(1200, 800, 2, 2, .7f, .5f, .5f, PAIR_AUTO);
+        assertEquals(.5f, pair.equalFraction(ParallelLayout.Axis.COLUMNS), 0f);
+        ParallelLayout triple = new ParallelLayout(1200, 800, 2, 3,
+                new float[]{.3f,.5f,.5f,.7f,.5f}, PAIR_AUTO, ParallelLayout.Preset.THREE_COLUMNS);
+        assertEquals(.35f, triple.equalFraction(ParallelLayout.Axis.COLUMNS), .001f);
+        assertEquals(.65f, triple.equalFraction(ParallelLayout.Axis.SECOND_COLUMNS), .001f);
+    }
 }

@@ -27,12 +27,11 @@ final class SpatialCanvasController extends View implements StageModeController 
         void updateActivity(boolean settled);
         void select(String id);
         void windowMenu(String id);
-        void showSettings();
         void onMapBoundsChanged();
         boolean tiltBlocked();
     }
 
-    private enum Hit { NONE, PAN, TITLE, TILE, RESIZE, MAP, SETTINGS }
+    private enum Hit { NONE, PAN, TITLE, TILE, RESIZE, MAP }
     private final SpatialCanvasSession board;
     private final Host host;
     private float dp;
@@ -61,7 +60,7 @@ final class SpatialCanvasController extends View implements StageModeController 
         paint.setTextSize(12 * dp);
         paint.setStrokeCap(Paint.Cap.ROUND);
         setVisibility(GONE);
-        setContentDescription(WorkspaceModeSpec.SPATIAL_LABEL + "，轻点右上角的无限屏按钮打开缩放与显示设置");
+        setContentDescription(WorkspaceModeSpec.SPATIAL_LABEL + "，轻点贴边把手打开工作台菜单");
         setFocusable(true);
         setClickable(true);
     }
@@ -205,7 +204,7 @@ final class SpatialCanvasController extends View implements StageModeController 
         updateMapRect(w, h);
         if (mapW <= 0f || mapH <= 0f) return false;
         out.set(Math.max(0, Math.round(mapX)), Math.max(0, Math.round(mapY)),
-                w, Math.min(h, Math.round(mapY + mapH + 32 * dp)));
+                w, Math.min(h, Math.round(mapY + mapH)));
         return !out.isEmpty();
     }
 
@@ -383,7 +382,7 @@ final class SpatialCanvasController extends View implements StageModeController 
     }
 
     private boolean hitsTileContent(float x, float y) {
-        if (x >= mapX && x <= mapX + mapW && y >= mapY && y < mapY + mapH + 32 * dp) return false;
+        if (x >= mapX && x <= mapX + mapW && y >= mapY && y < mapY + mapH) return false;
         for (int i = board.size() - 1; i >= 0; i--) {
             Tile t = board.at(i);
             if (!t.visible) continue;
@@ -433,8 +432,8 @@ final class SpatialCanvasController extends View implements StageModeController 
     }
 
     private Hit pick(float x, float y) {
-        if (x >= mapX && x <= mapX + mapW && y >= mapY && y < mapY + mapH + 32 * dp)
-            return y >= mapY + mapH ? Hit.SETTINGS : Hit.MAP;
+        if (x >= mapX && x <= mapX + mapW && y >= mapY && y < mapY + mapH)
+            return Hit.MAP;
         for (int i = board.size() - 1; i >= 0; i--) {
             Tile t = board.at(i);
             if (!t.visible) continue;
@@ -453,12 +452,6 @@ final class SpatialCanvasController extends View implements StageModeController 
         }
         held = null;
         return Hit.PAN;
-    }
-
-    @Override public boolean performClick() {
-        super.performClick();
-        host.showSettings();
-        return true;
     }
 
     private boolean moveTo(float x, float y) {
@@ -508,8 +501,7 @@ final class SpatialCanvasController extends View implements StageModeController 
                 hit = Hit.NONE;
                 held = null;
                 if (e.getActionMasked() == MotionEvent.ACTION_UP && !moved) {
-                    if (end == Hit.SETTINGS) performClick();
-                    else if (end == Hit.MAP && board.tapMap(x, y)) {
+                    if (end == Hit.MAP && board.tapMap(x, y)) {
                         navigating = true;
                         startSpring();
                     } else if (target != null && board.get(target.id) == target) {
@@ -563,9 +555,10 @@ final class SpatialCanvasController extends View implements StageModeController 
     }
 
     private void drawMap(Canvas c) {
+        if (compact) return;
         updateMapRect(getWidth(), getHeight());
         paint.setColor(0xe4172737);
-        c.drawRoundRect(mapX, mapY, mapX + mapW, mapY + mapH + 32 * dp, 13 * dp, 13 * dp, paint);
+        c.drawRoundRect(mapX, mapY, mapX + mapW, mapY + mapH, 13 * dp, 13 * dp, paint);
         mapScale = compact ? 0f : board.mapScale(mapW - 16 * dp, mapH - 16 * dp);
         if (mapScale > 0f) {
             mapOriginX = mapX + (mapW - mapScale * (board.mapLeft + board.mapRight)) * .5f;
@@ -587,12 +580,5 @@ final class SpatialCanvasController extends View implements StageModeController 
                     mapOriginY + board.worldY(board.height) * mapScale, 2 * dp, 2 * dp, paint);
             paint.setStyle(Paint.Style.FILL);
         }
-        boolean showTilt = tiltEnabled && localDisplay();
-        paint.setColor(showTilt ? 0xff8befd9 : 0xffedf4f8);
-        String label = !compact && board.preview() ? "鸟瞰 · 点窗精读" : WorkspaceModeSpec.SPATIAL_LABEL + " ⋯";
-        if (showTilt) label = compact ? "体感 ⋯" : board.preview() ? "鸟瞰 · 体感 ⋯" : "无限屏 · 体感 ⋯";
-        paint.setTextAlign(Paint.Align.CENTER);
-        c.drawText(label, mapX + mapW * .5f, mapY + mapH + 20 * dp, paint);
-        paint.setTextAlign(Paint.Align.LEFT);
     }
 }

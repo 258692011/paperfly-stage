@@ -1,6 +1,6 @@
 # 开放工作台 · 全应用菜单与统一 UI 架构重构方案
 
-> 文档状态：Phase 1 定案 · 视觉底座、设置导航与暂存架
+> 文档状态：Phase 3 实施版。主入口采用 L0-A，平铺与连排采用分隔条方案 A。下文历史问题与备选方案以此为准。
 > 适用范围：全部 7 种工作台模式（`STAGE`、`PARALLEL`、`WORKBENCH_WINDOWS`、`OPEN_CANVAS`、`PC_DESKTOP`、`SPATIAL_CANVAS`、`ONE_STEP`）及管理首页 `MainActivity`
 > 关联规范：[AGENTS.md](../AGENTS.md) · [ui-interactions.md](rules/ui-interactions.md) · [architecture.md](architecture.md) · [canvas-ime-and-perf.md](rules/canvas-ime-and-perf.md)
 > 全链路交互原型：`.runtime/menu-ui-redesign/prototype.html`（单文件无外链，默认进入干净运行态，可从各模式真实 L0 入口唤起全部菜单）
@@ -45,7 +45,7 @@
 | 唤醒对象 | 触发手势与位置 | 视觉与防误触规范 | 唤出表面 |
 | :--- | :--- | :--- | :--- |
 | **单窗三点句柄 `···`** | **全部 7 模式统一落在主/多窗顶边居中**（PC 窗保持标题栏左侧，已确认），**轻点 1 步唤出**；拖动执行换位/移窗 | 统一 `28×12 dp` 银霜微胶囊（含 3 圆点；PC 置顶态变为翡翠绿图钉；触控外扩至 `44×32 dp`）。台前调度 `···` 位于主应用窗口顶部居中，侧栏保持干净不放 `···` 或 `×`；平铺默认轻盈可见 | Surface C · 统一窗口三点菜单 |
-| **分屏分隔条** | 台前分屏、平铺、连排、全景相邻窗口缝隙中央，`4×32 dp` 微胶囊条：**拖动实时调比例 · 轻点唤出双窗菜单 · 双击快捷交换** | 同步滑动/点击开启时分隔条呈现翡翠绿柔光提示，状态一目了然 | Surface C · 分隔条双窗菜单 |
+| **分屏分隔条** | 平铺、连排拖动实时调比例，双击相邻均分，轻点无操作。台前分屏与全景保留双窗菜单 | 同步滑动/点击开启时分隔条呈现翡翠绿柔光提示，状态一目了然 | Surface C · 分隔条双窗菜单 |
 | **Dock / 任务栏图标** | 轻点切换窗口；**长按（系统时长）或鼠标右键**在图标正上方就近弹出；长按后继续上拖接管分屏投放 | 二级子菜单（「窗口适配」「移入文件夹」）顶栏自带 `←` 返回键 | Surface C · Dock 轻菜单 |
 | **侧栏卡片长按（台前快捷补充）** | 台前调度侧栏卡片保持干净无常驻 `···` 与 `×`；轻点换主窗，长按时卡片抬升并在外侧扇形展开圆环快捷球 | 每个圆环球下方配 `12 sp` 极轻短标签（如 `原屏` / `活跃` / `关闭`），告别纯图标盲猜 | Surface C · `RailRadialMenu` |
 | **沉浸全屏 / 工作台全屏** | 有栏位模式（台前/怀旧服）：栏内 `≡` 常驻；全画布 4 模式：贴边银霜把手保持 35% 低存在感常驻，轻点即唤出；PC 最大化：顶边下滑/悬停 120ms 出覆盖标题栏，底边上滑出任务栏 | 全屏态绝不丢失主控锚点，单手随时可退出全屏 | L1 控制中心 / 覆盖标题栏 |
@@ -59,7 +59,7 @@
 
 | 约束类别 | 红线条款 | 本方案落实方式 |
 | :--- | :--- | :--- |
-| **产品已否决交互** | 无窗口总览；平铺内容上不放常驻关闭叉号；主菜单不恢复应用全屏、最小化、侧栏隐藏及 `F/M/R` 快捷键；侧栏上下边缘保持直接截断 | 关闭窗口仅保留在分隔条轻点菜单、三点菜单与 Dock 菜单；全屏仅保留「工作台全屏 / 沉浸全屏」；不恢复任何总览入口 |
+| **产品已否决交互** | 无窗口总览；平铺内容上不放常驻关闭叉号；主菜单不恢复应用全屏、最小化、侧栏隐藏及 `F/M/R` 快捷键；侧栏上下边缘保持直接截断 | 平铺与连排通过三点菜单或 Dock 菜单关闭窗口；全屏仅保留「工作台全屏 / 沉浸全屏」；不恢复任何总览入口 |
 | **模式边界** | 拼装（框选局部/调整裁切/还原完整窗口）仅限 `SPATIAL_CANVAS`（无限屏） | 拼装动作仅在无限屏的 L1 焦点条、三点菜单及 Dock 菜单出现，其他 6 模式完全不露出 |
 | **数据与模型边界** | `model/` 纯 Java；不扁平化分屏卡片；运行态交换与菜单排版不改写已保存组合；暂不可用应用不因过滤丢失 | 本次重构仅优化表现层与导航层，不升级持久化 schema，不改动 `WorkspaceDefinition` / `CardSession` 归属逻辑 |
 | **架构解耦** | 不往 `StageActivity` 堆逻辑 | 新增独立导航与 Token 协调类（`WorkbenchTokens`、`StageMenuNavigator`、组件构建器），削减 `StageActivity` 中散落的弹窗拼装代码 |
@@ -224,19 +224,16 @@ flowchart LR
    - **怀旧服 `ONE_STEP`**：`调换位置`、`合并分屏`。
 4. **底部（41 dp）**：统一珊瑚红实体按键 **`关闭此窗口`**。
 
-#### 「全局全部活跃（L1）」与「单窗后台活跃（···）」底层现状 vs 代码落地接线说明（区分已支持与待补齐）
+#### 全部活跃与后台活跃
 
-> 注：后台暂停与保活均受 `PlatformCapabilities.supportsRailPause(Build.VERSION.SDK_INT)` 平台能力约束；在不支持暂停的系统版本上该项自动隐藏或保持默认运行态。
+`PlatformCapabilities.supportsRailPause` 决定是否提供开关。台前和怀旧服以卡片为单位，保持分屏成员同步。平铺、连排、全景、无限屏与 PC 按窗口 ID 应用会话覆盖。窗口三点与 Dock 共用切换逻辑，覆盖优先于全局偏好。切换模式时旧请求失效，显示区域和任务稳定后再决定暂停。
 
-| 模式 | 当前代码底层现状（基于 `StageActivity` & `RailActivityPolicy` 核实） | 落地接线动作（Phase 2 / Phase 3） |
-| :--- | :--- | :--- |
-| **连排分屏 `WORKBENCH_WINDOWS`** | • **单窗保活已完整支持 + 已接线**：`individualActivityMode()` 含 `hyperMode()`，`toggleHyperWindowActive(w)` 已生效<br>• **全局「全部活跃」底层策略已备、缺 L1 开关**：`RailActivityPolicy.isCardKeptActive()` 已在无单卡覆盖时回落读取全局 `keepActive`，且 `viewportOnly=false` | Phase 2 在连排 L1 接入全局 `全部活跃` 开关（联动 `railActivity.setKeepActive` + `enqueueDeferredWindows`）；Phase 3 将单窗保活迁入三点第一排 |
-| **台前调度 `STAGE`** | **全局「应用栏活跃」+ 单卡覆盖均已完整支持**：`railActivity.setKeepActive` + `toggleRailCardActive(w)` 已就位 | Phase 2 将 `应用栏活跃` 提至 L1 第 2 段双卡；Phase 3 将单卡保活接至主窗顶边居中 `···`（主窗前台运行态自动语义弱化） |
-| **全景屏 `OPEN_CANVAS`** | • **全局「全部活跃」底层策略已备、缺 L1 开关**：`viewportOnly=false`，`isCardKeptActive()` 回落读 `keepActive`<br>• **单窗保活尚未接线**：未纳入 `individualActivityMode()`，三点菜单未暴露 | Phase 2 在全景 L1 接入全局 `全部活跃`；Phase 3 接入统一单窗 `toggleWindowKeepActive(w)` |
-| **无限屏 `SPATIAL_CANVAS`** | **当前 `viewportOnly=true` 硬拦截全局与单窗保活**：`RailActivityPolicy.setWorkspaceMode(SPATIAL_CANVAS)` 启用 `viewportOnly` 后，`isCardKeptActive()` 直接返回 `!supported`（忽略 `keepActive` 与 `CardOverride`），且 `shouldAutoLoad` 仅看 `spatial.active(w.windowId)` | Phase 3 放宽 `viewportOnly` 拦截（允许显式开启全局 `全部活跃` 或单窗 `KEEP_ACTIVE` 覆盖视口暂停），补齐 `spatial.active \|\| isWindowKeptActive` 与 L1/三点接线 |
-| **PC 多窗口 `PC_DESKTOP`** | **引擎层已备单窗粒度 key，但 UI 尚未接线**：`individualActivityMode()` 已含 `desktopMode()`，且 `shouldAutoLoad` 已读取 `desktop.visible(w.windowId) \|\| isWindowKeptActive(w)`；当前 `DesktopWindowMenu` 与 Dock 均无切换入口 | Phase 3 抽出通用 `toggleWindowKeepActive(w)` 接入三点第一排（用于最小化/被遮挡窗口后台保活） |
-| **多任务平铺 `PARALLEL`** | **尚未开放单窗保活**：当前未纳入 `individualActivityMode()`，移出当前可见格的后台窗/Dock 隐藏窗随策略暂停，三点菜单未提供切换 | Phase 3 接入统一 `toggleWindowKeepActive(w)`，使离屏/后台格窗口可按需单独保持运行 |
-| **怀旧服 `ONE_STEP`** | **仅有全局「侧栏活跃」开关**：`toggleRailCardActive` 当前显式拦截 `oneStepMode()` | Phase 3 放开单卡 `CardOverride` 覆盖逻辑并与全局侧栏活跃联动 |
+| 模式 | 自动保持运行的窗口 |
+| --- | --- |
+| 台前、怀旧服 | 主卡及怀旧服视频窗 |
+| 平铺、全景 | 当前布局中的窗口 |
+| 连排、无限屏 | 当前视口或画布活跃区域中的窗口 |
+| PC | 未最小化且未被上层单窗完全遮盖的窗口 |
 
 ### 4.5 全应用术语统一表（彻底消灭一词多译）
 
@@ -350,8 +347,8 @@ flowchart LR
   - 废除 `if (heroActions.contains(action)) continue;`，L2 固定稳定 4 大单行精简分组（`界面` / `显示` / `交互` / `系统`）。
   - 拆分原 `WorkspaceStylePanel` 为「背景与壁纸」+「输入法兼容」（均改为点选即刻生效，去掉「应用并返回」）；`FloatingHubEditor` 迁移至统一 `WorkbenchTokens`。
 
-### Phase 3 · Surface C 对称窗口菜单、全模式后台活跃接线与即时生效（分支：`feat/context-menus-unification`）
-- 分隔条交互保持默认精简方向，沿用拖动调比例、轻点管理相邻窗口，本阶段再处理。
+### Phase 3 · Surface C 对称窗口菜单、全模式后台活跃接线与即时生效（分支：`feat/menu-ui-redesign`）
+- 平铺与连排分隔条拖动实时调比例，双击均分相邻窗口。关闭与替换从三点或 Dock 长按进入。
 - **重构 `WindowActionMenu.java`、`DesktopWindowMenu.java` 与 `WindowDpiSection.java`**：
   - 统一全部 7 模式窗口三点菜单的对称骨架：极简头部 → 第一排共有区（`放大` / `替换` / `后台活跃` 绿亮键 / `切回原屏` + 可展开 `画面`→`比例`/`DPI`）→ 第二排本模式专属区 → 底部 `关闭此窗口`。
   - 抽出通用单窗保活切换 `toggleWindowKeepActive(w)`，补齐 `PC_DESKTOP`、`SPATIAL_CANVAS`、`PARALLEL`、`OPEN_CANVAS`、`ONE_STEP` 的后台活跃接线（按 4.4 节对照表逐一落地）。

@@ -338,48 +338,6 @@ final class HyperRibbonModeController implements StageModeController, HyperRibbo
         host.settle();
     }
 
-    private float hyperScrubStartScrollX;
-
-    boolean onScrubStart() {
-        if (!active || scene.getWidth() <= 0 || !layout(false).scrollable) return false;
-        stopHyperFling();
-        stopHyperResizeFrame();
-        resetResize();
-        hyperScrubStartScrollX = hyperSession.scrollX();
-        hyperPanning = true;
-        host.beginInteraction();
-        return true;
-    }
-
-    float onScrubTo(float targetScrollX) {
-        if (!active || !hyperPanning || scene.getWidth() <= 0) return hyperSession.scrollX();
-        if (hyperSession.setScrollX(
-                targetScrollX,
-                scene.getWidth(),
-                layoutHeight(),
-                effectiveDensity(),
-                presentation.workspaceFullscreen())) {
-            host.preview(layout(false));
-        }
-        return hyperSession.scrollX();
-    }
-
-    void onScrubEnd(boolean commit) {
-        if (!hyperPanning) return;
-        hyperPanning = false;
-        if (!commit && active && scene.getWidth() > 0) {
-            if (hyperSession.setScrollX(
-                    hyperScrubStartScrollX,
-                    scene.getWidth(),
-                    layoutHeight(),
-                    effectiveDensity(),
-                    presentation.workspaceFullscreen())) {
-                host.preview(layout(false));
-            }
-        }
-        host.settle();
-    }
-
     void cancel() {
         scene.removeCallbacks(wheelSettle);
         stopHyperResizeFrame();

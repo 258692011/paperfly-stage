@@ -28,9 +28,9 @@ final class DockMenuPresentation {
 
     static String detailFor(DockDisplayMode mode, boolean hasEdgeBar, boolean translucentCapsule) {
         if (mode == DockDisplayMode.FOLLOW_CAPSULE) {
-            if (hasEdgeBar) return "轻点或内滑侧边细条，胶囊与 Dock 同步悬浮展开";
+            if (hasEdgeBar) return "向内拉侧边细条，胶囊与 Dock 同步展开";
             if (translucentCapsule) return "当前胶囊为半透明常驻，可改为「收成贴边细条」联动，或从主菜单展开";
-            return "当前胶囊嵌在侧栏中，可从主菜单「展开 Dock」或将胶囊设为自由贴边联动";
+            return "使用侧栏或任务栏菜单切换底栏 Dock";
         }
         return mode.detail;
     }

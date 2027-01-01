@@ -23,7 +23,7 @@ import java.util.Map;
 
 /**
  * Nostalgic Smartisan craft top rail for OneStep mode:
- * - Landscape: sleek single machined aluminum row (mode keycap | recessed app track | shelf/swap/settings/menu | L-corner anchor).
+ * - Landscape: sleek single machined aluminum row (mode keycap | recessed app track | shelf/swap/menu | L-corner anchor).
  * - Portrait: compact two-row rail (control keycaps over full-width recessed app track).
  * - Clean 22.5%-clipped app icons (no outer gray rings), vermilion active primary bar, live/paused dots,
  *   and automatic left/right mirroring so the iconic L-corner anchor stays above the active side column.
@@ -61,7 +61,6 @@ final class OneStepHeaderView extends FrameLayout {
         void onAddApp();
         void onSwitchMode(View anchor);
         void onToggleSide();
-        void onOpenSettings(View anchor);
         void onOpenMenu(View anchor);
         void onOpenShelf(View anchor);
         void onToggleExpand();
@@ -81,7 +80,6 @@ final class OneStepHeaderView extends FrameLayout {
     private final ImageButton swapBtn;
     private final TextView videoBtn;
     private final TextView videoDrop;
-    private final ImageButton settingsBtn;
     private final ImageButton menuBtn;
     private final FrameLayout cornerKey;
     private final ImageView cornerArrow;
@@ -188,12 +186,8 @@ final class OneStepHeaderView extends FrameLayout {
             if (listener != null) listener.onToggleSide();
         });
 
-        settingsBtn = keycapButton(context, WorkbenchIcon.Kind.SLIDERS, WorkspaceModeSpec.ONE_STEP_LABEL + "精工布局设置");
-        settingsBtn.setOnClickListener(v -> {
-            if (listener != null) listener.onOpenSettings(v);
-        });
-
         menuBtn = keycapButton(context, WorkbenchIcon.Kind.MENU, "工作台主菜单");
+        menuBtn.setOnContextClickListener(View::performClick);
         menuBtn.setOnClickListener(v -> {
             if (listener != null) listener.onOpenMenu(v);
         });
@@ -260,8 +254,6 @@ final class OneStepHeaderView extends FrameLayout {
         applyLabelShadow(videoBtn, resolved);
         swapBtn.setBackground(OneStepCraftUi.keycap(c, 7, resolved));
         swapBtn.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.SWAP_SIDE, ink));
-        settingsBtn.setBackground(OneStepCraftUi.keycap(c, 7, resolved));
-        settingsBtn.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.SLIDERS, ink));
         menuBtn.setBackground(OneStepCraftUi.keycap(c, 7, resolved));
         menuBtn.setImageDrawable(new WorkbenchIcon(WorkbenchIcon.Kind.MENU, ink));
         cornerKey.setBackground(OneStepCraftUi.cornerKeycap(c, 7, resolved));
@@ -311,7 +303,6 @@ final class OneStepHeaderView extends FrameLayout {
             if (leftSide) {
                 addControl(cornerKey, dp(34), keyH, 0);
                 addControl(menuBtn, keyW, keyH, gap);
-                addControl(settingsBtn, keyW, keyH, gap);
                 addControl(swapBtn, keyW, keyH, gap);
                 addControl(shelfKey, -2, keyH, gap);
                 addControl(videoBtn, dp(46), keyH, gap);
@@ -329,7 +320,6 @@ final class OneStepHeaderView extends FrameLayout {
                 addControl(videoBtn, dp(46), keyH, 0);
                 addControl(shelfKey, -2, keyH, gap);
                 addControl(swapBtn, keyW, keyH, gap);
-                addControl(settingsBtn, keyW, keyH, gap);
                 addControl(menuBtn, keyW, keyH, gap);
                 addControl(cornerKey, dp(34), keyH, gap);
             }
@@ -342,7 +332,6 @@ final class OneStepHeaderView extends FrameLayout {
             if (leftSide) {
                 addControl(cornerKey, dp(32), keyH, 0);
                 addControl(menuBtn, keyW, keyH, gap);
-                addControl(settingsBtn, keyW, keyH, gap);
                 addControl(swapBtn, keyW, keyH, gap);
                 addControl(shelfKey, -2, keyH, gap);
                 addControl(videoBtn, dp(46), keyH, gap);
@@ -354,7 +343,6 @@ final class OneStepHeaderView extends FrameLayout {
                 addControl(videoBtn, dp(46), keyH, 0);
                 addControl(shelfKey, -2, keyH, gap);
                 addControl(swapBtn, keyW, keyH, gap);
-                addControl(settingsBtn, keyW, keyH, gap);
                 addControl(menuBtn, keyW, keyH, gap);
                 addControl(cornerKey, dp(32), keyH, gap);
             }
@@ -382,10 +370,6 @@ final class OneStepHeaderView extends FrameLayout {
 
     View menuAnchor() {
         return menuBtn;
-    }
-
-    View settingsAnchor() {
-        return settingsBtn;
     }
 
     void setShelfCount(int count) {

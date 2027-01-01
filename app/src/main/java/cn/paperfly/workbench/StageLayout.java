@@ -303,7 +303,6 @@ final class StageLayout {
     boolean topRail() { return edge == WorkspaceStyle.RailEdge.TOP; }
     boolean bottomRail() { return edge == WorkspaceStyle.RailEdge.BOTTOM; }
     boolean horizontalRail() { return edge != WorkspaceStyle.RailEdge.SIDE; }
-    boolean usesTopHandle() { return horizontalRail() || railHidden(); }
     boolean phonePortrait() { return isPhonePortrait(width, height, density); }
     boolean phonePortraitSideRail() { return isPhonePortraitSideRail(width, height, density, style); }
     boolean phoneLandscape() { return isPhoneLandscape(width, height, density); }
@@ -327,9 +326,10 @@ final class StageLayout {
     private float horizontalOuterMarginDp() {
         return style.cardMode == WorkspaceStyle.CARDS_CUSTOM ? CUSTOM_OUTER_MARGIN_DP : PRIMARY_HORIZONTAL_MARGIN_DP;
     }
+    static final int HORIZONTAL_CONTROLS_DP = 96;
     float railLeft() {
         if (!horizontalRail()) return style.railRight ? width - railWidth() : 0;
-        return dp(horizontalOuterMarginDp()) + (bottomRail() && dockRevealWidth > 0 ? dockRevealWidth + railGap() : 0);
+        return dp(horizontalOuterMarginDp()+HORIZONTAL_CONTROLS_DP) + (bottomRail() && dockRevealWidth > 0 ? dockRevealWidth + railGap() : 0);
     }
     float railRight() { return horizontalRail() ? Math.max(railLeft() + 1, width - dp(horizontalOuterMarginDp())) : (style.railRight ? width : railWidth()); }
     boolean actionPairHorizontal() {
@@ -368,11 +368,6 @@ final class StageLayout {
         }
         if (sideActionPair && fullscreen) return height - actionPairSpace();
         return height - dp(phoneLandscape() || phonePortraitSideRail() ? 0 : 8);
-    }
-    float menuHandleTop(float presentedRailBottom, int touchHeight, int safeTop) {
-        // Only a top strip displaces the menu. Keep the whole touch target off the app's bottom edge.
-        if (!topRail()) return safeTop;
-        return presentedRailBottom + horizontalRailGap() + dp(10) - touchHeight / 2f;
     }
     boolean insideMainFromRail(float y) { return bottomRail() ? y < railTop() : y > railBottom(); }
     boolean inHorizontalRail(float y, float innerPad) {

@@ -177,6 +177,7 @@ final class StageModeControls {
                 if (session.focusedId() != null)
                     button(nav, "精读", Kind.RESIZE, () -> dialog.runAfterDismiss(() -> board.align(session.focusedId())));
                 LinearLayout switches = row(parent);
+                active(switches, actions);
                 toggle(switches, "重力体感", Kind.RAIL_TILTED, board::tiltEnabled, board::setTiltEnabled,
                         board.localDisplay() && board.tiltSupported());
                 toggle(switches, "小地图", Kind.LOCATION, () -> !board.compact(), on -> board.toggleMap(), true);
@@ -198,6 +199,8 @@ final class StageModeControls {
                                 return controller.sideSlotCount() == target;
                             });
                 }
+                button(row(parent), "精工布局与主题", Kind.SLIDERS,
+                        () -> dialog.runAfterDismiss(() -> controller.showOneStepSettings(null)));
                 LinearLayout sides = row(parent);
                 boolean left = source.preferences().enabled(Option.ONE_STEP_LEFT);
                 axis(sides, "左侧", Kind.RAIL_LEFT, left, true, () -> {

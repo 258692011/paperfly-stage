@@ -10,11 +10,9 @@ import cn.paperfly.workbench.model.WorkspaceOptions;
  */
 final class StageChromePolicy {
     enum GlobalControl {
-        /** Unified customizable capsule parked in the open space above the left/right Stage rail (normal & fullscreen). */
+        /** Fixed menu and mode pair embedded in the Stage rail. */
         STAGE_BAR,
-        /** Horizontal Stage rail: edge capsule plus a direct menu on the main app top edge. */
-        TOP_HANDLE_WITH_HUB,
-        /** Same customizable capsule collapsed to a slim edge bar when no rail space exists (hidden rail or tiled/spatial modes). */
+        /** Silver edge handle for the four canvas modes. */
         FLOATING_HUB,
         /** Dedicated OneStep top header strip. */
         ONE_STEP_HEADER,
@@ -22,7 +20,7 @@ final class StageChromePolicy {
         NONE;
 
         boolean hasFloatingHub() {
-            return this == FLOATING_HUB || this == TOP_HANDLE_WITH_HUB;
+            return this == FLOATING_HUB;
         }
     }
 
@@ -30,52 +28,6 @@ final class StageChromePolicy {
     static final int EDGE_EXCLUSION_HEIGHT_DP = 68;
     static final int EDGE_EXCLUSION_WIDTH_DP = 28;
     static final float POWER_COLLISION_GAP_DP = 10f;
-    static final int MIN_SIDE_BY_SIDE_DOCK_WIDTH_DP = 280;
-    /** Top/bottom band fraction [0..0.34] and [0.66..1.0] snap to screen corners when dragging capsules. */
-    static final float CORNER_SNAP_BAND = 0.34f;
-
-    /** Result of resolving bottom-corner capsule placement against a visible bottom Dock. */
-    static final class BottomDockAvoidance {
-        int dockSideMarginPx;
-        int capsuleBottomOffsetPx;
-        boolean sideBySide;
-
-        BottomDockAvoidance() {}
-
-        BottomDockAvoidance(int dockSideMarginPx, int capsuleBottomOffsetPx, boolean sideBySide) {
-            set(dockSideMarginPx, capsuleBottomOffsetPx, sideBySide);
-        }
-
-        BottomDockAvoidance set(int dockSideMarginPx, int capsuleBottomOffsetPx, boolean sideBySide) {
-            this.dockSideMarginPx = dockSideMarginPx;
-            this.capsuleBottomOffsetPx = capsuleBottomOffsetPx;
-            this.sideBySide = sideBySide;
-            return this;
-        }
-    }
-
-    /** Resolved snap target while dragging a capsule across the scene. */
-    static final class DragSnapTarget {
-        FloatingHubConfig.Placement placement = FloatingHubConfig.DEFAULT_PLACEMENT;
-        boolean dockedRight;
-        float verticalFraction = FloatingHubConfig.DEFAULT_VERTICAL_FRACTION;
-
-        DragSnapTarget() {}
-
-        DragSnapTarget(FloatingHubConfig.Placement placement, boolean dockedRight, float verticalFraction) {
-            set(placement, dockedRight, verticalFraction);
-        }
-
-        DragSnapTarget set(FloatingHubConfig.Placement placement, boolean dockedRight, float verticalFraction) {
-            this.placement = placement == null ? FloatingHubConfig.DEFAULT_PLACEMENT : placement;
-            this.dockedRight = dockedRight;
-            this.verticalFraction = FloatingHubConfig.clampVerticalFraction(verticalFraction);
-            return this;
-        }
-    }
-
-    private StageChromePolicy() {}
-
     static GlobalControl globalControl(WorkspaceMode mode, boolean fullscreen,
                                        boolean horizontalRail, boolean railHidden,
                                        boolean chromeReady) {
@@ -92,124 +44,11 @@ final class StageChromePolicy {
         WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
         if (resolved == WorkspaceMode.PC_DESKTOP) return GlobalControl.NONE;
         if (resolved == WorkspaceMode.ONE_STEP) return GlobalControl.ONE_STEP_HEADER;
-        if (resolved == WorkspaceMode.STAGE) {
-            FloatingHubConfig.Placement p = placement == null ? FloatingHubConfig.Placement.AUTO : placement;
-            if (p == FloatingHubConfig.Placement.FREE_EDGE || railHidden) {
-                return GlobalControl.FLOATING_HUB;
-            }
-            if (horizontalRail) {
-                return p == FloatingHubConfig.Placement.AUTO
-                        ? GlobalControl.TOP_HANDLE_WITH_HUB : GlobalControl.FLOATING_HUB;
-            }
-            if (p == FloatingHubConfig.Placement.AUTO || (p.isCorner() && p.isRight() == railRight)) {
-                return GlobalControl.STAGE_BAR;
-            }
-            return GlobalControl.FLOATING_HUB;
-        }
-        return GlobalControl.FLOATING_HUB;
+        return resolved == WorkspaceMode.STAGE ? GlobalControl.STAGE_BAR : GlobalControl.FLOATING_HUB;
     }
 
-    static boolean animateRailChange(GlobalControl from, GlobalControl to, FloatingHubConfig config) {
-        return config.placement == FloatingHubConfig.Placement.AUTO
-                && ((from == GlobalControl.STAGE_BAR && to == GlobalControl.TOP_HANDLE_WITH_HUB)
-                || (from == GlobalControl.TOP_HANDLE_WITH_HUB && to == GlobalControl.STAGE_BAR));
-    }
-
-    static boolean keepHubCenter(GlobalControl from, GlobalControl to) {
-        return (from == GlobalControl.TOP_HANDLE_WITH_HUB && to == GlobalControl.FLOATING_HUB)
-                || (from == GlobalControl.FLOATING_HUB && to == GlobalControl.TOP_HANDLE_WITH_HUB);
-    }
-
-    /** Only the automatic embedded capsule hands its visible position to the floating view. */
-    static boolean handOffAutoCapsule(GlobalControl from, GlobalControl to, FloatingHubConfig config) {
-        return from == GlobalControl.STAGE_BAR && to == GlobalControl.FLOATING_HUB
-                && config.placement == FloatingHubConfig.Placement.AUTO;
-    }
-
-    /** True when the embedded Stage rail control bar sits at the bottom of the vertical side rail. */
-    static boolean stageBarAtBottom(FloatingHubConfig.Placement placement) {
-        return placement != null && placement.isCorner() && placement.isBottom();
-    }
-
-    /** True when the floating hub occupies a top-right screen corner and should be cleared by PowerOverlay. */
-    static boolean floatingHubAtTopRight(GlobalControl control, FloatingHubConfig config) {
-        if (config == null || !control.hasFloatingHub()) return false;
-        return config.placement == FloatingHubConfig.Placement.TOP_RIGHT
-                || (config.placement == FloatingHubConfig.Placement.AUTO && config.dockedRight
-                && config.verticalFraction == FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION);
-    }
-
-    /**
-     * Resolve whether a bottom-corner capsule sits side-by-side with the visible bottom Dock (tablet/wide screens)
-     * or lifts above the Dock (phone portrait or narrow screens). When the Dock is hidden or fullscreen is active,
-     * the capsule sits directly at the bottom corner with zero extra offset.
-     */
-    static BottomDockAvoidance resolveBottomDockAvoidance(boolean bottomCornerActive,
-                                                          boolean dockVisibleNow,
-                                                          boolean phonePortrait,
-                                                          int sceneWidthPx,
-                                                          int baseDockMarginPx,
-                                                          int capsuleReserveWidthPx,
-                                                          int gapPx,
-                                                          int minSideBySideDockWidthPx,
-                                                          int dockLiftOffsetPx) {
-        return resolveBottomDockAvoidance(bottomCornerActive, dockVisibleNow, phonePortrait,
-                sceneWidthPx, baseDockMarginPx, capsuleReserveWidthPx, gapPx,
-                minSideBySideDockWidthPx, dockLiftOffsetPx, new BottomDockAvoidance());
-    }
-
-    /** Allocation-free overload for hot layout paths. */
-    static BottomDockAvoidance resolveBottomDockAvoidance(boolean bottomCornerActive,
-                                                          boolean dockVisibleNow,
-                                                          boolean phonePortrait,
-                                                          int sceneWidthPx,
-                                                          int baseDockMarginPx,
-                                                          int capsuleReserveWidthPx,
-                                                          int gapPx,
-                                                          int minSideBySideDockWidthPx,
-                                                          int dockLiftOffsetPx,
-                                                          BottomDockAvoidance out) {
-        int safeBase = Math.max(0, baseDockMarginPx);
-        if (!bottomCornerActive || !dockVisibleNow) {
-            return out.set(safeBase, 0, false);
-        }
-        int sideMargin = Math.max(safeBase, Math.max(0, capsuleReserveWidthPx) + Math.max(0, gapPx));
-        int remainingDockWidth = sceneWidthPx - 2 * sideMargin;
-        if (!phonePortrait && remainingDockWidth >= Math.max(0, minSideBySideDockWidthPx)) {
-            return out.set(sideMargin, 0, true);
-        }
-        return out.set(safeBase, Math.max(0, dockLiftOffsetPx), false);
-    }
-
-    /**
-     * Classify a finger release coordinate into a corner snap target or mid-edge free-edge target.
-     * Top/bottom bands snap cleanly to the four corners; the middle vertical band maps to FREE_EDGE.
-     */
-    static DragSnapTarget classifyCornerOrEdgeDrag(float fingerX, float fingerY,
-                                                   float hostWidth, float hostHeight,
-                                                   boolean currentlyRight) {
-        return classifyCornerOrEdgeDrag(fingerX, fingerY, hostWidth, hostHeight, currentlyRight,
-                new DragSnapTarget());
-    }
-
-    /** Allocation-free overload for touch MOVE hot paths. */
-    static DragSnapTarget classifyCornerOrEdgeDrag(float fingerX, float fingerY,
-                                                   float hostWidth, float hostHeight,
-                                                   boolean currentlyRight,
-                                                   DragSnapTarget out) {
-        boolean right = sidebarDockRight(fingerX, hostWidth, currentlyRight);
-        float ratioY = hostHeight > 0f ? Math.max(0f, Math.min(1f, fingerY / hostHeight)) : 0.5f;
-        if (ratioY <= CORNER_SNAP_BAND) {
-            FloatingHubConfig.Placement corner = FloatingHubConfig.Placement.corner(right, false);
-            return out.set(corner, right, FloatingHubConfig.TOP_CORNER_VERTICAL_FRACTION);
-        }
-        if (ratioY >= 1f - CORNER_SNAP_BAND) {
-            FloatingHubConfig.Placement corner = FloatingHubConfig.Placement.corner(right, true);
-            return out.set(corner, right, FloatingHubConfig.BOTTOM_CORNER_VERTICAL_FRACTION);
-        }
-        float freeFrac = FloatingHubConfig.MIN_VERTICAL_FRACTION
-                + ratioY * (FloatingHubConfig.MAX_VERTICAL_FRACTION - FloatingHubConfig.MIN_VERTICAL_FRACTION);
-        return out.set(FloatingHubConfig.Placement.FREE_EDGE, right, freeFrac);
+    static float handleFraction(float value) {
+        return Math.max(.22f, Math.min(.42f, value));
     }
 
     /** Human-readable live status label for the floating hub editor & settings summary. */
@@ -219,11 +58,7 @@ final class StageChromePolicy {
         WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
         GlobalControl ctrl = globalControl(resolved, false, horizontalRail, railHidden, railRight, cfg.placement, true);
         if (ctrl == GlobalControl.STAGE_BAR) {
-            String side = railRight ? "右侧栏" : "左侧栏";
-            return stageBarAtBottom(cfg.placement) ? side + "底部空档" : side + "顶部空档";
-        }
-        if (ctrl == GlobalControl.TOP_HANDLE_WITH_HUB) {
-            return (cfg.effectiveDockedRight() ? "右侧边缘" : "左侧边缘") + " · 顶部菜单";
+            return horizontalRail ? "横栏左端" : (railRight ? "右侧栏顶部" : "左侧栏顶部");
         }
         if (ctrl == GlobalControl.ONE_STEP_HEADER) {
             return WorkspaceModeSpec.ONE_STEP_LABEL + "顶栏";
@@ -231,12 +66,7 @@ final class StageChromePolicy {
         if (ctrl == GlobalControl.NONE) {
             return "桌面任务栏";
         }
-        if (cfg.placement.isCorner()) {
-            return cfg.placement.label + " · 贴边悬浮";
-        }
-        String side = cfg.effectiveDockedRight() ? "右侧边缘" : "左侧边缘";
-        return side + (cfg.placement == FloatingHubConfig.Placement.FREE_EDGE
-                ? " · 长按可拖动" : " · 自由贴边");
+        return (cfg.effectiveDockedRight() ? "右侧边缘" : "左侧边缘") + " · 长按可拖动";
     }
 
     /**
@@ -304,24 +134,6 @@ final class StageChromePolicy {
     }
 
     /** Edge slim-bar move gesture classification for smooth OEM-style sidebar pull vs reposition drag. */
-    enum EdgeBarMove { PENDING, EXPAND, DRAG }
-
-    static EdgeBarMove classifyEdgeBarMove(boolean expanded, boolean dockedRight,
-                                           float dx, float dy,
-                                           float touchSlop, float expandThreshold) {
-        float dist = (float) Math.hypot(dx, dy);
-        if (dist < touchSlop) return EdgeBarMove.PENDING;
-        if (!expanded) {
-            float inward = dockedRight ? -dx : dx;
-            if (inward > 0f && Math.abs(dx) >= Math.abs(dy) * 0.85f) {
-                return inward >= Math.max(touchSlop, expandThreshold)
-                        ? EdgeBarMove.EXPAND : EdgeBarMove.PENDING;
-            }
-        }
-        return EdgeBarMove.DRAG;
-    }
-
-    /** Interactive sidebar pull/push/reposition gesture classification for the edge slim bar. */
     enum SidebarMove { PENDING, PULL_OPEN, PUSH_CLOSE, DRAG }
 
     static SidebarMove classifySidebarMove(boolean expanded, boolean dockedRight, boolean held,
@@ -414,14 +226,7 @@ final class StageChromePolicy {
         if (!PlatformCapabilities.supportsRailPause(sdkInt)) {
             return "当前系统默认保持实时运行";
         }
-        WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
-        if (WorkspaceModeSpec.of(resolved).requiresAllDisplaysActive()) {
-            return "当前模式已保持全部应用实时运行";
-        }
-        if (resolved == WorkspaceMode.SPATIAL_CANVAS) {
-            return "当前模式按可视区域自动管理活跃状态";
-        }
-        return "当前模式无侧栏，切回台前调度后可切换";
+        return "当前模式不可切换";
     }
 
     static String railActiveActionDescription(boolean active, boolean editable, WorkspaceMode mode, int sdkInt) {
@@ -430,10 +235,6 @@ final class StageChromePolicy {
         }
         if (!PlatformCapabilities.supportsRailPause(sdkInt)) {
             return "侧栏活跃 · 当前系统常开";
-        }
-        WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
-        if (WorkspaceModeSpec.of(resolved).requiresAllDisplaysActive()) {
-            return "侧栏活跃 · 当前模式常开";
         }
         return "侧栏活跃 · 当前模式不可切换";
     }

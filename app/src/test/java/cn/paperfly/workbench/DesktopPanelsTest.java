@@ -13,7 +13,7 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public final class DesktopPanelsTest {
-    @Test public void dismissMergesDesktopChoicesWithChangesMadeWhileThePanelWasOpen() {
+    @Test public void immediateDesktopChoicesMergeWithChangesMadeWhileThePanelWasOpen() {
         AtomicReference<WindowPreferences> current = new AtomicReference<>(WindowPreferences.DEFAULT
                 .with(Option.HIDE_DESKTOP_ADD, true));
         DesktopTrayPreferences customTray = DesktopTrayPreferences.DEFAULT
@@ -21,6 +21,9 @@ public final class DesktopPanelsTest {
                 .with(Item.SCREENSHOT, Placement.HIDDEN);
         Runnable apply = DesktopPanels.applyAppearance(current::get, IconSize.LARGE,
                 WindowPreferences.TaskbarHeight.TALL, false, true, true, customTray, current::set);
+        apply.run();
+        assertEquals(IconSize.LARGE, current.get().iconSize);
+        assertEquals(customTray, current.get().desktopTray);
         WindowPreferences.AppKey app = new WindowPreferences.AppKey("example.app", 10);
         WindowPreferences latest = current.get().with(Option.LIGHTEN_WALLPAPER, true)
                 .withPreservedLongPress(app, true)

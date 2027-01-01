@@ -490,7 +490,9 @@ REDMI K80 Ultra（dali，API 37）的后台任务可能在接续后保留临时�
 
 test.8 的关闭补位保持现有实时画面。`StageActivity.liveReflow` 跨越成员移除、布局复算和异步 resize 回调，直到运动及画布提交结束；这些回调重定向现有运动目标，不能用 `arrange(false)` 打断。实际变化的画布仍只调整一次，但不为已经呈现的窗口盖加载层。窗口的显示宽、高分别由 `StageMotion` 管理，避免逻辑画布比例改变时显示高度跳变；`StageLayout.CardPose` 的纵向缩放、透视中心和位移使用同一个 scaleY，`StageCardPose` 只应用变换。继续复用 TextureView、Surface 和 display；单次关闭与快速连续关闭不引入截图替代、Surface 重建或配置字段。验证必须同时检查实际变换后的边界与录屏画面，不能只看最终布局。见 关闭闪烁验证。
 
-用户否定 test.6 常驻叉号对应用内容的遮挡，test.7 删除 `WindowCloseButton`、相关几何和 Activity 生命周期分支。`SplitDivider` 保留原来的拖动区域、预览及提交路径，轻点时传入卡片、相邻边界、方向与锚点，由 Activity 绑定对应 AppWindow；独立的 `SplitWindowMenu` 只负责两行应用图标、名称、左右/上下方位和“关闭”动作，以及原分屏布局入口。菜单按需使用既有 HostModalSurface，不增加常驻标题栏、不缩减应用区域、不重建 Surface。Dock 长按/右键继续支持单窗口操作。关闭复用原 `remove` → `CardSession.remove` → 后台任务交还路径，不增加权限或配置字段；其余成员的身份、顺序和相对比例保留。见 不遮挡内容的窗口操作验证；test.6 记录 仅为被用户否定的历史方案。
+`StageChromePolicy` 按模式选择主入口。台前使用 `StageControls`，怀旧服使用顶栏，PC 使用任务栏，其余四种模式使用 `WorkbenchFloatingHub`。窗口级操作由 `WindowActionSpec` 选择、`WindowActionMenu` 展示，回调校验模式与窗口身份。台前与怀旧服按卡片设置后台活跃，其余按稳定窗口 ID 设置，`RailActivityPolicy` 在模式改变时使旧请求失效。
+
+`ParallelDividers` 和 `HyperRibbonDividers` 通过 `DividerDoubleTap` 识别同一分隔条的双击。平铺按相邻区间中点均分，连排均分该对窗口的合计宽度，其他窗不参与。没有延迟单击回调或常驻关闭按钮。台前分屏和全景保留 `DividerActionMenu`。
 
 `StageDock` 自身测量真实内容宽度，在父容器安全边距内收紧；内部只有应用条横向滚动，右侧添加按钮固定可见。图标和状态标记使用固定 dp 几何，标记不再依赖字体；背景、选中边框和矢量加号统一视觉。稳定窗口/启动组件对应的 Tile 在刷新时复用，避免切换焦点和图标回调重建整排、丢失滚动位置。`StageActivity` 只传数据和动作，不再估算 Dock 宽度。56 dp 高度、62 dp 画布占位基准保持，显隐及外观修改不触发应用 resize。
 

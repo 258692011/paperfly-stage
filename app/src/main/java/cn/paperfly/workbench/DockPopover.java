@@ -110,6 +110,10 @@ final class DockPopover {
     }
 
     void showMenu(View anchor,String headline,Drawable icon,List<Action> actions){
+        showMenu(anchor,headline,icon,actions,null);
+    }
+
+    void showMenu(View anchor,String headline,Drawable icon,List<Action> actions,Runnable back){
         if(actions.isEmpty())return;
         Context context=scene.getContext();
         ScrollView scroll=new ScrollView(context);
@@ -124,12 +128,12 @@ final class DockPopover {
             list.addView(row,new LinearLayout.LayoutParams(-1,-2));
             previousDanger=action.danger;
         }
-        show(anchor,headline,icon,scroll,null);
+        show(anchor,headline,icon,scroll,null,back);
     }
 
     void showFolder(View anchor,StageDock.Item folder,Consumer<StageDock.Item> select,BiConsumer<StageDock.Item,View> menu){
         FolderGrid grid=new FolderGrid(folder,select,menu);
-        show(anchor,folder.name,null,grid.scroll,grid);
+        show(anchor,folder.name,null,grid.scroll,grid,null);
     }
 
     void refreshFolder(StageDock.Item folder){
@@ -143,7 +147,7 @@ final class DockPopover {
     }
 
     @android.annotation.SuppressLint("RtlHardcoded") // Anchor bounds and the resulting left margin use physical coordinates.
-    private void show(View source,String label,Drawable icon,View contents,FolderGrid grid){
+    private void show(View source,String label,Drawable icon,View contents,FolderGrid grid,Runnable back){
         if(source==null||!source.isAttachedToWindow()||!source.isShown())return;
         boolean first=!isShowing();
         if(exitingPanel!=null){
@@ -217,7 +221,7 @@ final class DockPopover {
         title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);
         title.setAccessibilityHeading(true);
         if(grid==null){
-            addMenuHeading(context,icon);
+            addMenuHeading(context,icon,back);
         }else{
             title.setGravity(Gravity.CENTER);
             title.setMinimumHeight(dp(20));
@@ -250,10 +254,15 @@ final class DockPopover {
         };
     }
 
-    private void addMenuHeading(Context context,Drawable icon){
+    private void addMenuHeading(Context context,Drawable icon,Runnable back){
         LinearLayout heading=new LinearLayout(context);
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        heading.setPaddingRelative(dp(10),0,dp(10),0);
+        heading.setPaddingRelative(back==null?dp(10):0,0,dp(10),0);
+        if(back!=null){
+            View arrow=WorkbenchUi.iconButton(context,WorkbenchIcon.Kind.BACK,"返回");
+            arrow.setOnClickListener(view->back.run());
+            heading.addView(arrow,dp(38),dp(38));
+        }
         if(icon!=null){
             ImageView badge=new ImageView(context);
             badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

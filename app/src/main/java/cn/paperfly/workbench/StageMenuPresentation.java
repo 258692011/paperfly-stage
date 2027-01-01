@@ -345,7 +345,7 @@ final class StageMenuPresentation {
 
         modeRow = entry(Command.WORKSPACE_MODE, WorkspaceModeSpec.of(this.mode).label);
         Row active = railActivityRow(railActive, false, sdkInt);
-        if (this.mode == WorkspaceMode.WORKBENCH_WINDOWS || this.mode == WorkspaceMode.OPEN_CANVAS)
+        if (this.mode == WorkspaceMode.WORKBENCH_WINDOWS || this.mode == WorkspaceMode.OPEN_CANVAS || this.mode == WorkspaceMode.SPATIAL_CANVAS)
             active = new Row(Command.RAIL_ACTIVITY, "全部活跃", true, railActive, active.enabled);
         Row full = fullscreenRow(fullscreen, hasApp, !stage);
         Row dock = dockVisibleRow(dockVisible);
@@ -397,7 +397,7 @@ final class StageMenuPresentation {
         if (parallel) settings.add(parallelMenusRow(parallelMenusPinned));
         settings.add(entry(Command.EXTERNAL_DISPLAY, "外接显示器"));
         if (!pc) settings.add(full);
-        if (!parallel && !pc && this.mode != WorkspaceMode.SPATIAL_CANVAS) settings.add(active);
+        if (!parallel && !pc) settings.add(active);
         settings.add(entry(Command.KEEP_SCREEN_ON, "息屏策略"));
         settings.add(powerOverlayRow(powerOverlay));
         settings.add(entry(Command.SHORTCUTS, "手势与拖放"));

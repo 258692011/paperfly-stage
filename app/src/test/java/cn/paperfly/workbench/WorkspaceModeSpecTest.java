@@ -79,12 +79,10 @@ public final class WorkspaceModeSpecTest {
         assertEquals("无限屏", spatial.label);
         assertEquals(spatial.label, spatial.shortLabel);
         assertTrue(spatial.usesFloatingControls);
-        assertFalse(spatial.requiresAllDisplaysActive());
         assertEquals(0, spatial.maxVisibleWindows);
         WorkspaceModeSpec desktop = available.get(4);
         assertEquals(WorkspaceMode.PC_DESKTOP, desktop.mode);
         assertEquals("PC 多窗口", desktop.label);
-        assertTrue(desktop.requiresAllDisplaysActive());
         assertEquals(0, desktop.maxVisibleWindows);
         assertTrue(WorkspaceModeSpec.isAvailable(WorkspaceMode.STAGE));
         assertTrue(WorkspaceModeSpec.isAvailable(WorkspaceMode.PARALLEL));
