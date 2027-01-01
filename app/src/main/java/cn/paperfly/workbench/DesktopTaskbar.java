@@ -89,7 +89,7 @@ final class DesktopTaskbar extends FrameLayout {
     private final Actions actions;
     private final LinearLayout leftZone, centerZone, rightZone, row, extendedBar, systemTrayGroup, trayPill, notifications, clockBox;
     private final HorizontalScrollView scroll;
-    private final View startButton, addButton, arrangeButton, separator, trayDivider, showDesktopSliver;
+    private final View workspaceButton, startButton, addButton, arrangeButton, separator, trayDivider, showDesktopSliver;
     private final ImageButton trayChevron, volBarBtn, shotBarBtn;
     private final BluetoothGlyphButton btBarBtn;
     private final TextView powerBarText, memoryBarText;
@@ -176,6 +176,9 @@ final class DesktopTaskbar extends FrameLayout {
                 new int[]{0xeb151922, 0xf510131a});
         setBackground(bg);
 
+        workspaceButton = actionButton(WorkbenchIcon.Kind.MENU, "工作台菜单", actions::onWorkspaceMenu);
+        workspaceButton.setPadding(dp(6), dp(7), dp(6), dp(7));
+        addView(workspaceButton);
         // Left zone: subtle PC status widget (hidden automatically on narrow screens).
         leftZone = new LinearLayout(context);
         leftZone.setGravity(Gravity.CENTER_VERTICAL);
@@ -216,7 +219,6 @@ final class DesktopTaskbar extends FrameLayout {
         startButton = new StartButton(context);
         startButton.setOnClickListener(v -> actions.onStart());
         startButton.setOnLongClickListener(v -> { actions.onWorkspaceMenu(); return true; });
-        centerZone.addView(startButton, marginParams(0, LayoutParams.MATCH_PARENT, dp(1)));
 
         addButton = actionButton(WorkbenchIcon.Kind.PLUS, "添加应用", actions::onAdd);
         addButton.setOnContextClickListener(v -> handleBarContextClick(viewCenterXInBar(v)));
@@ -227,6 +229,7 @@ final class DesktopTaskbar extends FrameLayout {
         centerZone.addView(arrangeButton,
                 marginParams(0, LayoutParams.MATCH_PARENT, dp(1)));
 
+        centerZone.addView(startButton, marginParams(0, LayoutParams.MATCH_PARENT, dp(1)));
         separator = new View(context);
         separator.setBackgroundColor(0x24ffffff);
         LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(Math.max(1, dp(1)), dp(18));
@@ -655,6 +658,8 @@ final class DesktopTaskbar extends FrameLayout {
         applyTrayVisuals();
     }
 
+    View workspaceAnchor() { return workspaceButton; }
+
     View startAnchor() {
         return startButton;
     }
@@ -989,7 +994,8 @@ final class DesktopTaskbar extends FrameLayout {
         int fixedControlsW = startWidth + 2 * actionWidth + 6 * dp(1)
                 + (iconCount == 0 ? 0 : Math.max(1, dp(1)) + 2 * dp(4));
         int taskSlotW = taskWidth + 2 * dp(2);
-        int margins = 2 * (padX + dp(4));
+        int menuWidth = dp(40);
+        int margins = 2 * (padX + dp(4)) + menuWidth;
         int firstTask = iconCount == 0 ? 0 : taskSlotW;
         // Reserve both system buttons and the desktop sliver before measuring optional text.
         int trayMinimum = dp(38) + dp(3) + dp(PANEL_MIN_DP) + dp(2) + dp(12);
@@ -999,7 +1005,8 @@ final class DesktopTaskbar extends FrameLayout {
             taskSlotW = dp(DesktopTaskbarLayout.COMPACT_TASK_DP) + 2 * dp(2);
             firstTask = iconCount == 0 ? 0 : taskSlotW;
             padX = dp(2);
-            margins = 2 * padX + dp(4);
+            menuWidth = dp(DesktopTaskbarLayout.COMPACT_BUTTON_DP);
+            margins = 2 * padX + dp(4) + menuWidth;
             fixedControlsW = 3 * dp(DesktopTaskbarLayout.COMPACT_BUTTON_DP) + 6 * dp(1);
             trayBudget = Math.max(trayMinimum,
                     DesktopTaskbarLayout.trayBudget(totalW, margins, fixedControlsW, firstTask));
@@ -1051,6 +1058,7 @@ final class DesktopTaskbar extends FrameLayout {
         rightZone.measure(MeasureSpec.makeMeasureSpec(trayBudget, MeasureSpec.AT_MOST), slotHSpec);
         int rightW = rightZone.getMeasuredWidth();
 
+        workspaceButton.measure(MeasureSpec.makeMeasureSpec(menuWidth, MeasureSpec.EXACTLY), slotHSpec);
         int leftBudget = DesktopTaskbarLayout.leftBudget(totalW, rightW, margins,
                 fixedControlsW, taskSlotW, iconCount);
         int textBudget = leftBudget - 2 * dp(8) - dp(6) - dp(7);
@@ -1067,15 +1075,14 @@ final class DesktopTaskbar extends FrameLayout {
             leftW = leftZone.getMeasuredWidth();
         }
 
-        int maxSide = Math.max(leftW, rightW);
-        int centeredBudget = totalW - 2 * (maxSide + padX + dp(4));
-        int fullBudget = totalW - leftW - rightW - margins;
-        int centerMax = Math.max(0, fullBudget);
-
-        // Keep centerZone truly centered when space permits; yield cleanly if many apps are open.
-        int desiredIconsW = iconCount * taskSlotW;
-        int desiredCenterW = fixedControlsW + desiredIconsW;
-        int centerBudget = desiredCenterW <= centeredBudget ? Math.max(0, centeredBudget) : centerMax;
+        int beforeStart = addButton.getLayoutParams().width + arrangeButton.getLayoutParams().width + 5 * dp(1);
+        int idealLeft = DesktopTaskbarLayout.startLeft(totalW, startButton.getLayoutParams().width, beforeStart);
+        int fullBudget = Math.max(0, totalW - leftW - rightW - margins);
+        // Prefer a centered Start button and scroll excess tasks. On narrow displays
+        // keep both launchers and at least one complete task reachable.
+        int centeredBudget = totalW - padX - rightW - dp(4) - idealLeft;
+        int centerBudget = centeredBudget >= fixedControlsW + firstTask
+                ? Math.min(fullBudget, centeredBudget) : fullBudget;
 
         int scrollMaxW = Math.max(0, centerBudget - fixedControlsW);
         int taskMargins = 2 * dp(2);
@@ -1098,11 +1105,12 @@ final class DesktopTaskbar extends FrameLayout {
         int slotH = Math.min(h, slotHeight);
         int childTop = (h - slotH) / 2;
 
-        int leftEnd = padX;
+        int leftEnd = padX + workspaceButton.getMeasuredWidth();
+        workspaceButton.layout(padX, childTop, leftEnd, childTop + slotH);
         if (leftZone.getVisibility() == VISIBLE) {
             int lw = leftZone.getMeasuredWidth();
-            leftZone.layout(padX, childTop, padX + lw, childTop + slotH);
-            leftEnd = padX + lw + dp(4);
+            leftZone.layout(leftEnd, childTop, leftEnd + lw, childTop + slotH);
+            leftEnd += lw + dp(4);
         }
 
         int rw = rightZone.getMeasuredWidth();
@@ -1110,7 +1118,8 @@ final class DesktopTaskbar extends FrameLayout {
         rightZone.layout(rightStart, childTop, w - padX, childTop + slotH);
 
         int cw = centerZone.getMeasuredWidth();
-        int idealLeft = (w - cw) / 2;
+        int idealLeft = DesktopTaskbarLayout.startLeft(w, startButton.getMeasuredWidth(),
+                addButton.getMeasuredWidth() + arrangeButton.getMeasuredWidth() + 5 * dp(1));
         int minLeft = leftEnd;
         int maxLeft = Math.max(minLeft, rightStart - dp(4) - cw);
         int centerLeft = Math.max(minLeft, Math.min(idealLeft, maxLeft));

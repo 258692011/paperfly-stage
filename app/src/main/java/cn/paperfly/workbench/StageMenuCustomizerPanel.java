@@ -165,7 +165,7 @@ final class StageMenuCustomizerPanel {
         row.setBaselineAligned(false);
         for (int i = 0; i < 2; i++) {
             final int slotIndex = i;
-            MenuSlotAction current = parallel ? slots.parallelHero(i) : slots.stageHero(i);
+            MenuSlotAction current = StageMenuCustomization.currentFor(slots, targetFor(tab, i));
             String title = i == 0 ? "顶部左卡" : "顶部右卡";
             LinearLayout card = slotCard(c, title,
                     StageMenuCustomization.labelFor(current, parallel, false),

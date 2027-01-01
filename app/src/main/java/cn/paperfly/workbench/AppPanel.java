@@ -128,6 +128,24 @@ final class AppPanel extends Dialog {
     private final Activity activity;
     private Context ui;
     private ExternalPickerSurface external;
+    private boolean desktopStart;
+    private View startAnchor;
+    private ComboRowView startCombinations;
+    private LinearLayout startFooter;
+
+    AppPanel asDesktopStart(View anchor) {
+        desktopStart = true;
+        startAnchor = anchor;
+        order = AppListOrder.Mode.NAME;
+        return this;
+    }
+
+    private void bindStartFooter() {
+        if (startFooter == null) return;
+        startFooter.setVisibility(savedCombinations.isEmpty() || keyboardVisible ? View.GONE : View.VISIBLE);
+        startCombinations.bind(savedCombinations);
+    }
+
     private Consumer<EditText> phoneSearch;
     private DialogInterface.OnDismissListener externalDismissed;
     private final Host host;
@@ -153,6 +171,7 @@ final class AppPanel extends Dialog {
         }
 
         @Override public void iconChanged(String component) {
+            if (startCombinations != null) startCombinations.refreshIcon(component);
             refreshVisibleIcons(libraryList, component);
             refreshVisibleIcons(selectedList, component);
             if (batchSelecting) refreshMultiBarIcon(component);
@@ -317,6 +336,7 @@ final class AppPanel extends Dialog {
         List<WorkspaceDefinition> next = updated == null ? Collections.emptyList() : new ArrayList<>(updated);
         if (savedCombinations.equals(next)) return;
         savedCombinations = next;
+        bindStartFooter();
         if (isShowing() && showCustomSections() && !managing && !editing && !starEditing) {
             rebuildPlan(true);
         }
@@ -454,6 +474,19 @@ final class AppPanel extends Dialog {
         hint = text("", bounded ? 12 : 11, MUTED);
         hint.setPadding(dp(bounded ? 4 : 0), dp(bounded ? 8 : 5), 0, 0);
         box.addView(hint);
+        if (desktopStart) {
+            heading.setVisibility(View.GONE);
+            divider.setVisibility(View.GONE);
+            ((LinearLayout.LayoutParams) searchRow.getLayoutParams()).topMargin = 0;
+            startFooter = row();
+            startFooter.addView(text("应用组合", 12, MUTED));
+            startCombinations = new ComboRowView(false);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+            lp.setMarginStart(dp(8));
+            startFooter.addView(startCombinations, lp);
+            box.addView(startFooter);
+            bindStartFooter();
+        }
 
         if (inHost()) {
             box.setBackground(WorkbenchUi.panel(ui, 24));
@@ -640,6 +673,9 @@ final class AppPanel extends Dialog {
         searchRow = row();
         search = new EditText(ui);
         search.setSingleLine();
+        if (desktopStart) search.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN
+                | android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         search.setTextSize(bounded ? 14 : 15);
         search.setTextColor(INK);
         search.setHintTextColor(MUTED);
@@ -699,7 +735,7 @@ final class AppPanel extends Dialog {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         if (bounded) {
-            box.setBackground(WorkbenchUi.glass(ui, 24));
+            box.setBackground(desktopStart ? WorkbenchUi.menuPanel(ui, 24) : WorkbenchUi.glass(ui, 24));
             box.setClipToOutline(true);
             setContentView(box);
             setCanceledOnTouchOutside(true);
@@ -833,6 +869,12 @@ final class AppPanel extends Dialog {
             keyboardBottom = Math.max(keyboardBottom, WindowCompat.imeInsets(insets).bottom);
         }
         boolean keyboard = keyboardBottom > safe.bottom || WindowCompat.isImeVisible(insets, hostDecor);
+        if (desktopStart && keyboard) {
+            // Desktop is immersive. Keep the cutout clear without reserving a hidden status bar.
+            int top = Math.max(WindowCompat.systemBarsAndCutoutInsets(hostMetricsInsets).top,
+                    WindowCompat.displayCutoutInsetsIgnoringVisibility(hostMetricsInsets).top);
+            if (safe.top != top) safe = Insets.of(safe.left, top, safe.right, safe.bottom);
+        }
         layoutPanel(width, height, safe, keyboardBottom, keyboard);
     }
 
@@ -851,11 +893,27 @@ final class AppPanel extends Dialog {
                     ? AppPanelGeometry.landscapePhoneHeight(availableHeight, dp(16))
                     : AppPanelGeometry.height(safeHeight, availableHeight, dp(16),
                             AppPanelGeometry.isPhonePortrait(safeWidth, safeHeight, density));
+            if (desktopStart) {
+                int taskbar = startAnchor == null ? dp(60) : startAnchor.getHeight();
+                int offset = keyboard ? safe.top + dp(4) : taskbar + dp(8);
+                panelWidth = Math.min(dp(400), safeWidth - dp(24));
+                panelHeight = Math.max(1, Math.min(dp(510), keyboard
+                        ? availableHeight - dp(4) : availableHeight - offset - dp(12)));
+                if (!inHost()) {
+                    WindowManager.LayoutParams attrs = getWindow().getAttributes();
+                    int gravity = (keyboard ? Gravity.TOP : Gravity.BOTTOM) | Gravity.CENTER_HORIZONTAL;
+                    if (attrs.gravity != gravity || attrs.y != offset) {
+                        attrs.gravity = gravity;
+                        attrs.y = offset;
+                        getWindow().setAttributes(attrs);
+                    }
+                }
+            }
             if (phoneLandscape != landscape) {
                 box.setPadding(dp(14), dp(landscape ? 6 : 14), dp(14), dp(landscape ? 6 : 12));
-                divider.setVisibility(landscape ? View.GONE : View.VISIBLE);
+                divider.setVisibility(desktopStart || landscape ? View.GONE : View.VISIBLE);
             }
-            if (workbenchPicker && (panelWidth != lastWidth || landscape != phoneLandscape)) {
+            if (!desktopStart && workbenchPicker && (panelWidth != lastWidth || landscape != phoneLandscape)) {
                 setInlineSearch(landscape && AppPanelGeometry.fitsInlineSearch(panelWidth, density, fontScale));
             }
             phoneLandscape = landscape;
@@ -867,10 +925,13 @@ final class AppPanel extends Dialog {
             compact = compactTiles;
             densityChanged = true;
         }
+        if (desktopStart && keyboardVisible != keyboard) {
+            startFooter.setVisibility(keyboard || savedCombinations.isEmpty() ? View.GONE : View.VISIBLE);
+        }
         keyboardVisible = keyboard;
         updateHintVisibility();
         portrait = width < height;
-        int newColumns = computeColumns(panelWidth, portrait, density);
+        int newColumns = desktopStart ? 4 : computeColumns(panelWidth, portrait, density);
         if (panelWidth != lastWidth || panelHeight != lastHeight || newColumns != columns) {
             lastWidth = panelWidth;
             lastHeight = panelHeight;
@@ -878,7 +939,8 @@ final class AppPanel extends Dialog {
             columns = newColumns;
             syncHeaderButtons(panelWidth, density, fontScale);
             if (colsChanged || densityChanged) rebuildPlan(true);
-            if (inHost()) external.place(panelWidth, panelHeight);
+            if (inHost() && desktopStart) external.placeAbove(panelWidth, panelHeight, startAnchor);
+            else if (inHost()) external.place(panelWidth, panelHeight);
             else getWindow().setLayout(bounded ? panelWidth : -1, bounded ? panelHeight : -1);
         } else if (densityChanged) {
             libraryAdapter.notifyDataSetChanged();
@@ -1060,7 +1122,7 @@ final class AppPanel extends Dialog {
 
     void refreshRecents() {
         if (recentSource == null || gridUsed) return;
-        boolean needsRecent = activeListOrder() == AppListOrder.Mode.RECENT
+        boolean needsRecent = desktopStart || activeListOrder() == AppListOrder.Mode.RECENT
                 || (showCustomSections() && pickerPrefs.isSectionEnabled(AppPickerPreferences.Section.RECENT));
         if (!needsRecent) return;
         List<String> updated = recentSource.get();
@@ -1163,7 +1225,7 @@ final class AppPanel extends Dialog {
 
     private void updateSortButton() {
         if (sortButton == null) return;
-        boolean hideSort = starEditing || (showCustomSections()
+        boolean hideSort = desktopStart || starEditing || (showCustomSections()
                 && pickerPrefs.libraryLayout == AppPickerPreferences.LibraryLayout.ALPHA_SECTIONS);
         sortButton.setVisibility(hideSort ? View.GONE : View.VISIBLE);
         AppListOrder.Mode current = activeListOrder();
@@ -1369,7 +1431,8 @@ final class AppPanel extends Dialog {
                     managing ? WorkbenchUi.TILE : WorkbenchUi.GROUP,
                     managing ? WorkbenchUi.RIM : WorkbenchUi.LINE, 17));
         }
-        if (starEditing) title.setText("管理常用收藏");
+        if (desktopStart) title.setText("开始菜单");
+        else if (starEditing) title.setText("管理常用收藏");
         else if (editing) title.setText("自定义添加页");
         else if (batchSelecting) title.setText(desktopPins ? "添加快捷方式" : "批量添加应用");
         else if (folder) title.setText(managing ? "应用顺序" : "选择应用");
@@ -1703,7 +1766,8 @@ final class AppPanel extends Dialog {
                 ? (starEditing ? pickerPrefs.withLibraryLayout(AppPickerPreferences.LibraryLayout.FLAT) : pickerPrefs)
                 : AppPickerPreferences.DEFAULT.withSortOrder(AppPickerLayout.fromListOrderMode(order));
 
-        plan = AppPickerLayout.build(
+        plan = desktopStart ? DesktopStartMenu.plan(filtered, selection, recent, search.length() == 0)
+                : AppPickerLayout.build(
                 filtered,
                 entry -> entry.key,
                 entry -> entry.packageName,
@@ -2307,7 +2371,12 @@ final class AppPanel extends Dialog {
             applyIconClip(icon);
             iconBox.addView(icon, new FrameLayout.LayoutParams(iconSize(), iconSize(), Gravity.CENTER));
 
-            if (bounded) {
+            if (desktopStart) {
+                addedBadge = new View(ui);
+                GradientDrawable dot = WorkbenchUi.shape(ui, WorkbenchUi.SUCCESS, 6);
+                dot.setStroke(dp(1.5f), 0xff14171c);
+                addedBadge.setBackground(dot);
+            } else if (bounded) {
                 ImageView check = WorkbenchUi.icon(ui, WorkbenchIcon.Kind.CHECK, WorkbenchUi.ON_ACCENT);
                 check.setPadding(dp(2.5f), dp(2.5f), dp(2.5f), dp(2.5f));
                 GradientDrawable ring = WorkbenchUi.shape(ui, WorkbenchUi.SUCCESS, 9);
@@ -2320,8 +2389,8 @@ final class AppPanel extends Dialog {
                 check.setBackground(round(ACCENT, 12));
                 addedBadge = check;
             }
-            int badgeSize = dp(bounded ? 16 : 20);
-            iconBox.addView(addedBadge, new FrameLayout.LayoutParams(badgeSize, badgeSize, Gravity.BOTTOM | Gravity.END));
+            int badgeSize = dp(desktopStart ? 10 : bounded ? 16 : 20);
+            iconBox.addView(addedBadge, new FrameLayout.LayoutParams(badgeSize, badgeSize, (desktopStart ? Gravity.TOP : Gravity.BOTTOM) | Gravity.END));
 
             pickBadge = text("", 10, WorkbenchUi.ON_ACCENT);
             pickBadge.setTypeface(Typeface.DEFAULT_BOLD);
@@ -2421,7 +2490,8 @@ final class AppPanel extends Dialog {
                 starBadge.setVisibility(View.GONE);
                 pickBadge.setVisibility(View.GONE);
                 addedBadge.setVisibility(selected == null ? View.GONE : View.VISIBLE);
-                String state = windowToReplace != null ? "替换应用"
+                String state = desktopStart ? (selected == null ? "打开应用" : "切换窗口")
+                        : windowToReplace != null ? "替换应用"
                         : selected == null ? (pinning ? "固定应用" : choosing() ? "选择应用" : "添加应用")
                         : pinning ? "已固定" : choosing() ? "已选择" : "已加入";
                 setContentDescription(entry.name + "，" + state);
@@ -2434,6 +2504,7 @@ final class AppPanel extends Dialog {
         }
 
         private int iconSize() {
+            if (desktopStart) return dp(compact ? 33 : 39);
             if (!bounded) return dp(48);
             if (stripTile) return dp(compact ? 38 : 44);
             return dp(compact ? 38 : isTightDensity() ? 40 : 46);
@@ -2490,7 +2561,8 @@ final class AppPanel extends Dialog {
                 refresh();
             } else {
                 dismiss();
-                if (windowToReplace != null || selected == null) host.add(component, userId);
+                if (desktopStart) DesktopStartMenu.launch(host, boundEntry, selected);
+                else if (windowToReplace != null || selected == null) host.add(component, userId);
                 else host.select(selected.id);
             }
         }

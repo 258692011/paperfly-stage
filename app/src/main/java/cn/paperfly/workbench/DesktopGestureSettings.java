@@ -155,7 +155,7 @@ final class DesktopGestureSettings {
         return button;
     }
 
-    static WorkbenchDialog panel(MainActivity activity, DesktopGestures mode) {
+    static WorkbenchDialog panel(android.app.Activity activity, DesktopGestures mode) {
         Context app = activity.getApplicationContext();
         boolean connected = Build.VERSION.SDK_INT >= 33 && BridgeState.readyFrom(BridgeSource.SHELL);
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "桌面快捷手势", null, 520).panelSurface();

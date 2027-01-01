@@ -106,9 +106,10 @@ final class ParallelLayoutPicker {
         show.accept(dialog);
     }
 
-    private static final class ThumbnailView extends View {
+    static final class ThumbnailView extends View {
         private final ParallelLayout.Preset preset;
-        private final boolean selected;
+        private final int simW = 300, simH = 200;
+        private final ParallelLayout layout;
         private final Paint framePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint tilePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint primaryTilePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -117,7 +118,11 @@ final class ParallelLayoutPicker {
         ThumbnailView(Context context, ParallelLayout.Preset preset, boolean selected) {
             super(context);
             this.preset = preset;
-            this.selected = selected;
+            float[] fractions = new float[ParallelLayout.Axis.values().length];
+            for (ParallelLayout.Axis axis : ParallelLayout.Axis.values()) {
+                fractions[axis.ordinal()] = ParallelLayout.defaultFraction(preset, axis);
+            }
+            layout = new ParallelLayout(simW, simH, 2f, preset.tileCount, fractions, ParallelLayout.PAIR_AUTO, preset);
             framePaint.setStyle(Paint.Style.STROKE);
             framePaint.setStrokeWidth(WorkbenchUi.dp(context, 1));
             framePaint.setColor(selected ? 0x58ffffff : 0x26ffffff);
@@ -135,12 +140,6 @@ final class ParallelLayoutPicker {
             rect.set(pad / 2f, pad / 2f, w - pad / 2f, h - pad / 2f);
             canvas.drawRoundRect(rect, 6f * d, 6f * d, framePaint);
 
-            float[] fractions = new float[ParallelLayout.Axis.values().length];
-            for (ParallelLayout.Axis axis : ParallelLayout.Axis.values()) {
-                fractions[axis.ordinal()] = ParallelLayout.defaultFraction(preset, axis);
-            }
-            int simW = 300, simH = 200;
-            ParallelLayout layout = new ParallelLayout(simW, simH, 2f, preset.tileCount, fractions, ParallelLayout.PAIR_AUTO, preset);
             float innerL = pad + 1.5f * d, innerT = pad + 1.5f * d;
             float innerW = w - innerL * 2f, innerH = h - innerT * 2f;
             float sx = innerW / (simW - 24f), sy = innerH / simH;

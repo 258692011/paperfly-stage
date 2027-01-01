@@ -702,8 +702,11 @@ public class RailActivityPolicyTest {
         assertTrue(resume.active());
         complete(policy,resume);
         complete(policy,policy.sync(off,true));
-        policy.setInteractive(WorkspaceModeSpec.of(WorkspaceMode.OPEN_CANVAS).requiresAllDisplaysActive());
-        assertTrue(policy.sync(off,false).active());
+        policy.setWorkspaceMode(WorkspaceMode.OPEN_CANVAS);
+        assertFalse(policy.effectiveKeepActive());
+        assertNull(policy.sync(off,true));
+        policy.setKeepActive(true);
+        assertTrue(policy.sync(off,true).active());
         assertTrue(WorkspaceModeSpec.of(WorkspaceMode.PARALLEL).requiresAllDisplaysActive());
         assertFalse(WorkspaceModeSpec.of(WorkspaceMode.ONE_STEP).requiresAllDisplaysActive());
         assertFalse(WorkspaceModeSpec.of(WorkspaceMode.STAGE).requiresAllDisplaysActive());

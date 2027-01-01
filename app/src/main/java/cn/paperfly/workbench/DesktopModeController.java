@@ -181,7 +181,8 @@ final class DesktopModeController implements StageModeController {
     }
 
     @Override public WorkspaceMode mode() { return WorkspaceMode.PC_DESKTOP; }
-    @Override public View menuAnchor() { return bar == null ? null : bar.startAnchor(); }
+    @Override public View menuAnchor() { return bar == null ? null : bar.workspaceAnchor(); }
+    View startAnchor() { return bar == null ? null : bar.startAnchor(); }
     // The scene is reparented on projection. Its Activity resources still use the
     // phone's density, even when the desktop and its work-area inset do not.
     private void createTaskbar() {

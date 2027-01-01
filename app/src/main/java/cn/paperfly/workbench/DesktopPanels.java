@@ -2,11 +2,7 @@ package cn.paperfly.workbench;
 
 import android.app.Activity;
 import android.content.Context;
-import android.graphics.drawable.Drawable;
-import android.text.TextUtils;
-import android.view.Gravity;
 import android.view.View;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -29,57 +25,11 @@ import static cn.paperfly.workbench.WorkbenchUi.dp;
 final class DesktopPanels {
     private DesktopPanels() {}
 
-    record Entry(String name, Drawable icon, Runnable open) {}
-
-    static WorkbenchDialog start(Activity activity, View anchor, List<Entry> recent,
-                                 Runnable apps, Runnable addShortcut, Runnable pins, Runnable settings,
-                                 Runnable workspace) {
-        return start(activity, anchor, recent, apps, addShortcut, pins, settings, workspace, false);
-    }
-
-    static WorkbenchDialog start(Activity activity, View anchor, List<Entry> recent,
-                                 Runnable apps, Runnable addShortcut, Runnable pins, Runnable settings,
-                                 Runnable workspace, boolean externalStage) {
-        WorkbenchDialog menu = new WorkbenchDialog(activity, "开始", null, 330).menuSurface();
-        if (anchor != null) menu.anchoredTo(anchor);
-        Context context = menu.getContext();
-        menu.row(WorkbenchIcon.Kind.SEARCH, "全部应用", "搜索并打开应用", true, false, apps);
-        if (!recent.isEmpty()) {
-            LinearLayout row = new LinearLayout(context);
-            row.setGravity(Gravity.START);
-            row.setBaselineAligned(false);
-            int count = Math.min(4, recent.size());
-            for (int i = 0; i < count; i++) {
-                Entry entry = recent.get(i);
-                LinearLayout tile = WorkbenchUi.column(context);
-                tile.setGravity(Gravity.CENTER);
-                tile.setFocusable(true);
-                tile.setContentDescription("切换到 " + entry.name());
-                tile.setBackground(WorkbenchUi.touch(context, 0, 12));
-                ImageView icon = new ImageView(context);
-                Drawable.ConstantState state = entry.icon() == null ? null : entry.icon().getConstantState();
-                icon.setImageDrawable(state != null ? state.newDrawable(context.getResources()).mutate()
-                        : new WorkbenchIcon(WorkbenchIcon.Kind.APPS, WorkbenchUi.INK));
-                AppPanel.applyIconClip(icon);
-                tile.addView(icon, new LinearLayout.LayoutParams(dp(context, 35), dp(context, 35)));
-                WorkbenchUi.space(tile, 4);
-                TextView name = WorkbenchUi.text(context, entry.name(), 12, WorkbenchUi.INK);
-                name.setSingleLine();
-                name.setEllipsize(TextUtils.TruncateAt.END);
-                name.setGravity(Gravity.CENTER);
-                tile.addView(name, new LinearLayout.LayoutParams(-1, -2));
-                tile.setOnClickListener(v -> menu.runAfterDismiss(entry.open()));
-                row.addView(tile, new LinearLayout.LayoutParams(0, dp(context, 76), 1));
-            }
-            row.setWeightSum(4);
-            menu.body.addView(row, new LinearLayout.LayoutParams(-1, -2));
-        }
-        menu.row(WorkbenchIcon.Kind.SHORTCUT, "添加桌面快捷方式", null, true, false, addShortcut);
-        menu.row(WorkbenchIcon.Kind.PIN, "固定到任务栏", "与 Dock 固定区同步", true, false, pins);
-        menu.row(WorkbenchIcon.Kind.APPEARANCE, "桌面设置", "任务栏、图标、标题栏与壁纸", true, false, settings);
-        menu.row(WorkbenchIcon.Kind.MENU, "工作台菜单",
-                externalStage ? "切换模式、全局 DPI 或回到主页" : "切换模式或回到主页", true, false, workspace);
-        return menu;
+    static AppPanel start(Activity activity, View anchor, AppPanel.Host host, Supplier<List<String>> recent,
+                          List<cn.paperfly.workbench.model.WorkspaceDefinition> saved,
+                          Consumer<cn.paperfly.workbench.model.WorkspaceDefinition> open) {
+        return new AppPanel(activity, host).forWorkbench(recent)
+                .withSavedCombinations(saved, open).asDesktopStart(anchor);
     }
 
     static WorkbenchDialog settings(Activity activity, Supplier<WindowPreferences> preferences, Runnable addShortcut,

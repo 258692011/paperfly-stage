@@ -349,6 +349,28 @@ final class OneStepModeController implements StageModeController {
         return preferredSideSlots;
     }
 
+    int maxSideSlots() { return layout().maxSideSlots(); }
+
+    void chooseSlots(int target) {
+        if (target < OneStepLayout.MIN_SIDE_SLOTS || target > maxSideSlots()) return;
+        if (preferredSideSlots == target && sideSlotCount() == target) return;
+        preferredSideSlots = target;
+        cachedLayout = null;
+        applyChromeLayout();
+        host.onSideSlotCountChanged();
+    }
+
+    void chooseTheme(int index) {
+        OneStepCraftUi.Theme next = OneStepCraftUi.Theme.values()[index];
+        if (theme == next) return;
+        setTheme(next);
+        host.onThemeChanged();
+    }
+
+    void chooseLeft(boolean left) {
+        if (host.sideLeft() != left) host.onToggleSide();
+    }
+
     int sideSlotCount() {
         return layout().sideSlotCount();
     }
@@ -889,10 +911,7 @@ final class OneStepModeController implements StageModeController {
                     target == activeCount);
             cap.setOnClickListener(v -> {
                 if (preferredSideSlots != target || sideSlotCount() != target) {
-                    preferredSideSlots = target;
-                    cachedLayout = null;
-                    applyChromeLayout();
-                    host.onSideSlotCountChanged();
+                    chooseSlots(target);
                     sub.setText(layoutSubtitle(target));
                     for (int i = 0; i < slotCaps.size(); i++) {
                         styleSegmentCap(c, slotCaps.get(i), OneStepLayout.MIN_SIDE_SLOTS + i == target);
@@ -1055,8 +1074,7 @@ final class OneStepModeController implements StageModeController {
             final OneStepCraftUi.Theme targetTheme = allThemes[i];
             themeCaps.get(i).setOnClickListener(v -> {
                 if (theme != targetTheme) {
-                    setTheme(targetTheme);
-                    host.onThemeChanged();
+                    chooseTheme(targetTheme.ordinal());
                     restyleDialog.run();
                 }
             });

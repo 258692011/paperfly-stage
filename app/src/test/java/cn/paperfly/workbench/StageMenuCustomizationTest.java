@@ -61,16 +61,13 @@ public final class StageMenuCustomizationTest {
     @Test public void candidatesExposeSelectionSiblingSwapAndSdkSupport() {
         List<Candidate> stageLeft = StageMenuCustomization.candidatesFor(
                 SlotTarget.STAGE_HERO_LEFT, MenuSlots.DEFAULT, PlatformCapabilities.ANDROID_11);
-        Candidate physical = find(stageLeft, MenuSlotAction.OPEN_ON_PHYSICAL);
-        assertNotNull(physical);
-        assertTrue(physical.selected);
-        assertFalse(physical.swapWithSibling);
-
-        Candidate rail = find(stageLeft, MenuSlotAction.RAIL_ACTIVITY);
-        assertNotNull(rail);
-        assertFalse(rail.selected);
-        assertTrue(rail.swapWithSibling);
-        assertEquals("右卡", rail.siblingLabel);
+        assertNull(find(stageLeft, MenuSlotAction.OPEN_ON_PHYSICAL));
+        assertNull(find(stageLeft, MenuSlotAction.NEW_WINDOW));
+        assertNull(find(stageLeft, MenuSlotAction.SPLIT_OR_LAYOUT));
+        assertTrue(find(stageLeft, MenuSlotAction.RAIL_ACTIVITY).selected);
+        Candidate dock = find(stageLeft, MenuSlotAction.DOCK_VISIBLE);
+        assertTrue(dock.swapWithSibling);
+        assertEquals("右卡", dock.siblingLabel);
 
         // Android 10 excludes OPEN_ON_PHYSICAL and non-editable RAIL_ACTIVITY from phone side candidates,
         // while allowing non-physical phone side bindings such as BACK_APP or WORKSPACE_FULLSCREEN.
@@ -87,13 +84,13 @@ public final class StageMenuCustomizationTest {
         assertFalse(StageMenuCustomization.isSideSecondaryVisible(MenuSlotAction.EMPTY, PlatformCapabilities.ANDROID_11));
 
         // On Android 10 stage hero slots, RAIL_ACTIVITY stays listed only if already bound to that slot.
-        List<Candidate> legacyStageLeft = StageMenuCustomization.candidatesFor(
-                SlotTarget.STAGE_HERO_LEFT, MenuSlots.DEFAULT, PlatformCapabilities.ANDROID_10);
-        assertNull(find(legacyStageLeft, MenuSlotAction.RAIL_ACTIVITY));
         List<Candidate> legacyStageRight = StageMenuCustomization.candidatesFor(
                 SlotTarget.STAGE_HERO_RIGHT, MenuSlots.DEFAULT, PlatformCapabilities.ANDROID_10);
-        assertNotNull(find(legacyStageRight, MenuSlotAction.RAIL_ACTIVITY));
-        assertTrue(find(legacyStageRight, MenuSlotAction.RAIL_ACTIVITY).selected);
+        assertNull(find(legacyStageRight, MenuSlotAction.RAIL_ACTIVITY));
+        List<Candidate> legacyStageLeft = StageMenuCustomization.candidatesFor(
+                SlotTarget.STAGE_HERO_LEFT, MenuSlots.DEFAULT, PlatformCapabilities.ANDROID_10);
+        assertNotNull(find(legacyStageLeft, MenuSlotAction.RAIL_ACTIVITY));
+        assertTrue(find(legacyStageLeft, MenuSlotAction.RAIL_ACTIVITY).selected);
     }
 
     private static Candidate find(List<Candidate> list, MenuSlotAction action) {
