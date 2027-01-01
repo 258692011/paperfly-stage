@@ -124,7 +124,7 @@ final class TransferActionMenu {
                           List<TransferPolicy.DropTarget> targets,
                           Function<TransferPolicy.DropTarget, Drawable> iconProvider,
                           BiConsumer<String, Consumer<Drawable>> asyncIconLoader,
-                          SelectionActions actions) {
+                          boolean shelfEnabled, SelectionActions actions) {
         dismiss(false);
         if (grab == null || !grab.hasContent() || actions == null) return;
         this.dismissCallback = actions::onDismiss;
@@ -158,7 +158,7 @@ final class TransferActionMenu {
         title.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(title);
         TextView sub = new TextView(ctx);
-        sub.setText(TextUtils.isEmpty(sourceLabel) ? "拖到窗口或暂存架" : "来自" + sourceLabel);
+        sub.setText(TextUtils.isEmpty(sourceLabel) ? (shelfEnabled ? "拖到窗口或暂存架" : "拖到窗口") : "来自" + sourceLabel);
         sub.setTextColor(MUTED);
         sub.setTextSize(12f);
         sub.setSingleLine(true);
@@ -420,7 +420,7 @@ final class TransferActionMenu {
             targetSection.addView(appScroll, new LinearLayout.LayoutParams(-1, -2));
         } else {
             TextView emptyHint = new TextView(ctx);
-            emptyHint.setText("在工作台打开第二个应用即可直接拖放；现在可先点下方「暂存」或「系统分享」");
+            emptyHint.setText(shelfEnabled ? "打开另一个应用即可拖放，也可暂存或分享。" : "打开另一个应用即可拖放，也可分享。");
             emptyHint.setTextColor(MUTED);
             emptyHint.setTextSize(12f);
             LinearLayout.LayoutParams ehp = new LinearLayout.LayoutParams(-1, -2);
@@ -458,7 +458,7 @@ final class TransferActionMenu {
         footer.addView(copyBtn, b1);
         LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, dp(44), 1f);
         b2.rightMargin = dp(6);
-        footer.addView(stashBtn, b2);
+        if (shelfEnabled) footer.addView(stashBtn, b2);
         footer.addView(shareBtn, new LinearLayout.LayoutParams(0, dp(44), 1.15f));
         card.addView(footer, new LinearLayout.LayoutParams(-1, -2));
 

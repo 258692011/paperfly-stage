@@ -59,7 +59,7 @@ public class RailActivityPolicyTest {
     }
 
 
-    @Test public void desktopResumesMinimizedWindowsAndPreservesStagePreferences(){
+    @Test public void desktopResumesVisibleWindowsAndPreservesStagePreferences(){
         RailActivityPolicy p=new RailActivityPolicy();
         p.setKeepActive(true);
         p.setCardOverride("a",RailActivityPolicy.CardOverride.PAUSE);
@@ -68,11 +68,14 @@ public class RailActivityPolicyTest {
         assertArrayEquals(new int[]{10},pause.displays());
         p.setWorkspaceMode(WorkspaceMode.PC_DESKTOP);
         assertFalse(p.finish(pause,true).current());
-        var wake=p.sync(windows,false);
+        var visible=cards(card("a",true,true,10),card("b",false,true,20));
+        var wake=p.sync(visible,false);
         assertTrue(wake.active());
         complete(p,wake);
         p.setKeepActive(false);
-        assertNull(p.sync(windows,true));
+        var hidden=p.sync(visible,true);
+        assertArrayEquals(new int[]{20},hidden.displays());
+        complete(p,hidden);
         p.setWorkspaceMode(WorkspaceMode.STAGE);
         p.finishDefinitionSwitch(false);
         assertEquals(RailActivityPolicy.CardOverride.PAUSE,p.cardOverride("a"));
@@ -691,7 +694,7 @@ public class RailActivityPolicyTest {
 
     @Test public void ribbonPausesOffscreenAndResumesOnRevealOrModeSwitch(){
         RailActivityPolicy policy=new RailActivityPolicy();
-        policy.setInteractive(WorkspaceModeSpec.of(WorkspaceMode.WORKBENCH_WINDOWS).requiresAllDisplaysActive());
+        policy.setWorkspaceMode(WorkspaceMode.WORKBENCH_WINDOWS);
         List<RailActivityPolicy.Card> off=cards(card("A",false,true,10),card("B",true,true,20));
         assertNull(policy.sync(off,false));
         RailActivityPolicy.Request pause=policy.sync(off,true);
@@ -702,34 +705,13 @@ public class RailActivityPolicyTest {
         assertTrue(resume.active());
         complete(policy,resume);
         complete(policy,policy.sync(off,true));
-        policy.setInteractive(WorkspaceModeSpec.of(WorkspaceMode.OPEN_CANVAS).requiresAllDisplaysActive());
-        assertTrue(policy.sync(off,false).active());
-        assertTrue(WorkspaceModeSpec.of(WorkspaceMode.PARALLEL).requiresAllDisplaysActive());
-        assertFalse(WorkspaceModeSpec.of(WorkspaceMode.ONE_STEP).requiresAllDisplaysActive());
-        assertFalse(WorkspaceModeSpec.of(WorkspaceMode.STAGE).requiresAllDisplaysActive());
+        policy.setWorkspaceMode(WorkspaceMode.OPEN_CANVAS);
+        assertFalse(policy.effectiveKeepActive());
+        assertNull(policy.sync(off,true));
+        policy.setKeepActive(true);
+        assertTrue(policy.sync(off,true).active());
     }
 
-    @Test public void viewportSuspensionOverridesRailPreferencesOnlyWhileBoardIsOpen(){
-        RailActivityPolicy p=new RailActivityPolicy();
-        p.setKeepActive(true);
-        p.setCardOverride("a",RailActivityPolicy.CardOverride.KEEP_ACTIVE);
-        p.setViewportOnly(true);
-        assertFalse(p.effectiveKeepActive());
-        RailActivityPolicy.Request pause=p.sync(java.util.Collections.singletonList(
-                new RailActivityPolicy.Card("a",false,true,10)),true);
-        assertFalse(pause.active());
-        p.complete(pause,true);
-        RailActivityPolicy.Request wake=p.sync(java.util.Collections.singletonList(
-                new RailActivityPolicy.Card("a",true,true,10)),false);
-        assertTrue(wake.active());
-        p.complete(wake,true);
-        p.setSupported(false);
-        assertTrue(p.isCardKeptActive("a"));
-        p.setSupported(true);
-        p.setViewportOnly(false);
-        assertTrue(p.keepActive());
-        assertTrue(p.isCardKeptActive("a"));
-    }
 
     @Test public void offscreenCopyCannotPauseAfterReselectionOrDisplayReplacement(){
         RailActivityPolicy policy=new RailActivityPolicy();
@@ -949,5 +931,29 @@ public class RailActivityPolicyTest {
         // In ribbon mode, unopened off-screen windows stay lazy-deferred even when global keepActive is on.
         assertFalse(RailLazyLoadPolicy.shouldAutoLoad(false,false,false,false,true,false,true));
         assertTrue(RailLazyLoadPolicy.shouldAutoLoad(false,true,false,false,true,false,true));
+    }
+
+    @Test public void perWindowOverridesSurviveBackgroundTransitionsInAllModes(){
+        for(WorkspaceMode mode:WorkspaceMode.values()){
+            RailActivityPolicy p=new RailActivityPolicy();
+            p.setWorkspaceMode(mode);
+            assertEquals(mode!=WorkspaceMode.STAGE&&mode!=WorkspaceMode.ONE_STEP, RailActivityPolicy.individual(mode));
+            var all=cards(card("a",false,true,11),card("b",false,true,12));
+            assertTrue(p.toggleCardActive("a"));
+            var pause=p.sync(all,true);
+            assertArrayEquals(new int[]{12},pause.displays());
+            complete(p,pause);
+            assertTrue(p.toggleCardActive("b"));
+            var wake=p.sync(all,true);
+            assertTrue(wake.active());
+            assertArrayEquals(new int[]{12},wake.displays());
+            complete(p,wake);
+            p.setKeepActive(true);
+            assertFalse(p.toggleCardActive("a"));
+            assertArrayEquals(new int[]{11},p.sync(all,true).displays());
+            p.setSupported(false);
+            assertTrue(p.isCardKeptActive("a"));
+            assertTrue(p.isCardKeptActive("b"));
+        }
     }
 }

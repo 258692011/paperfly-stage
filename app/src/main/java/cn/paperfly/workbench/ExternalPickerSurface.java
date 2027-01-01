@@ -63,6 +63,10 @@ final class ExternalPickerSurface {
         modal.dismiss();
     }
 
+    void placeAbove(int width, int height, View anchor) {
+        modal.place(width, height, new Rect(0, 0, stage.getWidth(), stage.getHeight()), anchor, false, true);
+    }
+
     void place(int width, int height) {
         dismissSort();
         modal.placeCentered(width, height);

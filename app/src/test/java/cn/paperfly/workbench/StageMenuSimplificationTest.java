@@ -41,7 +41,8 @@ public class StageMenuSimplificationTest {
     }
 
     @Test public void menuAndWindowActionsNoLongerExposeDeletedCommands() {
-        assertNoMethods(StageMenu.Actions.class,"appFullscreen","minimize","rail","apps");
+        assertNoMethods(StageMenu.Actions.class,"appFullscreen","minimize","rail","apps",
+                "editSlice","restoreSlice","toggleStageEnlarge","openOnPhysicalDisplay","newWindow","replaceTile","split");
         assertNoMethods(WindowChrome.Actions.class,"fullscreen","minimize");
         assertNoMethods(StageActivity.class,"enterAppFullscreen","leaveAppFullscreen","minimizeWindow","minimizeNow",
                 "toggleRail","revealRail","updateRailReveal","isWindowShown");

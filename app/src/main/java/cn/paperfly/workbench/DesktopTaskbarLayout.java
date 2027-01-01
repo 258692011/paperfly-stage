@@ -25,6 +25,10 @@ final class DesktopTaskbarLayout {
         return Math.min(tasks, available / slot) * slot;
     }
 
+    static int startLeft(int width, int startWidth, int beforeStart) {
+        return (width - startWidth) / 2 - beforeStart;
+    }
+
     // Leave one task reachable; additional running and pinned icons scroll.
     static int trayBudget(int width, int margins, int controls, int firstTask) {
         return Math.max(0, width - margins - controls - firstTask);

@@ -1565,4 +1565,20 @@ public final class HyperRibbonSessionTest {
         assertTrue(tablet.scrollToReveal("w5", W, H, D, false));
         assertFalse(tablet.layout(W, H, D, false).isPartiallyOffScreen("w5"));
     }
+
+    @Test public void menuHasFourDistinctPairWidthsAndDoubleTapRestoresEqualPanes() {
+        HyperRibbonSession session = new HyperRibbonSession();
+        session.sync(Arrays.asList("a","b"), true);
+        float previous = 0;
+        for(float width : new float[]{.5f, 2f/3f, .8f, HyperRibbonSession.PRESET_FULL}) {
+            session.setMenuWidth("a", width);
+            float pixels = session.layout(W,H,D,false).boundsOf("a").width();
+            assertTrue(pixels > previous);
+            assertEquals(1f, session.widthFraction("a") + session.widthFraction("b"), .001f);
+            previous = pixels;
+        }
+        assertTrue(session.equalizePair("a","b"));
+        assertEquals(.5f, session.widthFraction("a"), .001f);
+        assertEquals(.5f, session.widthFraction("b"), .001f);
+    }
 }

@@ -34,7 +34,7 @@ final class HostModalSurface {
     }
     private HostModalSurface(FrameLayout targetHost,boolean customHost,View previousFocus,View panel,Runnable dismiss,Runnable fit){
         host=targetHost;this.customHost=customHost;this.panel=panel;this.previousFocus=previousFocus;
-        overlay=new FrameLayout(host.getContext());overlay.setBackgroundColor(0x5e080a0e);
+        overlay=new FrameLayout(host.getContext());overlay.setTag(this);overlay.setBackgroundColor(WorkbenchTokens.SCRIM);
         overlay.setClickable(true);overlay.setOnClickListener(v->dismiss.run());
         if(customHost)overlay.setOnGenericMotionListener((v,event)->true);
         overlay.setTranslationZ(WorkbenchUi.dp(panel.getContext(),100));
@@ -46,6 +46,15 @@ final class HostModalSurface {
     void show(){
         if(showing)return;
         if(exiting)finishExit();
+        // A host-to-host navigation runs before the old exit animation completes.
+        // Retire that surface now so the two scrims never fade through the live app.
+        boolean replacing=false;
+        for(int i=host.getChildCount()-1;i>=0;i--){
+            if(host.getChildAt(i).getTag() instanceof HostModalSurface old && old.exiting){
+                old.finishExit();
+                replacing=true;
+            }
+        }
         showing=true;
         if(panel.getParent()!=null)((ViewGroup)panel.getParent()).removeView(panel);
         for(int i=0;i<host.getChildCount();i++){
@@ -58,15 +67,15 @@ final class HostModalSurface {
         panel.setScaleX(.975f);panel.setScaleY(.975f);panel.setTranslationY(WorkbenchUi.dp(panel.getContext(),5));
         // place() computes a physical left margin even in right-to-left locales.
         overlay.addView(panel,new FrameLayout.LayoutParams(1,1,Gravity.TOP|Gravity.LEFT));
-        overlay.setAlpha(0);host.addView(overlay,new FrameLayout.LayoutParams(-1,-1));panel.requestFocus();
-        overlay.animate().alpha(1).setDuration(150).setInterpolator(new DecelerateInterpolator()).start();
+        overlay.setAlpha(replacing?1:0);host.addView(overlay,new FrameLayout.LayoutParams(-1,-1));panel.requestFocus();
+        if(!replacing)overlay.animate().alpha(1).setDuration(150).setInterpolator(new DecelerateInterpolator()).start();
         panel.animate().scaleX(1).scaleY(1).translationY(0).setDuration(165).setInterpolator(new DecelerateInterpolator(1.6f)).start();
     }
     boolean isShowing(){return showing;}
     void setPreviewPeek(boolean active){
         if(previewPeek==active)return;
         previewPeek=active;
-        overlay.setBackgroundColor(active?0x00000000:0x5e080a0e);
+        overlay.setBackgroundColor(active?0x00000000:WorkbenchTokens.SCRIM);
         panel.setElevation(active?0f:WorkbenchUi.dp(panel.getContext(),24));
     }
     boolean isCustomHost(){return customHost;}

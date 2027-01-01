@@ -23,13 +23,12 @@ final class UrlSchemePanel {
     private UrlSchemePanel() {}
 
     static void show(Activity activity, List<WorkspaceDefinition> savedWorkspaces,
-                     Consumer<android.app.Dialog> showDialog) {
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "外部手势 / URL 调用",
-                "轻点任意指令复制链接，粘贴到微手势、Edge Gestures、Tasker 等手势软件即可调用。", 500).panelSurface();
+                     Consumer<android.app.Dialog> showDialog, StageMenuNavigator.Parent parent) {
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "外部手势", null, 500).panelSurface().backTo(parent);
         Context c = dialog.getContext();
         LinearLayout box = dialog.body;
 
-        WorkbenchUi.section(box, "常用快捷指令");
+        WorkbenchUi.section(box, "轻点复制指令链接");
         LinearLayout presetsBox = groupBox(c);
         List<WorkbenchUriPolicy.Preset> presets = WorkbenchUriPolicy.presets();
         for (int i = 0; i < presets.size(); i++) {
@@ -61,7 +60,6 @@ final class UrlSchemePanel {
             }, ignored -> {});
         }
 
-        dialog.action("完成", false, dialog::dismiss);
         showDialog.accept(dialog);
     }
 

@@ -23,8 +23,8 @@ import static cn.paperfly.workbench.WorkbenchUi.dp;
 final class WindowDpiSection {
     static final class DpiControl {
         final int currentDpi;
-        final int customDpi;
-        final ExternalDisplayPolicy.AppScalePreset preset;
+        private int customDpi;
+        private ExternalDisplayPolicy.AppScalePreset preset;
         final Consumer<ExternalDisplayPolicy.AppScalePreset> applyPreset;
         final IntConsumer applyCustomDpi;
 
@@ -36,6 +36,21 @@ final class WindowDpiSection {
             this.preset = preset == null ? ExternalDisplayPolicy.AppScalePreset.AUTO : preset;
             this.applyPreset = applyPreset;
             this.applyCustomDpi = applyCustomDpi;
+        }
+
+        void commitCustom(int dpi) {
+            int value = ExternalDisplayPolicy.clampAppDpi(dpi);
+            if (customDpi == value) return;
+            customDpi = value;
+            preset = ExternalDisplayPolicy.AppScalePreset.AUTO;
+            applyCustomDpi.accept(value);
+        }
+
+        void commitPreset(ExternalDisplayPolicy.AppScalePreset next) {
+            if (customDpi == 0 && preset == next) return;
+            customDpi = 0;
+            preset = next;
+            applyPreset.accept(next);
         }
     }
 
@@ -53,18 +68,6 @@ final class WindowDpiSection {
         return AppDpiOverride.Preset.AUTO;
     }
 
-    static String dpiBadgeText(int currentDpi, int customDpi, ExternalDisplayPolicy.AppScalePreset preset,
-                               int draftDpi, boolean customExpanded) {
-        if (customExpanded) return draftDpi + " DPI";
-        if (customDpi > 0) return customDpi + " DPI";
-        if (preset == ExternalDisplayPolicy.AppScalePreset.DESKTOP) return "较小 · " + currentDpi;
-        if (preset == ExternalDisplayPolicy.AppScalePreset.LARGE) return "较大 · " + currentDpi;
-        if (preset != null && preset != ExternalDisplayPolicy.AppScalePreset.AUTO) {
-            return preset.label + " · " + currentDpi;
-        }
-        return "默认 · " + currentDpi;
-    }
-
     static int dpiMaxProgress() {
         return (ExternalDisplayPolicy.APP_DPI_MAX - ExternalDisplayPolicy.APP_DPI_MIN)
                 / ExternalDisplayPolicy.APP_DPI_STEP;
@@ -80,30 +83,23 @@ final class WindowDpiSection {
                 ExternalDisplayPolicy.APP_DPI_MIN + progress * ExternalDisplayPolicy.APP_DPI_STEP);
     }
 
-    /** Appends the DPI section directly inside {@link DesktopWindowMenu} with a top divider. */
-    static void addToMenu(WorkbenchDialog menu, Context c, BooleanSupplier valid, DpiControl control) {
-        View sectionDivider = new View(c);
-        sectionDivider.setBackgroundColor(WorkbenchUi.LINE);
-        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(c, .75f)));
-        divLp.setMargins(dp(c, 4), dp(c, 6), dp(c, 4), dp(c, 8));
-        menu.body.addView(sectionDivider, divLp);
-        populate(menu, menu.body, c, valid, control, true);
+    static String summary(DpiControl control) {
+        if (control == null) return "默认";
+        if (control.customDpi > 0) return String.valueOf(control.customDpi);
+        return switch (control.preset) {
+            case AUTO -> "默认";
+            case DESKTOP -> "较小";
+            case LARGE -> "较大";
+            default -> control.preset.label;
+        };
     }
 
-    /** Appends the DPI section inside a grouped glass card matching {@link WindowActionMenu}. */
-    static void addToGroupCard(WorkbenchDialog menu, LinearLayout card, Context c,
-                               BooleanSupplier valid, DpiControl control) {
-        card.setPadding(dp(c, 10), dp(c, 10), dp(c, 10), dp(c, 10));
-        populate(menu, card, c, valid, control, false);
-    }
-
-    private static void populate(WorkbenchDialog menu, LinearLayout container, Context c,
-                                 BooleanSupplier valid, DpiControl control, boolean padHeader) {
+    static void addToGroupCard(LinearLayout container, Context c, BooleanSupplier valid, DpiControl control) {
+        container.setPadding(dp(c, 10), dp(c, 10), dp(c, 10), dp(c, 10));
         LinearLayout header = new LinearLayout(c);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        if (padHeader) header.setPadding(dp(c, 4), 0, dp(c, 4), 0);
-        else header.setPadding(dp(c, 2), 0, dp(c, 2), 0);
-        TextView title = WorkbenchUi.text(c, "独立 DPI", 13, WorkbenchUi.INK);
+        header.setPadding(dp(c, 2), 0, dp(c, 2), 0);
+        TextView title = WorkbenchUi.text(c, "DPI", 13, WorkbenchUi.INK);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
 
@@ -148,7 +144,7 @@ final class WindowDpiSection {
         slider.setProgressTintList(ColorStateList.valueOf(WorkbenchUi.ACCENT));
         slider.setThumbTintList(ColorStateList.valueOf(0xffffffff));
         slider.setProgressBackgroundTintList(ColorStateList.valueOf(0x30ffffff));
-        slider.setContentDescription("调整独立 DPI");
+        slider.setContentDescription("调整DPI");
         LinearLayout.LayoutParams sliderLp = new LinearLayout.LayoutParams(0, dp(c, 36), 1);
         sliderLp.setMargins(dp(c, 2), 0, dp(c, 2), 0);
         tuner.addView(slider, sliderLp);
@@ -156,21 +152,10 @@ final class WindowDpiSection {
         TextView plus = dpiStepButton(c, "+", "提高 10 DPI");
         tuner.addView(plus, new LinearLayout.LayoutParams(dp(c, 34), dp(c, 34)));
 
-        TextView applyBtn = WorkbenchUi.text(c, "应用", 12, WorkbenchUi.ON_ACCENT);
-        applyBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        applyBtn.setGravity(Gravity.CENTER);
-        applyBtn.setPadding(dp(c, 10), 0, dp(c, 10), 0);
-        applyBtn.setMinHeight(dp(c, 34));
-        applyBtn.setFocusable(true);
-        applyBtn.setContentDescription("应用自定义 DPI");
-        LinearLayout.LayoutParams applyLp = new LinearLayout.LayoutParams(-2, dp(c, 34));
-        applyLp.leftMargin = dp(c, 6);
-        tuner.addView(applyBtn, applyLp);
         container.addView(tuner, tunerLp);
 
         int[] lastOverride = {-1};
         int[] lastSelected = {Integer.MIN_VALUE};
-        int[] lastCanApply = {-1};
         Runnable syncUi = () -> {
             boolean showCustom = customExpanded[0];
             int targetVis = showCustom ? View.VISIBLE : View.GONE;
@@ -178,8 +163,7 @@ final class WindowDpiSection {
 
             boolean activeOverride = showCustom || control.customDpi > 0
                     || control.preset != ExternalDisplayPolicy.AppScalePreset.AUTO;
-            badge.setText(dpiBadgeText(control.currentDpi, control.customDpi, control.preset,
-                    draftDpi[0], showCustom));
+            badge.setText(showCustom ? draftDpi[0] + " DPI" : summary(control));
             int overrideKey = activeOverride ? 1 : 0;
             if (lastOverride[0] != overrideKey) {
                 lastOverride[0] = overrideKey;
@@ -209,26 +193,13 @@ final class WindowDpiSection {
                 }
             }
 
-            boolean canApply = showCustom && (control.customDpi <= 0 || draftDpi[0] != control.customDpi);
-            int canApplyKey = canApply ? 1 : 0;
-            if (lastCanApply[0] != canApplyKey) {
-                lastCanApply[0] = canApplyKey;
-                applyBtn.setEnabled(canApply);
-                applyBtn.setAlpha(canApply ? 1f : .48f);
-                applyBtn.setTextColor(canApply ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED_READABLE);
-                applyBtn.setBackground(WorkbenchUi.touch(c, canApply ? WorkbenchUi.ACCENT : WorkbenchUi.TILE, 10));
-            }
         };
 
         Consumer<ExternalDisplayPolicy.AppScalePreset> pickPreset = preset -> {
-            if (control.customDpi == 0 && control.preset == preset) {
-                menu.dismiss();
-                return;
-            }
-            menu.runAfterDismiss(() -> {
-                if (!valid.getAsBoolean()) return;
-                control.applyPreset.accept(preset);
-            });
+            if (!valid.getAsBoolean()) return;
+            control.commitPreset(preset);
+            customExpanded[0] = false;
+            syncUi.run();
         };
         tierCells[0].setOnClickListener(v -> pickPreset.accept(ExternalDisplayPolicy.AppScalePreset.AUTO));
         tierCells[1].setOnClickListener(v -> pickPreset.accept(ExternalDisplayPolicy.AppScalePreset.DESKTOP));
@@ -247,24 +218,20 @@ final class WindowDpiSection {
             syncUi.run();
         };
 
+        Runnable commit = () -> {
+            if (valid.getAsBoolean()) control.commitCustom(draftDpi[0]);
+        };
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 if (!fromUser) return;
                 draftDpi[0] = dpiFromProgress(progress);
                 syncUi.run();
             }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) { commit.run(); }
         });
-        minus.setOnClickListener(v -> setDraft.accept(ExternalDisplayPolicy.stepAppDpi(draftDpi[0], -1)));
-        plus.setOnClickListener(v -> setDraft.accept(ExternalDisplayPolicy.stepAppDpi(draftDpi[0], 1)));
-        applyBtn.setOnClickListener(v -> {
-            if (control.customDpi > 0 && draftDpi[0] == control.customDpi) return;
-            menu.runAfterDismiss(() -> {
-                if (!valid.getAsBoolean()) return;
-                control.applyCustomDpi.accept(draftDpi[0]);
-            });
-        });
+        minus.setOnClickListener(v -> { setDraft.accept(ExternalDisplayPolicy.stepAppDpi(draftDpi[0], -1)); commit.run(); });
+        plus.setOnClickListener(v -> { setDraft.accept(ExternalDisplayPolicy.stepAppDpi(draftDpi[0], 1)); commit.run(); });
         syncUi.run();
     }
 

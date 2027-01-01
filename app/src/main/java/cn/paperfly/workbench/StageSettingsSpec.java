@@ -13,20 +13,10 @@ import java.util.List;
  */
 final class StageSettingsSpec {
     enum SectionKind {
-        EXPOSED_CONTROLS("外露控件与菜单", "边缘 · 底部", 1),
-        DISPLAY_POWER("显示、外屏与功耗", "整屏 · 外接屏", 2),
-        INTERACTION("交互与通知", "手势 · 通知", 3),
-        CURRENT_WINDOW("当前窗口", "焦点应用", 4);
-
+        WINDOWS("窗口与多窗"), DISPLAY_POWER("显示"), INTERACTION("交互"), SYSTEM("系统");
         final String title;
-        final String scopeTag;
-        final int mapZone;
 
-        SectionKind(String title, String scopeTag, int mapZone) {
-            this.title = title;
-            this.scopeTag = scopeTag;
-            this.mapZone = mapZone;
-        }
+        SectionKind(String title) { this.title = title; }
     }
 
     static final class Summary {
@@ -98,190 +88,44 @@ final class StageSettingsSpec {
                 ? new Summary(FloatingHubConfig.DEFAULT, WorkspaceOptions.DEFAULT, false,
                         ScreenOnMode.PRIMARY, PlatformCapabilities.ANDROID_11, false, true)
                 : summary;
-        List<Item> exposed = new ArrayList<>();
-        List<Item> displayPower = new ArrayList<>();
-        List<Item> interaction = new ArrayList<>();
-        List<Item> currentWindow = new ArrayList<>();
-
-        if (rows != null) {
-            Item hubItem = null;
-            Item dockItem = null;
+        List<Section> result = new ArrayList<>();
+        if (rows == null || rows.isEmpty()) return result;
+        for (SectionKind kind : SectionKind.values()) {
+            List<Item> items = new ArrayList<>();
             for (StageMenuPresentation.Row row : rows) {
-                if (row == null) continue;
-                switch (row.command) {
-                    case FLOATING_HUB_SETTINGS:
-                        hubItem = new Item(
-                                row.command,
-                                "悬浮控制胶囊",
-                                floatingHubWhereTag(s.floatingHub),
-                                "自定义 1~4 个外露按钮、四角停靠位置与贴边形态",
-                                floatingHubSummary(s.floatingHub),
-                                true, false, false, true);
-                        break;
-                    case CUSTOMIZE_MENU:
-                        exposed.add(new Item(
-                                row.command,
-                                row.label,
-                                "主菜单 · 侧栏",
-                                row.subtitle,
-                                null, false, false, false, true));
-                        break;
-                    case DOCK_SETTINGS:
-                        dockItem = new Item(
-                                row.command,
-                                "底部 Dock 栏",
-                                "屏幕底部",
-                                "常驻、跟随胶囊与固定应用",
-                                dockSummary(s.options, s.floatingControlsMode),
-                                s.options.dockDisplayMode() != WorkspaceOptions.DockDisplayMode.OFF, false, false, true);
-                        break;
-                    case PIN_PARALLEL_MENUS:
-                        exposed.add(new Item(
-                                row.command,
-                                row.label,
-                                "窗口顶边",
-                                row.subtitle,
-                                row.checked ? "已开启" : "已关闭",
-                                row.checked, true, row.checked, row.enabled));
-                        break;
-                    case APPEARANCE:
-                        exposed.add(new Item(
-                                row.command,
-                                row.label,
-                                "背景 · 输入法",
-                                row.subtitle,
-                                null, false, false, false, true));
-                        break;
-                    case KEEP_SCREEN_ON:
-                        displayPower.add(new Item(
-                                row.command,
-                                "息屏策略",
-                                "整块屏幕",
-                                "工作台前台运行时的自动亮屏规则",
-                                StageMenuPresentation.screenOnLabel(s.screenOnMode, s.sdkInt),
-                                s.screenOnMode == ScreenOnMode.ALWAYS, false, false, true));
-                        break;
-                    case POWER_OVERLAY:
-                        displayPower.add(new Item(
-                                row.command,
-                                "功耗悬浮胶囊",
-                                "屏幕右上角",
-                                "角落悬浮显示实时功耗与温度",
-                                s.powerOverlayEnabled ? "已开启" : "已关闭",
-                                s.powerOverlayEnabled, true, s.powerOverlayEnabled, true));
-                        break;
-                    case EXTERNAL_DISPLAY:
-                        displayPower.add(new Item(
-                                row.command,
-                                row.label,
-                                "有线 / 无线外屏",
-                                row.subtitle,
-                                null, false, false, false, true));
-                        break;
-                    case WORKSPACE_FULLSCREEN:
-                        displayPower.add(new Item(
-                                row.command,
-                                row.label,
-                                "整块屏幕",
-                                row.subtitle,
-                                row.checked ? "已开启" : "已关闭",
-                                row.checked, true, row.checked, row.enabled));
-                        break;
-                    case RAIL_ACTIVITY:
-                        displayPower.add(new Item(
-                                row.command,
-                                row.label,
-                                "应用栏预览",
-                                row.subtitle,
-                                row.enabled ? (row.checked ? "实时运行" : "省电暂停") : "常开",
-                                row.checked, true, row.checked, row.enabled));
-                        break;
-                    case NOTIFICATION_ROUTING:
-                        interaction.add(new Item(
-                                row.command,
-                                row.label,
-                                "系统通知栏",
-                                row.subtitle,
-                                null, false, false, false, true));
-                        break;
-                    case SHORTCUTS:
-                        interaction.add(new Item(
-                                row.command,
-                                "手势与快捷键",
-                                "触控 · 键盘",
-                                "跨窗拖放、多指手势、外接键盘与 URL 调用",
-                                gesturesSummary(s.touchGesturesEnabled),
-                                s.touchGesturesEnabled, false, false, true));
-                        break;
-                    case APP_COMBINATIONS:
-                        interaction.add(new Item(
-                                row.command,
-                                row.label,
-                                "工作台组合",
-                                row.subtitle,
-                                null, false, false, false, true));
-                        break;
-                    case OPEN_ON_PHYSICAL:
-                        currentWindow.add(new Item(
-                                row.command,
-                                "切回物理原屏",
-                                "当前应用",
-                                "移回系统主屏继续使用",
-                                null, false, false, false, true));
-                        break;
-                    case NEW_WINDOW:
-                        currentWindow.add(new Item(
-                                row.command,
-                                "多开同应用窗口",
-                                "当前应用",
-                                "独立新建第二个同应用窗口",
-                                null, false, false, false, true));
-                        break;
-                    case SPLIT_CARD:
-                    case LAYOUT:
-                        currentWindow.add(new Item(
-                                row.command,
-                                row.label,
-                                "当前应用",
-                                row.subtitle,
-                                null, false, false, false, true));
-                        break;
-                    default:
-                        break;
-                }
+                if (row == null || section(row.command) != kind) continue;
+                String pill = switch (row.command) {
+                    case DOCK_SETTINGS -> dockSummary(s.options, s.floatingControlsMode);
+                    case FLOATING_HUB_SETTINGS -> floatingHubSummary(s.floatingHub);
+                    case KEEP_SCREEN_ON -> StageMenuPresentation.screenOnLabel(s.screenOnMode, s.sdkInt);
+                    case SHORTCUTS -> gesturesSummary(s.touchGesturesEnabled);
+                    case RAIL_ACTIVITY -> row.enabled ? null : "常开";
+                    default -> null;
+                };
+                boolean active = switch (row.command) {
+                    case DOCK_SETTINGS -> s.options.dockDisplayMode() != WorkspaceOptions.DockDisplayMode.OFF;
+                    case SHORTCUTS -> s.touchGesturesEnabled;
+                    default -> false;
+                };
+                items.add(new Item(row.command, row.label, null, null, pill, active, row.toggle, row.checked, row.enabled));
             }
-            if (dockItem != null) exposed.add(0, dockItem);
-            if (hubItem != null) exposed.add(0, hubItem);
+            result.add(new Section(kind, items));
         }
-
-        List<Section> sections = new ArrayList<>();
-        if (!exposed.isEmpty()) sections.add(new Section(SectionKind.EXPOSED_CONTROLS, exposed));
-        if (!displayPower.isEmpty()) sections.add(new Section(SectionKind.DISPLAY_POWER, displayPower));
-        if (!interaction.isEmpty()) sections.add(new Section(SectionKind.INTERACTION, interaction));
-        if (!currentWindow.isEmpty()) sections.add(new Section(SectionKind.CURRENT_WINDOW, currentWindow));
-        return Collections.unmodifiableList(sections);
+        return Collections.unmodifiableList(result);
     }
 
-    static String floatingHubWhereTag(FloatingHubConfig config) {
-        FloatingHubConfig c = config == null ? FloatingHubConfig.DEFAULT : config;
-        switch (c.placement) {
-            case TOP_LEFT: return "屏幕左上角";
-            case BOTTOM_LEFT: return "屏幕左下角";
-            case TOP_RIGHT: return "屏幕右上角";
-            case BOTTOM_RIGHT: return "屏幕右下角";
-            case FREE_EDGE: return c.dockedRight ? "右侧自由贴边" : "左侧自由贴边";
-            case AUTO:
-            default: return c.dockedRight ? "侧栏 / 右侧边缘" : "侧栏 / 左侧边缘";
-        }
+    private static SectionKind section(StageMenuPresentation.Command command) {
+        return switch (command) {
+            case EXTERNAL_DISPLAY, WORKSPACE_FULLSCREEN, RAIL_ACTIVITY, KEEP_SCREEN_ON, POWER_OVERLAY ->
+                    SectionKind.DISPLAY_POWER;
+            case SHORTCUTS, INPUT_METHOD, NOTIFICATION_ROUTING -> SectionKind.INTERACTION;
+            case STARTUP, SUPPORT -> SectionKind.SYSTEM;
+            default -> SectionKind.WINDOWS;
+        };
     }
 
     static String floatingHubSummary(FloatingHubConfig config) {
-        FloatingHubConfig c = config == null ? FloatingHubConfig.DEFAULT : config;
-        if (c.placement != FloatingHubConfig.Placement.AUTO) {
-            return c.actions.size() + " 键 · " + c.placement.label;
-        }
-        String style = c.idleStyle == FloatingHubConfig.IdleStyle.TRANSLUCENT_CAPSULE ? "半透明胶囊" : "贴边细条";
-        return c.actions.size() + " 键 · " + style;
+        return "3 键 · " + (config != null && config.effectiveDockedRight() ? "右侧" : "左侧");
     }
 
     static String dockSummary(WorkspaceOptions options, boolean floatingControlsMode) {

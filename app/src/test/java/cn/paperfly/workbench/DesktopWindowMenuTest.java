@@ -213,35 +213,31 @@ public final class DesktopWindowMenuTest {
     }
 
     @Test public void handleStaysClearOfCaptionButtonsAndVisibleAfterMovingOffScreen() {
-        assertEquals(400, DesktopModeController.handleCenter(100, 600, 40, 1280, 1), 0);
-        assertEquals(92, DesktopModeController.handleCenter(0, 238, 40, 1280, 1), 0);
+        assertEquals(130, DesktopModeController.handleCenter(100, 600, 40, 1280, 1), 0);
+        assertEquals(30, DesktopModeController.handleCenter(0, 238, 40, 1280, 1), 0);
         assertEquals(24, DesktopModeController.handleCenter(-432, 600, 40, 1280, 1), 0);
-        assertEquals(1256, DesktopModeController.handleCenter(1224, 600, 40, 1280, 1), 0);
+        assertEquals(1254, DesktopModeController.handleCenter(1224, 600, 40, 1280, 1), 0);
     }
 
     @Test public void externalDpiBadgeAndSliderMappingCoverDefaultPresetAndCustomValues() {
-        assertEquals("默认 · 181", DesktopWindowMenu.dpiBadgeText(
-                181, 0, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.AUTO, 180, false));
-        assertEquals("较小 · 145", DesktopWindowMenu.dpiBadgeText(
-                145, 0, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.DESKTOP, 150, false));
-        assertEquals("较大 · 226", DesktopWindowMenu.dpiBadgeText(
-                226, 0, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.LARGE, 230, false));
-        assertEquals("手机 150% · 272", DesktopWindowMenu.dpiBadgeText(
-                272, 0, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.PHONE, 270, false));
-        assertEquals("280 DPI", DesktopWindowMenu.dpiBadgeText(
-                181, 280, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.AUTO, 280, false));
-        assertEquals("310 DPI", DesktopWindowMenu.dpiBadgeText(
-                181, 0, cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.AUTO, 310, true));
-
-        assertEquals(54, DesktopWindowMenu.dpiMaxProgress());
-        assertEquals(0, DesktopWindowMenu.dpiProgress(100));
-        assertEquals(8, DesktopWindowMenu.dpiProgress(181));
-        assertEquals(54, DesktopWindowMenu.dpiProgress(640));
-        assertEquals(100, DesktopWindowMenu.dpiFromProgress(0));
-        assertEquals(240, DesktopWindowMenu.dpiFromProgress(14));
-        assertEquals(640, DesktopWindowMenu.dpiFromProgress(54));
-        assertEquals(100, DesktopWindowMenu.dpiFromProgress(-5));
-        assertEquals(640, DesktopWindowMenu.dpiFromProgress(99));
+        for (var preset : cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.values()) {
+            var control = new WindowDpiSection.DpiControl(181, 0, preset, ignored -> {}, ignored -> {});
+            assertEquals(switch (preset) {
+                case AUTO -> "默认";
+                case DESKTOP -> "较小";
+                case LARGE -> "较大";
+                default -> preset.label;
+            }, WindowDpiSection.summary(control));
+        }
+        assertEquals(54, WindowDpiSection.dpiMaxProgress());
+        assertEquals(0, WindowDpiSection.dpiProgress(100));
+        assertEquals(8, WindowDpiSection.dpiProgress(181));
+        assertEquals(54, WindowDpiSection.dpiProgress(640));
+        assertEquals(100, WindowDpiSection.dpiFromProgress(0));
+        assertEquals(240, WindowDpiSection.dpiFromProgress(14));
+        assertEquals(640, WindowDpiSection.dpiFromProgress(54));
+        assertEquals(100, WindowDpiSection.dpiFromProgress(-5));
+        assertEquals(640, WindowDpiSection.dpiFromProgress(99));
     }
 
     @Test public void fixedExternalDpiSurvivesBudgetFallbackRecoveryAndResizeStabilization() {
@@ -324,5 +320,38 @@ public final class DesktopWindowMenuTest {
         assertEquals(280, restored.density());
         budget.updatePixels(2, 1_000_000L);
         assertEquals(1_200_000L, budget.availablePixels(2));
+    }
+
+    @Test public void replacementKeepsGeometryAndCoveredWindowsResumeWhenRevealed() {
+        DesktopSession desk = new DesktopSession();
+        desk.viewport(1280, 844, 1);
+        DesktopSession.Window a = desk.add("a"), b = desk.add("b");
+        desk.toggleMax(b);
+        assertFalse(desk.needsLiveFrame("a"));
+        assertTrue(desk.needsLiveFrame("b"));
+        desk.togglePin(a);
+        assertTrue(desk.needsLiveFrame("a"));
+        desk.togglePin(a);
+        desk.minimize(b);
+        assertTrue(desk.needsLiveFrame("a"));
+        assertFalse(desk.needsLiveFrame("b"));
+        float x = a.left, width = a.width;
+        desk.replaceWindow("a", "c");
+        assertSame(a, desk.get("c"));
+        assertEquals(x, a.left, 0f);
+        assertEquals(width, a.width, 0f);
+        assertFalse(desk.visible("a"));
+    }
+
+    @Test public void repeatedDpiStepsUpdateSummaryAndAllowReturningToInitialValue() {
+        java.util.List<Integer> applied = new java.util.ArrayList<>();
+        var control = new WindowDpiSection.DpiControl(320, 320, null, preset -> applied.add(0), applied::add);
+        control.commitCustom(330);
+        control.commitCustom(330);
+        assertEquals("330", WindowDpiSection.summary(control));
+        control.commitCustom(320);
+        control.commitPreset(cn.paperfly.workbench.external.ExternalDisplayPolicy.AppScalePreset.AUTO);
+        assertEquals("默认", WindowDpiSection.summary(control));
+        assertEquals(java.util.List.of(330, 320, 0), applied);
     }
 }

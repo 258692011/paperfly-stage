@@ -7,18 +7,15 @@ import cn.paperfly.workbench.model.MenuPreferences.ScreenOnMode;
 import java.util.List;
 import java.util.function.Consumer;
 
-/**
- * Level-2 "All Workspace Settings" panel:
- * - Removes the non-interactive 104dp zone schematic so real settings surface immediately;
- * - Grouped high-readability cards with live status pills and scope tags;
- * - All toggles apply in-place with synchronized badge, pill, and subtitle feedback;
- * - Unified back navigation to the parent Main Menu.
- */
+/** Fixed settings groups with inline toggles and navigation back to the main menu. */
 final class StageMorePanel {
     interface Actions {
         default void customizeMenu() {}
-        default Runnable feedback() { return null; }
-        void openOnPhysicalDisplay();
+        void startup();
+        void support();
+        void desktop();
+        void railExtra(WorkbenchDialog dialog, LinearLayout group, boolean add, boolean divider);
+        void ime(WorkbenchDialog dialog, LinearLayout group, boolean divider);
         default void railActivity() {}
         default void setRailActivity(boolean active) { railActivity(); }
         default void fullscreen() {}
@@ -27,12 +24,10 @@ final class StageMorePanel {
         default void setParallelMenusPinned(boolean pinned) { pinParallelMenus(); }
         default void split() {}
         default void freeform() {}
-        default void combinations() {}
         default void appearance() {}
-        void newWindow();
         default void externalDisplay() {}
         default AppOrientationPolicy.Direction direction() { return null; }
-        default void chooseDirection() {}
+        void direction(AppOrientationPolicy.Direction value);
         void dock();
         default void floatingHub() {}
         void keepScreenOn();
@@ -50,7 +45,7 @@ final class StageMorePanel {
 
     static WorkbenchDialog create(Activity activity, View anchor, List<StageMenuPresentation.Row> rows,
                                   StageSettingsSpec.Summary summary, Actions actions, Runnable onBack) {
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "全部工作台设置",
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "全部设置",
                 null, 460).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onBack != null) dialog.backAction("主菜单", onBack);
@@ -62,104 +57,56 @@ final class StageMorePanel {
 
         List<StageSettingsSpec.Section> sections = StageSettingsSpec.buildMoreSections(rows, resolvedSummary);
         for (StageSettingsSpec.Section section : sections) {
-            LinearLayout group = dialog.settingsGroup(section.kind.title, section.kind.scopeTag);
+            LinearLayout group = dialog.settingsGroup(section.kind.title, null);
             if (section.kind == StageSettingsSpec.SectionKind.DISPLAY_POWER) {
                 AppOrientationPolicy.Direction direction = actions.direction();
                 if (direction != null) {
-                    dialog.settingsRow(group, WorkbenchIcon.Kind.REFRESH, "工作台方向",
-                            "记住横竖屏选择，不改变系统旋转设置", direction.label,
-                            direction != AppOrientationPolicy.Direction.AUTO, true, true, true,
-                            actions::chooseDirection);
+                    choices(dialog, group, "工作台方向", new String[]{"自动", "竖屏", "横屏"}, direction.ordinal(),
+                            i -> actions.direction(AppOrientationPolicy.Direction.values()[i]), true);
                 }
             }
             List<StageSettingsSpec.Item> items = section.items;
             for (int i = 0; i < items.size(); i++) {
                 StageSettingsSpec.Item item = items.get(i);
                 boolean dividerBelow = i + 1 < items.size();
-                if (item.toggle) {
-                    bindLiveToggle(dialog, group, item, dividerBelow, actions);
+                var command = item.command;
+                if (command == StageMenuPresentation.Command.RAIL_ADD || command == StageMenuPresentation.Command.RAIL_BADGES) {
+                    actions.railExtra(dialog, group, command == StageMenuPresentation.Command.RAIL_ADD, dividerBelow);
+                } else if (command == StageMenuPresentation.Command.INPUT_METHOD) {
+                    actions.ime(dialog, group, dividerBelow);
+                } else if (item.toggle) {
+                    Consumer<Boolean> toggle = switch (command) {
+                        case POWER_OVERLAY -> actions::setPowerOverlay;
+                        case RAIL_ACTIVITY -> actions::setRailActivity;
+                        case WORKSPACE_FULLSCREEN -> actions::setFullscreen;
+                        case PIN_PARALLEL_MENUS -> actions::setParallelMenusPinned;
+                        default -> throw new AssertionError(command);
+                    };
+                    dialog.switchRowLive(group, iconFor(command), item.title, null, item.checked,
+                            item.enabled, dividerBelow, item.statusPill == null ? null : ignored -> item.statusPill,
+                            null, toggle);
                 } else {
-                    boolean isWindowAction = section.kind == StageSettingsSpec.SectionKind.CURRENT_WINDOW;
-                    boolean editHub = item.command == StageMenuPresentation.Command.FLOATING_HUB_SETTINGS;
-                    Runnable open = actionFor(item.command, actions);
-                    dialog.settingsRow(group, iconFor(item.command), item.title, item.description,
-                            item.statusPill, item.statusActive, !isWindowAction, dividerBelow, !editHub,
-                            editHub ? () -> dialog.replaceWith(open) : open);
+                    var title = dialog.settingsRow(group, iconFor(command), item.title, null,
+                            item.statusPill, item.statusActive, item.enabled, dividerBelow, true,
+                            item.enabled ? actionFor(command, actions) : null);
+                    if (!item.enabled) title.setAlpha(.45f);
                 }
             }
         }
-
-        if (onBack != null) {
-            dialog.action("返回主菜单", false, () -> dialog.runAfterDismiss(onBack));
-            Runnable feedback = actions.feedback();
-            if (feedback != null) {
-                dialog.action("意见反馈", false, () -> dialog.runAfterDismiss(feedback));
-            }
-        }
         return dialog;
     }
 
-    static WorkbenchDialog directionPicker(Activity activity, View anchor, AppOrientationPolicy.Direction current,
-                                            Consumer<AppOrientationPolicy.Direction> select, Runnable onBack) {
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "工作台方向",
-                "重启后保留设置，切换可能重载应用", 440).panelSurface();
-        if (anchor != null) dialog.anchoredTo(anchor);
-        dialog.backAction("全部设置", onBack);
-        LinearLayout group = dialog.settingsCard();
-        AppOrientationPolicy.Direction[] options = AppOrientationPolicy.Direction.values();
-        for (int i = 0; i < options.length; i++) {
-            AppOrientationPolicy.Direction option = options[i];
-            boolean chosen = current == option;
-            dialog.settingsRow(group, chosen ? WorkbenchIcon.Kind.CHECK : WorkbenchIcon.Kind.REFRESH,
-                    option.label, option.detail, chosen ? "当前生效" : null,
-                    chosen, false, i + 1 < options.length, true, () -> select.accept(option));
-        }
-        return dialog;
-    }
-
-    private static void bindLiveToggle(WorkbenchDialog dialog, LinearLayout group,
-                                       StageSettingsSpec.Item item, boolean dividerBelow, Actions actions) {
-        switch (item.command) {
-            case POWER_OVERLAY:
-                dialog.switchRowLive(group, WorkbenchIcon.Kind.LIVE, item.title, item.description,
-                        item.checked, item.enabled, dividerBelow,
-                        on -> on ? "已开启" : "已关闭",
-                        on -> on ? "角落实时显示功耗与温度" : "在角落悬浮显示实时功耗与温度",
-                        actions::setPowerOverlay);
-                break;
-            case RAIL_ACTIVITY:
-                dialog.switchRowLive(group, WorkbenchIcon.Kind.LIVE, item.title, item.description,
-                        item.checked, item.enabled, dividerBelow,
-                        on -> item.enabled ? (on ? "实时运行" : "省电暂停") : "常开",
-                        on -> item.enabled
-                                ? (on ? "实时运行中 · 耗电略增" : "退栏自动暂停 · 开启后实时运行")
-                                : "当前系统保持实时运行",
-                        actions::setRailActivity);
-                break;
-            case WORKSPACE_FULLSCREEN:
-                dialog.switchRowLive(group, WorkbenchIcon.Kind.FULLSCREEN, item.title, item.description,
-                        item.checked, item.enabled, dividerBelow,
-                        on -> on ? "已开启" : "已关闭",
-                        StageMenuPresentation::fullscreenDescription,
-                        actions::setFullscreen);
-                break;
-            case PIN_PARALLEL_MENUS:
-                dialog.switchRowLive(group, WorkbenchIcon.Kind.MORE, item.title, item.description,
-                        item.checked, item.enabled, dividerBelow,
-                        on -> on ? "已开启" : "已关闭",
-                        on -> on ? "窗口顶部始终显示三点按钮" : "随 Dock 展开显示三点按钮",
-                        actions::setParallelMenusPinned);
-                break;
-            default: {
-                Runnable toggleAction = actionFor(item.command, actions);
-                dialog.switchRowLive(group, iconFor(item.command), item.title, item.description,
-                        item.checked, item.enabled, dividerBelow,
-                        on -> on ? "已开启" : "已关闭",
-                        null,
-                        checked -> { if (toggleAction != null) toggleAction.run(); });
-                break;
-            }
-        }
+    static void choices(WorkbenchDialog dialog, LinearLayout group, String title, String[] labels, int index,
+                        java.util.function.IntConsumer select, boolean divider) {
+        var c = group.getContext();
+        LinearLayout box = WorkbenchUi.column(c);
+        int pad = WorkbenchUi.dp(c, 12);
+        box.setPadding(pad, pad, pad, pad);
+        box.addView(WorkbenchUi.text(c, title, 14, WorkbenchUi.INK));
+        WorkbenchUi.space(box, 7);
+        box.addView(new WorkbenchUi.Choices(c, labels, index, select), -1, -2);
+        group.addView(box);
+        if (divider) dialog.groupDivider(group);
     }
 
     static WorkbenchDialog screenOnPicker(Activity activity, ScreenOnMode current, Consumer<ScreenOnMode> select) {
@@ -176,10 +123,7 @@ final class StageMorePanel {
         int sdk = android.os.Build.VERSION.SDK_INT;
         boolean automatic = sdk >= 33;
         String parentTitle = (backLabel == null || backLabel.isEmpty()) ? "全部设置" : backLabel;
-        String hint = automatic
-                ? "工作台前台运行时的自动息屏规则"
-                : "跟随应用常亮需要 Android 13 及以上";
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "息屏策略", hint, 440).panelSurface();
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "息屏策略", null, 440).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onBack != null) dialog.backAction(parentTitle, onBack);
 
@@ -222,24 +166,21 @@ final class StageMorePanel {
                         if (onBack != null) onBack.run();
                     });
         }
-        if (onBack != null) {
-            dialog.action("返回" + parentTitle, false, () -> dialog.runAfterDismiss(onBack));
-        }
         return dialog;
     }
 
     private static WorkbenchIcon.Kind iconFor(StageMenuPresentation.Command command) {
         switch (command) {
+            case STARTUP: return WorkbenchIcon.Kind.REFRESH;
+            case SUPPORT: return WorkbenchIcon.Kind.MEMORY;
+            case DESKTOP_SETTINGS: return WorkbenchIcon.Kind.PC_DESKTOP;
             case CUSTOMIZE_MENU: return WorkbenchIcon.Kind.RENAME;
-            case OPEN_ON_PHYSICAL: return WorkbenchIcon.Kind.PHYSICAL_SCREEN;
             case RAIL_ACTIVITY: return WorkbenchIcon.Kind.LIVE;
             case WORKSPACE_FULLSCREEN: return WorkbenchIcon.Kind.FULLSCREEN;
             case PIN_PARALLEL_MENUS: return WorkbenchIcon.Kind.MORE;
             case SPLIT_CARD: return WorkbenchIcon.Kind.SPLIT;
             case LAYOUT: return WorkbenchIcon.Kind.APPS;
-            case APP_COMBINATIONS: return WorkbenchIcon.Kind.COLLECTION;
             case APPEARANCE: return WorkbenchIcon.Kind.APPEARANCE;
-            case NEW_WINDOW: return WorkbenchIcon.Kind.PLUS;
             case EXTERNAL_DISPLAY: return WorkbenchIcon.Kind.DISPLAY;
             case DOCK_SETTINGS: return WorkbenchIcon.Kind.DOCK;
             case FLOATING_HUB_SETTINGS: return WorkbenchIcon.Kind.RENAME;
@@ -253,16 +194,16 @@ final class StageMorePanel {
 
     private static Runnable actionFor(StageMenuPresentation.Command command, Actions actions) {
         switch (command) {
+            case STARTUP: return actions::startup;
+            case SUPPORT: return actions::support;
+            case DESKTOP_SETTINGS: return actions::desktop;
             case CUSTOMIZE_MENU: return actions::customizeMenu;
-            case OPEN_ON_PHYSICAL: return actions::openOnPhysicalDisplay;
             case RAIL_ACTIVITY: return actions::railActivity;
             case WORKSPACE_FULLSCREEN: return actions::fullscreen;
             case PIN_PARALLEL_MENUS: return actions::pinParallelMenus;
             case SPLIT_CARD: return actions::split;
             case LAYOUT: return actions::freeform;
-            case APP_COMBINATIONS: return actions::combinations;
             case APPEARANCE: return actions::appearance;
-            case NEW_WINDOW: return actions::newWindow;
             case EXTERNAL_DISPLAY: return actions::externalDisplay;
             case DOCK_SETTINGS: return actions::dock;
             case FLOATING_HUB_SETTINGS: return actions::floatingHub;

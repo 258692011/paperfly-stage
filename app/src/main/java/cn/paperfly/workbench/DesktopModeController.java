@@ -139,6 +139,7 @@ final class DesktopModeController implements StageModeController {
     private final Runnable taskbarTimerCallback = this::onAutoHideTaskbarTimer;
     private final Runnable trayVisibilityDispatch = this::dispatchPendingTrayVisibility;
     private float densityOverride;
+    private boolean entered;
 
     DesktopModeController(FrameLayout scene, DesktopSession desktop, Host host) {
         this.scene = scene;
@@ -181,7 +182,8 @@ final class DesktopModeController implements StageModeController {
     }
 
     @Override public WorkspaceMode mode() { return WorkspaceMode.PC_DESKTOP; }
-    @Override public View menuAnchor() { return bar == null ? null : bar.startAnchor(); }
+    @Override public View menuAnchor() { return bar == null ? null : bar.workspaceAnchor(); }
+    View startAnchor() { return bar == null ? null : bar.startAnchor(); }
     // The scene is reparented on projection. Its Activity resources still use the
     // phone's density, even when the desktop and its work-area inset do not.
     private void createTaskbar() {
@@ -228,6 +230,7 @@ final class DesktopModeController implements StageModeController {
     }
 
     @Override public void onEnter() {
+        entered = true;
         if (bar == null || dp != effectiveDensity()) createTaskbar();
         if (shortcuts != null) shortcuts.activate(true);
         syncWindows();
@@ -235,6 +238,7 @@ final class DesktopModeController implements StageModeController {
         bar.setTrayActive(true);
     }
     @Override public void onExit() {
+        entered = false;
         releasePanelFocus();
         cancel();
         clearMaxTitleState();
@@ -718,6 +722,11 @@ final class DesktopModeController implements StageModeController {
 
     private void applyTaskbarPresentation() {
         if (bar == null) return;
+        // Rotation and delayed animation callbacks can still cancel gestures after leaving PC.
+        if (!entered) {
+            bar.setVisibility(View.GONE);
+            return;
+        }
         if (desktop.showsTaskbar()) {
             bar.setTranslationY(0f);
             if (bar.getVisibility() != View.VISIBLE) {
@@ -1006,11 +1015,6 @@ final class DesktopModeController implements StageModeController {
         }
     }
 
-    // Reserve a 48 dp tap area even at minimum window width. Never steal a caption button.
-    static float activityHandleCenter(float width, float buttonWidth, float dp) {
-        return Math.min(width * .5f, width - 3 * buttonWidth - 26 * dp);
-    }
-
     static final float HANDLE_HALF_DP = 24f;
 
     // Use the same center for rendering, hit testing and the popup, even when partly offscreen.
@@ -1018,7 +1022,7 @@ final class DesktopModeController implements StageModeController {
         float start = Math.max(0, left + 6 * dp);
         float end = Math.min(sceneWidth, left + width - 3 * buttonWidth);
         float half = Math.min(HANDLE_HALF_DP * dp, (end - start) * .5f);
-        return Math.max(start + half, Math.min(left + activityHandleCenter(width, buttonWidth, dp), end - half));
+        return start + half;
     }
 
     enum Hit {
@@ -1218,6 +1222,8 @@ final class DesktopModeController implements StageModeController {
             if (maxTitleBar.isOverlayFor(window.id)) clearMaxTitleState();
         }
 
+        private boolean contextPress;
+
         @Override public boolean onTouchEvent(MotionEvent event) {
             int action = event.getActionMasked();
             float x = event.getX(), y = event.getY();
@@ -1226,6 +1232,9 @@ final class DesktopModeController implements StageModeController {
                 if (target == Hit.NONE) return false;
                 if (pressed != null) return true;
                 pressed = this;
+                contextPress = DesktopTaskbarRightClick.isSecondaryDown(
+                        event.isButtonPressed(MotionEvent.BUTTON_SECONDARY),
+                        event.isButtonPressed(MotionEvent.BUTTON_PRIMARY));
                 hit = target;
                 resizeEdges = target == Hit.RESIZE
                         ? resizeMaskAt(x, y)
@@ -1247,6 +1256,18 @@ final class DesktopModeController implements StageModeController {
             }
             float dx = x - startX, dy = y - startY;
             boolean dragged = dx * dx + dy * dy > slop * slop;
+            if (contextPress) {
+                // A secondary click on a caption button must never close or resize the window.
+                if (dragged) hit = Hit.NONE;
+                if (action == MotionEvent.ACTION_UP) {
+                    boolean menu = (hit == Hit.MOVE || hit == Hit.MENU) && hit == hit(x, y);
+                    pressed = null;
+                    hit = Hit.NONE;
+                    invalidate();
+                    if (menu) activate(Hit.MENU);
+                }
+                return true;
+            }
             if (dragged && !desktop.moving()) {
                 lastTap = 0;
                 if (isOverlayMaximized() && hit != Hit.NONE && hit != Hit.MARGIN && hit != Hit.RESIZE
@@ -1448,8 +1469,8 @@ final class DesktopModeController implements StageModeController {
 
                 float unit = buttonWidth();
                 float centerX = handleX();
-                float textEnd = centerX - HANDLE_HALF_DP * dp;
-                float textStart = l + 12 * dp;
+                float textEnd = r - 3 * unit - 6 * dp;
+                float textStart = centerX + HANDLE_HALF_DP * dp;
                 if (icon != null && textEnd - textStart >= 18 * dp) {
                     int side = Math.round(Math.min(18 * dp, titleH * .54f));
                     int save = c.save();

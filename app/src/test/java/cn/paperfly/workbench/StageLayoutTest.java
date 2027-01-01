@@ -240,10 +240,8 @@ public class StageLayoutTest {
                 StageLayout legacy=new StageLayout(1080,2400,2.625f,full,9,style,false);
                 assertTrue(phone.sideActionPair);
                 assertFalse(phone.actionPairHorizontal());
-                assertFalse(phone.usesTopHandle());
                 assertFalse(legacy.sideActionPair);
                 assertFalse(legacy.actionPairHorizontal());
-                assertFalse(legacy.usesTopHandle());
                 assertTrue(phone.actionPairLeft()>=phone.railLeft()-.5f);
                 assertTrue(phone.actionPairLeft()+phone.actionPairWidth()<=phone.railRight()+.5f);
                 int space=phone.actionPairInset()+phone.actionPairHeight();
@@ -257,7 +255,6 @@ public class StageLayoutTest {
                 assertFalse(new StageLayout(2400,1080,2.625f,full,9,style).sideActionPair);
                 for(WorkspaceStyle other:new WorkspaceStyle[]{style.withRailHidden(true),base}){
                     StageLayout top=new StageLayout(1080,2400,2.625f,full,9,other);
-                    assertTrue(top.usesTopHandle());
                     assertFalse(top.sideActionPair);
                     assertFalse(top.actionPairHorizontal());
                 }
@@ -1126,32 +1123,8 @@ public class StageLayoutTest {
             StageLayout.Bounds main = compact.canvasTarget(0, 0);
             assertTrue(main.height() > 360 - (4 + 59 + 10)); // Previous compact strip at minimum height.
             assertTrue(main.height() < icons.canvasTarget(0, 0).height());
-            float handle = compact.menuHandleTop(compact.railBottom(), TopRailHandle.TOUCH_HEIGHT_DP, 0);
-            assertTrue(handle >= compact.railBottom());
-            assertEquals(main.top + 10, handle + TopRailHandle.TOUCH_HEIGHT_DP / 2f, 0);
-        }
-    }
-
-    @Test public void menuTouchTargetStaysAtTopUnlessThereIsATopStrip() {
-        for (int[] scene : new int[][]{{1080, 2400}, {2560, 1800}}) {
-            for (boolean full : new boolean[]{false, true}) {
-                int safeTop = full ? 68 : 0;
-                boolean phone = StageLayout.isPhonePortrait(scene[0], scene[1], 2f);
-                for (StageMenuPresentation.RailPosition position : new StageMenuPresentation.RailPosition[]{
-                        StageMenuPresentation.RailPosition.BOTTOM, StageMenuPresentation.RailPosition.HIDDEN,
-                        StageMenuPresentation.RailPosition.TOP}) {
-                    WorkspaceStyle style = StageMenuPresentation.RailPosition.apply(WorkspaceStyle.DEFAULT, position, phone);
-                    StageLayout layout = new StageLayout(scene[0], scene[1], 2f, full, 2, style);
-                    int touchHeight = TopRailHandle.TOUCH_HEIGHT_DP * 2;
-                    float bottom = layout.railBottom();
-                    if (position == StageMenuPresentation.RailPosition.TOP) {
-                        assertEquals(bottom + 28 - touchHeight / 2f, layout.menuHandleTop(bottom, touchHeight, safeTop), .01f);
-                    } else {
-                        assertEquals(safeTop, layout.menuHandleTop(bottom, touchHeight, safeTop), 0);
-                        assertEquals(safeTop, layout.menuHandleTop(bottom - 120, touchHeight, safeTop), 0);
-                    }
-                }
-            }
+            assertTrue(compact.railLeft() >= StageLayout.HORIZONTAL_CONTROLS_DP);
+            assertTrue(compact.canvasTarget(1, 0).left >= compact.railLeft());
         }
     }
 
@@ -1442,10 +1415,6 @@ public class StageLayoutTest {
                             ? layout.railTop() - main.bottom
                             : main.top - layout.railBottom();
                     assertEquals(expectedGap, actualGap, .01f);
-                    if (pos == StageMenuPresentation.RailPosition.TOP) {
-                        assertEquals(layout.railBottom() + expectedGap + 20f - touchHeight / 2f,
-                                layout.menuHandleTop(layout.railBottom(), touchHeight, 0), .01f);
-                    }
                 }
             }
         }

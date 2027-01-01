@@ -14,16 +14,6 @@ import android.widget.TextView;
  * - Ribbon-wide arrangement menu (standard 3-up columns, fit evenly, add app).
  */
 final class HyperArrangePanel {
-    interface WindowActions {
-        void addApp();
-        void replaceApp();
-        void toggleEnlargement();
-        void setWidthPreset(float widthFraction);
-        void moveLeft();
-        void moveRight();
-        void close();
-    }
-
     interface RibbonActions {
         void resetUniformColumns();
         void fitEvenly();
@@ -32,57 +22,6 @@ final class HyperArrangePanel {
     }
 
     private HyperArrangePanel() {}
-
-    static WorkbenchDialog windowActionMenu(Activity activity, View anchor, String title,
-                                            float currentWidthFrac, boolean landscape, int count,
-                                            boolean canMoveLeft, boolean canMoveRight, boolean enlarged,
-                                            WindowActions actions) {
-        boolean single = !canMoveLeft && !canMoveRight;
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, title,
-                enlarged ? "临时放大中" : single ? "再选一个应用即可左右分屏" : "拖动分隔条可调节窗口宽度", 340)
-                .anchoredTo(anchor).menuSurface();
-        if (enlarged) {
-            dialog.row(WorkbenchIcon.Kind.COLLAPSE, "回到原布局", null, false, false, actions::toggleEnlargement);
-        } else {
-            if (!single) {
-                addWidthControls(dialog, currentWidthFrac, landscape, count, actions);
-                dialog.row(WorkbenchIcon.Kind.FULLSCREEN, "临时放大", "返回后恢复列宽和连排位置",
-                        false, false, actions::toggleEnlargement);
-            }
-        }
-        dialog.row(WorkbenchIcon.Kind.SWITCH_MODE, "替换应用", null, false, false, actions::replaceApp);
-        if (!enlarged) {
-            dialog.row(WorkbenchIcon.Kind.PLUS, single ? "添加第二个应用" : "添加应用",
-                    null, false, false, actions::addApp);
-            if (canMoveLeft) {
-                dialog.row(WorkbenchIcon.Kind.BACK, "向左移一位", "与左侧相邻应用互换顺序", false, false,
-                        actions::moveLeft);
-            }
-            if (canMoveRight) {
-                dialog.row(WorkbenchIcon.Kind.NEXT, "向右移一位", "与右侧相邻应用互换顺序", false, false,
-                        actions::moveRight);
-            }
-        }
-        dialog.row(WorkbenchIcon.Kind.CLOSE, "关闭此应用", "移除该分屏并释放后台任务", false, false,
-                actions::close);
-        return dialog;
-    }
-
-    private static void addWidthControls(WorkbenchDialog dialog, float currentWidthFrac,
-                                         boolean landscape, int count, WindowActions actions) {
-        Context c = dialog.getContext();
-        LinearLayout bar = new LinearLayout(c);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBaselineAligned(false);
-        HyperRibbonSession.WidthTier snapped = HyperRibbonSession.snapTier(currentWidthFrac, landscape, count);
-        for (HyperRibbonSession.WidthTier tier : HyperRibbonSession.widthTiers(landscape, count)) {
-            addWidthPreset(dialog, bar, tier.label, tier.percentText, tier == snapped,
-                    () -> actions.setWidthPreset(tier.fraction));
-        }
-        dialog.body.addView(bar, new LinearLayout.LayoutParams(-1, -2));
-
-        WorkbenchUi.space(dialog.body, 8);
-    }
 
     static WorkbenchDialog arrangeMenu(Activity activity, View anchor, int totalCount,
                                        int onScreenCount, RibbonActions actions) {
@@ -93,11 +32,7 @@ final class HyperArrangePanel {
                                        int onScreenCount, boolean landscape,
                                        boolean landscapeVertical, RibbonActions actions) {
         boolean vertical = landscape && landscapeVertical;
-        String subtitle = vertical
-                ? "上下连排 · 共 " + totalCount + " 个应用，点上下边缘秒切"
-                : "共连排 " + totalCount + " 个应用 · 当前在屏 " + onScreenCount + " 个（不限数量）";
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "整理连排分屏", subtitle, 360)
-                .menuSurface();
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "整理连排", null, 360).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (landscape) {
             addAxisToggle(dialog, landscapeVertical, actions);

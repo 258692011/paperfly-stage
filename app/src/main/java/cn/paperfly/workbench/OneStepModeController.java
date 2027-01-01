@@ -187,11 +187,6 @@ final class OneStepModeController implements StageModeController {
                 host.onChromeInteraction();
             }
 
-            @Override public void onOpenSettings(View anchor) {
-                showOneStepSettings(anchor);
-                host.onChromeInteraction();
-            }
-
             @Override public void onOpenMenu(View anchor) {
                 host.onOpenMenu(anchor);
                 host.onChromeInteraction();
@@ -327,6 +322,8 @@ final class OneStepModeController implements StageModeController {
         return active ? headerView.transferAppAt(x, y, bounds) : null;
     }
 
+    void toggleExpanded() { animateOpenProgress(openProgress >= .5f ? 0f : 1f); }
+
     boolean isOpen() {
         return active && openProgress > 0.25f;
     }
@@ -347,6 +344,28 @@ final class OneStepModeController implements StageModeController {
 
     int preferredSideSlots() {
         return preferredSideSlots;
+    }
+
+    int maxSideSlots() { return layout().maxSideSlots(); }
+
+    void chooseSlots(int target) {
+        if (target < OneStepLayout.MIN_SIDE_SLOTS || target > maxSideSlots()) return;
+        if (preferredSideSlots == target && sideSlotCount() == target) return;
+        preferredSideSlots = target;
+        cachedLayout = null;
+        applyChromeLayout();
+        host.onSideSlotCountChanged();
+    }
+
+    void chooseTheme(int index) {
+        OneStepCraftUi.Theme next = OneStepCraftUi.Theme.values()[index];
+        if (theme == next) return;
+        setTheme(next);
+        host.onThemeChanged();
+    }
+
+    void chooseLeft(boolean left) {
+        if (host.sideLeft() != left) host.onToggleSide();
     }
 
     int sideSlotCount() {
@@ -832,7 +851,7 @@ final class OneStepModeController implements StageModeController {
     }
 
     /** Tactile Smartisan-craft settings popover (replaces the old 8-row list & arrow bug). */
-    private void showOneStepSettings(View anchor) {
+    void showOneStepSettings(View anchor) {
         OneStepLayout currentLayout = layout();
         int activeCount = currentLayout.sideSlotCount();
         int maxSlots = currentLayout.maxSideSlots();
@@ -889,10 +908,7 @@ final class OneStepModeController implements StageModeController {
                     target == activeCount);
             cap.setOnClickListener(v -> {
                 if (preferredSideSlots != target || sideSlotCount() != target) {
-                    preferredSideSlots = target;
-                    cachedLayout = null;
-                    applyChromeLayout();
-                    host.onSideSlotCountChanged();
+                    chooseSlots(target);
                     sub.setText(layoutSubtitle(target));
                     for (int i = 0; i < slotCaps.size(); i++) {
                         styleSegmentCap(c, slotCaps.get(i), OneStepLayout.MIN_SIDE_SLOTS + i == target);
@@ -1055,8 +1071,7 @@ final class OneStepModeController implements StageModeController {
             final OneStepCraftUi.Theme targetTheme = allThemes[i];
             themeCaps.get(i).setOnClickListener(v -> {
                 if (theme != targetTheme) {
-                    setTheme(targetTheme);
-                    host.onThemeChanged();
+                    chooseTheme(targetTheme.ordinal());
                     restyleDialog.run();
                 }
             });

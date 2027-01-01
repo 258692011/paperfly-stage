@@ -38,6 +38,7 @@ final class HyperRibbonDividers extends FrameLayout {
     private final Listener listener;
     interface Tap { void onTap(String firstWindow, String secondWindow, float x); }
     private final Tap tap;
+    private final DividerDoubleTap taps = new DividerDoubleTap();
     interface ImeTouch { HyperImeLayout.Touch target(HyperRibbonSession.LayoutSnapshot layout, float x, float y); }
     private final ImeTouch imeTouch;
     private final Consumer<String> reveal;
@@ -352,6 +353,7 @@ final class HyperRibbonDividers extends FrameLayout {
         }
         if (dragMode == DragMode.NONE) return false;
         if (action == MotionEvent.ACTION_CANCEL || event.getPointerCount() != 1) {
+            taps.clear();
             cancel();
             return true;
         }
@@ -378,11 +380,15 @@ final class HyperRibbonDividers extends FrameLayout {
                     } else if (tapCandidate && left >= 0 && right == left + 1 && right < s.order.size()
                             && event.getEventTime() - event.getDownTime() < android.view.ViewConfiguration.getLongPressTimeout()) {
                         float tapPos = (vert ? event.getY() : event.getX()) - primaryDelta;
-                        tap.onTap(s.order.get(left), s.order.get(right), tapPos);
+                        if (taps.release(event.getEventTime(), event.getX(), event.getY(),
+                                s.order.get(left), s.order.get(right),
+                                android.view.ViewConfiguration.getDoubleTapTimeout(), touchSlop * 3))
+                            tap.onTap(s.order.get(left), s.order.get(right), tapPos);
                     }
                 }
                 return true;
             }
+            taps.clear();
             if (dragMode == DragMode.PENDING_PAN) {
                 pendingPeek = null;
                 dragMode = DragMode.PAN;

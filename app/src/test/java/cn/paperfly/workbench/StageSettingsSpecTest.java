@@ -31,49 +31,31 @@ public final class StageSettingsSpecTest {
         List<StageSettingsSpec.Section> sections = StageSettingsSpec.buildMoreSections(presentation.moreRows(), summary);
         assertEquals(4, sections.size());
 
-        // Section 1: Exposed controls (Control Capsule first, Dock second, plus Customize Menu)
-        assertEquals(StageSettingsSpec.SectionKind.EXPOSED_CONTROLS, sections.get(0).kind);
-        assertEquals(3, sections.get(0).items.size());
-        assertEquals(StageMenuPresentation.Command.FLOATING_HUB_SETTINGS, sections.get(0).items.get(0).command);
-        assertEquals(StageMenuPresentation.Command.DOCK_SETTINGS, sections.get(0).items.get(1).command);
-        assertEquals(StageMenuPresentation.Command.CUSTOMIZE_MENU, sections.get(0).items.get(2).command);
-        StageSettingsSpec.Item dockItem = find(sections, StageMenuPresentation.Command.DOCK_SETTINGS);
-        StageSettingsSpec.Item hubItem = find(sections, StageMenuPresentation.Command.FLOATING_HUB_SETTINGS);
-        assertEquals("屏幕底部", dockItem.whereTag);
-        assertEquals("跟随胶囊", dockItem.statusPill);
-        assertTrue(dockItem.statusActive);
-        assertEquals("侧栏 / 左侧边缘", hubItem.whereTag);
-        assertEquals("2 键 · 半透明胶囊", hubItem.statusPill);
-
-        // Section 2: Display & Power
-        assertEquals(StageSettingsSpec.SectionKind.DISPLAY_POWER, sections.get(1).kind);
-        StageSettingsSpec.Item screenOn = find(sections, StageMenuPresentation.Command.KEEP_SCREEN_ON);
-        StageSettingsSpec.Item power = find(sections, StageMenuPresentation.Command.POWER_OVERLAY);
-        assertEquals("整块屏幕", screenOn.whereTag);
-        assertEquals("始终常亮", screenOn.statusPill);
-        assertEquals("屏幕右上角", power.whereTag);
-        assertTrue(power.toggle);
-        assertTrue(power.checked);
-
-        // Section 3: Interaction
-        assertEquals(StageSettingsSpec.SectionKind.INTERACTION, sections.get(2).kind);
-        StageSettingsSpec.Item shortcuts = find(sections, StageMenuPresentation.Command.SHORTCUTS);
-        assertEquals("多指手势已关", shortcuts.statusPill);
-        assertFalse(shortcuts.statusActive);
-
-        // Section 4: Current window (NEW_WINDOW in Stage single-member)
-        assertEquals(StageSettingsSpec.SectionKind.CURRENT_WINDOW, sections.get(3).kind);
-        assertEquals(1, sections.get(3).items.size());
-        assertEquals(StageMenuPresentation.Command.NEW_WINDOW, sections.get(3).items.get(0).command);
+        assertEquals(List.of("窗口与多窗", "显示", "交互", "系统"),
+                sections.stream().map(section -> section.kind.title).toList());
+        assertEquals(List.of("背景与壁纸", "分屏卡片", "应用栏末尾加号", "预览角标", "底部 Dock 栏",
+                "贴边把手与胶囊", "主菜单快捷键"), titles(sections.get(0)));
+        assertEquals(List.of("外接显示器", "工作台全屏", "应用栏活跃", "息屏策略", "功耗浮标"), titles(sections.get(1)));
+        assertEquals(List.of("手势与拖放", "输入法宽度兼容"), titles(sections.get(2)));
+        assertEquals(List.of("启动时加载", "诊断、更新与反馈"), titles(sections.get(3)));
+        assertEquals("始终常亮", find(sections, StageMenuPresentation.Command.KEEP_SCREEN_ON).statusPill);
+        assertTrue(find(sections, StageMenuPresentation.Command.POWER_OVERLAY).checked);
+        assertEquals("跟随胶囊", find(sections, StageMenuPresentation.Command.DOCK_SETTINGS).statusPill);
     }
 
-    @Test
-    public void omitsCurrentWindowSectionWhenNoWindowCommandsApply() {
-        StageMenuPresentation empty = new StageMenuPresentation(false, false, false, false);
-        List<StageSettingsSpec.Section> sections = StageSettingsSpec.buildMoreSections(empty.moreRows(), null);
-        assertEquals(3, sections.size());
-        for (StageSettingsSpec.Section section : sections) {
-            assertNotEquals(StageSettingsSpec.SectionKind.CURRENT_WINDOW, section.kind);
+    private static List<String> titles(StageSettingsSpec.Section section) {
+        return section.items.stream().map(item -> item.title).toList();
+    }
+
+    @Test public void allModesRetainFourGroupsEvenWithNoWindow() {
+        for (WorkspaceMode mode : WorkspaceMode.values()) {
+            var menu = new StageMenuPresentation(false, false, false, false, 36, true, mode, false,
+                    ScreenOnMode.PRIMARY, false, true, WorkspaceStyle.DEFAULT, false);
+            var sections = StageSettingsSpec.buildMoreSections(menu.moreRows(), null);
+            assertEquals(4, sections.size());
+            assertEquals(menu.moreRows().size(), sections.stream().mapToInt(g -> g.items.size()).sum());
+            assertEquals(List.of("手势与拖放", "输入法宽度兼容", "通知跳转"), titles(sections.get(2)));
+            for (var section : sections) for (var item : section.items) assertNull(item.description);
         }
     }
 
@@ -87,15 +69,12 @@ public final class StageSettingsSpecTest {
                 new WorkspaceOptions(Collections.emptyList(), Collections.emptyList(), Collections.emptySet(), true, true), true));
         assertEquals("常驻显示", StageSettingsSpec.dockSummary(
                 WorkspaceOptions.DEFAULT.pin("com.a/.Main", true), true));
-        assertEquals("3 键 · 贴边细条", StageSettingsSpec.floatingHubSummary(FloatingHubConfig.DEFAULT));
-        assertEquals("侧栏 / 左侧边缘", StageSettingsSpec.floatingHubWhereTag(FloatingHubConfig.DEFAULT));
+        assertEquals("3 键 · 左侧", StageSettingsSpec.floatingHubSummary(FloatingHubConfig.DEFAULT));
         FloatingHubConfig bottomRight = FloatingHubConfig.DEFAULT.withPlacement(FloatingHubConfig.Placement.BOTTOM_RIGHT);
-        assertEquals("屏幕右下角", StageSettingsSpec.floatingHubWhereTag(bottomRight));
-        assertEquals("3 键 · 右下角", StageSettingsSpec.floatingHubSummary(bottomRight));
+        assertEquals("3 键 · 右侧", StageSettingsSpec.floatingHubSummary(bottomRight));
         FloatingHubConfig freeRight = FloatingHubConfig.DEFAULT.withPlacementAndPosition(
                 FloatingHubConfig.Placement.FREE_EDGE, true, 0.5f);
-        assertEquals("右侧自由贴边", StageSettingsSpec.floatingHubWhereTag(freeRight));
-        assertEquals("3 键 · 自由贴边", StageSettingsSpec.floatingHubSummary(freeRight));
+        assertEquals("3 键 · 右侧", StageSettingsSpec.floatingHubSummary(freeRight));
         assertEquals("多指手势已开", StageSettingsSpec.gesturesSummary(true));
         assertEquals("多指手势已关", StageSettingsSpec.gesturesSummary(false));
         assertTrue(StageSettingsSpec.buildMoreSections(Collections.emptyList(), null).isEmpty());

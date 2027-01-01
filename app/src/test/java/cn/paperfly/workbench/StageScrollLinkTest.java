@@ -1,6 +1,7 @@
 package cn.paperfly.workbench;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
@@ -121,5 +122,21 @@ public final class StageScrollLinkTest {
         main.remove().run();
         assertEquals(PairSync.OFF, link.mode(a, b));
         assertTrue(notice.contains("软键盘"));
+    }
+
+    @Test public void switchRefreshesFromConfirmedStateOnRefusalSuccessAndDisable() {
+        ArrayList<PairSync> updates = new ArrayList<>();
+        Runnable refresh = () -> updates.add(link.mode(a,b));
+        link.toggle(a,b,PairSync.SCROLL,()->REACTIVATE,()->eligible,refresh);
+        assertTrue(updates.isEmpty());
+        worker.remove().run();
+        main.remove().run();
+        assertEquals(PairSync.OFF, updates.get(0));
+        link.toggle(a,b,PairSync.SCROLL,()->AVAILABLE,()->eligible,refresh);
+        worker.remove().run();
+        main.remove().run();
+        assertEquals(PairSync.SCROLL, updates.get(1));
+        link.toggle(a,b,PairSync.SCROLL,()->AVAILABLE,()->eligible,refresh);
+        assertEquals(PairSync.OFF, updates.get(2));
     }
 }

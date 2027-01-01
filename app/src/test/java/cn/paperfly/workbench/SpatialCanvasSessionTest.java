@@ -393,4 +393,17 @@ public final class SpatialCanvasSessionTest {
         assertEquals(520f, s.centerX(), .1f);
         assertEquals(310f, s.centerY(), .1f);
     }
+
+    @Test public void replacingFocusedTileRetainsLocationAndFocus() {
+        s.viewport(1920, 1180);
+        var tile = s.put("a", "A", 1620, 1148);
+        s.enter("a");
+        float x = tile.x, y = tile.y;
+        s.replaceWindow("a", "b");
+        assertSame(tile, s.get("b"));
+        assertNull(s.get("a"));
+        assertEquals("b", s.focusedId());
+        assertEquals(x, tile.x, 0f);
+        assertEquals(y, tile.y, 0f);
+    }
 }

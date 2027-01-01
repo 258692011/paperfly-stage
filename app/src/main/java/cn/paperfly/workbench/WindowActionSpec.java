@@ -1,180 +1,29 @@
 package cn.paperfly.workbench;
 
 import cn.paperfly.workbench.model.WorkspaceMode;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
-/**
- * Pure-Java presentation specification for the unified per-window action menu ({@link WindowActionMenu})
- * shared across Stage split, Parallel, Hyper Ribbon, Open Canvas, and Spatial Canvas modes.
- */
-final class WindowActionSpec {
-    enum QuickCommand {
-        DIRECTED_SWITCH,
-        ENLARGE,
-        RESTORE_LAYOUT,
-        SLICE,
-        RESTORE_SLICE,
-        PIN,
-        OPEN_ON_PHYSICAL,
-        REPLACE_APP,
-        ADD_APP
+/** Shared command order and mode boundaries, independent of Android views. */
+record WindowActionSpec(WorkspaceMode mode, boolean enlarged, boolean keepActive,
+                        boolean pauseSupported, boolean physical, boolean pinned,
+                        boolean split, boolean directed, boolean cropped) {
+    enum Command { ENLARGE, REPLACE, ACTIVE, PHYSICAL, PIN, SYNC_SCROLL, SYNC_TAP, WIDTH, MOVE,
+        SLICE, RESTORE_SLICE, MINIMIZE, RELOAD, BACK_TO_RAIL, SWAP_SIDE, MERGE, DIRECTED }
+
+    List<Command> common() {
+        return pauseSupported ? List.of(Command.ENLARGE, Command.REPLACE, Command.ACTIVE, Command.PHYSICAL)
+                : List.of(Command.ENLARGE, Command.REPLACE, Command.PHYSICAL);
     }
 
-    static final class QuickItem {
-        final QuickCommand command;
-        final String label;
-        final boolean active;
-
-        QuickItem(QuickCommand command, String label, boolean active) {
-            this.command = command;
-            this.label = label;
-            this.active = active;
-        }
-    }
-
-    final WorkspaceMode mode;
-    final String statusBadge;
-    final boolean statusHighlighted;
-    final List<QuickItem> quickItems;
-    final boolean showHyperWidthTiers;
-    final boolean showBackgroundActivity;
-    final boolean backgroundActive;
-    final boolean showOpenCanvasOverview;
-    final boolean showSwapWithNeighbor;
-    final boolean showReplaceTile;
-    final boolean showSwitchLayout;
-    final boolean showSyncScroll;
-    final PairSync sync;
-    final boolean showReturnToStage;
-
-    private WindowActionSpec(WorkspaceMode mode, String statusBadge, boolean statusHighlighted,
-                             List<QuickItem> quickItems, boolean showHyperWidthTiers,
-                             boolean showBackgroundActivity, boolean backgroundActive,
-                             boolean showOpenCanvasOverview, boolean showSwapWithNeighbor,
-                             boolean showReplaceTile, boolean showSwitchLayout,
-                             boolean showSyncScroll, PairSync sync,
-                             boolean showReturnToStage) {
-        this.mode = mode;
-        this.statusBadge = statusBadge;
-        this.statusHighlighted = statusHighlighted;
-        this.quickItems = Collections.unmodifiableList(quickItems);
-        this.showHyperWidthTiers = showHyperWidthTiers;
-        this.showBackgroundActivity = showBackgroundActivity;
-        this.backgroundActive = backgroundActive;
-        this.showOpenCanvasOverview = showOpenCanvasOverview;
-        this.showSwapWithNeighbor = showSwapWithNeighbor;
-        this.showReplaceTile = showReplaceTile;
-        this.showSwitchLayout = showSwitchLayout;
-        this.showSyncScroll = showSyncScroll;
-        this.sync = sync;
-        this.showReturnToStage = showReturnToStage;
-    }
-
-    static String backgroundActivityBadge(boolean active) {
-        return active ? "后台活跃" : "离屏暂停";
-    }
-
-    static String backgroundActivityDetail(boolean active) {
-        return active ? "滑出屏幕后继续运行" : "滑出屏幕后自动省电暂停";
-    }
-
-    boolean showsBackgroundStatusBadge() {
-        return showBackgroundActivity
-                && statusBadge != null
-                && (statusBadge.equals(backgroundActivityBadge(true))
-                || statusBadge.equals(backgroundActivityBadge(false)));
-    }
-
-    boolean showWindowAdaptation(boolean nativeCanvas) {
-        return (mode == WorkspaceMode.SPATIAL_CANVAS || mode == WorkspaceMode.PARALLEL) && !nativeCanvas;
-    }
-
-    static WindowActionSpec stageSplit(boolean directed, boolean enlarged) {
-        List<QuickItem> quick = new ArrayList<>(2);
-        if (enlarged) {
-            quick.add(new QuickItem(QuickCommand.RESTORE_LAYOUT, "回到原布局", true));
-        } else {
-            quick.add(new QuickItem(QuickCommand.DIRECTED_SWITCH, directed ? "恢复整组切换" : "定向切换", directed));
-            quick.add(new QuickItem(QuickCommand.ENLARGE, "临时放大", false));
-        }
-        return new WindowActionSpec(WorkspaceMode.STAGE, directed ? "定向切换中" : null, directed,
-                quick, false, false, false, false, false, false, false, false, PairSync.OFF, false);
-    }
-
-    static WindowActionSpec build(WorkspaceMode mode, boolean focused, boolean pinned,
-                                  boolean enlarged, boolean canEnlarge, boolean cropped,
-                                  boolean canSlice, boolean canOpenPhysical,
-                                  boolean canReplace, boolean canSwitchLayout,
-                                  boolean canOverview, boolean canSwapNeighbor,
-                                  boolean showHyperWidths, boolean canSyncScroll,
-                                  PairSync sync) {
-        return build(mode, focused, pinned, enlarged, canEnlarge, cropped, canSlice,
-                canOpenPhysical, canReplace, canSwitchLayout, canOverview, canSwapNeighbor,
-                showHyperWidths, canSyncScroll, sync, false, false);
-    }
-
-    static WindowActionSpec build(WorkspaceMode mode, boolean focused, boolean pinned,
-                                  boolean enlarged, boolean canEnlarge, boolean cropped,
-                                  boolean canSlice, boolean canOpenPhysical,
-                                  boolean canReplace, boolean canSwitchLayout,
-                                  boolean canOverview, boolean canSwapNeighbor,
-                                  boolean showHyperWidths, boolean canSyncScroll,
-                                  PairSync sync, boolean canToggleBackgroundActivity,
-                                  boolean backgroundActive) {
-        WorkspaceMode resolved = WorkspaceModeSpec.resolveAvailable(mode);
-        List<QuickItem> quick = new ArrayList<>(4);
-        if (enlarged) {
-            quick.add(new QuickItem(QuickCommand.RESTORE_LAYOUT, "原布局", true));
-        } else if (canEnlarge) {
-            quick.add(new QuickItem(QuickCommand.ENLARGE, "放大", false));
-        }
-        if (resolved == WorkspaceMode.SPATIAL_CANVAS && canSlice) {
-            quick.add(new QuickItem(
-                    cropped ? QuickCommand.RESTORE_SLICE : QuickCommand.SLICE,
-                    cropped ? "还原窗" : "拼装", cropped));
-        }
-        if (resolved == WorkspaceMode.PARALLEL && !enlarged && canEnlarge && canSwitchLayout) {
-            quick.add(new QuickItem(QuickCommand.PIN, pinned ? "已固定" : "固定", pinned));
-        }
-        boolean quickReplace = resolved == WorkspaceMode.OPEN_CANVAS && canReplace && !pinned;
-        if (quickReplace) {
-            quick.add(new QuickItem(QuickCommand.REPLACE_APP, "替换应用", false));
-        }
-        if (canOpenPhysical) {
-            quick.add(new QuickItem(QuickCommand.OPEN_ON_PHYSICAL, "原屏", false));
-        }
-
-        boolean ribbon = resolved == WorkspaceMode.WORKBENCH_WINDOWS;
-        boolean replace = canReplace && !pinned && !enlarged;
-        if (ribbon && !enlarged) {
-            if (replace) quick.add(new QuickItem(QuickCommand.REPLACE_APP, "替换", false));
-            quick.add(new QuickItem(QuickCommand.ADD_APP, "添加", false));
-        }
-
-        boolean showBgActivity = ribbon && canToggleBackgroundActivity;
-        String badge = enlarged ? "临时放大"
-                : pinned ? "已固定"
-                : showBgActivity ? backgroundActivityBadge(backgroundActive)
-                : (focused && !ribbon) ? "聚焦中" : null;
-        boolean highlight = enlarged || pinned
-                || (showBgActivity && backgroundActive)
-                || (focused && !ribbon);
-        return new WindowActionSpec(
-                resolved,
-                badge,
-                highlight,
-                quick,
-                ribbon && showHyperWidths && !enlarged,
-                showBgActivity,
-                showBgActivity && backgroundActive,
-                resolved == WorkspaceMode.OPEN_CANVAS && canOverview,
-                resolved == WorkspaceMode.OPEN_CANVAS && canSwapNeighbor,
-                !ribbon && !quickReplace && replace,
-                canSwitchLayout,
-                canSyncScroll && !enlarged,
-                sync,
-                !ribbon && resolved != WorkspaceMode.STAGE && resolved != WorkspaceMode.SPATIAL_CANVAS);
+    List<Command> specific() {
+        return switch (mode) {
+            case STAGE -> split ? List.of(Command.BACK_TO_RAIL, Command.MERGE, Command.DIRECTED)
+                    : List.of(Command.BACK_TO_RAIL, Command.MERGE);
+            case ONE_STEP -> List.of(Command.SWAP_SIDE, Command.MERGE);
+            case PARALLEL -> List.of(Command.PIN, Command.SYNC_SCROLL, Command.SYNC_TAP);
+            case WORKBENCH_WINDOWS, OPEN_CANVAS -> List.of(Command.WIDTH, Command.MOVE);
+            case PC_DESKTOP -> List.of(Command.PIN, Command.MINIMIZE, Command.RELOAD);
+            case SPATIAL_CANVAS -> cropped ? List.of(Command.SLICE, Command.RESTORE_SLICE) : List.of(Command.SLICE);
+        };
     }
 }

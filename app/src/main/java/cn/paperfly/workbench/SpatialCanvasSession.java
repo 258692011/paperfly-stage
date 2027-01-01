@@ -16,7 +16,7 @@ final class SpatialCanvasSession {
     private static final float GRID_STEP = 940f;
 
     static final class Tile {
-        final String id;
+        String id;
         String title;
         float x, y, width, height;
         float left, top, right, bottom;
@@ -121,6 +121,16 @@ final class SpatialCanvasSession {
         // A new aspect can move the handle off screen. Only refit an automatic reading view.
         if ((tile.width != oldWidth || tile.height != oldHeight) && id.equals(aligned)) align(id, false);
         return tile;
+    }
+
+    void replaceWindow(String previous, String next) {
+        if (byId.containsKey(next)) return;
+        Tile slot = byId.remove(previous);
+        if (slot == null) return;
+        slot.id = next;
+        byId.put(next, slot);
+        if (previous.equals(focused)) focused = next;
+        if (previous.equals(aligned)) aligned = next;
     }
 
     void remove(String id) {

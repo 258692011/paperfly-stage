@@ -55,16 +55,10 @@ final class StageMenuCustomizerPanel {
                                       MenuSlots currentSlots, int sdkInt,
                                       Consumer<MenuSlotAction> onSelect, Runnable onBack) {
         MenuSlots resolved = currentSlots == null ? MenuSlots.DEFAULT : currentSlots;
-        MenuSlotAction current = StageMenuCustomization.currentFor(resolved, target);
-        String currentLabel = StageMenuCustomization.labelFor(current, target.isParallel(), false);
-        String subtitle = target == SlotTarget.PHONE_SIDE
-                ? "当前：" + currentLabel + " · 显示在手机竖屏左右侧栏菜单键下方"
-                : "当前：" + currentLabel + " · 换下后自动保留在全部设置";
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "更换「" + target.label + "」", subtitle, 420).panelSurface();
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "更换「" + target.label + "」", null, 420).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onBack != null) {
             dialog.backAction("主菜单", onBack);
-            dialog.action("返回主菜单", false, () -> dialog.runAfterDismiss(onBack));
         }
         populateCandidates(dialog.getContext(), dialog.body,
                 StageMenuCustomization.candidatesFor(target, resolved, sdkInt),
@@ -82,8 +76,7 @@ final class StageMenuCustomizerPanel {
     static WorkbenchDialog editor(Activity activity, View anchor, boolean initialParallelMode,
                                   MenuSlots initialSlots, int sdkInt,
                                   Consumer<MenuSlots> onChange, Runnable onDone, String backLabel) {
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "主菜单顶部大卡",
-                "也可在主菜单长按顶部大卡直接更换", 440).panelSurface();
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "主菜单快捷键", null, 440).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onDone != null && backLabel != null && !backLabel.isEmpty()) {
             dialog.backAction(backLabel, onDone);
@@ -122,8 +115,10 @@ final class StageMenuCustomizerPanel {
                     });
         };
 
-        WorkbenchUi.Choices tabs = new WorkbenchUi.Choices(c,
-                new String[]{"台前大卡", "多任务大卡", "侧栏快捷键"}, tabIndex[0], idx -> {
+        CapsuleSwitcher tabs = new CapsuleSwitcher(c,
+                new String[]{"台前", "平铺", "侧栏"},
+                new WorkbenchIcon.Kind[]{WorkbenchIcon.Kind.DISPLAY, WorkbenchIcon.Kind.MULTITASK,
+                        WorkbenchIcon.Kind.SIDEBAR}, tabIndex[0], idx -> {
                     tabIndex[0] = idx;
                     heroSlot[0] = 0;
                     renderHolder[0].run();
@@ -143,10 +138,6 @@ final class StageMenuCustomizerPanel {
                 onChange.accept(updated);
             }
             renderHolder[0].run();
-        });
-        dialog.action("完成", true, () -> {
-            if (onDone != null) dialog.runAfterDismiss(onDone);
-            else dialog.dismiss();
         });
 
         renderHolder[0].run();
@@ -174,7 +165,7 @@ final class StageMenuCustomizerPanel {
         row.setBaselineAligned(false);
         for (int i = 0; i < 2; i++) {
             final int slotIndex = i;
-            MenuSlotAction current = parallel ? slots.parallelHero(i) : slots.stageHero(i);
+            MenuSlotAction current = StageMenuCustomization.currentFor(slots, targetFor(tab, i));
             String title = i == 0 ? "顶部左卡" : "顶部右卡";
             LinearLayout card = slotCard(c, title,
                     StageMenuCustomization.labelFor(current, parallel, false),
@@ -190,11 +181,9 @@ final class StageMenuCustomizerPanel {
                                          boolean selected, Runnable onClick) {
         LinearLayout card = WorkbenchUi.column(c);
         card.setPadding(WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 9), WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 9));
-        int fill = selected ? WorkbenchUi.ACCENT : WorkbenchUi.TILE;
-        int stroke = selected ? 0x66ffffff : WorkbenchUi.LINE;
-        int kickerColor = selected ? 0xb0121418 : WorkbenchUi.MUTED;
-        int fg = selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK;
-        card.setBackground(WorkbenchUi.touchBorder(c, fill, stroke, 13));
+        int kickerColor = selected ? WorkbenchUi.INK : WorkbenchUi.MUTED;
+        int fg = WorkbenchUi.INK;
+        card.setBackground(WorkbenchUi.option(c, selected, 13));
         card.setFocusable(true);
         card.setSelected(selected);
         card.setContentDescription(kicker + "，当前：" + value + (selected ? "，正在编辑" : "，点按切换编辑此槽位"));
@@ -245,7 +234,7 @@ final class StageMenuCustomizerPanel {
             WorkbenchIcon.Kind icon = candidate.selected ? WorkbenchIcon.Kind.CHECK : iconForAction(candidate.action);
             LinearLayout row = WorkbenchUi.row(c, icon, title, detail, false, false);
             if (candidate.selected) {
-                row.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.RIM, 14));
+                row.setBackground(WorkbenchUi.option(c, true, 14));
             }
             row.setOnClickListener(v -> onPick.accept(candidate.action));
             targetBox.addView(row);

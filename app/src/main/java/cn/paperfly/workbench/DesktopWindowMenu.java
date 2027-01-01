@@ -37,49 +37,8 @@ final class DesktopWindowMenu {
         }
     }
 
-    static final class DpiControl {
-        final WindowDpiSection.DpiControl delegate;
-
-        DpiControl(int currentDpi, int customDpi, ExternalDisplayPolicy.AppScalePreset preset,
-                   Consumer<ExternalDisplayPolicy.AppScalePreset> applyPreset, IntConsumer applyCustomDpi) {
-            this(new WindowDpiSection.DpiControl(currentDpi, customDpi, preset, applyPreset, applyCustomDpi));
-        }
-
-        DpiControl(WindowDpiSection.DpiControl delegate) {
-            this.delegate = delegate;
-        }
-    }
-
-    private DesktopWindowMenu() {}
-
-    static String dpiBadgeText(int currentDpi, int customDpi, ExternalDisplayPolicy.AppScalePreset preset,
-                               int draftDpi, boolean customExpanded) {
-        return WindowDpiSection.dpiBadgeText(currentDpi, customDpi, preset, draftDpi, customExpanded);
-    }
-
-    static int dpiMaxProgress() {
-        return WindowDpiSection.dpiMaxProgress();
-    }
-
-    static int dpiProgress(int dpi) {
-        return WindowDpiSection.dpiProgress(dpi);
-    }
-
-    static int dpiFromProgress(int progress) {
-        return WindowDpiSection.dpiFromProgress(progress);
-    }
-
-    static WorkbenchDialog create(Activity activity, View anchor, String name, DesktopSession session,
-                                  Window window, BooleanSupplier valid, boolean hasSavedRatio, Runnable rememberRatio,
-                                  Consumer<Boolean> changed) {
-        return create(activity, anchor, name, session, window, valid, hasSavedRatio, rememberRatio, changed, null);
-    }
-
-    static WorkbenchDialog create(Activity activity, View anchor, String name, DesktopSession session,
-                                  Window window, BooleanSupplier valid, boolean hasSavedRatio, Runnable rememberRatio,
-                                  Consumer<Boolean> changed, DpiControl dpiControl) {
-        WorkbenchDialog menu = new WorkbenchDialog(activity, name + " 窗口菜单", null, 306)
-                .menuSurface().anchoredBelowCentered(anchor);
+    static void ratios(WorkbenchDialog menu, LinearLayout group, DesktopSession session, Window window,
+                       BooleanSupplier valid, Runnable rememberRatio, Consumer<Boolean> changed) {
         Context c = menu.getContext();
         LinearLayout strip = new LinearLayout(c);
         strip.setBackground(WorkbenchUi.segmentedTrack(c, 13));
@@ -96,8 +55,8 @@ final class DesktopWindowMenu {
                     () -> session.setAspect(window, preset.ratio), resized));
             strip.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
         }
-        menu.body.addView(strip, new LinearLayout.LayoutParams(-1, -2));
-        WorkbenchUi.space(menu.body, 6);
+        group.addView(strip, new LinearLayout.LayoutParams(-1, -2));
+        WorkbenchUi.space(group, 6);
 
         LinearLayout actions = new LinearLayout(c);
         actions.setGravity(Gravity.CENTER_VERTICAL);
@@ -119,27 +78,15 @@ final class DesktopWindowMenu {
         LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(Math.max(1, dp(c, .75f)), dp(c, 18));
         line.setMargins(pad, 0, pad, 0);
         actions.addView(divider, line);
-        Action pin = new Action(c);
-        boolean pinned = session.pinned(window);
-        bindAction(pin, pinned ? "取消置顶" : "始终置顶", WorkbenchIcon.Kind.PIN, pinned,
-                WorkbenchUi.SUCCESS, WorkbenchUi.STATUS_ON_BG);
-        pin.setOnClickListener(v -> apply(menu, valid, window, () -> session.togglePin(window), changed));
-        actions.addView(pin, new LinearLayout.LayoutParams(0, -2, 1));
         if (window.canRestoreSize()) {
-            View undo = WorkbenchUi.iconButton(c, WorkbenchIcon.Kind.RESET, "还原上次尺寸");
+            View undo = WorkbenchUi.iconButton(c, WorkbenchIcon.Kind.BACK, "还原上次尺寸");
             undo.setOnClickListener(v -> apply(menu, valid, window, () -> session.restoreSize(window), resized));
             actions.addView(undo, new LinearLayout.LayoutParams(dp(c, 44), dp(c, 44)));
         }
-        menu.body.addView(actions, new LinearLayout.LayoutParams(-1, -2));
-        if (dpiControl != null) WindowDpiSection.addToMenu(menu, c, valid, dpiControl.delegate);
-        if (window.hasPreference() || hasSavedRatio) {
-            menu.row(WorkbenchIcon.Kind.RESET, "恢复默认比例和形态", "清除此应用记住的比例、大小和形态", false, false, () -> {
-                if (!valid.getAsBoolean()) return;
-                session.resetRatio(window);
-                resized.accept(true);
-            });
-        }
-        return menu;
+        group.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+        View reset = WorkbenchUi.iconButton(c, WorkbenchIcon.Kind.RESET, "默认比例");
+        reset.setOnClickListener(v -> apply(menu, valid, window, () -> session.resetRatio(window), resized));
+        actions.addView(reset, new LinearLayout.LayoutParams(dp(c, 44), dp(c, 44)));
     }
 
     private static void apply(WorkbenchDialog menu, BooleanSupplier valid, Window window,

@@ -6,18 +6,13 @@ import android.graphics.Canvas;
 import android.view.MotionEvent;
 import android.view.View;
 
-/**
- * Main menu at the top-center of Stage with a horizontal rail. On split cards
- * reserve the three-dot affordance for the individual app menus.
- */
+/** Single-window handle. Split members have individual handles. */
 @SuppressLint("ViewConstructor")
 final class TopRailHandle extends View {
-    static final int TOUCH_WIDTH_DP = 68;
-    static final int TOUCH_HEIGHT_DP = 28;
+    static final int TOUCH_WIDTH_DP = 44;
+    static final int TOUCH_HEIGHT_DP = 32;
 
     private final WindowHandleRenderer renderer = new WindowHandleRenderer();
-    private final WorkbenchIcon menu = new WorkbenchIcon(WorkbenchIcon.Kind.MENU, 0xdc959ba5);
-    private boolean splitCard;
     private boolean pressed;
 
     TopRailHandle(Context c, Runnable openMenu) {
@@ -27,17 +22,13 @@ final class TopRailHandle extends View {
         setContentDescription(c.getString(R.string.stage_menu_description));
         setTooltipText(c.getString(R.string.stage_menu_description));
         setOnClickListener(v -> openMenu.run());
-    }
-
-    void splitCard(boolean split) {
-        if (splitCard == split) return;
-        splitCard = split;
-        invalidate();
+        setOnContextClickListener(v -> performClick());
+        HostPointerIcons.setHand(this);
     }
 
     void appName(String name) {
-        setContentDescription(getContext().getString(R.string.stage_menu_current_app, name));
-        setTooltipText(getContext().getString(R.string.stage_menu_tooltip, name));
+        setContentDescription(name+" · 窗口菜单");
+        setTooltipText(getContentDescription());
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -53,13 +44,6 @@ final class TopRailHandle extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         float density = getResources().getDisplayMetrics().density;
-        if (splitCard) {
-            int half = Math.round((pressed ? 10 : 9) * density);
-            int cx = getWidth() / 2, cy = getHeight() / 2;
-            menu.setBounds(cx - half, cy - half, cx + half, cy + half);
-            menu.draw(canvas);
-            return;
-        }
         renderer.draw(canvas, getWidth() * 0.5f, getHeight() * 0.5f, density, true, pressed, false);
     }
 }

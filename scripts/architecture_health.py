@@ -63,7 +63,7 @@ ROOT_CLASSES = {
     'layout': set('''
         AppOrientationPolicy AppPanelGeometry AppPickerLayout CanvasBudget CanvasCommitQueue CanvasMotionMapper
         CanvasSize CardSession DesktopSession DividerActionSpec WorkspaceModeSpec DockModel FreeformGestureExclusion ImeCanvasCompat InstancePolicy
-        LayoutEngine OpenCanvasLayout OpenCanvasPair OpenCanvasPeekGesture OpenCanvasPinchGesture OpenCanvasSession PaneLayout ParallelLayout ParallelDividerPlan ParallelSession
+        LayoutEngine OpenCanvasLayout OpenCanvasPair OpenCanvasPeekGesture OpenCanvasPinchGesture OpenCanvasSession PaneLayout ParallelLayout DividerDoubleTap ParallelSession
         PortraitCompatibility RailLayout RailRadialMenuLayout RotationHysteresisPolicy StageCardPose StageChromePolicy
         StageFullscreenMotion StageGeometry StageLayout StageMotion StagePresentation StageSettingsSpec StageSlots
         ViewportPlanner WindowActionSpec WindowCanvasPolicy
@@ -73,10 +73,10 @@ ROOT_CLASSES = {
         DockMenuPresentation DockPopover DockPreferencesPanel FloatingHubEditor HostImeLayer HostModalSurface
         ImeCompatBanner InsetBackdropHost MemorySamplingPolicy NotificationSettingsPanel ParallelControlsPresentation
         OpenCanvasLayoutPicker OpenCanvasOverlay OpenCanvasResizePreview
-        ParallelDividerMenu ParallelDividers ParallelDockGesture ParallelDockHandle TiledDockHandle ParallelDropFeedback HyperQuickNavOverlay
+        ParallelDividers ParallelDockGesture ParallelDockHandle TiledDockHandle ParallelDropFeedback
         ParallelEdgeDrop ParallelEdgeGesture ParallelLayoutPicker ParallelSlotPicker ParallelWindowControls
         PickerBackdrop PortraitLayoutHint PreviewCopy RailAppBadge RailFramePreview RailGesture RailRadialMenu
-        SecureWindowBanner ShortcutsPanel SplitCardPanel SplitDivider SplitWindowMenu StageControls
+        SecureWindowBanner ShortcutsPanel SplitCardPanel SplitDivider StageControls
         StageDock StageLoadingView StageMenu StageMenuCustomization StageMenuCustomizerPanel StageMenuPresentation StageMorePanel StageScene
         TopRailHandle TransitionScale WallpaperBackdrop WindowActionMenu WindowArrangementPanel WindowArrangementPreview WindowChrome WindowHandleRenderer
         WorkbenchDialog WorkbenchFloatingHub WorkbenchIcon WorkbenchUi WorkspaceBackground WorkspaceLabels

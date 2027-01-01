@@ -466,7 +466,7 @@ public final class MainActivity extends Activity {
     private void reloadPolicyPanel() {
         ReloadAppPolicy current = library == null ? ReloadAppPolicy.DEFAULT : library.reloadAppPolicy;
         WorkbenchDialog dialog = new WorkbenchDialog(this, getString(R.string.home_reload_policy),
-                getString(R.string.home_reload_policy_subtitle) + " · 选定后自动返回设置页", 440)
+                null, 440)
                 .panelSurface().backAction("帮助与设置", this::helpPanel);
         LinearLayout group = dialog.settingsGroup("冷启动加载策略", "进入工作台时");
         addReloadPolicyOption(dialog, group, ReloadAppPolicy.KEEP_RUNNING, current,
@@ -475,7 +475,6 @@ public final class MainActivity extends Activity {
                 R.string.home_reload_start_empty, R.string.home_reload_start_empty_detail, true);
         addReloadPolicyOption(dialog, group, ReloadAppPolicy.RESTORE_LAST, current,
                 R.string.home_reload_restore_last, R.string.home_reload_restore_last_detail, false);
-        dialog.action("返回帮助与设置", false, () -> dialog.runAfterDismiss(this::helpPanel));
         showDialog(dialog);
     }
     private void addReloadPolicyOption(WorkbenchDialog dialog, LinearLayout group, ReloadAppPolicy option,
@@ -545,20 +544,21 @@ public final class MainActivity extends Activity {
     }
     private void openActivation(){startActivity(new Intent(this,WirelessActivationActivity.class));}
     private void helpPanel(){
-        WorkbenchDialog dialog=new WorkbenchDialog(this,"帮助与设置",getString(R.string.app_name)+" · "+BuildConfig.VERSION_NAME,440).panelSurface();
+        WorkbenchDialog dialog=new WorkbenchDialog(this,"帮助与设置",null,440).panelSurface();
         if(!BuildConfig.FEEDBACK_ORIGIN.isEmpty())dialog.headingAction("反馈","写反馈或查看回复",this::openFeedback);
         LinearLayout startupGroup=dialog.settingsGroup("启动与跨窗体验","首页 · 系统入口");
         if(workspaceLoaded&&library!=null){
             dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.APPS,getString(R.string.home_reload_policy),
-                    "控制冷启动或退出后再次进入工作台时保留哪些应用",
+                    getString(R.string.home_reload_policy_subtitle),
                     reloadPolicyLabel(library.reloadAppPolicy),true,true,true,true,this::reloadPolicyPanel);
             dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.SHORTCUT,"桌面快捷手势",
                     DesktopGestureSettings.summary(library.desktopGestures),
-                    null,false,true,true,true,()->showDialog(DesktopGestureSettings.panel(this,library.desktopGestures)));
+                    null,false,true,true,true,()->showDialog(DesktopGestureSettings.panel(this,library.desktopGestures).backAction("帮助与设置",this::helpPanel)));
         }
-        dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.SHORTCUT,"外部手势 / URL 调用",
+        dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.SHORTCUT,"外部手势",
                 "复制 paperfly:// 链接，供第三方手势软件调用",
-                null,false,true,true,true,()->UrlSchemePanel.show(this,library==null?null:library.saved,this::showDialog));
+                null,false,true,true,true,()->UrlSchemePanel.show(this,library==null?null:library.saved,this::showDialog,
+                        new StageMenuNavigator.Parent("帮助与设置",this::helpPanel)));
         boolean overlayReady=VirtualDisplayDragCatcher.canUseOverlayCatcher(this);
         dialog.settingsRow(startupGroup,WorkbenchIcon.Kind.SPLIT,"跨窗拖放通信",
                 overlayReady?"已支持全应用二段长按抓文字/图片、原生文件直拖与「分享 → 传到工作台窗口」"

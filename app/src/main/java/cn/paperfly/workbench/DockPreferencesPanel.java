@@ -31,25 +31,27 @@ final class DockPreferencesPanel {
     private final View anchor;
     private final Runnable onBack;
     private final String backLabel;
+    private final DockCatalog catalog;
 
     DockPreferencesPanel(Activity activity, Supplier<WorkspaceOptions> options,
                          Consumer<WorkspaceOptions> update, Consumer<Dialog> show,
                          Function<String, String> label, DockFolderEditor folders) {
-        this(activity, options, update, show, label, folders, true, false, null, null, null);
+        this(activity, options, update, show, label, folders, true, false, null, null, null, null);
     }
 
     DockPreferencesPanel(Activity activity, Supplier<WorkspaceOptions> options,
                          Consumer<WorkspaceOptions> update, Consumer<Dialog> show,
                          Function<String, String> label, DockFolderEditor folders,
                          boolean hasEdgeBar) {
-        this(activity, options, update, show, label, folders, hasEdgeBar, false, null, null, null);
+        this(activity, options, update, show, label, folders, hasEdgeBar, false, null, null, null, null);
     }
 
     DockPreferencesPanel(Activity activity, Supplier<WorkspaceOptions> options,
                          Consumer<WorkspaceOptions> update, Consumer<Dialog> show,
                          Function<String, String> label, DockFolderEditor folders,
                          boolean hasEdgeBar, boolean translucentCapsule,
-                         View anchor, Runnable onBack, String backLabel) {
+                         View anchor, Runnable onBack, String backLabel, DockCatalog catalog) {
+        this.catalog = catalog;
         this.activity = activity;
         this.options = options;
         this.update = update;
@@ -67,7 +69,7 @@ final class DockPreferencesPanel {
         WorkspaceOptions current = options.get();
         DockDisplayMode activeMode = current.dockDisplayMode();
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "底部 Dock 栏",
-                "常驻显示或随侧边胶囊同步悬浮唤出", 440).panelSurface();
+                null, 440).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onBack != null) dialog.backAction(backLabel, onBack);
 
@@ -117,10 +119,16 @@ final class DockPreferencesPanel {
                     ? entry.members.size() + " 个应用"
                     : "轻点排序或取消固定";
             String badge = entry.isFolder() ? entry.members.size() + " 项" : "已固定";
-            dialog.settingsRow(pinGroup,
+            TextView titleView = dialog.settingsRow(pinGroup,
                     entry.isFolder() ? WorkbenchIcon.Kind.FOLDER : WorkbenchIcon.Kind.APPS,
                     title, detail, badge, entry.isFolder(), true, true, true,
                     () -> edit(entry.id));
+            if (!entry.isFolder() && catalog != null && entry.component.equals(title)
+                    && catalog.bindPendingLabel(entry.component, name -> {
+                        if (dialog.isShowing()) titleView.setText(name);
+                    })) {
+                titleView.setText("正在加载…");
+            }
         }
         dialog.settingsRow(pinGroup, WorkbenchIcon.Kind.FOLDER, "新建文件夹",
                 "收纳多个应用为一个入口", null, false, true, canAddMore, true,
@@ -130,9 +138,6 @@ final class DockPreferencesPanel {
                     "选择常驻 Dock 的应用", null, false, true, false, true, this::pick);
         }
 
-        if (onBack != null) {
-            dialog.action("返回" + backLabel, false, () -> dialog.runAfterDismiss(onBack));
-        }
         show.accept(dialog);
     }
 
@@ -143,7 +148,7 @@ final class DockPreferencesPanel {
         int index = current.dockEntries.indexOf(entry);
         WorkbenchDialog dialog = new WorkbenchDialog(activity,
                 entry.isFolder() ? entry.name : label.apply(entry.component),
-                entry.isFolder() ? "调整此 Dock 文件夹的位置与成员" : "调整此固定应用在 Dock 中的顺序",
+                null,
                 360).panelSurface().backAction("底部 Dock 栏", this::display);
         if (anchor != null) dialog.anchoredTo(anchor);
 
@@ -175,7 +180,6 @@ final class DockPreferencesPanel {
                     "从 Dock 固定区移除此应用（不影响运行中窗口）", null, false, false, false, true,
                     () -> change(options.get().pin(entry.component, false)));
         }
-        dialog.action("返回 Dock 设置", false, () -> dialog.runAfterDismiss(this::display));
         show.accept(dialog);
     }
 

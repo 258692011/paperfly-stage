@@ -60,6 +60,10 @@ final class StageScrollLink<T extends StageScrollLink.Endpoint> {
     }
 
     void toggle(T a, T b, PairSync action, Supplier<Support> capability, BooleanSupplier eligible) {
+        toggle(a, b, action, capability, eligible, () -> {});
+    }
+
+    void toggle(T a, T b, PairSync action, Supplier<Support> capability, BooleanSupplier eligible, Runnable done) {
         PairSync current = mode(a, b);
         PairSync next = current.toggle(action);
         String label = action == PairSync.TAP ? "同步点击" : "同步滑动";
@@ -68,11 +72,13 @@ final class StageScrollLink<T extends StageScrollLink.Endpoint> {
             clear();
             if (next != PairSync.OFF) connect(a, b, next, eligible);
             notice.accept("已关闭" + label);
+            done.run();
             return;
         }
         if (a == null || b == null || a == b || a.scrollDisplay() <= 0 || b.scrollDisplay() <= 0
                 || a.scrollDisplay() == b.scrollDisplay() || !eligible.getAsBoolean()) {
             notice.accept("请等待两个窗口都可操作后重试");
+            done.run();
             return;
         }
         int left = a.scrollDisplay(), right = b.scrollDisplay();
@@ -82,17 +88,21 @@ final class StageScrollLink<T extends StageScrollLink.Endpoint> {
         worker.execute(() -> {
             Support support = capability.get();
             main.execute(() -> {
-                if (request != generation || a.scrollDisplay() != left || b.scrollDisplay() != right
-                        || !eligible.getAsBoolean()) return;
-                if (support != Support.AVAILABLE) {
-                    notice.accept(support == Support.IME_UNKNOWN ? "无法识别软键盘状态，暂不支持同步点击"
-                            : "请重新激活工作台后再开启" + label);
-                    return;
+                try {
+                    if (request != generation || a.scrollDisplay() != left || b.scrollDisplay() != right
+                            || !eligible.getAsBoolean()) return;
+                    if (support != Support.AVAILABLE) {
+                        notice.accept(support == Support.IME_UNKNOWN ? "无法识别软键盘状态，暂不支持同步点击"
+                                : "请重新激活工作台后再开启" + label);
+                        return;
+                    }
+                    clear();
+                    connect(a, b, next, eligible);
+                    notice.accept(action == PairSync.TAP ? "已开启同步点击，键盘显示时暂停点击同步"
+                            : "已开启上下同步滑动，双指可单独调整");
+                } finally {
+                    done.run();
                 }
-                clear();
-                connect(a, b, next, eligible);
-                notice.accept(action == PairSync.TAP ? "已开启同步点击，键盘显示时暂停点击同步"
-                        : "已开启上下同步滑动，双指可单独调整");
             });
         });
     }
