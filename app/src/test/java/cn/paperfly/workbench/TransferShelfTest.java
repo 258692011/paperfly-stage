@@ -29,6 +29,33 @@ public class TransferShelfTest {
                 u -> u.substring(u.lastIndexOf('/') + 1), shelf.size());
     }
 
+    @Test public void disablingPausesDepositsAndExportsWithoutDiscardingTheBatch() {
+        assertTrue(shelf.enabled());
+        assertTrue(deposit("caption", ROOT + "photo.jpg"));
+        var original = shelf.items();
+        shelf.toggle(original.get(0).id);
+        shelf.toggle(original.get(1).id);
+        shelf.setEnabled(false);
+        assertFalse(deposit("new text", ROOT + "other.jpg"));
+        assertNull(shelf.export(null));
+        assertNull(shelf.export(original.get(0).id));
+        assertEquals(2, shelf.size());
+        shelf.setEnabled(true);
+        assertEquals(original.get(0).id, shelf.items().get(0).id);
+        assertEquals(original.get(1).id, shelf.items().get(1).id);
+        assertEquals("caption", shelf.export(null).text);
+        assertEquals(List.of(ROOT + "photo.jpg"), shelf.export(null).uris);
+        assertTrue(deposit("next"));
+    }
+
+    @Test public void disabledShelfStillReleasesFilesOnSessionExit() {
+        assertTrue(deposit(null, ROOT + "doc.pdf"));
+        shelf.setEnabled(false);
+        assertEquals(List.of(ROOT + "doc.pdf"), shelf.clear());
+        assertEquals(0, shelf.size());
+        assertTrue(new TransferShelf().enabled());
+    }
+
     @Test public void onlyTopCenterAcceptsDepositAtAnyDensity() {
         assertTrue(TransferShelf.atEdge(500, 88, 1000, 2));
         assertFalse(TransferShelf.atEdge(500, 89, 1000, 2));

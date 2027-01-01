@@ -13,7 +13,7 @@ import java.util.List;
  */
 final class StageSettingsSpec {
     enum SectionKind {
-        EXPOSED_CONTROLS("外露控件与菜单", "边缘 · 底部", 1),
+        EXPOSED_CONTROLS("控件与菜单", "边缘 · 底部", 1),
         DISPLAY_POWER("显示、外屏与功耗", "整屏 · 外接屏", 2),
         INTERACTION("交互与通知", "手势 · 通知", 3),
         CURRENT_WINDOW("当前窗口", "焦点应用", 4);
@@ -114,7 +114,7 @@ final class StageSettingsSpec {
                                 row.command,
                                 "悬浮控制胶囊",
                                 floatingHubWhereTag(s.floatingHub),
-                                "自定义 1~4 个外露按钮、四角停靠位置与贴边形态",
+                                "快捷按钮、位置与样式",
                                 floatingHubSummary(s.floatingHub),
                                 true, false, false, true);
                         break;
@@ -209,7 +209,7 @@ final class StageSettingsSpec {
                                 row.command,
                                 "手势与快捷键",
                                 "触控 · 键盘",
-                                "跨窗拖放、多指手势、外接键盘与 URL 调用",
+                                "跨窗拖放、多指手势与键盘",
                                 gesturesSummary(s.touchGesturesEnabled),
                                 s.touchGesturesEnabled, false, false, true));
                         break;
@@ -224,7 +224,7 @@ final class StageSettingsSpec {
                     case OPEN_ON_PHYSICAL:
                         currentWindow.add(new Item(
                                 row.command,
-                                "切回物理原屏",
+                                "切回原屏",
                                 "当前应用",
                                 "移回系统主屏继续使用",
                                 null, false, false, false, true));

@@ -114,7 +114,7 @@ final class ExternalDisplayPanel {
             plusView = stepButton(c, "+", "调大全局 DPI");
             slider = new SeekBar(c);
             slider.setMax(ExternalDisplayPolicy.customDpiSliderMax());
-            slider.setProgressTintList(ColorStateList.valueOf(WorkbenchUi.ACCENT));
+            slider.setProgressTintList(ColorStateList.valueOf(WorkbenchUi.INK));
             slider.setThumbTintList(ColorStateList.valueOf(0xffffffff));
             slider.setProgressBackgroundTintList(ColorStateList.valueOf(0x30ffffff));
             slider.setContentDescription("全局 DPI 滑块");
@@ -272,7 +272,7 @@ final class ExternalDisplayPanel {
             ExternalDisplayPolicy.AppScalePreset activeAppScale,
             boolean privacyCurtainActive,
             Actions actions,
-            Runnable onBack) {
+            StageMenuNavigator.Parent onBack) {
         return create(activity, anchor, connectedDisplay, activeMode, prefs, activeAppName, activeAppScale, 0,
                 privacyCurtainActive, actions, onBack);
     }
@@ -287,16 +287,12 @@ final class ExternalDisplayPanel {
             int activeAppCustomDpi,
             boolean privacyCurtainActive,
             Actions actions,
-            Runnable onBack) {
+            StageMenuNavigator.Parent onBack) {
         boolean connected = connectedDisplay != null;
         boolean extended = connected && activeMode == ExternalDisplayPolicy.Mode.EXTENDED;
-        String subtitle = connected
-                ? (connectedDisplay.name.isEmpty() ? "已连接外屏" : connectedDisplay.name)
-                + (extended ? "" : " · " + connectedDisplay.signalLabel())
-                : "通过 USB-C 视频线、HDMI 扩展坞或无线投屏接入显示器";
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "外接显示器", subtitle, 460).panelSurface();
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "外接显示器", null, 460).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
-        if (onBack != null) dialog.backAction("全部设置", onBack);
+        dialog.backTo(onBack);
         Context c = dialog.getContext();
 
         // Keep the action needed with a blank monitor within the first phone viewport.
@@ -616,9 +612,6 @@ final class ExternalDisplayPanel {
                 null,
                 actions::onTogglePromptOnConnect);
 
-        if (onBack != null) {
-            dialog.action("返回全部设置", false, () -> dialog.runAfterDismiss(onBack));
-        }
         return dialog;
     }
 
@@ -697,7 +690,6 @@ final class ExternalDisplayPanel {
         tv.setSelected(selected);
         tv.setEnabled(enabled);
         tv.setAlpha(enabled ? 1f : 0.4f);
-        tv.setTextColor(selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED_READABLE);
-        tv.setBackground(selected ? WorkbenchUi.shape(c, WorkbenchUi.ACCENT, 8.5f) : WorkbenchUi.touch(c, 0, 8.5f));
+        WorkbenchUi.styleOption(tv, selected);
     }
 }

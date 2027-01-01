@@ -561,6 +561,10 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         }, CAPTURE_TIMEOUT_MS);
     }
 
+    private void showShelfTargetIfEnabled() {
+        if (shelf.enabled()) overlay.showShelfTarget(shelf.size());
+    }
+
     private void enterImageCapturing(String title, float x, float y, boolean showShelfTarget) {
         if (grabbedImagePayload != null) return;
         if (!imagePreview.pending()) {
@@ -571,7 +575,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         activePayload = null;
         activePreview = imagePreview.thumbnail();
         state = TransferPolicy.State.CAPTURING;
-        if (showShelfTarget) overlay.showShelfTarget(shelf.size());
+        if (showShelfTarget) showShelfTargetIfEnabled();
         overlay.show(x, y, title, 0, activePreview);
         scheduleImageCaptureTimeout(generation);
     }
@@ -696,7 +700,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
             cancel();
             return action != MotionEvent.ACTION_DOWN;
         }
-        boolean toShelf = !fromShelf && overlay.hitsShelf(x, y, scene.getWidth());
+        boolean toShelf = !fromShelf && shelf.enabled() && overlay.hitsShelf(x, y, scene.getWidth());
 
         // Hybrid Deep-Press GRAB_READY: drag away -> immediate cross-window drag; lift in place -> Selection Box!
         if (state == TransferPolicy.State.GRAB_READY) {
@@ -705,7 +709,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                 float dy = y - holdStartSceneY;
                 if (dx * dx + dy * dy >= grabDragSlopPxSq) {
                     overlay.clearGrabHighlight();
-                    overlay.showShelfTarget(shelf.size());
+                    showShelfTargetIfEnabled();
                     if (activePayload != null) {
                         state = TransferPolicy.State.DRAGGING;
                     } else if (grabbedImagePayload != null) {
@@ -822,7 +826,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                         grabSourceWindowId, grabSourcePackage, 0, armedDisplayId, srcLabel, 0, 0, 0, 0));
 
         actionMenu.showSelectionBox(anchorX, anchorY, srcLabel, srcIcon, grab, imagePreview,
-                filtered, adapter::iconForTarget, resolver::loadAppIconAsync, new TransferActionMenu.SelectionActions() {
+                filtered, adapter::iconForTarget, resolver::loadAppIconAsync, shelf.enabled(), new TransferActionMenu.SelectionActions() {
                     @Override public void onStartDrag(boolean imageSelected, String selectedText, float sx, float sy) {
                         actionMenu.dismiss(false);
                         if (imageSelected) {
@@ -830,7 +834,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                                 activePayload = grabbedImagePayload;
                                 activePreview = imagePreview.thumbnail();
                                 state = TransferPolicy.State.DRAGGING;
-                                overlay.showShelfTarget(shelf.size());
+                                showShelfTargetIfEnabled();
                                 overlay.show(sx, sy, activePayload.summary, 1, activePreview);
                             } else {
                                 enterImageCapturing("正在截取图片…", sx, sy, true);
@@ -841,7 +845,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
                             activePayload = payload;
                             activePreview = null;
                             state = TransferPolicy.State.DRAGGING;
-                            overlay.showShelfTarget(shelf.size());
+                            showShelfTargetIfEnabled();
                             overlay.show(sx, sy, payload.summary, 1, null);
                         }
                     }
@@ -952,7 +956,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         pendingDropTarget = null;
         String initialSummary = friendlyArmedSummary(armedMime);
         overlay.show(x, y, initialSummary, 0, null);
-        overlay.showShelfTarget(shelf.size());
+        showShelfTargetIfEnabled();
         overlay.update(x, y, adapter.hitTest(x, y, armedWindowId));
 
         // Relayout can take more than one frame. Recheck geometry only, never repeat a drop.
@@ -1004,7 +1008,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
             fingers.claim();
             touchSource.clearDeferred();
             engageCrossWindowCapture(x, y);
-        } else if (route == TransferTouchSource.NativeDrag.SINGLE) overlay.showShelfTarget(shelf.size());
+        } else if (route == TransferTouchSource.NativeDrag.SINGLE) showShelfTargetIfEnabled();
         return true;
     }
 
@@ -1064,12 +1068,15 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
             showShelf();
             return;
         }
+        if (!shelf.enabled() && targets.isEmpty()) {
+            adapter.showNotice("没有可用窗口，请先打开应用或启用暂存架");
+        }
         state = TransferPolicy.State.ACTION_MENU;
         activePayload = payload;
         activePreview = preview;
         actionMenu.showTargetPicker(targets, adapter::iconForTarget, payload, preview, target -> {
             openActionMenuForDrop(target.centerX(), target.centerY(), target, payload, preview);
-        }, fromShelf ? null : this::deposit, this::resetToIdle);
+        }, fromShelf || !shelf.enabled() ? null : this::deposit, this::resetToIdle);
     }
 
     private void deposit() {
@@ -1089,13 +1096,19 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         resetToIdle(retained ? TransferDragOverlay.End.SHELF : TransferDragOverlay.End.CANCEL);
     }
 
-    int shelfCount() { return shelf.size(); }
+    int shelfCount() { return shelf.enabled() ? shelf.size() : 0; }
 
     void showShelf() {
         if (destroyed) return;
         cancel();
         state = TransferPolicy.State.ACTION_MENU;
         actionMenu.showShelf(shelf, new TransferShelfPanel.Actions() {
+            @Override public void setShelfEnabled(boolean enabled) {
+                shelf.setEnabled(enabled);
+                if (!enabled) overlay.hide();
+                notifyShelfChanged();
+            }
+            @Override public boolean headerTarget() { return overlay.headerBottom() > 0; }
             @Override public boolean contentGrabEnabled() { return deepPressConfig.enabled; }
             @Override public void setContentGrabEnabled(boolean enabled) { adapter.setContentGrabEnabled(enabled); }
             @Override public Bitmap preview(String uri) { return shelfPreviews.get(uri); }
@@ -1158,6 +1171,7 @@ final class TransferDragController implements VirtualDisplayDragCatcher.Listener
         cancel();
         shelfPreviews.evictAll();
         shelf.clear();
+        shelf.setEnabled(true);
         notifyShelfChanged();
         cache.clear();
     }

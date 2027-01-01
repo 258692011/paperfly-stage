@@ -75,13 +75,10 @@ final class FloatingHubEditor {
         this.liveLocation = liveLocation;
         this.onChange = onChange;
         this.onBack = onBack;
-        dialog = new WorkbenchDialog(activity, TITLE, null, 410).menuSurface();
+        dialog = new WorkbenchDialog(activity, TITLE, null, 410).panelSurface();
         c = dialog.getContext();
         Configuration config = c.getResources().getConfiguration();
         compact = Math.min(config.screenWidthDp, config.screenHeightDp) < 380;
-        GradientDrawable panel = WorkbenchUi.shape(c, PANEL, 26);
-        panel.setStroke(dp(1), 0x15ffffff);
-        dialog.customSurface(panel);
         if (anchor != null) dialog.anchoredTo(anchor);
 
         main = new LinearLayout(c) {
@@ -161,30 +158,11 @@ final class FloatingHubEditor {
         else dialog.dismiss();
     }
 
-    private void header(String title) {
-        LinearLayout bar = row();
-        if (subpage || onBack != null) {
-            String target = subpage ? TITLE : "全部设置";
-            View back = WorkbenchUi.iconButton(c, Kind.BACK, "返回" + target);
-            back.setOnClickListener(v -> dialog.onBackPressed());
-            bar.addView(back, square(40));
-        }
-        TextView name = bold(title, 20);
-        name.setPadding(dp(5), 0, 0, 0);
-        bar.addView(name, weight());
-        View close = WorkbenchUi.iconButton(c, Kind.CLOSE, "关闭" + title);
-        close.setBackground(WorkbenchUi.touch(c, WorkbenchUi.FIELD, 20));
-        close.setOnClickListener(v -> dialog.dismiss());
-        bar.addView(close, square(40));
-        dialog.setStickyHeader(bar);
-    }
-
     private void showMain() {
         subpage = false;
-        header(TITLE);
+        dialog.inlineHeading(TITLE, onBack == null ? null : "全部设置");
         reset.setVisibility(View.VISIBLE);
-        ((LayoutParams) done.getLayoutParams()).leftMargin = dp(10);
-        done.setText(onBack == null ? "完成" : "完成并返回");
+        done.setVisibility(View.GONE);
         dialog.body.removeAllViews();
         dialog.body.addView(main);
         bindPlacement();
@@ -196,9 +174,10 @@ final class FloatingHubEditor {
         subpage = true;
         choosingCorner = false;
         dialog.inlineBackAction(this::showMain);
-        header(title);
+        dialog.inlineHeading(title, TITLE);
         reset.setVisibility(View.GONE);
         ((LayoutParams) done.getLayoutParams()).leftMargin = 0;
+        done.setVisibility(View.VISIBLE);
         done.setText(button);
         dialog.body.removeAllViews();
         LinearLayout page = WorkbenchUi.column(c);

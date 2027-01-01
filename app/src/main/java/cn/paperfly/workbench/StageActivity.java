@@ -5268,11 +5268,12 @@ public final class StageActivity extends Activity {
         }
         presentDockMenu(anchor,"任务栏高度",new WorkbenchIcon(WorkbenchIcon.Kind.SLIDERS,WorkbenchUi.MUTED),actions);
     }
-    private void showDesktopAppearance(){
+    private void showDesktopAppearance(){showDesktopAppearance(null);}
+    private void showDesktopAppearance(StageMenuNavigator.Parent parent){
         if(!desktopMenuReady())return;
         showWorkbenchDialog(DesktopPanels.settings(this,()->windowPreferences,desktopController::addShortcuts,
-                this::showTaskbarPins,()->editStyle(null,this::showDesktopAppearance,"桌面设置"),
-                this::applyDesktopAppearance));
+                this::showTaskbarPins,()->editStyle(null,()->showDesktopAppearance(parent),"桌面设置"),
+                this::applyDesktopAppearance).backTo(parent));
     }
     private DesktopTrayMonitor ensureDesktopTrayMonitor(){
         if(desktopTrayMonitor==null){
@@ -5407,14 +5408,16 @@ public final class StageActivity extends Activity {
             notice("连接外接显示器后可使用外屏截图");
         }
     }
-    private void showDesktopSettings(){
+    private void showDesktopSettings(){showDesktopSettings(null);}
+    private void showDesktopSettings(StageMenuNavigator.Parent parent){
         if(!desktopMode()||ending||paused||switchingDefinition||activeDialog!=null)return;
         setFloatingControlsVisible(false);
-        WorkbenchDialog menu=new WorkbenchDialog(this,"排列窗口","仅作用于未最小化的窗口",300);
+        WorkbenchDialog menu=new WorkbenchDialog(this,"排列窗口",null,300).panelSurface().backTo(parent);
         menu.row(WorkbenchIcon.Kind.LAYOUT_GRID,"平铺窗口","并排显示，互不遮挡",false,false,()->arrangeDesktop(true));
         menu.row(WorkbenchIcon.Kind.PC_DESKTOP,"层叠窗口","恢复默认尺寸，依次错开",false,false,()->arrangeDesktop(false));
         menu.row(WorkbenchIcon.Kind.REFRESH,"重载画面","按当前窗口大小重新适配，保留布局",false,false,this::reloadDesktop);
-        menu.row(WorkbenchIcon.Kind.APPEARANCE,"桌面设置","任务栏、图标与标题栏",true,false,this::showDesktopAppearance);
+        menu.row(WorkbenchIcon.Kind.APPEARANCE,"桌面设置","任务栏、图标与标题栏",true,false,
+                ()->showDesktopAppearance(new StageMenuNavigator.Parent("排列窗口",()->showDesktopSettings(parent))));
         showWorkbenchDialog(menu);
     }
     private void probeDesktopRefresh(IWorkbenchService remote){
@@ -5573,7 +5576,8 @@ public final class StageActivity extends Activity {
     private void showSpatialSettings(View anchor,Runnable onBack){
         if(!spatialMode()||ending||paused||switchingDefinition||activeDialog!=null)return;
         showWorkbenchDialog(SpatialDisplayPanel.create(this,anchor,board,spatial,externalDisplay,
-                ()->showExternalDisplaySettings(false),onBack,()->{
+                ()->showExternalDisplaySettings(false,anchor,new StageMenuNavigator.Parent(WorkspaceModeSpec.SPATIAL_LABEL,
+                        ()->showSpatialSettings(anchor,onBack))),onBack,()->{
                     if(!spatialMode()||ending||paused||stopped||switchingDefinition||activeDialog!=null)return;
                     AppWindow focused=byWindowId(spatial.focusedId());
                     if(focused!=null&&!focused.removed&&!focused.closing)slots.select(focused.id);
@@ -5955,7 +5959,8 @@ public final class StageActivity extends Activity {
         changed();
         focusCurrent();
     }
-    private void showHyperArrangeMenu(View anchor){
+    private void showHyperArrangeMenu(View anchor){showHyperArrangeMenu(anchor,null);}
+    private void showHyperArrangeMenu(View anchor,StageMenuNavigator.Parent parent){
         if(ending||!hyperMode())return;
         if(hyperSession.enlarged())restoreTemporaryLayout();
         syncHyperSession();
@@ -6000,7 +6005,7 @@ public final class StageActivity extends Activity {
                     notice(vertical?"已切为上下连排 · 点上下边缘快速切换":"已切为左右连排");
                 }
             }
-        }));
+        }).backTo(parent));
     }
     private void arrangeAfterMembershipChange(boolean crossesPairBoundary){
         arrange(true);
@@ -8688,6 +8693,7 @@ public final class StageActivity extends Activity {
                 railActivity.effectiveKeepActive(),spec.supportsCardCommands,mode,showPairAxis,
                 screenOnMode,powerOverlayEnabled,style,isPhonePortraitNow(),
                 menuViewportDp[0],menuViewportDp[1],new StageMenu.Actions(){
+            private final StageMenuNavigator.Parent menuParent=new StageMenuNavigator.Parent("主菜单",()->windowMenu(anchor));
             public boolean parallelMenusPinned(){return presentation.parallelMenusPinned();}
             public void setParallelMenusPinned(boolean pinned){toggleParallelMenusPinned(pinned);}
             public Drawable appIcon(){return w!=null&&w.badge!=null?w.badge.icon.getDrawable():null;}
@@ -8696,7 +8702,7 @@ public final class StageActivity extends Activity {
             public void restoreSlice(){if(w!=null)StageActivity.this.restoreSlice(w);}
             public void scenes(){showScenePanel(anchor,()->windowMenu(anchor));}
             public void switchMode(){showModePicker(anchor,()->windowMenu(anchor));}
-            public void freeform(){arrangementPanel();}
+            public void freeform(){arrangementPanel(menuParent);}
             public void railActivity(){toggleRailActivity();}
             public boolean isRailActive(){return railActivity.effectiveKeepActive();}
             public boolean isFullscreen(){return presentation.workspaceFullscreen();}
@@ -8825,9 +8831,9 @@ public final class StageActivity extends Activity {
                 return StageLayout.customRailMaxDp(w,h,stageDensity(),horizontal);
             }
             public void openOnPhysicalDisplay(){if(w!=null)StageActivity.this.openOnPhysicalDisplay(w);}
-            public void pairAxis(){showParallelPairLayout();}
-            public void hyperArrange(){showHyperArrangeMenu(anchor);}
-            public void desktopSettings(){showDesktopSettings();}
+            public void pairAxis(){showParallelLayoutPicker(null,menuParent);}
+            public void hyperArrange(){showHyperArrangeMenu(anchor,menuParent);}
+            public void desktopSettings(){showDesktopSettings(menuParent);}
             public void setFloatingDockVisible(boolean visible){setFloatingControlsVisible(visible);}
             public StageMenuPresentation.LayoutInfo layoutInfo(){
                 int count=hyperMode()?hyperSession.size():openCanvasMode()?openCanvas.size()
@@ -8836,7 +8842,7 @@ public final class StageActivity extends Activity {
             }
             public void spatialSettings(){showSpatialSettings(anchor,()->windowMenu(anchor));}
             public void openCanvasOverview(){toggleOpenCanvasOverview();}
-            public void openCanvasLayout(){showOpenCanvasLayoutPicker(null);}
+            public void openCanvasLayout(){showOpenCanvasLayoutPicker(null,menuParent);}
             public void focusWorkbench(){if(w!=null){slots.select(w.id);switchWorkspaceMode(WorkspaceMode.STAGE);}}
             public void replaceTile(){
                 if(parallelMode()&&parallelTiles.pinned(currentCardId)){notice("请先取消固定此格");return;}
@@ -8855,7 +8861,7 @@ public final class StageActivity extends Activity {
             public void powerOverlay(){setPowerOverlayEnabled(!powerOverlayEnabled,true);}
             public void dock(){dockSettings(anchor,()->windowMenu(anchor),"主菜单");}public void shortcuts(){showShortcuts(anchor,()->windowMenu(anchor),"主菜单");}
             public boolean hasExternalDisplay(){return externalPresenter!=null&&externalPresenter.connected();}
-            public void externalDisplay(){showExternalDisplaySettings(false,anchor,()->windowMenu(anchor));}
+            public void externalDisplay(){showExternalDisplaySettings(false,anchor,menuParent);}
             public int externalDpi(){return externalStageActive()?externalPresenter.effectiveGlobalDpi():0;}
             public int externalDefaultDpi(){return externalStageActive()?externalPresenter.defaultGlobalDpi():0;}
             public boolean externalCustomDpiActive(){return externalStageActive()&&externalPresenter.customGlobalDpi()>0;}
@@ -8863,7 +8869,7 @@ public final class StageActivity extends Activity {
             public void setExternalDpi(int dpi){if(externalPresenter!=null)externalPresenter.setGlobalDpi(dpi);}
             public void resetExternalDpi(){if(externalPresenter!=null)externalPresenter.resetGlobalDpi();}
             public void back(){if(w!=null)sendBack(w);}public void fullscreen(){setFullscreen(!presentation.workspaceFullscreen());}
-            public void combinations(){manageWorkspaces(anchor,()->windowMenu(anchor),"主菜单");}public void appearance(){editStyle(anchor,()->windowMenu(anchor),"主菜单");}public void split(){editGroup();}
+            public void combinations(){manageWorkspaces(anchor,()->windowMenu(anchor),"主菜单");}public void appearance(){editStyle(anchor,()->windowMenu(anchor),"主菜单");}public void split(){editGroup(menuParent);}
             public void newWindow(){if(w!=null)newInstance(w);}
             public void memory(){showMemory(anchor,()->windowMenu(anchor));}public void remove(){if(w!=null)StageActivity.this.remove(w);}public void exit(){returnHome();}
         });
@@ -8939,6 +8945,7 @@ public final class StageActivity extends Activity {
                 floatingHubConfig,opts,floatingControlsMode(),
                 screenOnMode,android.os.Build.VERSION.SDK_INT,powerOverlayEnabled,touchGesturesEnabled);
         Runnable returnToMore=()->showMoreSettings(anchor);
+        StageMenuNavigator.Parent settingsParent=new StageMenuNavigator.Parent("全部设置",returnToMore);
         showWorkbenchDialog(StageMorePanel.create(this,externalStageActive()?null:anchor,current.moreRows(),summary,new StageMorePanel.Actions(){
             public Runnable feedback(){
                 if(BuildConfig.FEEDBACK_ORIGIN.isEmpty()||externalStageActive())return null;
@@ -8966,12 +8973,12 @@ public final class StageActivity extends Activity {
             public void setFullscreen(boolean enabled){StageActivity.this.setFullscreen(enabled);}
             public void pinParallelMenus(){toggleParallelMenusPinned(!StageActivity.this.presentation.parallelMenusPinned());}
             public void setParallelMenusPinned(boolean pinned){toggleParallelMenusPinned(pinned);}
-            public void split(){editGroup();}
-            public void freeform(){arrangementPanel();}
+            public void split(){editGroup(settingsParent);}
+            public void freeform(){arrangementPanel(settingsParent);}
             public void combinations(){manageWorkspaces(anchor,returnToMore,"全部设置");}
             public void appearance(){editStyle(anchor,returnToMore,"全部设置");}
             public void newWindow(){if(w!=null)newInstance(w);}
-            public void externalDisplay(){showExternalDisplaySettings(false,anchor,returnToMore);}
+            public void externalDisplay(){showExternalDisplaySettings(false,anchor,settingsParent);}
             public void dock(){dockSettings(anchor,returnToMore);}
             public void floatingHub(){showFloatingHubEditor(anchor,returnToMore);}
             public void keepScreenOn(){showScreenOnPicker(anchor,returnToMore);}
@@ -10163,18 +10170,17 @@ public final class StageActivity extends Activity {
         showMemory(null,null);
     }
     private void showMemory(View anchor,Runnable onBack){
-        if(ending)return;WorkbenchDialog dialog=new WorkbenchDialog(this,"内存与功耗","功耗每 2 秒 · 内存每 15 秒更新",480).panelSurface();
+        if(ending)return;WorkbenchDialog dialog=new WorkbenchDialog(this,"内存与功耗",null,480).panelSurface();
         if(anchor!=null)dialog.anchoredTo(anchor);
         if(onBack!=null)dialog.backAction("主菜单",onBack);
         powerRows=WorkbenchUi.column(dialog.getContext());dialog.body.addView(powerRows);
         LinearLayout overlayGroup=dialog.settingsGroup("右上角功耗浮标","屏幕右上角");
         dialog.switchRowLive(overlayGroup,WorkbenchIcon.Kind.LIVE,"常驻功耗浮标",
-                "在工作台角落悬浮显示功耗与温度，支持拖动（拨动即时生效）",powerOverlayEnabled,false,
+                "可拖动查看功耗与温度",powerOverlayEnabled,false,
                 isChecked->setPowerOverlayEnabled(isChecked,false));
         dialog.divider();
         memoryRows=WorkbenchUi.column(dialog.getContext());dialog.body.addView(memoryRows);dialog.divider();
         TextView note=WorkbenchUi.text(dialog.getContext(),"功耗为整机电池端估算（含屏幕与系统），受机型电流精度及充放电状态影响；按需低频采样，关闭后不占后台。内存按进程 PSS 估计，包含应用原有内存。",12,WorkbenchUi.MUTED_READABLE);note.setPadding(dp(12),0,dp(12),dp(8));note.setLineSpacing(0f,1.2f);dialog.body.addView(note);
-        dialog.action(onBack!=null?"返回主菜单":"完成",false,()->{if(onBack!=null)dialog.runAfterDismiss(onBack);else dialog.dismiss();});
         memoryDialog=dialog;showWorkbenchDialog(dialog);renderMemory();renderPower();scheduleMemory(MemorySamplingPolicy.Trigger.OPEN,false);schedulePower(true);
     }
     private ColdCardFrames.Key frameKey(AppWindow w){
@@ -14448,7 +14454,8 @@ public final class StageActivity extends Activity {
             });
         });
     }
-    private void editGroup(){
+    private void editGroup(){editGroup(null);}
+    private void editGroup(StageMenuNavigator.Parent parent){
         AppWindow current=primary();if(current==null){pickApp();return;}
         if(oneStepVideo.owns(current.id)){notice("请先取消视频置顶再分屏");return;}
         WorkspaceCard card=slots.card(current.id);List<SplitCardPanel.Item> choices=new ArrayList<>();
@@ -14456,7 +14463,7 @@ public final class StageActivity extends Activity {
             choices.add(new SplitCardPanel.Item(w.id,cardName(w)));
         showWorkbenchDialog(SplitCardPanel.create(this,card,cardName(current),choices,
                 ()->{slots.splitPrimary();splitGroupChanged(card);},id->{AppWindow w=byId(id);if(w!=null)resumeRailCard(w,()->{slots.mergeIntoPrimary(id);groupChanged();},null);},
-                (ratio,axis)->{slots.splitOptions(ratio,axis);groupChanged();}));
+                (ratio,axis)->{slots.splitOptions(ratio,axis);groupChanged();}).backTo(parent));
     }
     private void groupChanged(){
         if(oneStepVideo.active()){
@@ -15147,7 +15154,7 @@ public final class StageActivity extends Activity {
                 &&floatingHubConfig!=null&&floatingHubConfig.idleStyle==FloatingHubConfig.IdleStyle.TRANSLUCENT_CAPSULE;
         new DockPreferencesPanel(this,()->draft.snapshot().options,this::updateOptions,
                 this::showWorkbenchDialog,this::dockAppLabel,dockFolders,hasEdgeBar,translucent,
-                anchor,onBack,backLabel).display();
+                anchor,onBack,backLabel,dockCatalog).display();
     }
     private boolean canShowDockPopover(View anchor){
         return !ending&&!paused&&draft!=null&&isDockVisibleNow()
@@ -15849,7 +15856,8 @@ public final class StageActivity extends Activity {
         // unchanged canvas (e.g. Auto to Left/Right) has no resize callback.
         if(fromOverview&&!resizing)focusCurrent();
     }
-    private void showOpenCanvasLayoutPicker(View anchor){
+    private void showOpenCanvasLayoutPicker(View anchor){showOpenCanvasLayoutPicker(anchor,null);}
+    private void showOpenCanvasLayoutPicker(View anchor,StageMenuNavigator.Parent parent){
         int count=openCanvas.size();
         if(!openCanvasMode()||count<1)return;
         OpenCanvasPair pair=openCanvas.pair();
@@ -15859,7 +15867,7 @@ public final class StageActivity extends Activity {
         int ocH=canvasController!=null&&scene.getHeight()>0?canvasController.viewportHeight():scene.getHeight();
         boolean stacked=compactPhone?ocH>ocW:pair.stacked(ocW,ocH);
         OpenCanvasLayoutPicker.show(this,anchor,count,openCanvas.isPanoramicTrio(),compactPhone,
-                openCanvas.expandedCount(),pair,stacked,overview,this::showWorkbenchDialog,
+                openCanvas.expandedCount(),pair,stacked,overview,d->showWorkbenchDialog(d.backTo(parent)),
                 this::toggleOpenCanvasOverview,
                 ()->{
                     if(openCanvasMode()&&openCanvas.enterPanoramicTrio())applyOpenCanvasArrangement(true,overview);
@@ -15975,12 +15983,13 @@ public final class StageActivity extends Activity {
     private void showParallelPairLayout(){
         showParallelLayoutPicker(null);
     }
-    private void showParallelLayoutPicker(View anchor){
+    private void showParallelLayoutPicker(View anchor){showParallelLayoutPicker(anchor,null);}
+    private void showParallelLayoutPicker(View anchor,StageMenuNavigator.Parent parent){
         int visibleCount=parallelTiles.gridCardIds().size();
         int totalCount=slots.activeCardIds().size();
         if(!parallelMode()||Math.max(visibleCount,totalCount)<2)return;
         ParallelLayout.Preset current=parallelTiles.enlarged()?null:parallelLayout(false).preset();
-        ParallelLayoutPicker.show(this,anchor,visibleCount,totalCount,current,this::showWorkbenchDialog,
+        ParallelLayoutPicker.show(this,anchor,visibleCount,totalCount,current,d->showWorkbenchDialog(d.backTo(parent)),
                 this::applyParallelPreset);
     }
     private void newInstance(AppWindow w){
@@ -16010,12 +16019,13 @@ public final class StageActivity extends Activity {
         if(created!=null)selectFromPicker(created,slot);
     }
     private void toggleFreeform(){AppWindow w=primary();if(w==null)return;WorkspaceCard card=slots.card(w.id);if(card.apps.size()<2)return;slots.freeform(w.id,!card.effectiveFreeform());groupChanged();}
-    private void arrangementPanel(){AppWindow current=primary();if(current==null)return;WorkspaceCard card=slots.card(current.id);if(card.apps.size()<2)return;
+    private void arrangementPanel(){arrangementPanel(null);}
+    private void arrangementPanel(StageMenuNavigator.Parent parent){AppWindow current=primary();if(current==null)return;WorkspaceCard card=slots.card(current.id);if(card.apps.size()<2)return;
         showWorkbenchDialog(WindowArrangementPanel.create(this,card.effectiveFreeform(),new WindowArrangementPanel.Actions(){
-            public void split(){editGroup();}
+            public void split(){editGroup(new StageMenuNavigator.Parent("布局方式",()->arrangementPanel(parent)));}
             public void freeform(){toggleFreeform();}
             public void tile(){arrangeGroup(false);}public void cascade(){arrangeGroup(true);}
-        }));
+        }).backTo(parent));
     }
     private void arrangeGroup(boolean cascade){AppWindow current=primary();if(current==null)return;List<AppWindow> members=cardMembers(current);
         if(members.size()<2)return;
@@ -16225,7 +16235,7 @@ public final class StageActivity extends Activity {
                 windowPreferences.enabled(Option.PC_FOUR_FINGER_BACK),
                 enabled->{if(!ending)updateWindowPreferences(windowPreferences.with(Option.PC_FOUR_FINGER_BACK,enabled));},
                 deepPressDragConfig,this::updateDeepPressConfig,
-                this::showWorkbenchDialog,onBack,backLabel,
+                this::showWorkbenchDialog,onBack,backLabel,()->showShortcuts(anchor,onBack,backLabel),
                 current==null||current.preferenceKey==null?null:current.name,current!=null&&current.preserveSingleHold,enabled->{
                     if(current==null||current.preferenceKey==null||ending)return;
                     updateWindowPreferences(windowPreferences.withPreservedLongPress(current.preferenceKey,enabled));
@@ -17585,7 +17595,7 @@ public final class StageActivity extends Activity {
     private void showExternalDisplaySettings(boolean preferLocalPhone){
         showExternalDisplaySettings(preferLocalPhone,null,null);
     }
-    private void showExternalDisplaySettings(boolean preferLocalPhone,View anchor,Runnable onBack){
+    private void showExternalDisplaySettings(boolean preferLocalPhone,View anchor,StageMenuNavigator.Parent onBack){
         if(ending||externalPresenter==null)return;
         externalPresenter.showPanel(preferLocalPhone,externalStageActive()?null:anchor,onBack);
     }

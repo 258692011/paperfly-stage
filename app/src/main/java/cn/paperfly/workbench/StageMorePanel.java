@@ -50,7 +50,7 @@ final class StageMorePanel {
 
     static WorkbenchDialog create(Activity activity, View anchor, List<StageMenuPresentation.Row> rows,
                                   StageSettingsSpec.Summary summary, Actions actions, Runnable onBack) {
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "全部工作台设置",
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "全部设置",
                 null, 460).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onBack != null) dialog.backAction("主菜单", onBack);
@@ -67,7 +67,7 @@ final class StageMorePanel {
                 AppOrientationPolicy.Direction direction = actions.direction();
                 if (direction != null) {
                     dialog.settingsRow(group, WorkbenchIcon.Kind.REFRESH, "工作台方向",
-                            "记住横竖屏选择，不改变系统旋转设置", direction.label,
+                            "切换可能重载应用", direction.label,
                             direction != AppOrientationPolicy.Direction.AUTO, true, true, true,
                             actions::chooseDirection);
                 }
@@ -80,17 +80,14 @@ final class StageMorePanel {
                     bindLiveToggle(dialog, group, item, dividerBelow, actions);
                 } else {
                     boolean isWindowAction = section.kind == StageSettingsSpec.SectionKind.CURRENT_WINDOW;
-                    boolean editHub = item.command == StageMenuPresentation.Command.FLOATING_HUB_SETTINGS;
                     Runnable open = actionFor(item.command, actions);
                     dialog.settingsRow(group, iconFor(item.command), item.title, item.description,
-                            item.statusPill, item.statusActive, !isWindowAction, dividerBelow, !editHub,
-                            editHub ? () -> dialog.replaceWith(open) : open);
+                            item.statusPill, item.statusActive, !isWindowAction, dividerBelow, true, open);
                 }
             }
         }
 
         if (onBack != null) {
-            dialog.action("返回主菜单", false, () -> dialog.runAfterDismiss(onBack));
             Runnable feedback = actions.feedback();
             if (feedback != null) {
                 dialog.action("意见反馈", false, () -> dialog.runAfterDismiss(feedback));
@@ -102,7 +99,7 @@ final class StageMorePanel {
     static WorkbenchDialog directionPicker(Activity activity, View anchor, AppOrientationPolicy.Direction current,
                                             Consumer<AppOrientationPolicy.Direction> select, Runnable onBack) {
         WorkbenchDialog dialog = new WorkbenchDialog(activity, "工作台方向",
-                "重启后保留设置，切换可能重载应用", 440).panelSurface();
+                null, 440).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         dialog.backAction("全部设置", onBack);
         LinearLayout group = dialog.settingsCard();
@@ -123,14 +120,14 @@ final class StageMorePanel {
             case POWER_OVERLAY:
                 dialog.switchRowLive(group, WorkbenchIcon.Kind.LIVE, item.title, item.description,
                         item.checked, item.enabled, dividerBelow,
-                        on -> on ? "已开启" : "已关闭",
+                        null,
                         on -> on ? "角落实时显示功耗与温度" : "在角落悬浮显示实时功耗与温度",
                         actions::setPowerOverlay);
                 break;
             case RAIL_ACTIVITY:
                 dialog.switchRowLive(group, WorkbenchIcon.Kind.LIVE, item.title, item.description,
                         item.checked, item.enabled, dividerBelow,
-                        on -> item.enabled ? (on ? "实时运行" : "省电暂停") : "常开",
+                        null,
                         on -> item.enabled
                                 ? (on ? "实时运行中 · 耗电略增" : "退栏自动暂停 · 开启后实时运行")
                                 : "当前系统保持实时运行",
@@ -139,14 +136,14 @@ final class StageMorePanel {
             case WORKSPACE_FULLSCREEN:
                 dialog.switchRowLive(group, WorkbenchIcon.Kind.FULLSCREEN, item.title, item.description,
                         item.checked, item.enabled, dividerBelow,
-                        on -> on ? "已开启" : "已关闭",
+                        null,
                         StageMenuPresentation::fullscreenDescription,
                         actions::setFullscreen);
                 break;
             case PIN_PARALLEL_MENUS:
                 dialog.switchRowLive(group, WorkbenchIcon.Kind.MORE, item.title, item.description,
                         item.checked, item.enabled, dividerBelow,
-                        on -> on ? "已开启" : "已关闭",
+                        null,
                         on -> on ? "窗口顶部始终显示三点按钮" : "随 Dock 展开显示三点按钮",
                         actions::setParallelMenusPinned);
                 break;
@@ -154,7 +151,7 @@ final class StageMorePanel {
                 Runnable toggleAction = actionFor(item.command, actions);
                 dialog.switchRowLive(group, iconFor(item.command), item.title, item.description,
                         item.checked, item.enabled, dividerBelow,
-                        on -> on ? "已开启" : "已关闭",
+                        null,
                         null,
                         checked -> { if (toggleAction != null) toggleAction.run(); });
                 break;
@@ -176,10 +173,7 @@ final class StageMorePanel {
         int sdk = android.os.Build.VERSION.SDK_INT;
         boolean automatic = sdk >= 33;
         String parentTitle = (backLabel == null || backLabel.isEmpty()) ? "全部设置" : backLabel;
-        String hint = automatic
-                ? "工作台前台运行时的自动息屏规则"
-                : "跟随应用常亮需要 Android 13 及以上";
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "息屏策略", hint, 440).panelSurface();
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "息屏策略", null, 440).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onBack != null) dialog.backAction(parentTitle, onBack);
 
@@ -221,9 +215,6 @@ final class StageMorePanel {
                         select.accept(mode);
                         if (onBack != null) onBack.run();
                     });
-        }
-        if (onBack != null) {
-            dialog.action("返回" + parentTitle, false, () -> dialog.runAfterDismiss(onBack));
         }
         return dialog;
     }

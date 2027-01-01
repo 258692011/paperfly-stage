@@ -49,13 +49,8 @@ final class StageModePanel {
         WorkspaceMode[] chosenDefault = { WorkspaceModeSpec.resolveAvailableOrNull(defaultMode) };
         WorkspaceMode[] lastPinned = { chosenDefault[0] != null ? chosenDefault[0] : active };
 
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "切换工作台模式",
-                "切换时保留所有运行中的应用，不重启窗口", 396);
-        if (onBack != null) {
-            dialog.panelSurface().backAction("主菜单", onBack);
-        } else {
-            dialog.menuSurface();
-        }
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "切换模式", null, 396)
+                .panelSurface().backAction("主菜单", onBack);
         if (anchor != null) dialog.anchoredTo(anchor);
         Context c = dialog.getContext();
 
@@ -194,10 +189,7 @@ final class StageModePanel {
     }
 
     private static void styleSegment(Context c, TextView btn, boolean active) {
-        btn.setSelected(active);
-        btn.setTextColor(active ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED);
-        btn.setTypeface(Typeface.create(active ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
-        btn.setBackground(active ? WorkbenchUi.shape(c, WorkbenchUi.ACCENT, 99) : WorkbenchUi.touch(c, 0, 99));
+        WorkbenchUi.styleOption(btn, active);
     }
 
     private static CardBinding buildModeCard(Context c, WorkspaceModeSpec spec, boolean selected, Runnable onPinDefault) {
@@ -214,9 +206,9 @@ final class StageModePanel {
 
         FrameLayout iconBox = new FrameLayout(c);
         iconBox.setBackground(WorkbenchUi.shape(c,
-                selected ? WorkbenchUi.ACCENT : 0x1affffff, 12));
+                selected ? WorkbenchUi.STATUS_ON_BG : 0x1affffff, 12));
         ImageView icon = WorkbenchUi.icon(c, iconFor(spec.mode),
-                selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.ACCENT);
+                selected ? WorkbenchUi.SUCCESS : WorkbenchUi.INK);
         iconBox.addView(icon, new FrameLayout.LayoutParams(
                 WorkbenchUi.dp(c, 20), WorkbenchUi.dp(c, 20), Gravity.CENTER));
         row.addView(iconBox, new LinearLayout.LayoutParams(
@@ -233,7 +225,7 @@ final class StageModePanel {
         titleRow.addView(title);
 
         TextView badge = WorkbenchUi.text(c, spec.capacityBadge, 11,
-                selected ? WorkbenchUi.ACCENT : WorkbenchUi.MUTED);
+                selected ? WorkbenchUi.INK : WorkbenchUi.MUTED);
         badge.setPadding(WorkbenchUi.dp(c, 7), WorkbenchUi.dp(c, 2), WorkbenchUi.dp(c, 7), WorkbenchUi.dp(c, 2));
         badge.setBackground(WorkbenchUi.shape(c, selected ? 0x28ffffff : 0x14ffffff, 99));
         LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(-2, -2);
@@ -284,7 +276,7 @@ final class StageModePanel {
         row.addView(starHit, new LinearLayout.LayoutParams(-2, -2));
 
         if (selected) {
-            ImageView check = WorkbenchUi.icon(c, WorkbenchIcon.Kind.CHECK, WorkbenchUi.ACCENT);
+            ImageView check = WorkbenchUi.icon(c, WorkbenchIcon.Kind.CHECK, WorkbenchUi.INK);
             LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(
                     WorkbenchUi.dp(c, 18), WorkbenchUi.dp(c, 18));
             checkLp.leftMargin = WorkbenchUi.dp(c, 4);

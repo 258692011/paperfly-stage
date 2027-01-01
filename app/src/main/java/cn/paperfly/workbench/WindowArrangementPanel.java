@@ -3,7 +3,6 @@ package cn.paperfly.workbench;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageView;
@@ -14,7 +13,7 @@ import android.widget.TextView;
 final class WindowArrangementPanel {
     interface Actions {void split();void freeform();void tile();void cascade();}
     static WorkbenchDialog create(Activity activity,boolean freeform,Actions actions){
-        WorkbenchDialog dialog=new WorkbenchDialog(activity,"布局方式","选择当前多应用卡片的排列方式",480);Context c=dialog.getContext();
+        WorkbenchDialog dialog=new WorkbenchDialog(activity,"布局方式",null,480).panelSurface();Context c=dialog.getContext();
         LinearLayout modes=new LinearLayout(c);modes.setBaselineAligned(false);
         modes.addView(modeCard(dialog,"分屏","并排平铺，可拖动分隔条调整比例",false,!freeform,actions::freeform),modeParams(c,false));
         modes.addView(modeCard(dialog,"自由","自由移动、缩放，也可整理或层叠",true,freeform,actions::freeform),modeParams(c,true));
@@ -35,12 +34,11 @@ final class WindowArrangementPanel {
     }
     private static LinearLayout modeCard(WorkbenchDialog dialog,String label,String description,boolean freeform,boolean selected,Runnable select){
         Context c=dialog.getContext();LinearLayout card=WorkbenchUi.column(c);card.setMinimumHeight(WorkbenchUi.dp(c,184));card.setPadding(WorkbenchUi.dp(c,14),WorkbenchUi.dp(c,14),WorkbenchUi.dp(c,14),WorkbenchUi.dp(c,14));
-        card.setBackground(WorkbenchUi.touch(c,selected?WorkbenchUi.TILE:0x381c2128,18));
-        GradientDrawable outline=WorkbenchUi.shape(c,0,18);outline.setStroke(WorkbenchUi.dp(c,selected?1.5f:1),selected?WorkbenchUi.ACCENT:WorkbenchUi.LINE);card.setForeground(outline);
+        card.setBackground(WorkbenchUi.option(c,selected,18));
         card.setSelected(selected);card.setFocusable(true);card.setContentDescription(label+"，"+(selected?"当前模式":"点按切换")+"。 "+description);card.setTooltipText(description);
         LinearLayout heading=new LinearLayout(c);heading.setGravity(Gravity.CENTER_VERTICAL);
         TextView title=WorkbenchUi.text(c,label,17,WorkbenchUi.INK);title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView state=WorkbenchUi.text(c,selected?"当前":"切换",11,selected?WorkbenchUi.ACCENT:WorkbenchUi.MUTED);state.setGravity(Gravity.CENTER);state.setPadding(WorkbenchUi.dp(c,8),WorkbenchUi.dp(c,4),WorkbenchUi.dp(c,8),WorkbenchUi.dp(c,4));
+        TextView state=WorkbenchUi.text(c,selected?"当前":"切换",12,selected?WorkbenchUi.INK:WorkbenchUi.MUTED);state.setGravity(Gravity.CENTER);state.setPadding(WorkbenchUi.dp(c,8),WorkbenchUi.dp(c,4),WorkbenchUi.dp(c,8),WorkbenchUi.dp(c,4));
         if(selected)state.setBackground(WorkbenchUi.shape(c,0x38ffffff,10));heading.addView(state);
         card.addView(heading);
         ImageView preview=new ImageView(c);preview.setImageDrawable(new WindowArrangementPreview(freeform));preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

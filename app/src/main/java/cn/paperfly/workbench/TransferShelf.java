@@ -16,6 +16,11 @@ final class TransferShelf {
     private final OneStepTrayState tray = new OneStepTrayState();
     private final Set<String> selected = new LinkedHashSet<>();
 
+    private boolean enabled = true;
+
+    boolean enabled() { return enabled; }
+    void setEnabled(boolean enabled) { this.enabled = enabled; }
+
     static float halfWidth(int width, float density) {
         return Math.min(76f * density, width * 0.36f);
     }
@@ -39,7 +44,7 @@ final class TransferShelf {
     /** Import a whole group or none. Text captions remain independently selectable. */
     boolean deposit(TransferPayload payload, Function<String, String> mimeFor,
                     Function<String, String> nameFor, long now) {
-        if (payload == null || payload.isEmpty()) return false;
+        if (!enabled || payload == null || payload.isEmpty()) return false;
         Set<String> keys = new LinkedHashSet<>();
         for (TrayItem item : items()) keys.add(item.hasUri() ? "u" + item.contentUri : "t" + item.text);
         if (payload.hasText()) keys.add("t" + payload.text);
@@ -82,6 +87,7 @@ final class TransferShelf {
 
     /** A non-selected row always sends just that row. Selection order determines text/file order. */
     TransferPayload export(String id) {
+        if (!enabled) return null;
         List<TrayItem> group = new ArrayList<>();
         if (id == null || selected(id)) {
             for (String key : selected) group.add(tray.findById(key));

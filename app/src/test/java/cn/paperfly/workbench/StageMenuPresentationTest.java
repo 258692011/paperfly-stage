@@ -54,7 +54,7 @@ public final class StageMenuPresentationTest {
         assertEquals("当前应用移至物理主屏", physical.subtitle);
         assertFalse(physical.toggle);
         assertTrue(physical.enabled);
-        assertFalse(physical.accentBackground());
+        assertFalse(physical.activeBackground());
 
         StageMenuPresentation.Row railOff = row(paused, StageMenuPresentation.Command.RAIL_ACTIVITY);
         assertEquals("应用栏活跃", railOff.label);
@@ -69,9 +69,9 @@ public final class StageMenuPresentationTest {
         assertEquals("实时", railOn.badge);
         assertEquals("实时运行中 · 耗电略增", railOn.subtitle);
         assertFalse(railOn.warmHint);
-        assertTrue(railOn.accentBackground());
-        assertEquals(WorkbenchUi.ACCENT, railOn.backgroundColor());
-        assertEquals(WorkbenchUi.ON_ACCENT, railOn.labelColor());
+        assertTrue(railOn.activeBackground());
+        assertEquals(WorkbenchUi.STATUS_ON_BG, railOn.backgroundColor());
+        assertEquals(WorkbenchUi.SUCCESS, railOn.labelColor());
     }
 
     @Test public void nonEditableRailActivityOnLegacyApiStaysVisibleAndDisabled() {
@@ -89,7 +89,7 @@ public final class StageMenuPresentationTest {
         assertEquals("当前系统保持实时运行", rail.subtitle);
         assertTrue(rail.checked);
         assertFalse(rail.enabled);
-        assertFalse(rail.accentBackground());
+        assertFalse(rail.activeBackground());
     }
 
     @Test public void openOnPhysicalRespectsHasAppAndAspectOptionsExcludeDuplicateFullscreen() {
@@ -456,10 +456,10 @@ public final class StageMenuPresentationTest {
     @Test public void checkedButDisabledStateCardDoesNotUseAccent() {
         StageMenuPresentation.Row row = new StageMenuPresentation.Row(
                 StageMenuPresentation.Command.WORKSPACE_FULLSCREEN, "工作台全屏", "已开", "已铺满", true, true, false, false);
-        assertFalse(row.accentBackground());
+        assertFalse(row.activeBackground());
         assertEquals(WorkbenchUi.TILE, row.backgroundColor());
         assertEquals(WorkbenchUi.LINE, row.borderColor());
-        assertEquals(WorkbenchUi.ACCENT, row.iconColor());
+        assertEquals(WorkbenchUi.INK, row.iconColor());
         assertEquals(WorkbenchUi.INK, row.labelColor());
     }
 

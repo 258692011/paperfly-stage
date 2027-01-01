@@ -85,7 +85,7 @@ final class DesktopPanels {
     static WorkbenchDialog settings(Activity activity, Supplier<WindowPreferences> preferences, Runnable addShortcut,
                                     Runnable pins, Runnable background, Consumer<WindowPreferences> apply) {
         WindowPreferences current = preferences.get();
-        WorkbenchDialog panel = new WorkbenchDialog(activity, "桌面设置", "长按或右键点击桌面空白处可打开", 380)
+        WorkbenchDialog panel = new WorkbenchDialog(activity, "桌面设置", null, 380)
                 .panelSurface();
         LinearLayout group = panel.settingsGroup("快捷方式", "PC 多窗口");
         panel.settingsRow(group, WorkbenchIcon.Kind.SHORTCUT, "添加桌面快捷方式", "可多选，添加后拖动排列",
@@ -124,7 +124,6 @@ final class DesktopPanels {
                 "紧凑标题栏", "降低高度并隐藏应用名称", current.enabled(Option.COMPACT_DESKTOP_TITLE), null);
         panel.settingsRow(appearance, WorkbenchIcon.Kind.IMAGE, "壁纸与亮度", "选择背景或减轻壁纸遮罩",
                 null, false, true, false, true, background);
-        panel.action("取消", false, panel::dismiss);
         panel.action("应用", true, () -> {
             EnumMap<Item, Placement> trayMap = new EnumMap<>(Item.class);
             for (Item item : Item.values()) {

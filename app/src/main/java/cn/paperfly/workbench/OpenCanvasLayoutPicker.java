@@ -28,17 +28,7 @@ final class OpenCanvasLayoutPicker {
                      Consumer<OpenCanvasSession.SplitRatio> onSelectSplitRatio,
                      IntConsumer onSelectExpandedCount) {
         if (occupiedCount < 1) return;
-        String subtitle = occupiedCount == 1
-                ? "默认三格全景姿态，轻点右侧或底部空位加号即可添入应用"
-                : compactPhone && occupiedCount == 3
-                ? "同屏时可直接操作三个应用，点窗口顶部的三点可临时放大"
-                : compactPhone
-                ? "手机端默认大窗露边切换，轻点或拖拉露边即可切窗，支持四指捏合总览"
-                : occupiedCount == 2
-                ? "默认三格全景骨架，也可切换双窗分屏并拖动分隔条调整比例"
-                : "默认三大窗全景，平板可按需切换品字、左二右一或三列并排";
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "全景屏", subtitle, 390)
-                .menuSurface();
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "全景屏", null, 390).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         Context c = dialog.getContext();
 

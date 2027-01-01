@@ -115,7 +115,7 @@ final class StageExternalPresenter {
     private WorkbenchDialog settingsDialog;
     private boolean settingsPreferLocalPhone;
     private View settingsAnchor;
-    private Runnable settingsOnBack;
+    private StageMenuNavigator.Parent settingsOnBack;
     private String settingsAppPkg;
     private int settingsAppUserId;
 
@@ -694,7 +694,7 @@ final class StageExternalPresenter {
         if (settingsDialog == null || !settingsDialog.isShowing()) return;
         boolean preferLocal = settingsPreferLocalPhone;
         View savedAnchor = settingsAnchor;
-        Runnable savedOnBack = settingsOnBack;
+        StageMenuNavigator.Parent savedOnBack = settingsOnBack;
         settingsDialog.dismiss();
         main.post(() -> {
             if (host.isAlive()) showPanel(preferLocal, savedAnchor, savedOnBack);
@@ -735,7 +735,7 @@ final class StageExternalPresenter {
         showPanel(preferLocalPhone, null, null);
     }
 
-    void showPanel(boolean preferLocalPhone, View anchor, Runnable onBack) {
+    void showPanel(boolean preferLocalPhone, View anchor, StageMenuNavigator.Parent onBack) {
         if (monitor != null) monitor.refresh();
         if (reconnect != null) return;
         exitBlackoutIfNeeded(preferLocalPhone);

@@ -1,7 +1,6 @@
 package cn.paperfly.workbench;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -46,22 +45,19 @@ final class ParallelLayoutPicker {
     }
 
     static void show(Activity activity, View anchor, int tileCount, int totalCount, ParallelLayout.Preset current,
-                     Consumer<Dialog> show, Consumer<ParallelLayout.Preset> onSelect) {
+                     Consumer<WorkbenchDialog> show, Consumer<ParallelLayout.Preset> onSelect) {
         List<Section> sections = sectionsFor(tileCount, totalCount);
         if (sections.isEmpty()) return;
         int maxCount = Math.min(ParallelSession.MAX_VISIBLE, Math.max(tileCount, totalCount));
         int columns = maxCount >= 3 ? 3 : 2;
         int dialogWidth = columns == 2 ? 320 : 420;
-        String subtitle = totalCount > tileCount
-                ? "当前显示 " + tileCount + " 窗（共 " + totalCount + " 个应用）· 自动记忆偏好"
-                : "当前 " + tileCount + " 个窗口 · 自动记忆各窗口数偏好";
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "多窗布局", subtitle, dialogWidth);
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "多窗布局", null, dialogWidth).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         Context c = dialog.getContext();
         LinearLayout container = WorkbenchUi.column(c);
         for (int s = 0; s < sections.size(); s++) {
             Section section = sections.get(s);
-            TextView heading = WorkbenchUi.text(c, section.title, 11.5f, WorkbenchUi.MUTED_READABLE);
+            TextView heading = WorkbenchUi.text(c, section.title, 12, WorkbenchUi.MUTED_READABLE);
             heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             heading.setAccessibilityHeading(true);
             LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(-1, -2);
@@ -88,14 +84,12 @@ final class ParallelLayoutPicker {
                     LinearLayout card = WorkbenchUi.column(c);
                     card.setGravity(Gravity.CENTER);
                     card.setPadding(WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 10));
-                    card.setBackground(WorkbenchUi.touchBorder(c,
-                            selected ? 0x26f2f4f7 : WorkbenchUi.TILE,
-                            selected ? WorkbenchUi.ACCENT : WorkbenchUi.LINE, 16));
+                    card.setBackground(WorkbenchUi.option(c, selected, 16));
                     card.setFocusable(true);
                     card.setContentDescription(preset.label + (selected ? "，当前布局" : ""));
                     ThumbnailView thumb = new ThumbnailView(c, preset, selected);
                     card.addView(thumb, new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 74), WorkbenchUi.dp(c, 48)));
-                    TextView label = WorkbenchUi.text(c, preset.label, 12, selected ? WorkbenchUi.ACCENT : WorkbenchUi.INK);
+                    TextView label = WorkbenchUi.text(c, preset.label, 12, WorkbenchUi.INK);
                     label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                     label.setGravity(Gravity.CENTER);
                     label.setSingleLine(true);

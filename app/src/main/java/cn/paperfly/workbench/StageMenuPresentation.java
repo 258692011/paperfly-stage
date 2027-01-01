@@ -212,8 +212,7 @@ final class StageMenuPresentation {
     }
 
     static final class Row {
-        private static final int ON_ACCENT = WorkbenchUi.ON_ACCENT;
-        static final int WARN_BORDER = 0x5cf5b85c;
+        static final int WARN_BORDER = WorkbenchUi.SCOPE_BG;
 
         final Command command;
         final String label;
@@ -256,18 +255,18 @@ final class StageMenuPresentation {
         }
 
         boolean isFloatingDock() { return command == Command.HIDE_DOCK || command == Command.REVEAL_DOCK; }
-        boolean accentBackground() { return toggle && checked && enabled; }
-        int backgroundColor() { return accentBackground() ? WorkbenchUi.ACCENT : WorkbenchUi.TILE; }
+        boolean activeBackground() { return toggle && checked && enabled; }
+        int backgroundColor() { return activeBackground() ? WorkbenchUi.STATUS_ON_BG : WorkbenchUi.TILE; }
         int borderColor() {
-            if (accentBackground()) return 0x66ffffff;
+            if (activeBackground()) return 0x665ce0a0;
             if (warmHint && enabled) return WARN_BORDER;
             return WorkbenchUi.LINE;
         }
-        int iconColor() { return accentBackground() ? ON_ACCENT : WorkbenchUi.ACCENT; }
-        int labelColor() { return accentBackground() ? ON_ACCENT : WorkbenchUi.INK; }
-        int subtitleColor() { return accentBackground() ? 0xc0121418 : WorkbenchUi.MUTED_READABLE; }
-        int badgeFillColor() { return accentBackground() ? 0x1c121418 : 0x1cffffff; }
-        int badgeTextColor() { return accentBackground() ? ON_ACCENT : (warmHint ? 0xfff6c76d : WorkbenchUi.MUTED_READABLE); }
+        int iconColor() { return activeBackground() ? WorkbenchUi.SUCCESS : WorkbenchUi.INK; }
+        int labelColor() { return activeBackground() ? WorkbenchUi.SUCCESS : WorkbenchUi.INK; }
+        int subtitleColor() { return WorkbenchUi.MUTED_READABLE; }
+        int badgeFillColor() { return activeBackground() ? WorkbenchUi.STATUS_ON_BG : 0x1cffffff; }
+        int badgeTextColor() { return activeBackground() ? WorkbenchUi.SUCCESS : (warmHint ? WorkbenchUi.SCOPE_INK : WorkbenchUi.MUTED_READABLE); }
 
         String contentDescription(String description) {
             String detail = description != null && !description.isEmpty() ? description : (subtitle != null ? subtitle : "");
@@ -472,7 +471,7 @@ final class StageMenuPresentation {
         // Level-2 "All Workspace Settings" panel rows.
         List<Row> more = new ArrayList<>();
         if (customHeroMode) {
-            more.add(new Row(Command.CUSTOMIZE_MENU, "主菜单顶部大卡", null, "自定义控制中心顶部 2 张大卡", false, false, true, false));
+            more.add(new Row(Command.CUSTOMIZE_MENU, "主菜单快捷键", null, "更换顶部快捷卡和侧栏按钮", false, false, true, false));
             List<MenuSlotAction> reachable = parallel
                     ? Arrays.asList(
                             MenuSlotAction.WORKSPACE_FULLSCREEN,

@@ -196,9 +196,9 @@ final class StageMenu {
             if (appliedSelected != null && appliedSelected == selected) return;
             appliedSelected = selected;
             container.setSelected(selected);
-            container.setBackground(selected ? WorkbenchUi.shape(c, WorkbenchUi.ACCENT, 9) : WorkbenchUi.touch(c, 0, 9));
-            title.setTextColor(selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED_READABLE);
-            pill.setTextColor(selected ? 0xb4121418 : 0x99e2e7ef);
+            container.setBackground(WorkbenchUi.option(c, selected, 9));
+            title.setTextColor(selected ? WorkbenchUi.INK : WorkbenchUi.MUTED_READABLE);
+            pill.setTextColor(selected ? WorkbenchUi.INK : WorkbenchUi.MUTED);
         }
     }
 
@@ -472,12 +472,9 @@ final class StageMenu {
             container.setEnabled(enabled);
             container.setSelected(selected);
             container.setAlpha(enabled ? 1f : .40f);
-            int fill = selected ? WorkbenchUi.ACCENT : WorkbenchUi.GROUP;
-            int stroke = selected ? 0x66ffffff : WorkbenchUi.LINE;
-            int fg = selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK;
-            int iconColor = selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED;
-            container.setBackground(WorkbenchUi.touchBorder(c, fill, stroke, 11));
-            label.setTextColor(fg);
+            int iconColor = selected ? WorkbenchUi.INK : WorkbenchUi.MUTED;
+            container.setBackground(WorkbenchUi.option(c, selected, 11));
+            label.setTextColor(selected ? WorkbenchUi.INK : WorkbenchUi.MUTED_READABLE);
             if (icon != null && iconKind != null) {
                 icon.setImageDrawable(new WorkbenchIcon(iconKind, iconColor));
             }
@@ -500,7 +497,9 @@ final class StageMenu {
         }
 
         void bind(Context c, WorkbenchIcon.Kind iconKind, StageMenuPresentation.Row row, boolean longClickable) {
-            card.setBackground(WorkbenchUi.touchBorder(c, row.backgroundColor(), row.borderColor(), 14));
+            card.setBackground(row.activeBackground() || row.warmHint
+                    ? WorkbenchUi.touchBorder(c, row.backgroundColor(), row.borderColor(), 14)
+                    : WorkbenchUi.keycap(c, false, 14));
             card.setEnabled(row.enabled || longClickable);
             card.setClickable(row.enabled);
             card.setLongClickable(longClickable);
@@ -648,7 +647,7 @@ final class StageMenu {
         // Sticky footer buttons.
         if (hasApp) {
             Button close = d.action("关闭当前窗口", false, () -> d.runAfterDismiss(actions::remove));
-            styleFooterButton(close, WorkbenchUi.TILE, WorkbenchUi.LINE, WorkbenchUi.INK, twoColumn);
+            styleFooterButton(close, WorkbenchUi.DANGER_SURFACE, 0x48ff8c82, WorkbenchUi.DANGER, twoColumn);
             close.setContentDescription("关闭当前应用窗口，保留其他窗口");
         }
         Button exit = d.action("回到主页面", false, () -> d.runAfterDismiss(actions::exit));
@@ -897,7 +896,7 @@ final class StageMenu {
         arrowLp.leftMargin = WorkbenchUi.dp(c, 2);
         bar.addView(arrow, arrowLp);
 
-        bar.setOnClickListener(v -> d.runAfterDismiss(memoryAction));
+        bar.setOnClickListener(v -> d.replaceWith(memoryAction));
         return bar;
     }
 
@@ -908,13 +907,13 @@ final class StageMenu {
         strip.setGravity(Gravity.CENTER_VERTICAL);
         strip.setPadding(WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, compact ? 5 : 8),
                 WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, compact ? 5 : 8));
-        strip.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 14));
+        strip.setBackground(WorkbenchUi.keycap(c, false, 14));
         strip.setFocusable(true);
         strip.setContentDescription("当前模式：" + row.label + "，点击切换工作台模式");
 
         FrameLayout iconBox = new FrameLayout(c);
         iconBox.setBackground(WorkbenchUi.shape(c, 0x1affffff, 9));
-        iconBox.addView(WorkbenchUi.icon(c, StageModePanel.iconFor(mode), WorkbenchUi.ACCENT),
+        iconBox.addView(WorkbenchUi.icon(c, StageModePanel.iconFor(mode), WorkbenchUi.INK),
                 new FrameLayout.LayoutParams(WorkbenchUi.dp(c, 17), WorkbenchUi.dp(c, 17), Gravity.CENTER));
         int boxSize = WorkbenchUi.dp(c, compact ? 30 : 32);
         strip.addView(iconBox, new LinearLayout.LayoutParams(boxSize, boxSize));
@@ -939,16 +938,16 @@ final class StageMenu {
         pill.setGravity(Gravity.CENTER_VERTICAL);
         pill.setPadding(WorkbenchUi.dp(c, 9), WorkbenchUi.dp(c, 4.5f), WorkbenchUi.dp(c, 7), WorkbenchUi.dp(c, 4.5f));
         pill.setBackground(WorkbenchUi.shape(c, 0x1effffff, 99));
-        TextView pillText = WorkbenchUi.text(c, compact ? "切换" : "切换模式", 12, WorkbenchUi.ACCENT);
+        TextView pillText = WorkbenchUi.text(c, compact ? "切换" : "切换模式", 12, WorkbenchUi.INK);
         pillText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         pill.addView(pillText);
-        ImageView arrow = WorkbenchUi.icon(c, WorkbenchIcon.Kind.NEXT, WorkbenchUi.ACCENT);
+        ImageView arrow = WorkbenchUi.icon(c, WorkbenchIcon.Kind.NEXT, WorkbenchUi.INK);
         LinearLayout.LayoutParams arrowLp = new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 12), WorkbenchUi.dp(c, 12));
         arrowLp.leftMargin = WorkbenchUi.dp(c, 2);
         pill.addView(arrow, arrowLp);
         strip.addView(pill);
 
-        strip.setOnClickListener(v -> d.runAfterDismiss(switchMode));
+        strip.setOnClickListener(v -> d.replaceWith(switchMode));
         parent.addView(strip, new LinearLayout.LayoutParams(-1, -2));
     }
 
@@ -1495,7 +1494,7 @@ final class StageMenu {
 
     private static SeekBar buildCompactSeekBar(Context c, String description) {
         SeekBar bar = new SeekBar(c);
-        bar.setProgressTintList(ColorStateList.valueOf(WorkbenchUi.ACCENT));
+        bar.setProgressTintList(ColorStateList.valueOf(WorkbenchUi.INK));
         bar.setThumbTintList(ColorStateList.valueOf(0xffffffff));
         bar.setProgressBackgroundTintList(ColorStateList.valueOf(0x30ffffff));
         bar.setContentDescription(description);
@@ -1548,7 +1547,7 @@ final class StageMenu {
             int iconDp = stacked ? 16 : 15;
             WorkbenchIcon.Kind iconKind = isEnlarge && row.checked
                     ? WorkbenchIcon.Kind.COLLAPSE : iconForCommand(row.command);
-            ImageView iconView = WorkbenchUi.icon(c, iconKind, active ? WorkbenchUi.SUCCESS : WorkbenchUi.ACCENT);
+            ImageView iconView = WorkbenchUi.icon(c, iconKind, active ? WorkbenchUi.SUCCESS : WorkbenchUi.INK);
             btn.addView(iconView, new LinearLayout.LayoutParams(WorkbenchUi.dp(c, iconDp), WorkbenchUi.dp(c, iconDp)));
             TextView tv = WorkbenchUi.text(c, label, stacked ? 12f : 12.5f, fg);
             tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -1577,7 +1576,7 @@ final class StageMenu {
                         latestActive ? 0x555ce0a0 : WorkbenchUi.LINE, 12));
                 iconView.setImageDrawable(new WorkbenchIcon(
                         latestActive ? WorkbenchIcon.Kind.COLLAPSE : WorkbenchIcon.Kind.ENLARGE,
-                        latestActive ? WorkbenchUi.SUCCESS : WorkbenchUi.ACCENT));
+                        latestActive ? WorkbenchUi.SUCCESS : WorkbenchUi.INK));
                 tv.setText(latest.label);
                 tv.setTextColor(latestActive ? WorkbenchUi.SUCCESS : WorkbenchUi.INK);
                 btn.setContentDescription(latest.contentDescription(latest.subtitle));
@@ -1615,7 +1614,7 @@ final class StageMenu {
             restoreBar.setPadding(WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 5), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 5));
             restoreBar.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.GROUP_CARD, WorkbenchUi.LINE, 11));
             restoreBar.setFocusable(true);
-            restoreBar.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.COLLAPSE, WorkbenchUi.ACCENT),
+            restoreBar.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.COLLAPSE, WorkbenchUi.INK),
                     new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 14), WorkbenchUi.dp(c, 14)));
             TextView lbl = WorkbenchUi.text(c, "还原完整窗口", 12f, WorkbenchUi.INK);
             lbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -1662,7 +1661,7 @@ final class StageMenu {
             header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
 
             valueView = buildSliderValueView(c);
-            valueView.setTextColor(WorkbenchUi.ACCENT);
+            valueView.setTextColor(WorkbenchUi.INK);
             header.addView(valueView);
 
             resetView = buildResetPill(c, "默认");
@@ -1852,13 +1851,11 @@ final class StageMenu {
                 case PORTRAIT -> "锁定竖屏";
             };
             boolean selected = option == actions.screenOrientation();
-            Button button = WorkbenchUi.button(c, label, selected);
+            Button button = WorkbenchUi.optionButton(c, label, selected);
             button.setTextSize(13);
             button.setPadding(0, pad, 0, pad);
             button.setMinHeight(WorkbenchUi.dp(c, 40));
             button.setMinimumHeight(WorkbenchUi.dp(c, 40));
-            button.setBackground(WorkbenchUi.touch(c, selected ? WorkbenchUi.ACCENT : 0, 10));
-            button.setSelected(selected);
             button.setContentDescription("屏幕方向，" + label);
             button.setOnClickListener(v -> dialog.runAfterDismiss(() -> actions.setScreenOrientation(option)));
             row.addView(button, new LinearLayout.LayoutParams(0, -2, option == ScreenOrientation.AUTO ? .8f : 1.15f));
@@ -1881,11 +1878,11 @@ final class StageMenu {
         moreBar.setGravity(Gravity.CENTER_VERTICAL);
         moreBar.setMinimumHeight(WorkbenchUi.dp(c, compact ? 40 : 42));
         moreBar.setPadding(WorkbenchUi.dp(c, 11), WorkbenchUi.dp(c, 8), WorkbenchUi.dp(c, 10), WorkbenchUi.dp(c, 8));
-        moreBar.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 13));
+        moreBar.setBackground(WorkbenchUi.keycap(c, false, 13));
         moreBar.setFocusable(true);
         moreBar.setContentDescription(moreEntry.contentDescription(moreEntry.subtitle));
 
-        moreBar.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.SLIDERS, WorkbenchUi.ACCENT),
+        moreBar.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.SLIDERS, WorkbenchUi.INK),
                 new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 17), WorkbenchUi.dp(c, 17)));
 
         TextView title = WorkbenchUi.text(c, moreEntry.label, 13.5f, WorkbenchUi.INK);
@@ -1910,7 +1907,7 @@ final class StageMenu {
 
         moreBar.addView(WorkbenchUi.icon(c, WorkbenchIcon.Kind.NEXT, WorkbenchUi.MUTED),
                 new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 14), WorkbenchUi.dp(c, 14)));
-        moreBar.setOnClickListener(v -> d.runAfterDismiss(actions::moreSettings));
+        moreBar.setOnClickListener(v -> d.replaceWith(actions::moreSettings));
 
         LinearLayout.LayoutParams moreLp = new LinearLayout.LayoutParams(-1, -2);
         moreLp.topMargin = WorkbenchUi.dp(c, 7);
@@ -1950,11 +1947,11 @@ final class StageMenu {
         tile.setMinimumHeight(WorkbenchUi.dp(c, 46));
         int vertical = WorkbenchUi.dp(c, compact ? 5 : 8);
         tile.setPadding(WorkbenchUi.dp(c, 11), vertical, WorkbenchUi.dp(c, 10), vertical);
-        tile.setBackground(WorkbenchUi.touchBorder(c, WorkbenchUi.TILE, WorkbenchUi.LINE, 13));
+        tile.setBackground(WorkbenchUi.keycap(c, false, 13));
         tile.setFocusable(true);
         tile.setContentDescription(row.contentDescription(row.subtitle));
 
-        tile.addView(WorkbenchUi.icon(c, iconForCommand(row.command), WorkbenchUi.ACCENT),
+        tile.addView(WorkbenchUi.icon(c, iconForCommand(row.command), WorkbenchUi.INK),
                 new LinearLayout.LayoutParams(WorkbenchUi.dp(c, 17), WorkbenchUi.dp(c, 17)));
 
         LinearLayout words = WorkbenchUi.column(c);

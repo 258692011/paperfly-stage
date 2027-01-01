@@ -30,7 +30,7 @@ final class WorkspaceManager {
     }
     void display(){store.library(library->{
         if(activity.isFinishing())return;
-        WorkbenchDialog dialog=new WorkbenchDialog(activity,"应用组合","保存常用的应用列表，下次一键打开",500).panelSurface();
+        WorkbenchDialog dialog=new WorkbenchDialog(activity,"应用组合",null,500).panelSurface();
         if(anchor!=null)dialog.anchoredTo(anchor);
         if(onBack!=null)dialog.backAction(backLabel==null?"主菜单":backLabel,onBack);
         Context c=dialog.getContext();
@@ -65,11 +65,6 @@ final class WorkspaceManager {
         LinearLayout blankRow=WorkbenchUi.row(c,WorkbenchIcon.Kind.APPS,"创建空白工作台","清空当前应用列表重新开始",false,false);
         blankRow.setOnClickListener(v->dialog.runAfterDismiss(()->{WorkspaceDefinition empty=new WorkspaceDefinition(WorkspaceDefinition.CURRENT_ID,"新建工作台",Collections.emptyList(),current.style);store.saveCurrent(empty,this::toast);open.accept(empty);}));
         blankBox.addView(blankRow);dialog.body.addView(blankBox);
-        if(onBack!=null){
-            dialog.action("返回"+(backLabel==null?"主菜单":backLabel),false,()->dialog.runAfterDismiss(onBack));
-        }else{
-            dialog.action("完成",false,dialog::dismiss);
-        }
         show.accept(dialog);
     },this::toast);}
 

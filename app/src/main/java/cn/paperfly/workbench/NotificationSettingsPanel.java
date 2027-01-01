@@ -44,11 +44,10 @@ final class NotificationSettingsPanel {
         this.save = save;
         listener = new ComponentName(host, WorkbenchNotificationListener.class);
         dialog = new WorkbenchDialog(host, "通知跳转",
-                "点「在工作台打开」直接回到已有窗口，原通知仍按系统方式打开", 440).panelSurface();
+                null, 440).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onBack != null) {
             dialog.backAction("全部设置", onBack);
-            dialog.action("返回全部设置", false, () -> dialog.runAfterDismiss(onBack));
         }
         refresh();
     }

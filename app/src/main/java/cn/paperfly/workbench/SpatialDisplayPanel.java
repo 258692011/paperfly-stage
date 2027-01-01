@@ -20,8 +20,7 @@ final class SpatialDisplayPanel {
     static WorkbenchDialog create(Activity host, View anchor, SpatialCanvasController controller,
                                   SpatialCanvasSession board, StageExternalDisplay externalDisplay,
                                   Runnable openExternalPanel, Runnable onBack, Runnable returnToStage) {
-        WorkbenchDialog panel = new WorkbenchDialog(host, WorkspaceModeSpec.SPATIAL_LABEL + " · " + Math.round(board.zoom() * 100) + "%",
-                "拖动窗口顶边三点移动，拖右下角调大小 · 滚轮缩放，触控板双指漫游", 400).panelSurface();
+        WorkbenchDialog panel = new WorkbenchDialog(host, WorkspaceModeSpec.SPATIAL_LABEL, null, 400).panelSurface();
         if (anchor != null) panel.anchoredTo(anchor);
         if (onBack != null) panel.backAction("主菜单", onBack);
 
@@ -91,9 +90,6 @@ final class SpatialDisplayPanel {
 
         if (returnToStage != null) {
             panel.action("切回台前调度", true, () -> panel.runAfterDismiss(returnToStage));
-        }
-        if (onBack != null) {
-            panel.action("返回主菜单", false, () -> panel.runAfterDismiss(onBack));
         }
         return panel;
     }

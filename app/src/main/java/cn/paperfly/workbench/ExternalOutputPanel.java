@@ -17,9 +17,9 @@ final class ExternalOutputPanel {
                                   int stageEdge, boolean capFourK,
                                   Runnable calibrate, Consumer<OutputChoice> onSelect,
                                   Consumer<Boolean> onQuality, Runnable back) {
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "分辨率与刷新率",
-                choices.hasAlternatives() ? "点选一档试用，15 秒内未保留将自动恢复。"
-                        : "当前连接没有其他可切换的档位。", 460).panelSurface();
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "分辨率与刷新率", null, 460).panelSurface();
+        dialog.body.addView(WorkbenchUi.text(dialog.getContext(), choices.hasAlternatives()
+                ? "试用 15 秒，未确认时自动恢复。" : "当前连接没有其他档位。", 13, WorkbenchUi.MUTED));
         dialog.backAction("外接显示器", back);
         ExternalOutputControls controls = new ExternalOutputControls(dialog.getContext(),
                 new ExternalOutputControls.Actions() {

@@ -93,11 +93,7 @@ final class HyperArrangePanel {
                                        int onScreenCount, boolean landscape,
                                        boolean landscapeVertical, RibbonActions actions) {
         boolean vertical = landscape && landscapeVertical;
-        String subtitle = vertical
-                ? "上下连排 · 共 " + totalCount + " 个应用，点上下边缘秒切"
-                : "共连排 " + totalCount + " 个应用 · 当前在屏 " + onScreenCount + " 个（不限数量）";
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "整理连排分屏", subtitle, 360)
-                .menuSurface();
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "整理连排", null, 360).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (landscape) {
             addAxisToggle(dialog, landscapeVertical, actions);

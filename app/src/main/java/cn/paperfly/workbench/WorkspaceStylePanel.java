@@ -94,7 +94,7 @@ final class WorkspaceStylePanel {
         String parentTitle = (backLabel == null || backLabel.isEmpty()) ? "主菜单" : backLabel;
         WorkbenchDialog dialog = new WorkbenchDialog(activity,
                 "背景与输入法",
-                "工作台背景壁纸与输入法宽度兼容",
+                null,
                 460).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onBack != null) dialog.backAction(parentTitle, onBack);
@@ -160,10 +160,6 @@ final class WorkspaceStylePanel {
             imeChoices = null;
         }
 
-        dialog.action(onBack != null ? "返回" + parentTitle : "取消", false, () -> {
-            if (onBack != null) dialog.runAfterDismiss(onBack);
-            else dialog.dismiss();
-        });
         dialog.action(onBack != null ? "应用并返回" : "应用", true, () -> {
             if (lightWallpaper != null && lightWallpaper.isChecked() != lighter)
                 setLighter.accept(lightWallpaper.isChecked());

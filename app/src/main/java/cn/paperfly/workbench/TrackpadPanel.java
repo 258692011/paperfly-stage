@@ -84,7 +84,6 @@ final class TrackpadPanel {
                 Option.SMART_ZOOM, config.smartZoom, true);
         toggle(feel, "拖移振动", "抓取与放下时轻振，跟随系统触感设置", Option.HAPTICS, config.haptics, false);
         if (tutorial != null) dialog.action("重看手势", false, () -> dialog.runAfterDismiss(tutorial));
-        dialog.action("完成", true, dialog::dismiss);
         refresh();
     }
 
@@ -155,8 +154,7 @@ final class TrackpadPanel {
 
     private void highlight(TextView button, boolean selected) {
         button.setSelected(selected);
-        button.setTextColor(selected ? WorkbenchUi.ON_ACCENT : WorkbenchUi.INK);
-        button.setBackground(WorkbenchUi.touch(context, selected ? WorkbenchUi.ACCENT : WorkbenchUi.TILE, 10));
+        WorkbenchUi.styleOption(button, selected);
     }
 
     private int dp(int value) { return WorkbenchUi.dp(context, value); }

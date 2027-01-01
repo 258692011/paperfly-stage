@@ -26,48 +26,15 @@ final class ShortcutsPanel {
         }
     }
 
-    static void show(Activity activity, boolean gesturesEnabled, Runnable toggleGestures, Consumer<android.app.Dialog> show) {
-        show(activity, null, gesturesEnabled, enabled -> toggleGestures.run(),
-                DeepPressDragConfig.DEFAULT, null, show, null, "全部设置");
-    }
-
-    static void show(Activity activity, View anchor, boolean gesturesEnabled, Consumer<Boolean> setGestures,
-                     Consumer<android.app.Dialog> show, Runnable onBack) {
-        show(activity, anchor, gesturesEnabled, setGestures,
-                DeepPressDragConfig.DEFAULT, null, show, onBack, "全部设置");
-    }
-
-    static void show(Activity activity, View anchor, boolean gesturesEnabled, Consumer<Boolean> setGestures,
-                     Consumer<android.app.Dialog> show, Runnable onBack, String backLabel) {
-        show(activity, anchor, gesturesEnabled, setGestures,
-                DeepPressDragConfig.DEFAULT, null, show, onBack, backLabel);
-    }
-
-    static void show(Activity activity, View anchor, boolean gesturesEnabled, Consumer<Boolean> setGestures,
-                     DeepPressDragConfig deepPressConfig, Consumer<DeepPressDragConfig> setDeepPress,
-                     Consumer<android.app.Dialog> show, Runnable onBack, String backLabel) {
-        show(activity, anchor, gesturesEnabled, setGestures, deepPressConfig, setDeepPress, show, onBack, backLabel,
-                null, false, null);
-    }
-
-    static void show(Activity activity, View anchor, boolean gesturesEnabled, Consumer<Boolean> setGestures,
-                     DeepPressDragConfig deepPressConfig, Consumer<DeepPressDragConfig> setDeepPress,
-                     Consumer<android.app.Dialog> show, Runnable onBack, String backLabel,
-                     String app, boolean preserveSingle, Consumer<Boolean> preserveLongPress) {
-        show(activity, anchor, gesturesEnabled, setGestures, false, null,
-                deepPressConfig, setDeepPress, show, onBack, backLabel, app, preserveSingle, preserveLongPress);
-    }
-
     static void show(Activity activity, View anchor, boolean gesturesEnabled, Consumer<Boolean> setGestures,
                      boolean pcFourFingerBack, Consumer<Boolean> setPcFourFingerBack,
                      DeepPressDragConfig deepPressConfig, Consumer<DeepPressDragConfig> setDeepPress,
-                     Consumer<android.app.Dialog> show, Runnable onBack, String backLabel,
+                     Consumer<android.app.Dialog> show, Runnable onBack, String backLabel, Runnable reopen,
                      String app, boolean preserveSingle, Consumer<Boolean> preserveLongPress) {
         String parentTitle = (backLabel == null || backLabel.isEmpty()) ? "全部设置" : backLabel;
         DeepPressDragConfig initialGrab = deepPressConfig == null ? DeepPressDragConfig.DEFAULT : deepPressConfig;
         final DeepPressDragConfig[] grabState = {initialGrab};
-        WorkbenchDialog dialog = new WorkbenchDialog(activity, "手势与快捷键",
-                "跨窗拖放、触控手势与外接键盘", 480).panelSurface();
+        WorkbenchDialog dialog = new WorkbenchDialog(activity, "手势与快捷键", null, 480).panelSurface();
         if (anchor != null) dialog.anchoredTo(anchor);
         if (onBack != null) dialog.backAction(parentTitle, onBack);
         Context c = dialog.getContext();
@@ -109,44 +76,19 @@ final class ShortcutsPanel {
         durTitle.setPadding(0, 0, 0, WorkbenchUi.dp(c, 8));
         durationRow.addView(durTitle);
 
-        LinearLayout segBar = new LinearLayout(c);
-        segBar.setOrientation(LinearLayout.HORIZONTAL);
-        GradientDrawable segTrack = WorkbenchUi.shape(c, WorkbenchUi.FIELD, 10);
-        segBar.setBackground(segTrack);
-        int pad = WorkbenchUi.dp(c, 3);
-        segBar.setPadding(pad, pad, pad, pad);
         final int[] presets = {
                 DeepPressDragConfig.HOLD_FAST_MS,
                 DeepPressDragConfig.HOLD_STANDARD_MS,
                 DeepPressDragConfig.HOLD_STEADY_MS
         };
         final String[] labels = {"灵敏 0.7s", "标准 0.9s", "沉稳 1.2s"};
-        TextView[] segButtons = new TextView[presets.length];
-        Runnable syncSegs = () -> {
-            int cur = grabState[0].holdDurationMs;
-            int activeIdx = cur <= DeepPressDragConfig.HOLD_FAST_MS ? 0
-                    : cur >= DeepPressDragConfig.HOLD_STEADY_MS ? 2 : 1;
-            for (int i = 0; i < segButtons.length; i++) {
-                boolean active = i == activeIdx;
-                segButtons[i].setTextColor(active ? WorkbenchUi.ON_ACCENT : WorkbenchUi.MUTED_READABLE);
-                segButtons[i].setTypeface(Typeface.create("sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
-                segButtons[i].setBackground(active ? WorkbenchUi.shape(c, WorkbenchUi.ACCENT, 8) : null);
-            }
-        };
-        for (int i = 0; i < presets.length; i++) {
-            final int ms = presets[i];
-            TextView btn = WorkbenchUi.text(c, labels[i], 13, WorkbenchUi.MUTED_READABLE);
-            btn.setGravity(Gravity.CENTER);
-            btn.setMinimumHeight(WorkbenchUi.dp(c, 36));
-            btn.setOnClickListener(v -> {
-                grabState[0] = grabState[0].withHoldDurationMs(ms);
-                syncSegs.run();
-                if (setDeepPress != null) setDeepPress.accept(grabState[0]);
-            });
-            segButtons[i] = btn;
-            segBar.addView(btn, new LinearLayout.LayoutParams(0, -2, 1f));
-        }
-        syncSegs.run();
+        int cur = grabState[0].holdDurationMs;
+        int active = cur <= DeepPressDragConfig.HOLD_FAST_MS ? 0
+                : cur >= DeepPressDragConfig.HOLD_STEADY_MS ? 2 : 1;
+        WorkbenchUi.Choices segBar = new WorkbenchUi.Choices(c, labels, active, index -> {
+            grabState[0] = grabState[0].withHoldDurationMs(presets[index]);
+            if (setDeepPress != null) setDeepPress.accept(grabState[0]);
+        });
         durationRow.addView(segBar, new LinearLayout.LayoutParams(-1, -2));
         grabGroup.addView(durationRow, new LinearLayout.LayoutParams(-1, -2));
 
@@ -161,10 +103,10 @@ final class ShortcutsPanel {
                 pcFourFingerBack, true, checked -> {
                     if (setPcFourFingerBack != null) setPcFourFingerBack.accept(checked);
                 });
-        dialog.settingsRow(toggleGroup, WorkbenchIcon.Kind.SHORTCUT, "外部手势 / URL 调用",
+        dialog.settingsRow(toggleGroup, WorkbenchIcon.Kind.SHORTCUT, "外部手势",
                 "复制 paperfly:// 链接，供第三方手势软件调用",
                 null, false, true, false, true,
-                () -> UrlSchemePanel.show(activity, null, show));
+                () -> UrlSchemePanel.show(activity, null, show, new StageMenuNavigator.Parent("手势与快捷键", reopen)));
 
         LinearLayout gestures = dialog.settingsGroup("触控与控件手势", "按屏幕区域");
         gestureRow(c, gestures, "文件与图片 · 跨窗拖放", "拖到目标窗口或顶部中央暂存。拖原文件需来源应用支持并允许工作台显示悬浮窗，也可用系统分享。", true);
@@ -190,10 +132,6 @@ final class ShortcutsPanel {
         shortcutRow(c, keys, "显示 / 隐藏 Dock 栏", new String[]{"Ctrl", "Alt", "D"}, true);
         shortcutRow(c, keys, "添加应用到工作台", new String[]{"Ctrl", "Alt", "N"}, false);
 
-        dialog.action(onBack != null ? "返回" + parentTitle : "完成", false, () -> {
-            if (onBack != null) dialog.runAfterDismiss(onBack);
-            else dialog.dismiss();
-        });
         show.accept(dialog);
     }
 

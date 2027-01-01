@@ -62,11 +62,10 @@ final class ScenePanel {
     }
 
     void display() {
-        WorkbenchDialog d = dialog("场景预设", "先选布局，再为每一格选应用。预览不会启动应用。");
+        WorkbenchDialog d = dialog("场景预设", null);
         if (anchor != null) d.anchoredTo(anchor);
         if (onBack != null) {
             d.backAction("主菜单", onBack);
-            d.action("返回主菜单", false, () -> d.runAfterDismiss(onBack));
         }
         for (ScenePreset.Kind kind : ScenePreset.Kind.values()) {
             ScenePreset preset = ScenePreset.template(kind);
@@ -102,7 +101,8 @@ final class ScenePanel {
 
     private void edit() {
         if (activity.isFinishing() || activity.isDestroyed()) return;
-        WorkbenchDialog d = dialog(source.name, "固定只影响换窗。游戏失焦或切到后台后可能暂停，多窗运行会增加耗电。");
+        WorkbenchDialog d = dialog(source.name, null).backAction("场景预设", this::display);
+        d.body.addView(label("游戏切到后台可能暂停，多窗运行会增加耗电。", 12));
         LinearLayout preview = previews(source, percent, count, i -> d.runAfterDismiss(() -> choose(i)));
         d.body.addView(preview);
         for (int i = 0; i < count; i++) {
@@ -151,7 +151,8 @@ final class ScenePanel {
             d.row(WorkbenchIcon.Kind.TRASH, "删除此场景", null, false, true, () -> {
                 WorkbenchDialog confirm = dialog("删除「" + source.name + "」？", "当前窗口和应用组合都会保留。");
                 confirm.action("取消", false, () -> confirm.runAfterDismiss(this::edit));
-                confirm.action("删除", true, () -> confirm.runAfterDismiss(() -> host.remove(source.id)));
+                confirm.action("删除", false, () -> confirm.runAfterDismiss(() -> host.remove(source.id)))
+                        .setTextColor(WorkbenchUi.DANGER);
                 show.accept(confirm);
             });
         d.action("另存为我的场景", false, () -> d.runAfterDismiss(this::save));
@@ -173,14 +174,13 @@ final class ScenePanel {
     }
 
     private void save() {
-        WorkbenchDialog d = dialog("另存为我的场景", "仅存布局时，下次使用可重新选择应用。");
+        WorkbenchDialog d = dialog("另存为我的场景", null).backAction(source.name, this::edit);
         EditText name = WorkbenchUi.input(d.getContext(), "场景名称");
         name.setText(source.name);
         name.setSelectAllOnFocus(true);
         d.body.addView(name);
         d.action("仅存布局", false, () -> saveNamed(d, name, false));
         d.action("连同应用保存", true, () -> saveNamed(d, name, true));
-        d.row(WorkbenchIcon.Kind.BACK, "返回编辑", null, false, false, this::edit);
         show.accept(d);
     }
 
@@ -192,11 +192,10 @@ final class ScenePanel {
     }
 
     private void choose(int slot) {
-        WorkbenchDialog d = dialog(role(source, slot), "选用已有卡片会保留其中的分屏与比例。");
+        WorkbenchDialog d = dialog(role(source, slot), null).backAction(source.name, this::edit);
         d.row(WorkbenchIcon.Kind.APPS, "从应用列表选择", null, true, false, () -> pick(slot));
         for (WorkspaceCard card : current.cards)
             d.row(WorkbenchIcon.Kind.COLLECTION, cardName(card), null, false, false, () -> assign(slot, card));
-        d.action("返回编辑", false, () -> d.runAfterDismiss(this::edit));
         show.accept(d);
     }
 

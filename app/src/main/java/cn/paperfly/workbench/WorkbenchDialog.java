@@ -17,12 +17,12 @@ final class WorkbenchDialog extends Dialog {
     private final ScrollView scrollView;
     private final View bottomScrollFade;
     private final ImageButton backButton;
-    private final TextView breadcrumbView;
+    private final TextView breadcrumbView, name;
+    private final ImageButton close;
     private final int preferredWidth;
     private View anchor;
     private boolean centerAnchor,centerBelowAnchor;
-    private Runnable onBack;
-    private Runnable inlineBack;
+    private final StageMenuNavigator navigation = new StageMenuNavigator();
     private HostModalSurface hostSurface;
     private boolean previewPeeking;
     private final java.util.List<View> peekDimmedViews=new java.util.ArrayList<>();
@@ -33,12 +33,12 @@ final class WorkbenchDialog extends Dialog {
     WorkbenchDialog(Activity activity,String title,String subtitle,int widthDp){
         super(activity,R.style.WorkbenchDialogTheme);this.activity=activity;preferredWidth=widthDp;requestWindowFeature(Window.FEATURE_NO_TITLE);
         Context c=getContext();panel=new Panel(c);panel.setAccessibilityPaneTitle(title);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(16),dp(16),dp(16),dp(16));
-        panel.setBackground(WorkbenchUi.glass(c,26));panel.setClipToOutline(true);
+        panel.setBackground(WorkbenchUi.panel(c,WorkbenchTokens.PANEL_RADIUS));panel.setClipToOutline(true);
         heading=new LinearLayout(c);heading.setGravity(Gravity.CENTER_VERTICAL);heading.setPadding(dp(4),0,0,dp(12));
         backButton=WorkbenchUi.iconButton(c,WorkbenchIcon.Kind.BACK,"返回上一级");
         backButton.setBackground(WorkbenchUi.touch(c,WorkbenchUi.FIELD,20));
         backButton.setVisibility(View.GONE);
-        LinearLayout.LayoutParams backLp=new LinearLayout.LayoutParams(dp(40),dp(40));
+        LinearLayout.LayoutParams backLp=new LinearLayout.LayoutParams(dp(44),dp(44));
         backLp.rightMargin=dp(10);
         heading.addView(backButton,backLp);
         headingWords=WorkbenchUi.column(c);
@@ -47,10 +47,12 @@ final class WorkbenchDialog extends Dialog {
         breadcrumbView.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
         breadcrumbView.setPadding(0,0,0,dp(3));
         breadcrumbView.setVisibility(View.GONE);
+        breadcrumbView.setSingleLine();
+        breadcrumbView.setEllipsize(android.text.TextUtils.TruncateAt.START);
         headingWords.addView(breadcrumbView);
-        TextView name=WorkbenchUi.text(c,title,19,WorkbenchUi.INK);name.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));headingWords.addView(name);
+        name=WorkbenchUi.text(c,title,WorkbenchTokens.TITLE_SP,WorkbenchUi.INK);name.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));headingWords.addView(name);
         if(subtitle!=null&&!subtitle.isEmpty()){TextView detail=WorkbenchUi.text(c,subtitle,12.5f,WorkbenchUi.MUTED_READABLE);detail.setPadding(0,dp(4),dp(4),0);detail.setMaxLines(2);detail.setLineSpacing(0f,1.2f);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);headingWords.addView(detail);}
-        heading.addView(headingWords,new LinearLayout.LayoutParams(0,-2,1));ImageButton close=WorkbenchUi.iconButton(c,WorkbenchIcon.Kind.CLOSE,"关闭"+title);close.setBackground(WorkbenchUi.touch(c,WorkbenchUi.FIELD,20));close.setOnClickListener(v->dismiss());heading.addView(close,new LinearLayout.LayoutParams(dp(40),dp(40)));panel.addView(heading);
+        heading.addView(headingWords,new LinearLayout.LayoutParams(0,-2,1));close=WorkbenchUi.iconButton(c,WorkbenchIcon.Kind.CLOSE,"关闭"+title);close.setBackground(WorkbenchUi.touch(c,WorkbenchUi.FIELD,20));close.setOnClickListener(v->dismiss());heading.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));panel.addView(heading);
         stickyHeader=WorkbenchUi.column(c);stickyHeader.setVisibility(View.GONE);panel.addView(stickyHeader,new LinearLayout.LayoutParams(-1,-2));
         FrameLayout scrollContainer=new FrameLayout(c);
         scrollView=new ScrollView(c);scrollView.setFillViewport(false);scrollView.setVerticalScrollBarEnabled(true);scrollView.setScrollbarFadingEnabled(true);scrollView.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
@@ -72,7 +74,7 @@ final class WorkbenchDialog extends Dialog {
         footer=new LinearLayout(c);footer.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);footer.setPadding(0,dp(12),0,0);footer.setVisibility(View.GONE);panel.addView(footer);
         setContentView(panel);setCanceledOnTouchOutside(true);
         Window window=getWindow();
-        window.setBackgroundDrawableResource(android.R.color.transparent);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.20f);window.setElevation(dp(24));window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        window.setBackgroundDrawableResource(android.R.color.transparent);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.42f);window.setElevation(dp(24));window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         // Contrast comes from the panel and dim layer, not another whole-window blur.
         panel.setOnApplyWindowInsetsListener((v,insets)->{panel.post(this::fit);return insets;});
     }
@@ -80,22 +82,31 @@ final class WorkbenchDialog extends Dialog {
     WorkbenchDialog anchoredBelowCentered(View view){anchor=view;centerAnchor=false;centerBelowAnchor=true;return this;}
     WorkbenchDialog anchoredCenter(View view){anchor=view;centerAnchor=true;centerBelowAnchor=false;return this;}
     WorkbenchDialog backAction(String parentLabel,Runnable action){
-        this.onBack=action;
-        if(action==null){
-            backButton.setVisibility(View.GONE);
-            breadcrumbView.setVisibility(View.GONE);
-            return this;
-        }
-        String label=(parentLabel==null||parentLabel.isEmpty())?"上一级":parentLabel;
-        backButton.setContentDescription("返回"+label);
-        backButton.setTooltipText("返回"+label);
-        backButton.setOnClickListener(v->runAfterDismiss(action));
-        backButton.setVisibility(View.VISIBLE);
-        breadcrumbView.setText(label+" /");
-        breadcrumbView.setVisibility(View.VISIBLE);
+        return backTo(action == null ? null : new StageMenuNavigator.Parent(parentLabel, action));
+    }
+    WorkbenchDialog backTo(StageMenuNavigator.Parent parent){
+        navigation.parent(parent);
+        showParent(parent == null ? null : parent.title());
         return this;
     }
-    WorkbenchDialog panelSurface(){panel.setBackground(WorkbenchUi.panel(getContext(),22));return this;}
+    private void showParent(String label){
+        boolean visible = label != null;
+        backButton.setVisibility(visible ? View.VISIBLE : View.GONE);
+        breadcrumbView.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (!visible) return;
+        backButton.setContentDescription("返回"+label);
+        backButton.setTooltipText("返回"+label);
+        backButton.setOnClickListener(v -> onBackPressed());
+        breadcrumbView.setText(label+" /");
+    }
+    void inlineHeading(String title, String parent){
+        panel.setAccessibilityPaneTitle(title);
+        name.setText(title);
+        close.setContentDescription("关闭"+title);
+        close.setTooltipText("关闭"+title);
+        showParent(parent);
+    }
+    WorkbenchDialog panelSurface(){heading.setVisibility(View.VISIBLE);return this;}
     void headingAction(String label,String description,Runnable action){
         Button button=WorkbenchUi.button(getContext(),label,false);
         button.setContentDescription(description);
@@ -107,7 +118,7 @@ final class WorkbenchDialog extends Dialog {
     }
     WorkbenchDialog customSurface(android.graphics.drawable.Drawable background){panel.setBackground(background);return this;}
     WorkbenchDialog menuSurface(){return menuSurface(WorkbenchUi.menuPanel(getContext(),26),false);}
-    WorkbenchDialog stageMenuSurface(boolean compact){return menuSurface(WorkbenchUi.panel(getContext(),26),compact);}
+    WorkbenchDialog stageMenuSurface(boolean compact){return menuSurface(WorkbenchUi.surface(getContext(),WorkbenchTokens.PANEL_RADIUS,WorkbenchTokens.MENU_TOP,WorkbenchTokens.MENU_BOTTOM),compact);}
     private WorkbenchDialog menuSurface(android.graphics.drawable.Drawable background,boolean compact){
         panel.setBackground(background);
         int vertical=dp(compact?8:13);
@@ -184,20 +195,21 @@ final class WorkbenchDialog extends Dialog {
         return card;
     }
     /** High-readability Level-2 settings row inside a group card, with optional scope/status pill. */
-    LinearLayout settingsRow(LinearLayout group,WorkbenchIcon.Kind icon,String title,String subtitle,
+    TextView settingsRow(LinearLayout group,WorkbenchIcon.Kind icon,String title,String subtitle,
                              String statusPill,boolean statusActive,boolean arrow,boolean dividerBelow,
                              boolean dismissOnClick,Runnable action){
         Context c=getContext();
         LinearLayout row=new LinearLayout(c);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(62));
-        row.setPadding(dp(12),dp(11),dp(12),dp(11));
+        boolean compact=subtitle==null||subtitle.isEmpty();
+        row.setMinimumHeight(dp(compact?48:56));
+        row.setPadding(dp(12),dp(compact?6:10),dp(12),dp(compact?6:10));
         row.setBackground(WorkbenchUi.touch(c,0,12));
         row.setFocusable(true);
         if(icon!=null){
             FrameLayout badge=new FrameLayout(c);
             badge.setBackground(WorkbenchUi.shape(c,statusActive?0x24ffffff:0x16ffffff,11));
-            badge.addView(WorkbenchUi.icon(c,icon,statusActive?WorkbenchUi.INK:WorkbenchUi.ACCENT),
+            badge.addView(WorkbenchUi.icon(c,icon,statusActive?WorkbenchUi.SUCCESS:WorkbenchUi.INK),
                     new FrameLayout.LayoutParams(dp(18),dp(18),Gravity.CENTER));
             LinearLayout.LayoutParams iconLp=new LinearLayout.LayoutParams(dp(36),dp(36));
             iconLp.rightMargin=dp(12);
@@ -238,13 +250,14 @@ final class WorkbenchDialog extends Dialog {
         if(action!=null){
             HostPointerIcons.setHand(row);
             row.setOnClickListener(v->{
-                if(dismissOnClick)runAfterDismiss(action);
-                else action.run();
+                if(!dismissOnClick)action.run();
+                else if(arrow)replaceWith(action);
+                else runAfterDismiss(action);
             });
         }
         group.addView(row,new LinearLayout.LayoutParams(-1,-2));
         if(dividerBelow)groupDivider(group);
-        return row;
+        return titleView;
     }
     /** In-place toggle row inside a group card: toggles immediately WITHOUT dismissing the dialog. */
     Switch switchRowLive(LinearLayout group,WorkbenchIcon.Kind icon,String title,String subtitle,
@@ -260,8 +273,9 @@ final class WorkbenchDialog extends Dialog {
         Context c=getContext();
         LinearLayout row=new LinearLayout(c);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(62));
-        row.setPadding(dp(12),dp(11),dp(12),dp(11));
+        boolean compact=subtitle==null||subtitle.isEmpty();
+        row.setMinimumHeight(dp(compact?48:56));
+        row.setPadding(dp(12),dp(compact?6:10),dp(12),dp(compact?6:10));
         row.setBackground(WorkbenchUi.touch(c,0,12));
         row.setFocusable(enabled);
         row.setEnabled(enabled);
@@ -271,7 +285,7 @@ final class WorkbenchDialog extends Dialog {
         ImageView iconView=null;
         if(icon!=null){
             badge=new FrameLayout(c);
-            iconView=WorkbenchUi.icon(c,icon,WorkbenchUi.ACCENT);
+            iconView=WorkbenchUi.icon(c,icon,WorkbenchUi.INK);
             badge.addView(iconView,new FrameLayout.LayoutParams(dp(18),dp(18),Gravity.CENTER));
             LinearLayout.LayoutParams iconLp=new LinearLayout.LayoutParams(dp(36),dp(36));
             iconLp.rightMargin=dp(12);
@@ -322,7 +336,7 @@ final class WorkbenchDialog extends Dialog {
         java.util.function.Consumer<Boolean> syncVisuals=isChecked->{
             if(finalBadge!=null&&finalIconView!=null){
                 finalBadge.setBackground(WorkbenchUi.shape(c,isChecked?WorkbenchUi.STATUS_ON_BG:0x16ffffff,11));
-                finalIconView.setImageDrawable(new WorkbenchIcon(icon,isChecked?WorkbenchUi.SUCCESS:WorkbenchUi.ACCENT));
+                finalIconView.setImageDrawable(new WorkbenchIcon(icon,isChecked?WorkbenchUi.SUCCESS:WorkbenchUi.INK));
             }
             if(finalPillView!=null&&statusText!=null){
                 String text=statusText.apply(isChecked);
@@ -451,11 +465,10 @@ final class WorkbenchDialog extends Dialog {
         if(!isShowing())return;hostSurface.dismiss();if(dismissed!=null)dismissed.onDismiss(this);
     }
     /** Dismiss a temporary in-panel choice before leaving the host dialog. */
-    void inlineBackAction(Runnable action){inlineBack=action;}
+    void inlineBackAction(Runnable action){navigation.inline(action);}
     void scrollToStart(){scrollView.scrollTo(0,0);}
     @Override public void onBackPressed(){
-        if(inlineBack!=null){inlineBack.run();return;}
-        if(onBack!=null){runAfterDismiss(onBack);return;}
+        if(!isShowing() || navigation.back(this::replaceWith))return;
         if(inHost())dismiss();else super.onBackPressed();
     }
     void fit(){
